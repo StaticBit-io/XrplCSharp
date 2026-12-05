@@ -4,26 +4,32 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl gnupg ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Packaging moved to the XRPL Foundation in August 2026: repos.ripple.com still answers but
-# its nightly channel stopped receiving builds on 2026-09-15 and never got 3.4.0, so a stand
-# pinned there tracks a frozen snapshot while reporting itself current. docs/install.md in
-# rippled names packages.xrplf.org as the only source. apt reads the armoured key as it is,
-# so there is no dearmour step.
-RUN install -m 0755 -d /etc/apt/keyrings \
-    && curl -fsSL https://packages.xrplf.org/xrplf.asc -o /etc/apt/keyrings/xrplf.asc
-
-# rippled was renamed to xrpld on develop and the package keeps that name. The channel is
-# deb-develop - every push to develop - and its suite is "any main", not a distribution name.
+# The build comes from deb-develop at packages.xrplf.org (packaging moved to the XRPL
+# Foundation in August 2026; repos.ripple.com still answers but stopped receiving builds), but
+# it is NOT installed from there. Since late November 2026 that channel keeps only its last
+# seven builds - about two days of develop - and deletes the older .deb files from the pool as
+# well, so a pin taken from it stops installing within days. bump-nightly-pin.sh therefore
+# copies the pinned .deb to a prerelease of this repository (tag nightly-xrpld-<build>) after
+# checking it against the SHA256 in the channel's Packages index, and this file installs that
+# copy and checks it against the same digest.
 #
 # The version is pinned so the stand is reproducible, and so the amendment lists in
 # rippled.batchv11.cfg can be generated from the very commit this binary was built from: the
-# binary rejects feature names it does not know. bump-nightly-pin.sh keeps the two together by
-# reading the commit out of the version string.
-ARG XRPLD_VERSION=0.0.0~dev-1383.20261113git3c72fb5
-RUN echo "deb [signed-by=/etc/apt/keyrings/xrplf.asc] https://packages.xrplf.org/repository/deb-develop any main" > /etc/apt/sources.list.d/xrplf.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends --allow-downgrades "xrpld=${XRPLD_VERSION}" \
-    && rm -rf /var/lib/apt/lists/*
+# binary rejects feature names it does not know. bump-nightly-pin.sh rewrites all three ARGs
+# together and reads the commit out of the version string.
+ARG XRPLD_MIRROR=https://github.com/StaticBit-io/XrplCSharp/releases/download
+ARG XRPLD_VERSION=0.0.0~dev-1435.20261205gitd91e747
+ARG XRPLD_DEB_SHA256=fe3d00ac0507ec5367869509d2e6daeafde6c655d8f2eaddad0a103e897eb734
+RUN set -eu; \
+    build=$(printf '%s' "$XRPLD_VERSION" | sed -n -E 's/^.*-([0-9]+)\.[0-9]{8}git[0-9a-f]+$/\1/p'); \
+    [ -n "$build" ] || { echo "cannot read the build number from XRPLD_VERSION=$XRPLD_VERSION" >&2; exit 1; }; \
+    curl -fsSL --retry 3 -o /tmp/xrpld.deb "$XRPLD_MIRROR/nightly-xrpld-$build/xrpld_amd64.deb"; \
+    echo "$XRPLD_DEB_SHA256  /tmp/xrpld.deb" | sha256sum -c -; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends /tmp/xrpld.deb; \
+    installed=$(dpkg-query -W -f='${Version}' xrpld); \
+    [ "$installed" = "$XRPLD_VERSION" ] || { echo "installed xrpld $installed, expected $XRPLD_VERSION" >&2; exit 1; }; \
+    rm -rf /tmp/xrpld.deb /var/lib/apt/lists/*
 
 # The xrpld deb package may already create the service user; keep this idempotent
 RUN id -u xrpld >/dev/null 2>&1 || useradd --system --home-dir /var/lib/rippled --create-home --shell /usr/sbin/nologin xrpld; \
