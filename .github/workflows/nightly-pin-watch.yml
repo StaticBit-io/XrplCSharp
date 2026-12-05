@@ -24,12 +24,20 @@ name: Nightly Pin Watch
 # a day and a weekly PR would be noise. MAX_PIN_AGE_DAYS is the staleness the
 # monitor is allowed to carry.
 #
+# The pinned build is installed from a mirror, not from the channel: since late
+# November 2026 deb-develop keeps only its last seven builds (about two days)
+# and deletes older .deb files, which left the stand unbuildable four days into
+# a 21-day allowance. A bump copies the build to a prerelease of this repository
+# (nightly-xrpld-<build>, see bump-nightly-pin.sh), so the allowance is about
+# staleness again, not about the file disappearing. A pin whose mirror asset no
+# longer downloads is bumped regardless of its age.
+#
 # Credentials follow the same ladder as release-watch (a PR opened with
 # GITHUB_TOKEN does not trigger CI):
 #   1. GitHub App: RELEASE_WATCH_APP_ID variable + RELEASE_WATCH_APP_PRIVATE_KEY
 #      secret, app installed with contents:write + pull_requests:write
 #   2. Fine-grained PAT: RELEASE_WATCH_PAT secret
-# With neither — or when the stand fails to come up on the new pin — the run
+# The same credentials publish the mirror release (contents:write). With neither — or when the stand fails to come up on the new pin — the run
 # falls back to a comment on the tracking issue.
 
 on:
@@ -97,15 +105,19 @@ jobs:
           OLD_VERSION: ${{ steps.check.outputs.old_version }}
           NEW_VERSION: ${{ steps.check.outputs.new_version }}
           AGE_DAYS: ${{ steps.check.outputs.age_days }}
+          PIN_AVAILABLE: ${{ steps.check.outputs.pin_available }}
           FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
-          if [ "$OLD_VERSION" = "$NEW_VERSION" ]; then
+          if [ "$PIN_AVAILABLE" != "true" ]; then
+            # Not a staleness question: the stand cannot be built at all, so the
+            # age allowance does not apply. Same version means re-mirror only.
+            echo "::warning::the mirror asset of the pinned build $OLD_VERSION does not download; re-pinning regardless of age"
+          elif [ "$OLD_VERSION" = "$NEW_VERSION" ]; then
             echo "Pin is already the newest published build."
             echo "bump=false" >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-          if [ "$FORCE" != "true" ]; then
+          elif [ "$FORCE" != "true" ]; then
             case "$AGE_DAYS" in
               ''|*[!0-9]*)
                 echo "::warning::pin age could not be derived from '$OLD_VERSION'; bumping so an unparseable pin cannot sit forever"
@@ -137,12 +149,16 @@ jobs:
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
           echo "bump=true" >> "$GITHUB_OUTPUT"
 
-      # Rewrites the pin and regenerates rippled.batchv11.cfg from the develop
-      # commit the new build was made from — the script derives the ref from the
-      # version string, so config and binary cannot drift apart.
+      # Mirrors the build, rewrites the pin and regenerates rippled.batchv11.cfg
+      # from the develop commit the new build was made from — the script derives
+      # the ref from the version string, so config and binary cannot drift apart.
+      # Publishing the mirror release needs the App token or PAT: GITHUB_TOKEN is
+      # read-only here.
       - name: Bump the pin
-        if: steps.decide.outputs.bump == 'true'
+        if: steps.decide.outputs.bump == 'true' && env.CAN_PR == 'true'
         id: bump
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT }}
         run: |
           set -euo pipefail
           old_names=$(sed -n -E 's/^[0-9A-F]{64} (.+)$/\1/p' .ci-config/rippled.batchv11.cfg | LC_ALL=C sort)
@@ -159,7 +175,7 @@ jobs:
           git diff --stat
 
       - name: Start the stand on the new pin
-        if: steps.decide.outputs.bump == 'true'
+        if: steps.bump.outcome == 'success'
         id: smoke
         continue-on-error: true
         run: |
@@ -218,8 +234,9 @@ jobs:
         if: always()
         run: docker compose -f "$COMPOSE" down || true
 
+      # A re-mirror of the same version leaves the files unchanged: nothing to propose.
       - name: Open bump PR
-        if: steps.decide.outputs.bump == 'true' && steps.smoke.outcome == 'success' && env.CAN_PR == 'true'
+        if: steps.bump.outputs.changed == 'true' && steps.smoke.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT }}
           OLD_VERSION: ${{ steps.check.outputs.old_version }}
@@ -243,10 +260,11 @@ jobs:
           git commit -m "ci: bump nightly stand pin to xrpld $NEW_VERSION"
           git push -u origin "$BRANCH" --force
           body_file=$(mktemp)
+          new_build=$(printf '%s' "$NEW_VERSION" | sed -n -E 's/^.*-([0-9]+)\.[0-9]{8}git[0-9a-f]+$/\1/p')
           {
             printf '## Summary\n\n'
             printf 'Automated bump by the nightly-pin-watch workflow: the nightly stand was pinned to a build **%sd** old.\n\n' "$AGE_DAYS"
-            printf -- '- `.ci-config/Dockerfile.nightly`: `%s` -> `%s`\n' "$OLD_VERSION" "$NEW_VERSION"
+            printf -- '- `.ci-config/Dockerfile.nightly`: `%s` -> `%s`, installed from the mirror release `nightly-xrpld-%s` (SHA256 checked against the deb-develop index)\n' "$OLD_VERSION" "$NEW_VERSION" "$new_build"
             printf -- '- `.ci-config/rippled.batchv11.cfg`: `[features]`/`[amendments]` regenerated from develop `%s`, the commit that build was made from\n\n' "$NEW_REF"
             printf '## Amendment changes\n\n'
             printf 'Added:\n```\n%s\n```\n\n' "$AMENDMENTS_ADDED"
@@ -271,13 +289,14 @@ jobs:
           NEW_VERSION: ${{ steps.check.outputs.new_version }}
           NEW_REF: ${{ steps.check.outputs.new_ref }}
           AGE_DAYS: ${{ steps.check.outputs.age_days }}
+          PIN_AVAILABLE: ${{ steps.check.outputs.pin_available }}
           SMOKE: ${{ steps.smoke.outcome }}
         run: |
           set -euo pipefail
-          if [ "$SMOKE" != "success" ]; then
+          if [ "$CAN_PR" != "true" ]; then
+            reason="no PR credentials are configured (RELEASE_WATCH_APP_ID + RELEASE_WATCH_APP_PRIVATE_KEY, or RELEASE_WATCH_PAT), so neither the mirror release nor a CI-triggering PR can be created automatically"
+          elif [ "$SMOKE" != "success" ]; then
             reason="the stand FAILED to come up on the new pin — the build, the regenerated config or the new binary needs a human look (see the run log)"
-          else
-            reason="no PR credentials are configured (RELEASE_WATCH_APP_ID + RELEASE_WATCH_APP_PRIVATE_KEY, or RELEASE_WATCH_PAT), so a CI-triggering PR cannot be opened automatically"
           fi
           number=$(gh issue list --repo "$REPO" --label "$ISSUE_LABEL" --state open \
             --json number --jq '.[0].number // empty')
@@ -294,8 +313,8 @@ jobs:
             echo "Notification for $NEW_VERSION already posted."
             exit 0
           fi
-          comment=$(printf '%s\nThe nightly stand is pinned to **%s** (%sd old); the newest published build is **%s**, but %s.\n\nManual path: run `.ci-config/bump-nightly-pin.sh`, start `%s` to check the stand comes up, open a PR.\nThe regenerated config must come from develop `%s` — the commit that build was made from.\n' \
-            "$marker" "$OLD_VERSION" "$AGE_DAYS" "$NEW_VERSION" "$reason" "$COMPOSE" "$NEW_REF")
+          comment=$(printf '%s\nThe nightly stand is pinned to **%s** (%sd old, mirror available: %s); the newest published build is **%s**, but %s.\n\nManual path: run `.ci-config/bump-nightly-pin.sh` with `gh` authenticated for release writes (it publishes the mirror release), start `%s` to check the stand comes up, open a PR.\nThe regenerated config must come from develop `%s` — the commit that build was made from.\n' \
+            "$marker" "$OLD_VERSION" "$AGE_DAYS" "$PIN_AVAILABLE" "$NEW_VERSION" "$reason" "$COMPOSE" "$NEW_REF")
           gh issue comment "$number" --repo "$REPO" --body "$comment"
 
       - name: Notify on tracking issue (workflow failure)
