@@ -1,5 +1,27 @@
 # Changes
 
+## 11.29.0.0 05/12/2026
+
+* `CurrencyCodec` (`Xrpl.Utils`): one API for currency codes of tokens, by the rules of rippled `toCurrency` / `to_string(Currency)` and the xrpl.org currency-format page. Issue #360
+  * `TryEncode(code, out wireCode, out error)` and `Encode(code)` (throws `ValidationException`): a three-character code from the ISO-style set (letters, digits, `<>(){}[]|?!@#$%^&*`, case-sensitive) as it is; 40 hex digits upper-cased; a name of 1-2 or 4-20 printable ASCII characters (such as `RLUSD`) encoded to 40 hex digits padded with zeroes. Refused: `XRP`, the all-zero code, `XRP` in the standard format (`0000000000000000000000005852500000000000`), other characters, non-ASCII, a name with a space at either end, and any other length. `xrp` and `Xrp` stay legal token codes, as on the ledger
+  * `ToDisplay(wireCode)`: `XRP` for all zeroes, the three characters of a standard-format code, the name a nonstandard code holds, otherwise the hex. A nonstandard code is shown as text only when that text encodes back to the same code, so a code holding three letters at byte 0 stays hex instead of reading as the standard code
+  * `IsValidWire(wireCode)`: whether a code as the ledger gives it is a token code
+  * The class is not called `CurrencyCode`, as the issue proposed: that name would clash with the `CurrencyCode` property of `Currency` and of DTOs in client code
+* **Behaviour change:** `Hashes.CurrencyToHex` delegates to `CurrencyCodec` and now throws `ValidationException` (an `XrplException`, as before) for what it used to pass through: a three-character code with a character outside the ISO-style set (`"U-D"`, `"€UR"`), an empty or blank string (it returned the all-zero code), the standard-format `XRP` hex, and a name with non-ASCII or control characters. It still accepts `XRP` and the all-zero code, because Oracle fields name a currency, not a token, and it still trims its input. A 40-hex code comes back upper-cased. `null` throws `ArgumentNullException` instead of `NullReferenceException`. Code that builds a trust line or a token amount should call `CurrencyCodec.Encode`, which refuses XRP
+* `Currency` factories and decimal XRP-to-drops conversion with explicit rounding. Issue #361
+  * `Currency.FromXrp(decimal xrp)` and `XrpConversion.ToDrops(decimal xrp)` (`ulong` drops) throw `ValidationException` for a fraction of a drop, as `XrpToDrops` does
+  * `Currency.FromXrp(decimal xrp, NumberRounding rounding)` and `XrpConversion.ToDrops(decimal xrp, NumberRounding rounding)` round a computed amount such as `price * volume` in the direction given: `Downward` / `TowardsZero` drop the fraction, `Upward` takes the next drop, `ToNearest` the nearest with ties to even. The existing `NumberRounding` is used instead of the separate `DropsRounding` the issue proposed; the strict overload is the issue's `None`
+  * Range checks: an XRP amount below zero or above 100 billion XRP throws `ValidationException`, checked before the multiplication so `decimal.MaxValue` does not overflow
+  * `Currency.FromDrops(ulong drops)`, and `Currency.FromIssued(currencyCode, issuer, value)`, which encodes the code with `CurrencyCodec.Encode`, checks that the issuer is a classic address, and rounds the value to 16 significant digits and writes it as rippled does (through `XrplAmount.Parse`)
+  * An XRP amount from the factories has `CurrencyCode = "XRP"` and no issuer, the shape `XrplAmount.ToCurrency` and the JSON converter give it; on the wire it is a plain string of drops
+  * The XML docs of `Currency.Value` state the unit for XRP (drops), tokens and MPTs
+* Discoverability. Issue #362
+  * `DateTimeUtils.ToRippleTime(DateTimeOffset)` and `FromRippleTime(long)`, which the issue asked for, already exist; `FromRippleTime` documents that a negative value gives an instant before the epoch, and `TestUFromRippleTimeRange` pins `uint.MaxValue` (2136-02-07T06:28:15Z) and the out-of-range exception
+  * New guide `DocFx/Utilities-Guide.md` (and `.ru.md`), linked from `index.md` and `toc.yml`: ledger time, currency codes, XRP and token amounts, hashes and object IDs, addresses, and reading a DEX market
+  * New example `Examples/Dex.MarketData`: `book_offers` with funded amounts, the `book_changes` candle of the last validated ledger, the `book_changes` stream, and a permissioned domain through `DOMAIN_ID`. It is in `XrplCSharp.sln`, so CI builds it
+* Tests: `TestUCurrencyCodec`, `TestUXrpAmountFactories`, `TestUTimeConversionTests.TestUFromRippleTimeRange`
+* `Xrpl` is 11.29.0.0; `Xrpl.AddressCodec`, `Xrpl.BinaryCodec` and `Xrpl.Keypairs` are unchanged
+
 ## 11.28.0.0 25/11/2026
 
 * Request parameters xrpld 3.4.1 reads that the request models could not send:

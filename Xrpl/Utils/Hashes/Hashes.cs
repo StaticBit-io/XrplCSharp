@@ -48,29 +48,24 @@ namespace Xrpl.Utils.Hashes
         }
 
         /// <summary>
-        /// checks and generates a token code for transmission to the network
+        /// The wire code of a currency, by the rules of <see cref="CurrencyCodec.TryEncode"/>, after
+        /// trimming <paramref name="currency"/>. Unlike <see cref="CurrencyCodec.Encode"/> it also
+        /// accepts native XRP - <c>XRP</c>, returned as it is, or all zeroes - because a field such as
+        /// an Oracle's base asset names a currency, not a token. Code that builds a token amount or a
+        /// trust line should call <see cref="CurrencyCodec.Encode"/>, which refuses XRP.
         /// </summary>
-        /// <param name="currency">Currency code</param>
-        /// <returns></returns>
-        /// <exception cref="ArgumentException">If Currency code length more than 40 characters</exception>
+        /// <param name="currency">The currency code, a name of up to 20 printable ASCII characters, or 40 hex digits.</param>
+        /// <returns>A three-character code as it is, or 40 upper-case hex digits.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="currency"/> is null.</exception>
+        /// <exception cref="ValidationException">The code is not a currency code; the message says why.</exception>
         public static string CurrencyToHex(this string currency)
         {
-            var cur_code = currency.Trim();
-            if (cur_code.Length == 3)
-                return cur_code;
+            ArgumentNullException.ThrowIfNull(currency);
 
-            if (cur_code.IsHexCurrencyCode())
-                return cur_code;
+            if (!CurrencyCodec.TryEncodeCore(currency.Trim(), allowNative: true, out string wireCode, out string error))
+                throw new ValidationException(error);
 
-            cur_code = cur_code.ConvertStringToHex();
-
-            if (cur_code.Length > 40)
-                throw new XrplException("wrong currency code format");
-
-            cur_code += new string('0', 40 - cur_code.Length);
-
-            return cur_code;
-
+            return wireCode;
         }
         /// <summary>
         /// Hash the given binary transaction data with the single-signing prefix (<c>STX\0</c>).<br/>
@@ -147,6 +142,7 @@ namespace Xrpl.Utils.Hashes
         /// <param name="currency">A 3-character ISO code, a 40-character hex code, or a longer name encoded the way <see cref="CurrencyToHex"/> does.</param>
         /// <returns>The 64-character hexadecimal object ID of the trust line.</returns>
         /// <exception cref="ArgumentException">Thrown when <paramref name="currency"/> is XRP, which has no trust lines.</exception>
+        /// <exception cref="Xrpl.Client.Exceptions.ValidationException">Thrown when <paramref name="currency"/> is not a currency code, including <c>XRP</c> in the standard hex format.</exception>
         public static string HashTrustline(string address1, string address2, string currency)
         {
             string address1Hex = address1.AddressToHex();
