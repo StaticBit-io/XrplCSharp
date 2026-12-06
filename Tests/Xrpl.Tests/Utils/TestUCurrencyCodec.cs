@@ -278,10 +278,12 @@ namespace XrplTests.Xrpl.Utils
             const string Holder = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
             const string Issuer = "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De";
 
-            // Both used to hash a trust line that cannot exist: "U-D" as is, "\u20ACUR" with the euro
-            // sign cut to one byte.
+            // rippled refuses both in three-character form; both used to be hashed anyway: "U-D" as
+            // is, "\u20ACUR" with the euro sign cut to the byte 0xAC, a currency nobody meant. The
+            // bytes of "U-D" are still reachable as 40 hex digits, which are hashed as given.
             Helper.ThrowsException<ValidationException>(() => Hashes.HashTrustline(Holder, Issuer, "U-D"));
             Helper.ThrowsException<ValidationException>(() => Hashes.HashTrustline(Holder, Issuer, "\u20ACUR"));
+            Assert.AreEqual(64, Hashes.HashTrustline(Holder, Issuer, "000000000000000000000000552D440000000000").Length);
 
             Assert.AreEqual(Hashes.HashTrustline(Holder, Issuer, "USD"), Hashes.HashTrustline(Holder, Issuer, StandardUsdHex));
             Assert.AreEqual(Hashes.HashTrustline(Holder, Issuer, "USD"), Hashes.HashTrustline(Holder, Issuer, " USD "));
