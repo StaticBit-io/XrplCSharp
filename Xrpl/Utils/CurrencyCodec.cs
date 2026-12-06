@@ -143,8 +143,9 @@ namespace Xrpl.Utils
 
         /// <summary>
         /// The encoder behind <see cref="TryEncode"/> and <c>Hashes.CurrencyToHex</c>. With
-        /// <paramref name="allowNative"/> the native currency is accepted as <c>XRP</c> or as all
-        /// zeroes, for fields that name a currency rather than a token (an Oracle's base asset).
+        /// <paramref name="allowNative"/> the code is read as a currency field rather than a token
+        /// (an Oracle's base asset): <c>XRP</c> and every 40-hex code are accepted, all zeroes and the
+        /// standard-format <c>XRP</c> included, as rippled's <c>toCurrency</c> accepts them.
         /// </summary>
         internal static bool TryEncodeCore(string code, bool allowNative, out string wireCode, out string error)
         {
@@ -203,7 +204,10 @@ namespace Xrpl.Utils
                     return false;
                 }
 
-                if (string.Equals(hex, BadCurrencyHex, StringComparison.Ordinal))
+                // A currency field (an Oracle's BaseAsset) takes any 160 bits: rippled's OracleSet
+                // stores the code without a badCurrency check, and the JSON reader hands it back as
+                // it is, so refusing it here would make a model read from a node fail to write.
+                if (!allowNative && string.Equals(hex, BadCurrencyHex, StringComparison.Ordinal))
                 {
                     error = $"The currency code {BadCurrencyHex} is 'XRP' in the standard format, which the ledger always refuses.";
                     return false;

@@ -150,16 +150,27 @@ namespace Xrpl.Examples.DexMarketData
         /// Calls <paramref name="onCandle"/> with each validated ledger's candle of this market until
         /// <paramref name="ledgers"/> ledgers have closed, then unsubscribes.
         /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="ledgers"/> is not positive, or <paramref name="timeout"/> is negative.</exception>
         public async Task WatchCandlesAsync(int ledgers, Action<uint, BookChange?> onCandle, TimeSpan timeout, CancellationToken cancellationToken)
         {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ledgers);
+            ArgumentNullException.ThrowIfNull(onCandle);
+            ArgumentOutOfRangeException.ThrowIfLessThan(timeout, TimeSpan.Zero);
+
             TaskCompletionSource done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             int seen = 0;
 
             // The handler runs on the client's receive loop: it must not throw, and it does no I/O.
+            // Ledgers keep arriving until the unsubscribe is acknowledged, so the count is taken
+            // before the callback and the frames past the limit are dropped.
             Task OnBookChanges(BookChangesStream stream)
             {
+                int number = Interlocked.Increment(ref seen);
+                if (number > ledgers)
+                    return Task.CompletedTask;
+
                 onCandle(stream.LedgerIndex, stream.Changes.FirstOrDefault(IsThisMarket));
-                if (Interlocked.Increment(ref seen) >= ledgers)
+                if (number == ledgers)
                     done.TrySetResult();
 
                 return Task.CompletedTask;

@@ -261,9 +261,16 @@ namespace XrplTests.Xrpl.Utils
             Helper.ThrowsException<ValidationException>(() => "\u20ACUR".CurrencyToHex());
             Helper.ThrowsException<ValidationException>(() => "".CurrencyToHex());
             Helper.ThrowsException<ValidationException>(() => "   ".CurrencyToHex());
-            Helper.ThrowsException<ValidationException>(() => StandardXrpHex.CurrencyToHex());
             Helper.ThrowsException<ValidationException>(() => "Bitcöin".CurrencyToHex());
             Helper.ThrowsException<ArgumentNullException>(() => ((string)null).CurrencyToHex());
+        }
+
+        [TestMethod]
+        public void CurrencyToHex_AcceptsEveryHexCode_ForCurrencyFields()
+        {
+            // An Oracle's BaseAsset takes any 160 bits; only a token refuses the standard-format XRP.
+            Assert.AreEqual(StandardXrpHex, StandardXrpHex.CurrencyToHex());
+            Assert.IsFalse(CurrencyCodec.TryEncode(StandardXrpHex, out _, out _));
         }
 
         [TestMethod]
@@ -288,6 +295,8 @@ namespace XrplTests.Xrpl.Utils
             Assert.AreEqual(Hashes.HashTrustline(Holder, Issuer, "USD"), Hashes.HashTrustline(Holder, Issuer, StandardUsdHex));
             Assert.AreEqual(Hashes.HashTrustline(Holder, Issuer, "USD"), Hashes.HashTrustline(Holder, Issuer, " USD "));
             Helper.ThrowsException<ArgumentException>(() => Hashes.HashTrustline(Holder, Issuer, "XRP"));
+            Helper.ThrowsException<ArgumentException>(() => Hashes.HashTrustline(Holder, Issuer, StandardXrpHex));
+            Helper.ThrowsException<ArgumentException>(() => Hashes.HashTrustline(Holder, Issuer, StandardXrpHex.ToLowerInvariant()));
         }
 
         [TestMethod]

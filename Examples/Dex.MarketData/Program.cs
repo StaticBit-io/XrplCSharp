@@ -15,7 +15,16 @@ string server = Environment.GetEnvironmentVariable("RIPPLED_WS") ?? "wss://s1.ri
 string token = Environment.GetEnvironmentVariable("TOKEN") ?? "RLUSD";
 string issuer = Environment.GetEnvironmentVariable("ISSUER") ?? "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De";
 string? domainId = Environment.GetEnvironmentVariable("DOMAIN_ID");
-int ledgers = int.TryParse(Environment.GetEnvironmentVariable("LEDGERS"), out int n) ? n : 3;
+
+const int MaxLedgers = 1_000;
+string? ledgersSetting = Environment.GetEnvironmentVariable("LEDGERS");
+int ledgers = 3;
+if (ledgersSetting is not null
+    && (!int.TryParse(ledgersSetting, NumberStyles.None, CultureInfo.InvariantCulture, out ledgers) || ledgers < 1 || ledgers > MaxLedgers))
+{
+    Console.Error.WriteLine($"error: LEDGERS must be a whole number from 1 to {MaxLedgers}; got '{ledgersSetting}'.");
+    return 2;
+}
 
 using CancellationTokenSource cancellation = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
@@ -53,18 +62,26 @@ try
         },
         TimeSpan.FromSeconds(10 * ledgers + 30),
         cancellation.Token);
+    return 0;
 }
-catch (Exception ex) when (ex is not OperationCanceledException)
+catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+{
+    // Ctrl+C: stop without a stack trace. 130 is the shell's code for a SIGINT exit.
+    Console.Error.WriteLine("cancelled");
+    return 130;
+}
+catch (Exception ex)
 {
     Console.Error.WriteLine($"error: {ex.Message}");
-    Environment.ExitCode = 1;
+    return 1;
 }
 finally
 {
     await client.Disconnect();
 }
 
-// Rates are currency A per one unit of currency B, so the price in XRP depends on which side XRP is.
+// Each figure carries its own unit: a value the example cannot convert is shown as the node sent
+// it and marked, rather than labelled as XRP.
 static void PrintCandle(BookChange? candle)
 {
     if (candle is null)
@@ -73,6 +90,7 @@ static void PrintCandle(BookChange? candle)
         return;
     }
 
+    // Rates are currency A per one unit of currency B, so with XRP as B high and low swap places.
     string open = ToXrpPerToken(candle, candle.Open);
     string high = ToXrpPerToken(candle, candle.IsXrpA ? candle.High : candle.Low);
     string low = ToXrpPerToken(candle, candle.IsXrpA ? candle.Low : candle.High);
@@ -80,18 +98,22 @@ static void PrintCandle(BookChange? candle)
     string xrpVolume = DropsToXrp(candle.IsXrpA ? candle.VolumeA : candle.VolumeB);
     string tokenVolume = candle.IsXrpA ? candle.VolumeB : candle.VolumeA;
 
-    Console.WriteLine($"open {open} high {high} low {low} close {close} XRP; volume {xrpVolume} XRP / {tokenVolume}");
+    Console.WriteLine($"open {open}, high {high}, low {low}, close {close}; volume {xrpVolume} / {tokenVolume} tokens");
 }
 
-// A rate that does not parse, or is zero, is printed as the node sent it.
 static string ToXrpPerToken(BookChange candle, string rate)
 {
     if (!decimal.TryParse(rate, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal value) || value == 0)
-        return rate;
+        return $"{rate} (raw rate, not converted)";
 
     decimal xrpPerToken = MarketMath.XrpPerToken(value, candle.IsXrpA);
-    return xrpPerToken.ToString("0.########", CultureInfo.InvariantCulture);
+    return xrpPerToken.ToString("0.########", CultureInfo.InvariantCulture) + " XRP";
 }
 
-static string DropsToXrp(string drops) =>
-    (decimal.Parse(drops, NumberStyles.Float, CultureInfo.InvariantCulture) / 1_000_000m).ToString("0.######", CultureInfo.InvariantCulture);
+static string DropsToXrp(string drops)
+{
+    if (!decimal.TryParse(drops, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal value))
+        return $"{drops} drops (not converted)";
+
+    return (value / 1_000_000m).ToString("0.######", CultureInfo.InvariantCulture) + " XRP";
+}

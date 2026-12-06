@@ -50,12 +50,13 @@ namespace Xrpl.Utils.Hashes
         /// <summary>
         /// The wire code of a currency, by the rules of <see cref="CurrencyCodec.TryEncode"/>, after
         /// trimming <paramref name="currency"/>. Unlike <see cref="CurrencyCodec.Encode"/> it also
-        /// accepts native XRP - <c>XRP</c>, returned as it is, or all zeroes - because a field such as
-        /// an Oracle's base asset names a currency, not a token. Code that builds a token amount or a
-        /// trust line should call <see cref="CurrencyCodec.Encode"/>, which refuses XRP.
+        /// accepts native XRP - <c>XRP</c>, returned as it is, or all zeroes - and any other 40-hex code,
+        /// the standard-format <c>XRP</c> included, because a field such as an Oracle's base asset names
+        /// a currency, not a token, and rippled stores any 160 bits there. Code that builds a token
+        /// amount or a trust line should call <see cref="CurrencyCodec.Encode"/>, which refuses XRP.
         /// </summary>
         /// <param name="currency">The currency code, a name of up to 20 printable ASCII characters, or 40 hex digits.</param>
-        /// <returns>A three-character code as it is, or 40 upper-case hex digits.</returns>
+        /// <returns>A three-character code as it is, a standard code in hex as its three characters, or 40 upper-case hex digits.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="currency"/> is null.</exception>
         /// <exception cref="ValidationException">The code is not a currency code; the message says why.</exception>
         public static string CurrencyToHex(this string currency)
@@ -170,8 +171,11 @@ namespace Xrpl.Utils.Hashes
                 ? Xrpl.BinaryCodec.Types.Currency.EncodeCurrency(code).ToHex()
                 : code;
 
-            // rippled maps "XRP" to the all-zero currency, and TrustSet refuses both forms.
-            if (string.Equals(code, "XRP", StringComparison.Ordinal) || hex.All(c => c == '0'))
+            // rippled maps "XRP" to the all-zero currency, and TrustSet refuses both forms, as well
+            // as "XRP" in the standard hex format (badCurrency, temBAD_CURRENCY).
+            if (string.Equals(code, "XRP", StringComparison.Ordinal)
+                || hex.All(c => c == '0')
+                || string.Equals(hex, "0000000000000000000000005852500000000000", StringComparison.OrdinalIgnoreCase))
             {
                 throw new ArgumentException("XRP has no trust lines", nameof(currency));
             }

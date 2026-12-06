@@ -52,7 +52,7 @@ if (!CurrencyCodec.TryEncode(userInput, out string code, out string error))
 - `ToDisplay` shows a nonstandard code as text only when the text encodes back to the same code. A code that holds three letters, for example, stays hex: as text it would read as the standard code of those letters.
 - `IsValidWire` checks a code as it comes from the ledger, without encoding it.
 
-`Hashes.CurrencyToHex` uses the same rules but also accepts `XRP`, because some fields, such as an Oracle's base asset, name a currency rather than a token. Use `CurrencyCodec.Encode` for trust lines and token amounts.
+`Hashes.CurrencyToHex` uses the same rules but also accepts `XRP` and every 40-hex code, because some fields, such as an Oracle's base asset, name a currency rather than a token, and the ledger stores any 160 bits there. Use `CurrencyCodec.Encode` for trust lines and token amounts.
 
 ## XRP and Token Amounts
 
