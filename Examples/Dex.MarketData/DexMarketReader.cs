@@ -24,6 +24,46 @@ namespace Xrpl.Examples.DexMarketData
     public sealed record BookLevel(decimal Gets, decimal PaysXrp, decimal PriceXrp);
 
     /// <summary>
+    /// Price arithmetic that stays inside <see cref="decimal"/>, whose range (about 7.9e28) is far
+    /// smaller than what the ledger's amounts and rates can reach.
+    /// </summary>
+    public static class MarketMath
+    {
+        /// <summary>
+        /// XRP per one unit of the token. False for an empty level, and for dust - a tiny token amount
+        /// against XRP - whose price is beyond the range of <see cref="decimal"/>.
+        /// </summary>
+        public static bool TryPrice(decimal xrp, decimal tokenAmount, out decimal price)
+        {
+            price = 0;
+            if (tokenAmount == 0)
+                return false;
+
+            try
+            {
+                price = xrp / tokenAmount;
+                return true;
+            }
+            catch (OverflowException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// A <c>book_changes</c> rate as XRP per token. The rate is currency A per one unit of currency B,
+        /// and XRP is counted in drops: with XRP as A it is drops per token, with XRP as B tokens per drop.
+        /// </summary>
+        /// <remarks>
+        /// Divided step by step, never multiplied: <c>value * 10^6</c> overflows for a rate above
+        /// about 7.9e22, while <c>1 / value</c> stays in range for every non-zero decimal.
+        /// </remarks>
+        /// <exception cref="DivideByZeroException"><paramref name="rate"/> is zero.</exception>
+        public static decimal XrpPerToken(decimal rate, bool xrpIsCurrencyA) =>
+            xrpIsCurrencyA ? rate / 1_000_000m : 1m / rate / 1_000_000m;
+    }
+
+    /// <summary>
     /// Reads one XRP/token market: the order book, the last ledger's candle, and live candles.
     /// </summary>
     public sealed class DexMarketReader
@@ -83,10 +123,10 @@ namespace Xrpl.Examples.DexMarketData
                     continue;
                 }
 
-                if (tokenAmount == 0 || pays.ValueAsXrp is not decimal xrp)
+                if (pays.ValueAsXrp is not decimal xrp || !MarketMath.TryPrice(xrp, tokenAmount, out decimal price))
                     continue;
 
-                levels.Add(new BookLevel(tokenAmount, xrp, xrp / tokenAmount));
+                levels.Add(new BookLevel(tokenAmount, xrp, price));
             }
 
             return levels;

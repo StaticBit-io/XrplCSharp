@@ -163,10 +163,12 @@ namespace Xrpl.Utils.Hashes
         /// </summary>
         private static string CurrencyCodeHex(string currency)
         {
-            string code = currency.Trim();
+            // CurrencyToHex checks every form, a three-character code included, and gives a
+            // standard code as its three characters, which go to bytes 12-14 here.
+            string code = currency.CurrencyToHex();
             string hex = code.Length == 3
                 ? Xrpl.BinaryCodec.Types.Currency.EncodeCurrency(code).ToHex()
-                : code.CurrencyToHex();
+                : code;
 
             // rippled maps "XRP" to the all-zero currency, and TrustSet refuses both forms.
             if (string.Equals(code, "XRP", StringComparison.Ordinal) || hex.All(c => c == '0'))

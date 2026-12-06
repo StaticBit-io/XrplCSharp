@@ -81,10 +81,43 @@ namespace XrplTests.Xrpl.Utils
         public void TryEncode_HexCode_StartingWithZeroByte_IsAccepted()
         {
             // The protocol allows a nonstandard code that begins with 0x00 (xrpl.org: "SHOULD NOT",
-            // rippled parses any 160 bits), and a standard code written in hex starts that way too.
-            Assert.IsTrue(CurrencyCodec.TryEncode(StandardUsdHex, out string wire, out _));
-            Assert.AreEqual(StandardUsdHex, wire);
-            Assert.IsTrue(CurrencyCodec.TryEncode("00FF000000000000000000000000000000000001", out _, out _));
+            // rippled parses any 160 bits).
+            Assert.IsTrue(CurrencyCodec.TryEncode("00FF000000000000000000000000000000000001", out string wire, out _));
+            Assert.AreEqual("00FF000000000000000000000000000000000001", wire);
+        }
+
+        [TestMethod]
+        [DataRow(StandardUsdHex, "USD")]
+        [DataRow("0000000000000000000000005553440000000000", "USD")]
+        [DataRow("000000000000000000000000757364000000000a", "000000000000000000000000757364000000000A")]
+        [DataRow("0000000000000000000000007573640000000000", "usd")]
+        [DataRow("0000000000000000000000003F53440000000000", "?SD")]
+        public void TryEncode_StandardFormatHex_IsItsThreeCharacters(string hex, string expected)
+        {
+            // rippled writes a standard-format currency as its three characters; returning the hex
+            // would give one currency two wire codes that asset comparisons treat as different.
+            Assert.IsTrue(CurrencyCodec.TryEncode(hex, out string wire, out string error), error);
+            Assert.AreEqual(expected, wire);
+            Assert.AreEqual(expected, CurrencyCodec.Encode(hex.ToLowerInvariant()));
+        }
+
+        [TestMethod]
+        [DataRow("0000000000000000000000002D2D2D0000000000")]
+        [DataRow("000000000000000000000000FF53440000000000")]
+        [DataRow("000000000000000000000000D553440000000000")]
+        [DataRow("0000000000000000000000005500440000000000")]
+        public void TryEncode_StandardLayoutOutsideTheIsoSet_StaysHex(string hex)
+        {
+            Assert.IsTrue(CurrencyCodec.TryEncode(hex, out string wire, out _));
+            Assert.AreEqual(hex, wire);
+        }
+
+        [TestMethod]
+        public void Encode_GivesOneCurrencyOneWireCode()
+        {
+            Assert.IsTrue(global::Xrpl.Models.Common.AssetIdentity.CurrencyEquals(
+                CurrencyCodec.Encode(StandardUsdHex),
+                CurrencyCodec.Encode("USD")));
         }
 
         [TestMethod]
@@ -145,6 +178,9 @@ namespace XrplTests.Xrpl.Utils
         [DataRow(StandardUsdHex, "USD")]
         [DataRow(StandardXrpHex, StandardXrpHex)]
         [DataRow("0000000000000000000000002D2D2D0000000000", "0000000000000000000000002D2D2D0000000000")]
+        [DataRow("000000000000000000000000FF53440000000000", "000000000000000000000000FF53440000000000")]
+        [DataRow("000000000000000000000000D553440000000000", "000000000000000000000000D553440000000000")]
+        [DataRow("0000000000000000000000003F53440000000000", "?SD")]
         [DataRow("524C555344000000000000000000000000000000", "RLUSD")]
         [DataRow("524c555344000000000000000000000000000000", "RLUSD")]
         [DataRow("4254000000000000000000000000000000000000", "BT")]
@@ -222,12 +258,34 @@ namespace XrplTests.Xrpl.Utils
         {
             // Each of these was returned unchanged, or turned into all zeroes, before #360.
             Helper.ThrowsException<ValidationException>(() => "U-D".CurrencyToHex());
-            Helper.ThrowsException<ValidationException>(() => "€UR".CurrencyToHex());
+            Helper.ThrowsException<ValidationException>(() => "\u20ACUR".CurrencyToHex());
             Helper.ThrowsException<ValidationException>(() => "".CurrencyToHex());
             Helper.ThrowsException<ValidationException>(() => "   ".CurrencyToHex());
             Helper.ThrowsException<ValidationException>(() => StandardXrpHex.CurrencyToHex());
             Helper.ThrowsException<ValidationException>(() => "Bitcöin".CurrencyToHex());
             Helper.ThrowsException<ArgumentNullException>(() => ((string)null).CurrencyToHex());
+        }
+
+        [TestMethod]
+        public void CurrencyToHex_GivesAStandardFormatHexAsItsThreeCharacters()
+        {
+            Assert.AreEqual("USD", StandardUsdHex.CurrencyToHex());
+        }
+
+        [TestMethod]
+        public void HashTrustline_ChecksAThreeCharacterCode()
+        {
+            const string Holder = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
+            const string Issuer = "rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De";
+
+            // Both used to hash a trust line that cannot exist: "U-D" as is, "\u20ACUR" with the euro
+            // sign cut to one byte.
+            Helper.ThrowsException<ValidationException>(() => Hashes.HashTrustline(Holder, Issuer, "U-D"));
+            Helper.ThrowsException<ValidationException>(() => Hashes.HashTrustline(Holder, Issuer, "\u20ACUR"));
+
+            Assert.AreEqual(Hashes.HashTrustline(Holder, Issuer, "USD"), Hashes.HashTrustline(Holder, Issuer, StandardUsdHex));
+            Assert.AreEqual(Hashes.HashTrustline(Holder, Issuer, "USD"), Hashes.HashTrustline(Holder, Issuer, " USD "));
+            Helper.ThrowsException<ArgumentException>(() => Hashes.HashTrustline(Holder, Issuer, "XRP"));
         }
 
         [TestMethod]

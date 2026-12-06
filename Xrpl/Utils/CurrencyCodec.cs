@@ -22,7 +22,9 @@ namespace Xrpl.Utils
     /// <c>XRP</c> is reserved for native XRP; <c>xrp</c> and <c>Xrp</c> are legal token codes.</description></item>
     /// <item><description>A <b>nonstandard code</b>: 40 hex digits, the 160 bits of the currency. Two values
     /// are never a token: all zeroes (native XRP) and the standard-format encoding of <c>XRP</c>
-    /// (<c>0000000000000000000000005852500000000000</c>), which every transaction refuses.</description></item>
+    /// (<c>0000000000000000000000005852500000000000</c>), which every transaction refuses. A standard
+    /// code written in hex, such as <c>0000000000000000000000005553440000000000</c>, is the same
+    /// currency as <c>USD</c>, and <see cref="Encode"/> returns it as <c>USD</c>.</description></item>
     /// </list>
     /// <para>
     /// A name of 1-2 or 4-20 printable ASCII characters (such as <c>RLUSD</c>) has no wire form of
@@ -55,8 +57,10 @@ namespace Xrpl.Utils
 
         /// <summary>
         /// Checks <paramref name="code"/> as the currency of a token and gives its wire code: a
-        /// standard code as it is, 40 hex digits upper-cased, and a name of 1-2 or 4-20 printable ASCII
-        /// characters encoded to 40 hex digits padded with zeroes.
+        /// standard code as it is; 40 hex digits upper-cased, or as its three characters when they hold
+        /// a standard code in the standard format, which is how rippled writes that currency; and a
+        /// name of 1-2 or 4-20 printable ASCII characters encoded to 40 hex digits padded with zeroes.
+        /// So one currency always has one wire code.
         /// </summary>
         /// <param name="code">The code as typed. It is not trimmed: surrounding whitespace is an error.</param>
         /// <param name="wireCode">The wire code, or <c>null</c> when the code is refused.</param>
@@ -132,10 +136,7 @@ namespace Xrpl.Utils
                 return NativeCode;
 
             if (IsStandardLayout(bytes))
-            {
-                string iso = Encoding.ASCII.GetString(bytes, IsoCodeOffset, IsoCodeLength);
-                return IsIsoCode(iso) && !string.Equals(iso, NativeCode, StringComparison.Ordinal) ? iso : hex;
-            }
+                return TryReadStandardCode(bytes, out string iso) ? iso : hex;
 
             return TryDecodeName(bytes, out string name) ? name : hex;
         }
@@ -208,7 +209,11 @@ namespace Xrpl.Utils
                     return false;
                 }
 
-                wireCode = hex;
+                // A standard-format code in hex is the same currency as its three characters, and
+                // rippled writes it as those characters: returning the hex would give one currency
+                // two wire codes, which asset comparisons treat as two currencies.
+                byte[] bytes = Convert.FromHexString(hex);
+                wireCode = IsStandardLayout(bytes) && TryReadStandardCode(bytes, out string iso) ? iso : hex;
                 return true;
             }
 
@@ -271,6 +276,29 @@ namespace Xrpl.Utils
                     return false;
             }
 
+            return true;
+        }
+
+        /// <summary>
+        /// The three characters of a standard-format code, as rippled's <c>to_string(Currency)</c>
+        /// reads them: each byte checked against the ISO-style set before it is decoded, because
+        /// <see cref="Encoding.ASCII"/> would turn a byte above 0x7F into <c>?</c>, a character of the
+        /// set, and so into a different currency. <c>XRP</c> is never one.
+        /// </summary>
+        private static bool TryReadStandardCode(byte[] bytes, out string iso)
+        {
+            iso = null;
+            for (int i = IsoCodeOffset; i < IsoCodeOffset + IsoCodeLength; i++)
+            {
+                if (bytes[i] > 0x7F || IsoCharSet.IndexOf((char)bytes[i]) < 0)
+                    return false;
+            }
+
+            string code = Encoding.ASCII.GetString(bytes, IsoCodeOffset, IsoCodeLength);
+            if (string.Equals(code, NativeCode, StringComparison.Ordinal))
+                return false;
+
+            iso = code;
             return true;
         }
 

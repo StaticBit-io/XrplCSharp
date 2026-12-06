@@ -83,14 +83,13 @@ static void PrintCandle(BookChange? candle)
     Console.WriteLine($"open {open} high {high} low {low} close {close} XRP; volume {xrpVolume} XRP / {tokenVolume}");
 }
 
-// book_changes gives XRP in drops: a rate with XRP as currency A is drops per token, and with XRP
-// as currency B tokens per drop.
+// A rate that does not parse, or is zero, is printed as the node sent it.
 static string ToXrpPerToken(BookChange candle, string rate)
 {
     if (!decimal.TryParse(rate, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal value) || value == 0)
         return rate;
 
-    decimal xrpPerToken = candle.IsXrpA ? value / 1_000_000m : 1m / (value * 1_000_000m);
+    decimal xrpPerToken = MarketMath.XrpPerToken(value, candle.IsXrpA);
     return xrpPerToken.ToString("0.########", CultureInfo.InvariantCulture);
 }
 
