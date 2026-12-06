@@ -178,6 +178,23 @@ public class TestUOracleCurrencyConverter
         Model deserialized = JsonSerializer.Deserialize<Model>(json, XrplJsonOptions.Default);
         Assert.AreEqual("BTC", deserialized.Currency);
     }
+
+    /// <summary>
+    /// rippled's OracleSet stores any 160 bits as BaseAsset / QuoteAsset, with no badCurrency check,
+    /// so a code the reader hands back as hex must write back to the same JSON.
+    /// </summary>
+    [TestMethod]
+    [DataRow("0000000000000000000000005852500000000000")]
+    [DataRow("0000000000000000000000000000000000000000")]
+    [DataRow("015841551A748AD2C1F76FF6ECB0CCCD00000000")]
+    [DataRow("5553440000000000000000000000000000000000")]
+    [DataRow("426974636F696E00000000000000000000000000")]
+    public void RoundTrip_HexFromANode_IsWrittenBackByteForByte(string hex)
+    {
+        string json = $"{{\"Currency\":\"{hex}\"}}";
+        Model read = JsonSerializer.Deserialize<Model>(json, XrplJsonOptions.Default);
+        Assert.AreEqual(json, JsonSerializer.Serialize(read, XrplJsonOptions.Default));
+    }
 }
 
 [TestClass]
