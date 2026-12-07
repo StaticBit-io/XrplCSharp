@@ -139,11 +139,13 @@ namespace Xrpl.Sugar
         private bool CurrentRulesSet => !OutsideTransaction;
 
         /// <summary>
-        /// <c>fixAMMv1_1</c> as <c>swapAssetIn</c> and <c>swapAssetOut</c> read it in rippled 3.4.1:
-        /// from the current transaction rules. rippled develop, which retired the amendment, swaps
-        /// with its rounding outside a transaction too.
+        /// <c>fixAMMv1_1</c> as <c>swapAssetIn</c> and <c>swapAssetOut</c> read it. rippled 3.4.1
+        /// reads it from the current transaction rules, so <c>ripple_path_find</c> swaps without it.
+        /// rippled 3.5.0 retired the amendment (#8226) and swaps with its rounding outside a
+        /// transaction too; <see cref="FixCleanup3_5_0Known"/> tells the two nodes apart, and rules
+        /// built by hand keep the 3.4.1 behaviour.
         /// </summary>
-        internal bool CurrentFixAMMv1_1 => CurrentRulesSet && FixAMMv1_1;
+        internal bool CurrentFixAMMv1_1 => FixAMMv1_1 && (CurrentRulesSet || FixCleanup3_5_0Known == true);
 
         /// <summary><c>fixAMMv1_3</c> as an offer's <c>checkInvariant</c> reads it: from the current transaction rules.</summary>
         internal bool CurrentFixAMMv1_3 => CurrentRulesSet && FixAMMv1_3;

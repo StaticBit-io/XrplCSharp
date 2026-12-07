@@ -31,6 +31,8 @@
   * `BatchSigner.BatchInnerSigner.SigningPubKey` defaults to `null` instead of `""`, so a model with `Signers` serializes without the field
   * `SignatureObject` and `DocFx/LendingProtocol-Guide.md` describe the multisig form without `SigningPubKey`; `ValidateShape` still reads an empty one
   * Tests: `TestUSignatureComposer.TestUCombine_LegacyEmptyPubKeyInSponsorMultisig_IsDropped`, `TestUSubmitterSign_LegacyEmptyPubKeyInSponsorMultisig_IsDropped`, `TestUCompose_LegacyEmptyPubKeyInSponsorMultisig_IsDropped`, `TestUBatchSigningV11.TestUSignAsBatchPart_MultiSig_OmitsBatchSignerSigningPubKey`, `TestUBatchSignerModel_MultiSig_SerializesWithoutSigningPubKey`; the multisig assertions in `TestUSignatureComposer`, `TestULoanCounterpartyMultisign`, `TestILoanMultisig` and `TestISponsorshipSigningMatrix` now require the field to be absent
+* Path finding against a rippled 3.5.0 node swaps through AMM pools with `fixAMMv1_1` rounding. 3.5.0 retired the amendment (#8226) and `swapAssetIn` / `swapAssetOut` no longer read it from the current transaction rules, so `ripple_path_find` now rounds in the pool's favour as a payment does. `LedgerRules.CurrentFixAMMv1_1` holds outside a transaction when `FixCleanup3_5_0Known` is true; a 3.4.1 node and rules built by hand keep the earlier behaviour
+  * Tests: `TestUOfferCreateCrossing.OutsideATransactionTheSwapRoundingFollowsTheNodeVersion`; `TestIPathFinding.XrpToAnIssuedCurrencyThroughBookAndPool` matches a 3.5.0 node (48.51015155847869, was 48.5101515584787 on 3.4.1)
 * `Xrpl` is 11.29.0.0 and `Xrpl.BinaryCodec` 11.27.1.0; `Xrpl.AddressCodec` and `Xrpl.Keypairs` are unchanged
 
 ## 11.28.0.0 25/11/2026

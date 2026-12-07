@@ -303,6 +303,25 @@ public class TestUOfferCreateCrossing
         Assert.IsFalse(outside.CurrentFixReducedOffersV2);
     }
 
+    /// <summary>
+    /// rippled 3.5.0 retired <c>fixAMMv1_1</c> (#8226) and dropped the current-rules check from
+    /// <c>swapAssetIn</c> and <c>swapAssetOut</c>, so a 3.5.0 node swaps with the amendment's
+    /// rounding outside a transaction too, as <c>ripple_path_find</c> runs. A 3.4.1 node does not.
+    /// </summary>
+    [TestMethod]
+    public void OutsideATransactionTheSwapRoundingFollowsTheNodeVersion()
+    {
+        LedgerRules node350 = new LedgerRules { FixCleanup3_5_0Known = true }.OutsideOfTransaction();
+        Assert.IsTrue(node350.CurrentFixAMMv1_1, "3.5.0 swaps with fixAMMv1_1 rounding outside a transaction");
+        Assert.IsFalse(node350.CurrentFixAMMv1_3, "AMMOffer::checkInvariant still reads the current rules");
+
+        LedgerRules node341 = new LedgerRules { FixCleanup3_5_0Known = false }.OutsideOfTransaction();
+        Assert.IsFalse(node341.CurrentFixAMMv1_1, "3.4.1 reads fixAMMv1_1 from the current transaction rules");
+
+        LedgerRules replay = new LedgerRules { FixCleanup3_5_0Known = true, FixAMMv1_1 = false }.OutsideOfTransaction();
+        Assert.IsFalse(replay.CurrentFixAMMv1_1, "rules set without the amendment replay the behaviour before it");
+    }
+
     /// <summary><c>testFixChangeSpotPriceQuality</c>: which pools can be brought to a quality, at the small <c>Number</c> scale.</summary>
     [TestMethod]
     public void ChangeSpotPriceQuality_MatchesRippledsTable()
