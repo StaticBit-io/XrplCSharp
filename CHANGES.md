@@ -21,7 +21,11 @@
   * New guide `DocFx/Utilities-Guide.md` (and `.ru.md`), linked from `index.md` and `toc.yml`: ledger time, currency codes, XRP and token amounts, hashes and object IDs, addresses, and reading a DEX market
   * New example `Examples/Dex.MarketData`: `book_offers` with funded amounts, the `book_changes` candle of the last validated ledger, the `book_changes` stream, and a permissioned domain through `DOMAIN_ID`. It is in `XrplCSharp.sln`, so CI builds it
 * Tests: `TestUCurrencyCodec`, `TestUXrpAmountFactories`, `TestUTimeConversionTests.TestUFromRippleTimeRange`
-* `Xrpl` is 11.29.0.0; `Xrpl.AddressCodec`, `Xrpl.BinaryCodec` and `Xrpl.Keypairs` are unchanged
+* Canonical path sets, as rippled 3.5.0 `isCanonical(STPathSet)`:
+  * `PaymentFlow`: under `fixCleanup3_5_0` a payment whose `Paths` holds an element with no account, currency, issuer or MPT is `temBAD_PATH` in preflight, before preclaim (a missing destination was `tecNO_DST` first). Without the amendment the strand builder still refuses the path as before
+  * `Xrpl.BinaryCodec` `PathSet.ToBytes` throws `BinaryCodecException` for such an element. Its type byte is `0x00`, the path set terminator, so the blob ended the set early and the bytes after it decoded as other fields; rippled's `passesLocalChecks` refuses the path too
+  * Tests: `TestUPaymentFlow.EmptyPathElement_IsMalformedUnderFixCleanup3_5_0`, `AccountPathElement_IsNotCaughtByTheCanonicalCheck`, `TestUPathSet.TestUPathSetEmptyHopThrowsOnEncode`
+* `Xrpl` is 11.29.0.0 and `Xrpl.BinaryCodec` 11.27.1.0; `Xrpl.AddressCodec` and `Xrpl.Keypairs` are unchanged
 
 ## 11.28.0.0 25/11/2026
 

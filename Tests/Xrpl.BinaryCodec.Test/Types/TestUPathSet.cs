@@ -140,6 +140,20 @@ public class TestUPathSet
 
     [TestMethod]
     [TestCategory("TestU")]
+    public void TestUPathSetEmptyHopThrowsOnEncode()
+    {
+        // A hop with no field has type byte 0x00, the path set terminator: written out, it would end
+        // the set early and turn the bytes after it into other fields of the signed blob.
+        Assert.ThrowsExactly<BinaryCodecException>(
+            () => Encode(@"{ }, { ""account"": ""rBitcoiNXev8VoVxV7pwoQx1sSfonVP9i3"" }"),
+            "A path element with no account, currency, issuer or MPT must not be encoded");
+        Assert.ThrowsExactly<BinaryCodecException>(
+            () => Encode(@"{ ""type"": 1 }"),
+            "The JSON type key does not make an empty path element non-empty");
+    }
+
+    [TestMethod]
+    [TestCategory("TestU")]
     public void TestUPathSetTrailingSeparatorThrowsOnDecode()
     {
         string encoded = Encode(@"{ ""currency"": ""4249547800000000000000000000000000000000"", ""issuer"": ""rBitcoiNXev8VoVxV7pwoQx1sSfonVP9i3"" }");

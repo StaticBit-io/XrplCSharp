@@ -73,7 +73,7 @@ namespace Xrpl.Amounts
                 ? amount
                 : amount.WithAsset(new IssuedCurrency { Currency = amount.Asset.Currency, Issuer = account }));
 
-            if (Preflight(account, destination, amount, sendMax, maxSource, deliverMin, hasPaths, partialPayment, limitQuality, defaultPaths, rules) is { } malformed)
+            if (Preflight(account, destination, amount, sendMax, maxSource, deliverMin, paths, partialPayment, limitQuality, defaultPaths, rules) is { } malformed)
                 return NotApplied(snapshot, malformed);
             if (PreflightExtras(payment, rules) is { } malformedExtras)
                 return NotApplied(snapshot, malformedExtras);
@@ -346,12 +346,14 @@ namespace Xrpl.Amounts
             XrplAmount? sendMax,
             XrplAmount maxSource,
             XrplAmount? deliverMin,
-            bool hasPaths,
+            List<IReadOnlyList<PathElement>> paths,
             bool partialPayment,
             bool limitQuality,
             bool defaultPaths,
             LedgerRules rules)
         {
+            bool hasPaths = paths.Count > 0;
+
             // Before MPTokensV2 an MPT payment is direct: no paths, no other asset, and of the
             // flags only tfPartialPayment.
             bool directMpt = amount.Kind == AmountKind.Mpt && !rules.MPTokensV2;
@@ -390,7 +392,27 @@ namespace Xrpl.Amounts
                     return "temBAD_AMOUNT";
             }
 
+            // fixCleanup3_5_0 (rippled 3.5.0): isCanonical(STPathSet), an element with no field is
+            // malformed here rather than in the strand builder, after preclaim has had its say.
+            if (rules.FixCleanup3_5_0 && HasEmptyElement(paths))
+                return "temBAD_PATH";
+
             return null;
+        }
+
+        /// <summary><c>!isCanonical(STPathSet)</c>: some path holds an element with no field at all.</summary>
+        private static bool HasEmptyElement(List<IReadOnlyList<PathElement>> paths)
+        {
+            foreach (IReadOnlyList<PathElement> path in paths)
+            {
+                foreach (PathElement element in path)
+                {
+                    if (element.IsEmpty)
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary><c>equalTokens</c>: two assets of the same currency, whoever issued them, or the same MPT.</summary>

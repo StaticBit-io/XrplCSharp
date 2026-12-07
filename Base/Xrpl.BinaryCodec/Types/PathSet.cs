@@ -244,6 +244,14 @@ namespace Xrpl.BinaryCodec.Types
                 }
                 foreach (var hop in path)
                 {
+                    // A hop with no field has type 0x00, the set terminator: written out it would end
+                    // the set early and the bytes after it would decode as other fields. rippled's
+                    // passesLocalChecks refuses such a path (isCanonical) as well.
+                    if (hop.Type == PathsetEndByte)
+                    {
+                        throw new BinaryCodecException("Path element has no account, currency, issuer or mpt_issuance_id");
+                    }
+
                     // Field order mirrors rippled STPathSet::add(): account, MPT, currency, issuer
                     buffer.Put(hop.Type);
                     if (hop.HasAccount())
