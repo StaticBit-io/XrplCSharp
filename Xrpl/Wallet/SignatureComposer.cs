@@ -192,9 +192,9 @@ namespace Xrpl.Wallet
                 }
                 else if (section.Entries.Count > 0)
                 {
+                    // No SigningPubKey: since fixCleanup3_5_0 an empty one next to Signers is temBAD_SIGNATURE
                     result[section.Field] = new JsonObject
                     {
-                        ["SigningPubKey"] = "",
                         ["Signers"] = SignerUtilities.DedupeAndSortSigners(section.Entries),
                     };
                 }

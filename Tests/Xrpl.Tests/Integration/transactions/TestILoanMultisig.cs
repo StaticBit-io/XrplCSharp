@@ -93,7 +93,7 @@ public class TestILoanMultisig : TestILoanBase
         JsonObject decoded = XrplBinaryCodec.Decode(composed.TxBlob).AsObject();
         Assert.IsNull(decoded["Signers"], "the broker signs single, nothing may land in the main Signers");
         JsonObject counterparty = decoded["CounterpartySignature"].AsObject();
-        Assert.AreEqual("", counterparty["SigningPubKey"].GetValue<string>());
+        Assert.IsFalse(counterparty.ContainsKey("SigningPubKey"), "fixCleanup3_5_0 refuses an empty SigningPubKey next to Signers");
         Assert.AreEqual(2, counterparty["Signers"].AsArray().Count, "both borrower signers must be present");
     }
 

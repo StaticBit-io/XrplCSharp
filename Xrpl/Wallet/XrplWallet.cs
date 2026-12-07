@@ -949,6 +949,7 @@ namespace Xrpl.Wallet
                 ? txBase["SigningPubKey"]!.GetValue<string>()
                 : "";
             txBase.Remove("TxnSignature");
+            SignatureObject.OmitEmptyMultisigPubKeys(txBase);
 
             string blob = XrplBinaryCodec.Encode(txBase);
             return new SignatureResult(blob, HashLedger.HashSignedTx(blob));
@@ -1629,6 +1630,8 @@ namespace Xrpl.Wallet
 
             // ---------- 7) encode + hash ----------
 
+            // Parts made before rippled 3.5.0 carry an empty SigningPubKey on a multi-signed BatchSigner
+            SignatureObject.OmitEmptyMultisigPubKeys(combined);
             string signedHex = XrplBinaryCodec.Encode(combined);
             string txHash = HashLedger.HashSignedTx(signedHex);
             return new SignatureResult(signedHex, txHash);

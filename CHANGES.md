@@ -1,6 +1,6 @@
 # Changes
 
-## 11.29.0.0 05/12/2026
+## 11.29.0.0 07/12/2026
 
 * `CurrencyCodec` (`Xrpl.Utils`): one API for currency codes of tokens, by the rules of rippled `toCurrency` / `to_string(Currency)` and the xrpl.org currency-format page. Issue #360
   * `TryEncode(code, out wireCode, out error)` and `Encode(code)` (throws `ValidationException`): a three-character code from the ISO-style set (letters, digits, `<>(){}[]|?!@#$%^&*`, case-sensitive) as it is; 40 hex digits upper-cased; a name of 1-2 or 4-20 printable ASCII characters (such as `RLUSD`) encoded to 40 hex digits padded with zeroes. Refused: `XRP`, the all-zero code, `XRP` in the standard format (`0000000000000000000000005852500000000000`), other characters, non-ASCII, a name with a space at either end, and any other length. `xrp` and `Xrp` stay legal token codes, as on the ledger
@@ -25,6 +25,12 @@
   * `PaymentFlow`: under `fixCleanup3_5_0` a payment whose `Paths` holds an element with no account, currency, issuer or MPT is `temBAD_PATH` in preflight, before preclaim (a missing destination was `tecNO_DST` first). Without the amendment the strand builder still refuses the path as before
   * `Xrpl.BinaryCodec` `PathSet.ToBytes` throws `BinaryCodecException` for such an element. Its type byte is `0x00`, the path set terminator, so the blob ended the set early and the bytes after it decoded as other fields; rippled's `passesLocalChecks` refuses the path too
   * Tests: `TestUPaymentFlow.EmptyPathElement_IsMalformedUnderFixCleanup3_5_0`, `AccountPathElement_IsNotCaughtByTheCanonicalCheck`, `TestUPathSet.TestUPathSetEmptyHopThrowsOnEncode`
+* Multi-signed inner signatures carry no `SigningPubKey`, as rippled 3.5.0 requires once `fixCleanup3_5_0` is enabled: a multi-signed `SponsorSignature`, `CounterpartySignature` or `BatchSigner` with a present but empty `SigningPubKey` is `temBAD_SIGNATURE` (`preflightCheckSigningKeys`). The omitted form is accepted before the amendment as well
+  * `SignatureComposer` builds the multisig `SponsorSignature` and `CounterpartySignature` with `Signers` only
+  * `SignatureObject.OmitEmptyMultisigPubKeys` drops an empty `SigningPubKey` from those objects and from each multi-signed `BatchSigner`. `CoSigningEngine` (`CombineSponsorSignatures`, `SponsorSigningHelper.SubmitterSign`, the loan equivalents), `XrplWallet.CombineBatchSigners` and the multisign path of `XrplWallet.Sign` call it before encoding, so parts produced by earlier versions compose into an accepted transaction. The fields are non-signing, so no signature changes
+  * `BatchSigner.BatchInnerSigner.SigningPubKey` defaults to `null` instead of `""`, so a model with `Signers` serializes without the field
+  * `SignatureObject` and `DocFx/LendingProtocol-Guide.md` describe the multisig form without `SigningPubKey`; `ValidateShape` still reads an empty one
+  * Tests: `TestUSignatureComposer.TestUCombine_LegacyEmptyPubKeyInSponsorMultisig_IsDropped`, `TestUSubmitterSign_LegacyEmptyPubKeyInSponsorMultisig_IsDropped`, `TestUCompose_LegacyEmptyPubKeyInSponsorMultisig_IsDropped`, `TestUBatchSigningV11.TestUSignAsBatchPart_MultiSig_OmitsBatchSignerSigningPubKey`, `TestUBatchSignerModel_MultiSig_SerializesWithoutSigningPubKey`; the multisig assertions in `TestUSignatureComposer`, `TestULoanCounterpartyMultisign`, `TestILoanMultisig` and `TestISponsorshipSigningMatrix` now require the field to be absent
 * `Xrpl` is 11.29.0.0 and `Xrpl.BinaryCodec` 11.27.1.0; `Xrpl.AddressCodec` and `Xrpl.Keypairs` are unchanged
 
 ## 11.28.0.0 25/11/2026

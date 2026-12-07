@@ -15,8 +15,7 @@ namespace Xrpl.Models.Transactions
     /// (LoanSet) and <c>BatchSigner</c> entries. Two alternative forms exist,
     /// mirroring rippled's generic <c>STTx::checkSign(sigObject)</c>:
     /// single-signature (<see cref="SigningPubKey"/> + <see cref="TxnSignature"/>)
-    /// or multisig (a nested <see cref="Signers"/> array with an empty
-    /// <see cref="SigningPubKey"/>).
+    /// or multisig (a nested <see cref="Signers"/> array and no <see cref="SigningPubKey"/>).
     /// </summary>
     /// <remarks>
     /// Serialized through <see cref="SignatureObjectConverter"/> in the wire shape, with each
@@ -30,7 +29,11 @@ namespace Xrpl.Models.Transactions
         /// <summary>Signer account (present on BatchSigner entries; absent on Sponsor/Counterparty).</summary>
         public string? Account { get; set; }
 
-        /// <summary>Public key for the single-signature form; empty string marks the multisig form.</summary>
+        /// <summary>
+        /// Public key for the single-signature form. Leave it <c>null</c> in the multisig form: once
+        /// rippled's <c>fixCleanup3_5_0</c> is enabled, a multisig object with a present but empty
+        /// <c>SigningPubKey</c> is rejected with <c>temBAD_SIGNATURE</c>.
+        /// </summary>
         public string? SigningPubKey { get; set; }
 
         /// <summary>Signature for the single-signature form.</summary>
@@ -39,7 +42,7 @@ namespace Xrpl.Models.Transactions
         /// <summary>Signer entries for the multisig form.</summary>
         public List<SignatureObject>? Signers { get; set; }
 
-        /// <summary>True when this object carries the multisig form (empty SigningPubKey per rippled).</summary>
+        /// <summary>True when this object carries the multisig form: Signers and no non-empty SigningPubKey.</summary>
         public bool IsMultisig => string.IsNullOrEmpty(SigningPubKey) && Signers is { Count: > 0 };
 
         /// <summary>Creates the single-signature form.</summary>
@@ -104,10 +107,45 @@ namespace Xrpl.Models.Transactions
         }
 
         /// <summary>
-        /// Enforces the two protocol shapes: multisig (non-empty Signers, empty
-        /// SigningPubKey, no TxnSignature) or single-signature (SigningPubKey +
-        /// TxnSignature, no Signers). Empty and mixed forms are rejected.
+        /// Removes a present but empty <c>SigningPubKey</c> from every multi-signed inner signature
+        /// object of <paramref name="tx"/>: <c>SponsorSignature</c>, <c>CounterpartySignature</c>
+        /// and each <c>BatchSigners</c> entry.
         /// </summary>
+        /// <remarks>
+        /// rippled 3.5.0 <c>preflightCheckSigningKeys</c>: once <c>fixCleanup3_5_0</c> is enabled, such
+        /// an object is <c>temBAD_SIGNATURE</c>. Before the amendment an absent field reads as empty,
+        /// so the omitted form is accepted either way. All three fields are non-signing, so removing
+        /// the key leaves every signature in the transaction valid.
+        /// </remarks>
+        internal static void OmitEmptyMultisigPubKeys(JsonObject tx)
+        {
+            OmitEmptyMultisigPubKey(tx["SponsorSignature"] as JsonObject);
+            OmitEmptyMultisigPubKey(tx["CounterpartySignature"] as JsonObject);
+            if (tx["BatchSigners"] is JsonArray batchSigners)
+            {
+                foreach (JsonNode? wrapper in batchSigners)
+                    OmitEmptyMultisigPubKey(wrapper?["BatchSigner"] as JsonObject);
+            }
+        }
+
+        private static void OmitEmptyMultisigPubKey(JsonObject? sigObject)
+        {
+            if (sigObject is null || sigObject["Signers"] is null)
+                return;
+            if (sigObject["SigningPubKey"] is JsonValue value && value.TryGetValue(out string? key) && key.Length == 0)
+                sigObject.Remove("SigningPubKey");
+        }
+
+        /// <summary>
+        /// Enforces the two protocol shapes: multisig (non-empty Signers, no TxnSignature, and an
+        /// absent or empty SigningPubKey) or single-signature (SigningPubKey + TxnSignature, no
+        /// Signers). Empty and mixed forms are rejected.
+        /// </summary>
+        /// <remarks>
+        /// An empty SigningPubKey in the multisig form is accepted here because that is what parts
+        /// produced before rippled 3.5.0 carry; <see cref="OmitEmptyMultisigPubKeys"/> removes it
+        /// before such a part is encoded again.
+        /// </remarks>
         /// <exception cref="ValidationException">When the object matches neither shape.</exception>
         public void ValidateShape()
         {
