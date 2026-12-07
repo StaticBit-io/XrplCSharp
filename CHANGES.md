@@ -1,6 +1,6 @@
 # Changes
 
-## 11.29.0.0 05/12/2026
+## 11.29.0.0 07/12/2026
 
 * `CurrencyCodec` (`Xrpl.Utils`): one API for currency codes of tokens, by the rules of rippled `toCurrency` / `to_string(Currency)` and the xrpl.org currency-format page. Issue #360
   * `TryEncode(code, out wireCode, out error)` and `Encode(code)` (throws `ValidationException`): a three-character code from the ISO-style set (letters, digits, `<>(){}[]|?!@#$%^&*`, case-sensitive) as it is; 40 hex digits upper-cased; a name of 1-2 or 4-20 printable ASCII characters (such as `RLUSD`) encoded to 40 hex digits padded with zeroes. Refused: `XRP`, the all-zero code, `XRP` in the standard format (`0000000000000000000000005852500000000000`), other characters, non-ASCII, a name with a space at either end, and any other length. `xrp` and `Xrp` stay legal token codes, as on the ledger
