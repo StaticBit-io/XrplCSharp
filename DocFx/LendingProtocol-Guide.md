@@ -469,7 +469,7 @@ await client.SubmitRequest(fullySigned.TxBlob);
 
 ### Multisig Borrower (Counterparty with a SignerList)
 
-`CounterpartySignature` takes the multisig form when the borrower is a multisig account: an empty `SigningPubKey` and a `Signers` array that the node checks against the **counterparty's** SignerList, under the counterparty multisign prefix, which since `fixCleanup3_4_0` is not the one `tx.Signers` uses. Each signer of the borrower's list signs with the standard multisign call - the SDK sees that the broker signs single and works the side out for itself - and the composer places the entries.
+`CounterpartySignature` takes the multisig form when the borrower is a multisig account: a `Signers` array and no `SigningPubKey` (once `fixCleanup3_5_0` is enabled the node rejects an empty one with `temBAD_SIGNATURE`) that the node checks against the **counterparty's** SignerList, under the counterparty multisign prefix, which since `fixCleanup3_4_0` is not the one `tx.Signers` uses. Each signer of the borrower's list signs with the standard multisign call - the SDK sees that the broker signs single and works the side out for itself - and the composer places the entries.
 
 ```csharp
 // The fee covers one base fee per counterparty signer (rippled LoanSet::calculateBaseFee),
