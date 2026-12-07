@@ -173,9 +173,10 @@ public class TestIPathFinding
         };
         PaymentFlowResult paid = await dex.PayAndCompare(alice, payment);
 
-        // The node's search runs outside a transaction, where the AMM's rounding fixes read as
-        // disabled, so its figure and its own payment's can differ in the last digit - here
-        // 48.5101515584787 found, 48.51015155847869 delivered. Each side matches the node.
+        // The node's search runs outside a transaction. Before rippled 3.5.0 the AMM's rounding
+        // fixes read as disabled there, so its figure and its own payment's could differ in the
+        // last digit - 48.5101515584787 found, 48.51015155847869 delivered on 3.4.1. 3.5.0 retired
+        // fixAMMv1_1 and finds 48.51015155847869. Each side matches the node.
         XrplAmount found = xrp.DestinationAmount.Value;
         XrplAmount delivered = paid.DeliveredAmount.Value;
         XrplAmount gap = XrplAmountMath.Subtract(found, delivered);
