@@ -74,7 +74,8 @@ public class ServerFeatures
 
     public KeyValuePair<string, FeatureInfo>? GetByName(string name)
     {
-        if (string.IsNullOrWhiteSpace(name))
+        // Features has a public setter, so a caller can null it; that is a node listing nothing.
+        if (string.IsNullOrWhiteSpace(name) || Features == null)
             return null;
 
         // FirstOrDefault would give an empty pair, not null, for a name the node does not list.
