@@ -2,7 +2,9 @@ using System.Text.Json.Serialization;
 
 using System;
 using System.Globalization;
+using Xrpl.AddressCodec;
 using Xrpl.Amounts;
+using Xrpl.BinaryCodec.Numbers;
 using Xrpl.Client.Exceptions;
 using System.Linq;
 using System.Text;
@@ -59,13 +61,86 @@ public class Currency
     public string CurrencyCode { get; set; }
 
     /// <summary>
-    /// Quoted decimal representation of the amount of the token.<br/>
-    /// This can include scientific notation, such as 1.23e11 meaning 123,000,000,000.<br/>
-    /// Both e and E may be used.<br/>
-    /// This can be negative when displaying balances, but negative values are disallowed in other contexts such as specifying how much to send.
+    /// The amount as a string, in a unit that depends on the asset:
+    /// <list type="bullet">
+    /// <item><description><b>XRP</b> (<see cref="CurrencyCode"/> <c>XRP</c> or empty, no issuer): whole
+    /// <b>drops</b>, one drop being 0.000001 XRP - <c>"1000000"</c> is 1 XRP. Never XRP itself and never a
+    /// fraction; build it with <see cref="FromXrp(decimal)"/> or <see cref="FromDrops"/>.</description></item>
+    /// <item><description><b>Token</b> (issued currency): the amount of the token in decimal, or in
+    /// scientific notation such as <c>1.23e11</c> (<c>e</c> or <c>E</c>); the ledger keeps 16 significant
+    /// digits. Build it with <see cref="FromIssued"/>.</description></item>
+    /// <item><description><b>MPT</b> (<see cref="MPTokenIssuanceID"/> set): whole units of the token.</description></item>
+    /// </list>
+    /// A balance can be negative; an amount to send cannot.
     /// </summary>
     [JsonPropertyName("value")]
     public string Value { get; set; }
+
+    /// <summary>
+    /// An XRP amount of <paramref name="xrp"/> XRP, which must be a whole number of drops.
+    /// </summary>
+    /// <param name="xrp">The amount in XRP: 0 to 100 billion, at most six decimal places.</param>
+    /// <exception cref="ValidationException">The amount is negative, above 100 billion XRP, or a fraction of a drop.</exception>
+    public static Currency FromXrp(decimal xrp) => FromDrops(XrpConversion.ToDrops(xrp));
+
+    /// <summary>
+    /// An XRP amount of <paramref name="xrp"/> XRP rounded to whole drops in <paramref name="rounding"/>,
+    /// for a computed value such as <c>price * volume</c>.
+    /// </summary>
+    /// <remarks>
+    /// Pick the direction from what the amount is for: round an amount you pay or give
+    /// (<c>TakerGets</c> of an offer, <c>SendMax</c>) <see cref="NumberRounding.Downward"/> to never
+    /// spend more than computed, and an amount you require (<c>DeliverMin</c>, <c>TakerPays</c> of an
+    /// offer you will not take worse) <see cref="NumberRounding.Upward"/> to never accept less.
+    /// </remarks>
+    /// <param name="xrp">The amount in XRP: 0 to 100 billion.</param>
+    /// <param name="rounding">How a fraction of a drop is rounded; <see cref="NumberRounding.ToNearest"/> takes a tie to the even drop.</param>
+    /// <exception cref="ValidationException">The amount is negative or above 100 billion XRP.</exception>
+    public static Currency FromXrp(decimal xrp, NumberRounding rounding) => FromDrops(XrpConversion.ToDrops(xrp, rounding));
+
+    /// <summary>
+    /// An XRP amount of <paramref name="drops"/> drops.
+    /// </summary>
+    /// <exception cref="ValidationException">The amount is above 100 billion XRP (<see cref="XrplAmount.MaxDrops"/> drops).</exception>
+    public static Currency FromDrops(ulong drops)
+    {
+        if (drops > XrplAmount.MaxDrops)
+        {
+            throw new ValidationException(
+                $"{drops} drops is more than the {XrplAmount.MaxDrops} drops (100 billion XRP) that exist.");
+        }
+
+        return new Currency { CurrencyCode = "XRP", Value = drops.ToString(CultureInfo.InvariantCulture) };
+    }
+
+    /// <summary>
+    /// An amount of a token: <paramref name="value"/> of <paramref name="currencyCode"/> issued by
+    /// <paramref name="issuer"/>.
+    /// </summary>
+    /// <remarks>
+    /// The value is rounded to the ledger's 16 significant digits, to nearest, as rippled rounds an
+    /// amount it parses, and written the way rippled writes it.
+    /// </remarks>
+    /// <param name="currencyCode">A three-character code, a name of up to 20 printable ASCII characters
+    /// (such as <c>RLUSD</c>, encoded to hex), or 40 hex digits; see <see cref="CurrencyCodec.Encode"/>.</param>
+    /// <param name="issuer">The issuer's classic address.</param>
+    /// <param name="value">The amount of the token. A negative value is allowed, as in a balance.</param>
+    /// <exception cref="ValidationException">The currency code is not a token code (<c>XRP</c> included), or
+    /// <paramref name="issuer"/> is not a classic address.</exception>
+    public static Currency FromIssued(string currencyCode, string issuer, decimal value)
+    {
+        string wireCode = CurrencyCodec.Encode(currencyCode);
+        if (issuer is null || !XrplCodec.IsValidClassicAddress(issuer))
+        {
+            throw new ValidationException("The issuer of a token amount must be a classic address (r...).");
+        }
+
+        Common.IssuedCurrency asset = new Common.IssuedCurrency { Currency = wireCode, Issuer = issuer };
+
+        // decimal spans 1e-28 to 7.9e28, inside the 1e-81 to 1e96 range of a token amount, so the
+        // parse can round but never overflow.
+        return XrplAmount.Parse(asset, value.ToString(CultureInfo.InvariantCulture)).ToCurrency();
+    }
 
     /// <summary>
     /// Generally, the account that issues this token.<br/>

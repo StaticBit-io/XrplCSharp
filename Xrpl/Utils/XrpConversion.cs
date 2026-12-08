@@ -3,6 +3,8 @@ using System.Numerics;
 using System.Text;
 using System.Linq;
 using System.Globalization;
+using Xrpl.Amounts;
+using Xrpl.BinaryCodec.Numbers;
 using Xrpl.Client.Exceptions;
 
 
@@ -195,5 +197,76 @@ namespace Xrpl.Utils
             }
             return new BigInteger(drops).ToString(CultureInfo.InvariantCulture);
         }
+
+        /// <summary>
+        /// Converts an amount in XRP to drops; the amount must be a whole number of drops.
+        /// </summary>
+        /// <param name="xrp">The amount in XRP: 0 to 100 billion, at most six decimal places.</param>
+        /// <returns>The amount in drops.</returns>
+        /// <exception cref="ValidationException">The amount is negative, above 100 billion XRP, or a fraction of a drop.</exception>
+        public static ulong ToDrops(decimal xrp)
+        {
+            decimal drops = ScaleToDrops(xrp);
+            if (drops != decimal.Truncate(drops))
+            {
+                throw new ValidationException(
+                    $"xrpToDrops: {xrp.ToString(CultureInfo.InvariantCulture)} XRP is not a whole number of drops; pass a NumberRounding to round it.");
+            }
+
+            return (ulong)drops;
+        }
+
+        /// <summary>
+        /// Converts an amount in XRP to drops, rounding a fraction of a drop in <paramref name="rounding"/>.
+        /// </summary>
+        /// <param name="xrp">The amount in XRP: 0 to 100 billion.</param>
+        /// <param name="rounding">
+        /// <see cref="NumberRounding.Downward"/> or <see cref="NumberRounding.TowardsZero"/> drop the
+        /// fraction, <see cref="NumberRounding.Upward"/> takes the next drop, and
+        /// <see cref="NumberRounding.ToNearest"/> the nearest one, a tie going to the even drop.
+        /// </param>
+        /// <returns>The amount in drops.</returns>
+        /// <exception cref="ValidationException">The amount is negative or above 100 billion XRP.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="rounding"/> is not a defined mode.</exception>
+        public static ulong ToDrops(decimal xrp, NumberRounding rounding)
+        {
+            MidpointRounding mode = rounding switch
+            {
+                NumberRounding.ToNearest => MidpointRounding.ToEven,
+                NumberRounding.TowardsZero => MidpointRounding.ToZero,
+                NumberRounding.Downward => MidpointRounding.ToNegativeInfinity,
+                NumberRounding.Upward => MidpointRounding.ToPositiveInfinity,
+                _ => throw new ArgumentOutOfRangeException(nameof(rounding), rounding, "Unknown rounding mode."),
+            };
+
+            // The directed MidpointRounding modes round every value, not only a midpoint. A value
+            // within the range rounds to at most MaxDrops, which is a whole number of drops.
+            return (ulong)Math.Round(ScaleToDrops(xrp), 0, mode);
+        }
+
+        /// <summary>
+        /// The amount in drops, still with any fraction of a drop. Exact: a decimal of at most 100
+        /// billion times 10^6 needs no more digits than the decimal already has.
+        /// </summary>
+        private static decimal ScaleToDrops(decimal xrp)
+        {
+            if (xrp < 0)
+            {
+                throw new ValidationException(
+                    $"xrpToDrops: {xrp.ToString(CultureInfo.InvariantCulture)} XRP is negative; an XRP amount is never below zero.");
+            }
+
+            // Compared before scaling: a decimal near its maximum would overflow the multiplication.
+            if (xrp > MaxXrp)
+            {
+                throw new ValidationException(
+                    $"xrpToDrops: {xrp.ToString(CultureInfo.InvariantCulture)} XRP is more than the 100 billion XRP that exist.");
+            }
+
+            return xrp * DropsPerXrp;
+        }
+
+        private const decimal DropsPerXrp = 1_000_000m;
+        private const decimal MaxXrp = XrplAmount.MaxDrops / DropsPerXrp;
     }
 }

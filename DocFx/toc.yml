@@ -14,6 +14,8 @@
   href: Vault-Guide.md
 - name: Amounts & Offer Crossing
   href: Amounts-Guide.md
+- name: Utilities
+  href: Utilities-Guide.md
 - name: Lending Protocol Guide
   href: LendingProtocol-Guide.md
 - name: Sponsored Fees & Reserves

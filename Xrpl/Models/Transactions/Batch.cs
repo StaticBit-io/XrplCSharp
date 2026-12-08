@@ -46,9 +46,14 @@ public sealed class BatchSigner
         [JsonRequired]
         public string Account { get; set; } = string.Empty;
 
+        /// <summary>
+        /// Public key of the single-signature form. Leave it <c>null</c> when <see cref="Signers"/> is
+        /// set: once rippled's <c>fixCleanup3_5_0</c> is enabled, an empty one next to Signers is
+        /// rejected with <c>temBAD_SIGNATURE</c>.
+        /// </summary>
         [JsonPropertyName("SigningPubKey")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public string? SigningPubKey { get; set; } = string.Empty;
+        public string? SigningPubKey { get; set; }
 
         [JsonPropertyName("TxnSignature")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

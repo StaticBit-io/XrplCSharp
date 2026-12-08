@@ -163,6 +163,8 @@ namespace Xrpl.Wallet
 
         private static SignatureResult Encode(JsonObject tx)
         {
+            // The co-signature is carried over from the caller's blob, which may predate rippled 3.5.0
+            SignatureObject.OmitEmptyMultisigPubKeys(tx);
             string txBlob = XrplBinaryCodec.Encode(tx);
             return new SignatureResult(txBlob, HashLedger.HashSignedTx(txBlob));
         }

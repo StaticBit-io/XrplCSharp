@@ -93,6 +93,15 @@ namespace XrplTests.Xrpl.Utils
         }
 
         [TestMethod]
+        public void TestUFromRippleTimeRange()
+        {
+            Assert.AreEqual(new DateTimeOffset(2136, 2, 7, 6, 28, 15, TimeSpan.Zero), DateTimeUtils.FromRippleTime(uint.MaxValue));
+            Assert.AreEqual(new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero), DateTimeUtils.FromRippleTime(-1));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => DateTimeUtils.FromRippleTime(long.MaxValue));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => DateTimeUtils.FromRippleTime(long.MinValue));
+        }
+
+        [TestMethod]
         public void TestURippleEpochIsTheFirstOf2000()
         {
             Assert.AreEqual(new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero), DateTimeUtils.RippleEpoch);

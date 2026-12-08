@@ -331,6 +331,36 @@ public class TestUPaymentFlow
         Assert.AreEqual("temBAD_SEND_XRP_PARTIAL", PaymentFlow.Evaluate(snapshot, Pay(Alice, Bob, xrp, flags: PaymentFlags.tfPartialPayment)).EngineResult);
         Assert.IsFalse(PaymentFlow.Evaluate(snapshot, Pay(Alice, Alice, xrp)).Applied);
     }
+
+    /// <summary>
+    /// rippled 3.5.0 <c>Payment::preflight</c>: under fixCleanup3_5_0 a path element with no
+    /// account, currency, issuer or MPT is <c>temBAD_PATH</c> before any other check. Without the
+    /// amendment the payment reaches preclaim, where a missing destination is a fee-claiming
+    /// <c>tecNO_DST</c>.
+    /// </summary>
+    [TestMethod]
+    public void EmptyPathElement_IsMalformedUnderFixCleanup3_5_0()
+    {
+        DexSnapshot snapshot = new Ledger(Alice, Bob).Trust(Bob, Alice, "10").Snapshot();
+        Payment payment = Pay(Alice, Carol, Iou(Alice, "5"), paths: new[] { new[] { Bob } });
+        payment.Paths[0].Insert(0, new PathStep());
+
+        PaymentFlowResult fixedResult = PaymentFlow.Evaluate(snapshot, payment, new LedgerRules { FixCleanup3_5_0 = true });
+        Assert.AreEqual("temBAD_PATH", fixedResult.EngineResult);
+        Assert.IsFalse(fixedResult.Applied);
+
+        Assert.AreEqual("tecNO_DST", PaymentFlow.Evaluate(snapshot, payment, new LedgerRules { FixCleanup3_5_0 = false }).EngineResult);
+    }
+
+    /// <summary>A path element carrying any field is canonical: the check does not touch it.</summary>
+    [TestMethod]
+    public void AccountPathElement_IsNotCaughtByTheCanonicalCheck()
+    {
+        DexSnapshot snapshot = new Ledger(Alice, Bob).Trust(Bob, Alice, "10").Snapshot();
+        Payment payment = Pay(Alice, Carol, Iou(Alice, "5"), paths: new[] { new[] { Bob } });
+
+        Assert.AreEqual("tecNO_DST", PaymentFlow.Evaluate(snapshot, payment, new LedgerRules { FixCleanup3_5_0 = true }).EngineResult);
+    }
 }
 
 internal static class TestAmountExtensions

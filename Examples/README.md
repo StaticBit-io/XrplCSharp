@@ -1,5 +1,7 @@
 # Xrpl.X402 examples
 
+> Other examples: [`Dex.MarketData`](Dex.MarketData) reads an XRP/token market of the DEX - order book, candles and the live `book_changes` stream.
+
 A runnable **client + server** pair demonstrating the x402 (HTTP-402) agentic-payment flow on the
 XRP Ledger.
 

@@ -134,6 +134,44 @@ namespace Xrpl.Tests.Wallet.Tests
         }
 
         [TestMethod]
+        public void TestUSignAsBatchPart_MultiSig_OmitsBatchSignerSigningPubKey()
+        {
+            XrplWallet submitter = XrplWallet.Generate();
+            XrplWallet owner = XrplWallet.Generate();
+            XrplWallet cosigner = XrplWallet.Generate();
+            XrplWallet destination = XrplWallet.Generate();
+            JsonObject outer = BuildOuterBatch(submitter.ClassicAddress, 3,
+                InnerPayment(submitter.ClassicAddress, destination.ClassicAddress, 4),
+                InnerPayment(owner.ClassicAddress, destination.ClassicAddress, 20));
+
+            string part = cosigner.SignAsBatchPart(BuildBatchDictionary(outer), multisign: true, signingFor: owner.ClassicAddress).TxBlob;
+
+            // The shape a multi-signed BatchSigner had before rippled 3.5.0: fixCleanup3_5_0
+            // refuses a present but empty SigningPubKey next to Signers with temBAD_SIGNATURE.
+            JsonObject legacy = XrplBinaryCodec.Decode(part).AsObject();
+            legacy["BatchSigners"]![0]!["BatchSigner"]!["SigningPubKey"] = "";
+
+            string combined = XrplWallet.CombineBatchSigners(XrplBinaryCodec.Encode(legacy), part).TxBlob;
+
+            JsonObject signer = XrplBinaryCodec.Decode(combined)["BatchSigners"]![0]!["BatchSigner"]!.AsObject();
+            Assert.IsFalse(signer.ContainsKey("SigningPubKey"), "a multi-signed BatchSigner must not carry SigningPubKey");
+            Assert.AreEqual(1, signer["Signers"]!.AsArray().Count);
+            Assert.AreEqual(part, combined, "dropping the non-signing field leaves the part as signed");
+        }
+
+        [TestMethod]
+        public void TestUBatchSignerModel_MultiSig_SerializesWithoutSigningPubKey()
+        {
+            var batchSigner = new global::Xrpl.Models.Transactions.BatchSigner();
+            batchSigner.Value.Account = "rJcvzBFCTcCrQdTLPZoRXJEboT9C3Wrd6H";
+            batchSigner.Value.Signers = new List<global::Xrpl.Models.Transactions.SignerWrapper>();
+
+            JsonObject json = JsonNode.Parse(JsonSerializer.Serialize(batchSigner, XrplJsonOptions.Default))!["BatchSigner"]!.AsObject();
+
+            Assert.IsFalse(json.ContainsKey("SigningPubKey"), "an unset SigningPubKey must not be written as an empty string");
+        }
+
+        [TestMethod]
         public void TestUSignAsBatchPart_MultiSig_SignatureBindsOwnerAndSigner()
         {
             XrplWallet submitter = XrplWallet.Generate();

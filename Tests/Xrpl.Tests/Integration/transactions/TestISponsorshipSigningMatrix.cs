@@ -189,7 +189,7 @@ public class TestISponsorshipSigningMatrix
         JsonObject decoded = XrplBinaryCodec.Decode(composed.TxBlob).AsObject();
         Assert.IsNull(decoded["Signers"], "no entries may land in the main Signers");
         JsonObject sponsorSig = decoded["SponsorSignature"]!.AsObject();
-        Assert.AreEqual("", sponsorSig["SigningPubKey"]!.GetValue<string>());
+        Assert.IsFalse(sponsorSig.ContainsKey("SigningPubKey"), "fixCleanup3_5_0 refuses an empty SigningPubKey next to Signers");
         Assert.AreEqual(2, sponsorSig["Signers"]!.AsArray().Count, "both entries must land in SponsorSignature.Signers");
 
         await SubmitBlobTesAsync(composed.TxBlob);

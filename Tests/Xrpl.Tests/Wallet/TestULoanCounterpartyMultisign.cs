@@ -62,7 +62,7 @@ namespace XrplTests.Xrpl.Wallet
             Assert.IsNull(decoded["Signers"], "borrower-side entries must not land in the main Signers");
 
             JsonObject counterparty = decoded["CounterpartySignature"].AsObject();
-            Assert.AreEqual("", counterparty["SigningPubKey"].GetValue<string>(), "the multisig form carries an empty SigningPubKey");
+            Assert.IsFalse(counterparty.ContainsKey("SigningPubKey"), "the multisig form omits SigningPubKey: fixCleanup3_5_0 refuses an empty one");
             Assert.IsNull(counterparty["TxnSignature"]);
             JsonArray signers = counterparty["Signers"].AsArray();
             Assert.AreEqual(2, signers.Count, "both borrower signers must be present");

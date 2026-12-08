@@ -90,6 +90,11 @@ namespace Xrpl.Utils
         }
 
         /// <summary>The UTC instant of a ledger time: <see cref="RippleEpoch"/> plus <paramref name="rippleTime"/> seconds.</summary>
+        /// <remarks>
+        /// Every ledger time field (<c>Expiration</c>, <c>CloseTime</c>, <c>close_time</c>) is a
+        /// <see cref="uint"/>, which always converts. A negative value is not one the ledger writes and
+        /// gives an instant before the epoch rather than an error.
+        /// </remarks>
         /// <exception cref="ArgumentOutOfRangeException">The result is outside the <see cref="DateTimeOffset"/> range.</exception>
         public static DateTimeOffset FromRippleTime(long rippleTime) => RippleEpoch.AddSeconds(rippleTime);
     }

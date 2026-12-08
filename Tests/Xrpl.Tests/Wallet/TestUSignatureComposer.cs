@@ -116,9 +116,62 @@ namespace Xrpl.Tests.Wallet.Tests
             JsonObject decoded = XrplBinaryCodec.Decode(composed.TxBlob).AsObject();
             Assert.IsNotNull(decoded["TxnSignature"], "main signature must be present");
             JsonObject sponsorSig = decoded["SponsorSignature"]!.AsObject();
-            Assert.AreEqual("", sponsorSig["SigningPubKey"]!.GetValue<string>(), "sponsor multisig form uses an empty SigningPubKey");
+            Assert.IsFalse(sponsorSig.ContainsKey("SigningPubKey"), "the sponsor multisig form omits SigningPubKey: fixCleanup3_5_0 refuses an empty one");
             Assert.AreEqual(2, sponsorSig["Signers"]!.AsArray().Count);
             Assert.IsNull(decoded["Signers"], "no entries may leak into the main Signers section");
+        }
+
+        /// <summary>
+        /// A sponsor multisig blob in the shape this SDK produced before rippled 3.5.0: the
+        /// SponsorSignature carries an empty SigningPubKey next to its Signers. fixCleanup3_5_0
+        /// refuses that with temBAD_SIGNATURE, so every path that reuses such a part drops the field.
+        /// The field is not signed (SponsorSignature is a non-signing field), so dropping it leaves
+        /// every signature valid.
+        /// </summary>
+        private static (string Composed, JsonObject Legacy) SponsorMultisigComposedAndLegacy()
+        {
+            JsonObject baseTx = PreparedSponsoredTx();
+            string part1 = Signer1.Sign(ToDict(baseTx), multisign: true).TxBlob;
+            string part2 = Signer2.Sign(ToDict(baseTx), multisign: true).TxBlob;
+            string composed = SignatureComposer.ComposeSignatures(
+                new[] { SubmitterOnlyBlob(), part1, part2 },
+                sponsorSignerAccounts: new[] { Signer1.ClassicAddress, Signer2.ClassicAddress }).TxBlob;
+
+            JsonObject legacy = XrplBinaryCodec.Decode(composed).AsObject();
+            legacy["SponsorSignature"]!["SigningPubKey"] = "";
+            return (composed, legacy);
+        }
+
+        [TestMethod]
+        public void TestUCombine_LegacyEmptyPubKeyInSponsorMultisig_IsDropped()
+        {
+            (string composed, JsonObject legacy) = SponsorMultisigComposedAndLegacy();
+
+            var combined = SponsorSigningHelper.CombineSponsorSignatures(SubmitterOnlyBlob(), XrplBinaryCodec.Encode(legacy));
+
+            Assert.AreEqual(composed, combined.TxBlob, "the combined blob must not carry the empty SigningPubKey");
+        }
+
+        [TestMethod]
+        public void TestUSubmitterSign_LegacyEmptyPubKeyInSponsorMultisig_IsDropped()
+        {
+            (string composed, JsonObject legacy) = SponsorMultisigComposedAndLegacy();
+            legacy.Remove("TxnSignature");
+
+            var finalized = SponsorSigningHelper.SubmitterSign(XrplBinaryCodec.Encode(legacy), Submitter);
+
+            Assert.AreEqual(composed, finalized.TxBlob, "the finalized blob must not carry the empty SigningPubKey");
+        }
+
+        [TestMethod]
+        public void TestUCompose_LegacyEmptyPubKeyInSponsorMultisig_IsDropped()
+        {
+            (string composed, JsonObject legacy) = SponsorMultisigComposedAndLegacy();
+            legacy.Remove("TxnSignature");
+
+            var recomposed = SignatureComposer.ComposeSignatures(new[] { SubmitterOnlyBlob(), XrplBinaryCodec.Encode(legacy) });
+
+            Assert.AreEqual(composed, recomposed.TxBlob);
         }
 
         [TestMethod]
