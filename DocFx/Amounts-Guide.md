@@ -312,7 +312,7 @@ Before `MPTokensV2`, an MPT payment is direct only: no paths, no other asset, an
 
 `DexSnapshot.FromNodeAsync` reads each issuance the transaction reaches into `MptIssuances` and the MPTokens of the accounts involved into `MptHoldings`. A snapshot built by hand lists them the same way.
 
-`LedgerRules.FromNodeAsync` reads the amendments the ledger records. A standalone node that runs `MPTokensV2` as a `[features]` preset applies it without recording it, and `feature` reports it disabled but supported. For such a node, pass its `feature` response to `LedgerRules.FromFeatures(features, configPresets: true)`, which counts every supported amendment as enabled.
+`LedgerRules.FromNodeAsync` reads the amendments the ledger records. A standalone node that runs `MPTokensV2` as a `[features]` preset applies it without recording it, so the rules for such a node set `MPTokensV2` by hand.
 
 ## Permissioned Domains and Credentials
 

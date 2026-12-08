@@ -326,7 +326,7 @@ DexSnapshot after = crossed.SnapshotAfter;   // состояние после о
 
 `DexSnapshot.FromNodeAsync` читает каждую эмиссию, до которой доходит транзакция, в `MptIssuances`, а MPToken участвующих аккаунтов — в `MptHoldings`. Снимок, собранный вручную, перечисляет их так же.
 
-`LedgerRules.FromNodeAsync` читает амендменты, записанные в леджере. Standalone-нода, у которой `MPTokensV2` задан пресетом `[features]`, применяет его, не записывая, и `feature` показывает его выключенным, но поддерживаемым. Для такой ноды ответ `feature` передаётся в `LedgerRules.FromFeatures(features, configPresets: true)`: включённым считается каждый поддерживаемый амендмент.
+`LedgerRules.FromNodeAsync` читает амендменты, записанные в леджере. Standalone-нода, у которой `MPTokensV2` задан пресетом `[features]`, применяет его, не записывая, поэтому для такой ноды `MPTokensV2` в правилах выставляется вручную.
 
 ## Домены permissioned DEX и credentials
 
