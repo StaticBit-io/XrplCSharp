@@ -161,7 +161,8 @@ namespace Xrpl.Sugar
 
         /// <summary>
         /// Whether the node knows <c>fixCleanup3_5_0</c>: rippled 3.5.0 on. A node before it runs
-        /// the old code outside a transaction too. Set only by <see cref="FromFeatures"/>; null for
+        /// the old code outside a transaction too. Set only by <see cref="FromFeatures"/>, from whether
+        /// the response names the amendment, whatever its state; null for
         /// rules built by hand, which then follow <see cref="FixCleanup3_5_0"/> there as well.
         /// </summary>
         internal bool? FixCleanup3_5_0Known { get; init; }
@@ -238,12 +239,26 @@ namespace Xrpl.Sugar
         }
 
         /// <summary>
-        /// The rules for the amendments a <c>feature</c> response reports enabled. A retired
-        /// amendment is on whatever the response says: <c>feature</c> reports the ledger's state,
-        /// which a private or standalone ledger may never have changed.
+        /// The rules for the amendments a <c>feature</c> response reports enabled, as
+        /// <see cref="FromNodeAsync"/> reads them, for a caller that already holds the response.
         /// </summary>
-        internal static LedgerRules FromFeatures(ServerFeatures features)
+        /// <param name="features">The node's answer to <c>feature</c>.</param>
+        /// <remarks>
+        /// A retired amendment is on whatever the response says: <c>feature</c> reports the
+        /// ledger's state, which a private or standalone ledger may never have changed. Whether the
+        /// response names <c>fixCleanup3_5_0</c> at all tells a rippled 3.5.0 node from an older one,
+        /// which changes how path finding rounds outside a transaction; rules built by hand cannot
+        /// carry that, so build them here when the rules are compared with a node's path finding.
+        /// Amendments a node applies from the <c>[features]</c> stanza of its config are not read:
+        /// <c>feature</c> reports them disabled, or does not list them at all when the binary marks
+        /// them unsupported, as rippled 3.5.0 does <c>MPTokensV2</c>.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="features"/> is null.</exception>
+        public static LedgerRules FromFeatures(ServerFeatures features)
         {
+            if (features == null)
+                throw new ArgumentNullException(nameof(features));
+
             bool Enabled(string name) => features.GetByName(name)?.Value?.Enabled == true;
 
             return new LedgerRules
