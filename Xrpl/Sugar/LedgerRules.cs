@@ -161,7 +161,8 @@ namespace Xrpl.Sugar
 
         /// <summary>
         /// Whether the node knows <c>fixCleanup3_5_0</c>: rippled 3.5.0 on. A node before it runs
-        /// the old code outside a transaction too. Set only by <see cref="FromFeatures"/>; null for
+        /// the old code outside a transaction too. Set only by <see cref="FromFeatures"/>, from whether
+        /// the response names the amendment, whatever its state and <c>configPresets</c>; null for
         /// rules built by hand, which then follow <see cref="FixCleanup3_5_0"/> there as well.
         /// </summary>
         internal bool? FixCleanup3_5_0Known { get; init; }
@@ -220,9 +221,9 @@ namespace Xrpl.Sugar
         /// the <c>[features]</c> stanza of its config: they act as presets of its rules without
         /// being enabled on the ledger, and <c>feature</c> reports them as disabled. A standalone
         /// test node started that way runs amendments this method sees as off, and the engine
-        /// then differs from it; build the <see cref="LedgerRules"/> by hand for such a node, or
-        /// enable the amendments at genesis through the <c>[amendments]</c> stanza. Mainnet,
-        /// testnet and devnet enable amendments on the ledger.
+        /// then differs from it; read such a node through <see cref="FromFeatures"/> with
+        /// <c>configPresets</c>, or enable the amendments at genesis through the
+        /// <c>[amendments]</c> stanza. Mainnet, testnet and devnet enable amendments on the ledger.
         /// </remarks>
         public static async Task<LedgerRules> FromNodeAsync(IXrplClient client, CancellationToken cancellationToken = default)
         {
@@ -238,13 +239,30 @@ namespace Xrpl.Sugar
         }
 
         /// <summary>
-        /// The rules for the amendments a <c>feature</c> response reports enabled. A retired
-        /// amendment is on whatever the response says: <c>feature</c> reports the ledger's state,
-        /// which a private or standalone ledger may never have changed.
+        /// The rules for the amendments a <c>feature</c> response reports enabled, as
+        /// <see cref="FromNodeAsync"/> reads them, for a caller that already holds the response.
         /// </summary>
-        internal static LedgerRules FromFeatures(ServerFeatures features)
+        /// <param name="features">The node's answer to <c>feature</c>.</param>
+        /// <param name="configPresets">
+        /// The node applies amendments from the <c>[features]</c> stanza of its config, which
+        /// <c>feature</c> reports as disabled: every amendment it reports supported then counts as
+        /// enabled. Leave false for mainnet, testnet and devnet.
+        /// </param>
+        /// <remarks>
+        /// A retired amendment is on whatever the response says: <c>feature</c> reports the
+        /// ledger's state, which a private or standalone ledger may never have changed. Whether the
+        /// response names <c>fixCleanup3_5_0</c> at all tells a rippled 3.5.0 node from an older one,
+        /// which changes how path finding rounds outside a transaction; rules built by hand cannot
+        /// carry that, so build them here when the rules are compared with a node's path finding.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="features"/> is null.</exception>
+        public static LedgerRules FromFeatures(ServerFeatures features, bool configPresets = false)
         {
-            bool Enabled(string name) => features.GetByName(name)?.Value?.Enabled == true;
+            if (features == null)
+                throw new ArgumentNullException(nameof(features));
+
+            bool Enabled(string name) =>
+                features.GetByName(name)?.Value is FeatureInfo feature && (feature.Enabled || (configPresets && feature.Supported));
 
             return new LedgerRules
             {

@@ -84,4 +84,82 @@ public class TestULedgerRules
 
         Assert.IsTrue(rules.FixFillOrKill);
     }
+
+    private static ServerFeatures Listed(params (string Name, bool Enabled, bool Supported)[] entries)
+    {
+        Dictionary<string, FeatureInfo> features = new Dictionary<string, FeatureInfo>();
+        for (int i = 0; i < entries.Length; i++)
+        {
+            features[i.ToString("X64")] = new FeatureInfo
+            {
+                Name = entries[i].Name,
+                Enabled = entries[i].Enabled,
+                Supported = entries[i].Supported,
+            };
+        }
+
+        return new ServerFeatures { Features = features };
+    }
+
+    /// <summary>
+    /// A regular node: an amendment it supports but the ledger has not enabled is off.
+    /// </summary>
+    [TestMethod]
+    public void WithoutConfigPresets_SupportedButDisabledIsOff()
+    {
+        LedgerRules rules = LedgerRules.FromFeatures(Listed(
+            ("fixAMMv1_3", false, true),
+            ("MPTokensV2", false, true)));
+
+        Assert.IsFalse(rules.FixAMMv1_3);
+        Assert.IsFalse(rules.MPTokensV2);
+        Assert.IsFalse(rules.LargeNumbers);
+    }
+
+    /// <summary>
+    /// A node that applies amendments from its <c>[features]</c> stanza reports them disabled:
+    /// with <c>configPresets</c> each supported one counts as enabled, an unsupported one does not.
+    /// </summary>
+    [TestMethod]
+    public void WithConfigPresets_SupportedCountsAsEnabled()
+    {
+        LedgerRules rules = LedgerRules.FromFeatures(
+            Listed(
+                ("fixAMMv1_3", false, true),
+                ("MPTokensV2", false, true),
+                ("fixCleanup3_5_0", false, true),
+                ("LendingProtocolV1_1", false, false)),
+            configPresets: true);
+
+        Assert.IsTrue(rules.FixAMMv1_3);
+        Assert.IsTrue(rules.MPTokensV2);
+        Assert.IsTrue(rules.LargeNumbers);
+        Assert.IsTrue(rules.FixCleanup3_5_0);
+        Assert.IsFalse(rules.LendingProtocolV1_1);
+        Assert.IsFalse(rules.FixCleanup3_2_0, "not listed");
+    }
+
+    /// <summary>
+    /// Whether the node is 3.5.0 or later follows from the response naming <c>fixCleanup3_5_0</c>,
+    /// whatever its state and the presets, and decides the AMM swap rounding outside a transaction.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void NodeVersion_FollowsTheListingWhateverThePresets(bool configPresets)
+    {
+        LedgerRules newer = LedgerRules.FromFeatures(Listed(("fixCleanup3_5_0", false, false)), configPresets);
+        LedgerRules older = LedgerRules.FromFeatures(Listed(("fixCleanup3_4_0", true, true)), configPresets);
+
+        Assert.AreEqual(true, newer.FixCleanup3_5_0Known);
+        Assert.IsTrue(newer.OutsideOfTransaction().CurrentFixAMMv1_1);
+        Assert.AreEqual(false, older.FixCleanup3_5_0Known);
+        Assert.IsFalse(older.OutsideOfTransaction().CurrentFixAMMv1_1);
+    }
+
+    [TestMethod]
+    public void NullFeatures_Throws()
+    {
+        Assert.ThrowsExactly<System.ArgumentNullException>(() => LedgerRules.FromFeatures(null));
+    }
 }

@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+* `LedgerRules.FromFeatures(ServerFeatures features, bool configPresets = false)` is public (was internal). It builds the rules from a `feature` response the caller already holds, as `FromNodeAsync` does, including `FixCleanup3_5_0Known`, which rules built by hand cannot set. With `configPresets` an amendment the node reports supported counts as enabled, for a node that applies amendments from its `[features]` stanza. A null response throws `ArgumentNullException`
+  * `FromNodeAsync` remarks and `DocFx/Amounts-Guide.md` (and `.ru.md`) point a `[features]`-preset node to `configPresets` instead of building the rules by hand
+  * Tests: `TestULedgerRules.WithoutConfigPresets_SupportedButDisabledIsOff`, `WithConfigPresets_SupportedCountsAsEnabled`, `NodeVersion_FollowsTheListingWhateverThePresets`, `NullFeatures_Throws`
+
 ## 11.29.0.0 07/12/2026
 
 * `CurrencyCodec` (`Xrpl.Utils`): one API for currency codes of tokens, by the rules of rippled `toCurrency` / `to_string(Currency)` and the xrpl.org currency-format page. Issue #360
