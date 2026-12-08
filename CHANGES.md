@@ -3,7 +3,8 @@
 ## Unreleased
 
 * `LedgerRules.FromFeatures(ServerFeatures features)` is public (was internal). It builds the rules from a `feature` response the caller already holds, as `FromNodeAsync` does, including `FixCleanup3_5_0Known`, which rules built by hand cannot set. A null response throws `ArgumentNullException`. New public API: the next release is a minor bump of `Xrpl`
-  * Tests: `TestULedgerRules.SupportedButDisabledIsOff`, `NodeVersion_FollowsTheListing`, `NullFeatures_Throws`
+  * `ServerFeatures.GetByName` returns null when `Features` is null instead of throwing `NullReferenceException`
+  * Tests: `TestULedgerRules.SupportedButDisabledIsOff`, `NodeVersion_FollowsTheListing`, `NullFeatures_Throws`, `NullFeatureList_ReadsAsANodeListingNothing`
 
 ## 11.29.0.0 07/12/2026
 

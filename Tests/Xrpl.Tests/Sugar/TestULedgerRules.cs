@@ -135,4 +135,13 @@ public class TestULedgerRules
     {
         Assert.ThrowsExactly<System.ArgumentNullException>(() => LedgerRules.FromFeatures(null));
     }
+
+    [TestMethod]
+    public void NullFeatureList_ReadsAsANodeListingNothing()
+    {
+        LedgerRules rules = LedgerRules.FromFeatures(new ServerFeatures { Features = null });
+
+        Assert.IsFalse(rules.FixAMMv1_3);
+        Assert.AreEqual(false, rules.FixCleanup3_5_0Known);
+    }
 }
