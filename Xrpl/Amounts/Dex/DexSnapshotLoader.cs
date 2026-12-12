@@ -426,6 +426,7 @@ namespace Xrpl.Amounts
                 }
             }
 
+            List<IssuedCurrency> unlimitedPoolAssets = new List<IssuedCurrency>();
             await AddLpTokenPoolsAsync().ConfigureAwait(false);
 
             // fixCleanup3_5_0 lets only an account authorized for both of a pool's assets hold its
@@ -447,7 +448,7 @@ namespace Xrpl.Amounts
                     DexAmmPool pool = pools.Find(p => string.Equals(p.Account, lpToken.Issuer, StringComparison.Ordinal));
                     if (pool == null)
                     {
-                        pool = await PoolAsync(client, new AMMInfoRequest { AmmAccount = lpToken.Issuer, LedgerIndex = at }, cancellationToken).ConfigureAwait(false);
+                        pool = await LpTokenPoolAsync(client, lpToken.Issuer, at, cancellationToken).ConfigureAwait(false);
                         if (pool == null)
                             continue;
 
@@ -465,6 +466,14 @@ namespace Xrpl.Amounts
                         AddIssuer(accounts, poolAsset);
                         foreach (string holder in holders)
                         {
+                            // The unlimited taker is built, not read: its lines are added with it.
+                            if (holder == DexSnapshot.UnlimitedTaker)
+                            {
+                                if (XrplAmount.KindOf(poolAsset) == AmountKind.Iou)
+                                    unlimitedPoolAssets.Add(poolAsset);
+                                continue;
+                            }
+
                             if (XrplAmount.KindOf(poolAsset) == AmountKind.Iou)
                                 AddLine(lines, holder, poolAsset.Issuer, poolAsset.Currency);
                             else
@@ -589,7 +598,7 @@ namespace Xrpl.Amounts
 
             if (unlimited)
             {
-                AddUnlimitedTaker(request, takerLines, accountStates, lineStates);
+                AddUnlimitedTaker(request, takerLines, unlimitedPoolAssets, accountStates, lineStates);
                 AddUnlimitedTakerMpts(request, issuanceStates, holdingStates);
             }
 
@@ -661,9 +670,16 @@ namespace Xrpl.Amounts
         /// <see cref="DexSnapshot.UnlimitedTaker"/>: the most XRP there is, plenty of each issued
         /// currency it holds or pays through, and room for anything it receives.
         /// </summary>
-        private static void AddUnlimitedTaker(
+        /// <summary>
+        /// <see cref="DexSnapshot.UnlimitedTaker"/>'s account and lines: authorized, holding plenty,
+        /// to the peers of its planned steps, to what it pays and receives, and to the issued-currency
+        /// assets of the pools whose LP token it moves, which <c>fixCleanup3_5_0</c> checks it is
+        /// authorized for.
+        /// </summary>
+        internal static void AddUnlimitedTaker(
             StrandBuilder.Request request,
             List<(string A, string B, string Currency)> takerLines,
+            IEnumerable<IssuedCurrency> poolAssets,
             List<DexAccount> accounts,
             List<DexTrustLine> lines)
         {
@@ -692,6 +708,8 @@ namespace Xrpl.Amounts
                 Line(request.SendMax.Issuer, request.SendMax.Currency);
             if (request.Destination == DexSnapshot.UnlimitedTaker && XrplAmount.KindOf(request.Deliver) == AmountKind.Iou)
                 Line(request.Deliver.Issuer, request.Deliver.Currency);
+            foreach (IssuedCurrency poolAsset in poolAssets)
+                Line(poolAsset.Issuer, poolAsset.Currency);
         }
 
         /// <summary>What the unlimited taker holds of an MPT it pays: plenty, and as much more outstanding, so redeeming it never runs the issuance dry.</summary>
@@ -1161,7 +1179,6 @@ namespace Xrpl.Amounts
                 }
 
                 holders.Remove(lpToken.Issuer);
-                holders.Remove(DexSnapshot.UnlimitedTaker);
                 return holders;
             }
 
@@ -1183,6 +1200,33 @@ namespace Xrpl.Amounts
             XrplAmount.KindOf(asset) == AmountKind.Iou && IsLpTokenCode(asset.Currency);
 
         private static bool TradesLpToken(DexOffer offer) => IsLpTokenCode(offer.TakerPays.Asset) || IsLpTokenCode(offer.TakerGets.Asset);
+
+        /// <summary>
+        /// The pool whose LP token <paramref name="lpTokenIssuer"/> issues, or null when that account
+        /// does not exist or is no AMM's. The account is read first: <c>amm_info</c> by
+        /// <c>amm_account</c> answers <c>actMalformed</c> for a missing account, an error this does not
+        /// swallow, and a direct step names its LP token's candidate issuer at both of its ends.
+        /// </summary>
+        internal static async Task<DexAmmPool> LpTokenPoolAsync(IXrplClient client, string lpTokenIssuer, LedgerIndex at, CancellationToken cancellationToken)
+        {
+            AccountInfo info;
+            try
+            {
+                info = await client
+                    .AccountInfo(new AccountInfoRequest(lpTokenIssuer) { LedgerIndex = at }, cancellationToken)
+                    .Typed()
+                    .ConfigureAwait(false);
+            }
+            catch (RippledException exception) when (exception.Response?.Error == "actNotFound")
+            {
+                return null;
+            }
+
+            if (string.IsNullOrEmpty(info?.AccountData?.AmmId))
+                return null;
+
+            return await PoolAsync(client, new AMMInfoRequest { AmmAccount = lpTokenIssuer, LedgerIndex = at }, cancellationToken).ConfigureAwait(false);
+        }
 
         private static async Task<DexAmmPool> PoolAsync(IXrplClient client, AMMInfoRequest request, CancellationToken cancellationToken)
         {

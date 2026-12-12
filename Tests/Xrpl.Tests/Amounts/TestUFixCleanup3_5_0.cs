@@ -470,4 +470,92 @@ public class TestUFixCleanup3_5_0
         CollectionAssert.IsSubsetOf(new[] { Alice, Bob, Dan, Carol }, holders.ToList());
         CollectionAssert.DoesNotContain(holders.ToList(), Amm, "the AMM holds no authorization");
     }
+
+    /// <summary>
+    /// The unlimited taker of a quote is built, not read: it gets authorized lines to the
+    /// issued-currency assets of the pools whose LP token it moves, as to everything else it
+    /// trades, so <c>fixCleanup3_5_0</c>'s authorization check passes for it. Without them gw2's
+    /// required authorization fails it with <c>tecNO_LINE</c>.
+    /// </summary>
+    [TestMethod]
+    public void UnlimitedTaker_IsAuthorizedForTheLpTokenPoolAssets()
+    {
+        StrandBuilder.Request request = new StrandBuilder.Request { Source = DexSnapshot.UnlimitedTaker, Destination = Bob, Deliver = Lpt, SendMax = Lpt };
+
+        string Authorization(IEnumerable<IssuedCurrency> poolAssets)
+        {
+            List<DexAccount> accounts = new List<DexAccount>();
+            List<DexTrustLine> lines = new List<DexTrustLine>();
+            DexSnapshot.AddUnlimitedTaker(request, new List<(string, string, string)>(), poolAssets, accounts, lines);
+
+            DexSnapshot snapshot = LpTokenWorld().Snapshot();
+            snapshot = new DexSnapshot
+            {
+                ParentCloseTime = snapshot.ParentCloseTime,
+                ReserveBase = snapshot.ReserveBase,
+                ReserveIncrement = snapshot.ReserveIncrement,
+                Accounts = snapshot.Accounts.Concat(accounts).ToList(),
+                TrustLines = snapshot.TrustLines.Concat(lines).ToList(),
+                Offers = snapshot.Offers,
+                Pools = snapshot.Pools,
+            };
+            DexWorld world = new DexWorld(snapshot);
+            return world.CheckLpTokenAuthorization(new DexView(world, Fixed), DexSnapshot.UnlimitedTaker, Lpt);
+        }
+
+        Assert.IsNull(Authorization(new[] { Usd, Eur }));
+        Assert.AreEqual("tecNO_LINE", Authorization(Array.Empty<IssuedCurrency>()), "no line to the pool's EUR");
+    }
+
+    /// <summary>
+    /// A direct step names its LP token's candidate issuer at both ends; one of them may not exist,
+    /// and <c>amm_info</c> by <c>amm_account</c> answers <c>actMalformed</c> for it, which would end
+    /// the whole load. The loader reads the account first and asks <c>amm_info</c> only of an AMM.
+    /// </summary>
+    [TestMethod]
+    public async System.Threading.Tasks.Task LpTokenPool_OfMissingOrPlainAccount_IsNotAskedOfAmmInfo()
+    {
+        AmmInfoNode node = AmmInfoNode.Create(out global::Xrpl.Client.IXrplClient client);
+
+        Assert.IsNull(await DexSnapshot.LpTokenPoolAsync(client, "rMissing", null, default));
+        Assert.IsNull(await DexSnapshot.LpTokenPoolAsync(client, Carol, null, default));
+        Assert.AreEqual(0, node.AmmInfoCalls, "amm_info is not asked");
+    }
+
+    /// <summary>A node knowing one plain account, answering amm_info by amm_account the way rippled 3.5.0 does for a missing one.</summary>
+    public class AmmInfoNode : System.Reflection.DispatchProxy
+    {
+        public int AmmInfoCalls { get; private set; }
+
+        public static AmmInfoNode Create(out global::Xrpl.Client.IXrplClient client)
+        {
+            client = Create<global::Xrpl.Client.IXrplClient, AmmInfoNode>();
+            return (AmmInfoNode)(object)client;
+        }
+
+        private static global::Xrpl.Client.Exceptions.RippledException Error(string code) =>
+            new global::Xrpl.Client.Exceptions.RippledException(code, new global::Xrpl.Models.Subscriptions.ErrorResponse { Error = code });
+
+        protected override object Invoke(System.Reflection.MethodInfo targetMethod, object[] args)
+        {
+            switch (targetMethod?.Name)
+            {
+                case nameof(global::Xrpl.Client.IXrplClient.AccountInfo):
+                    global::Xrpl.Models.Methods.AccountInfoRequest request = (global::Xrpl.Models.Methods.AccountInfoRequest)args[0];
+                    if (request.Account != Carol)
+                        return System.Threading.Tasks.Task.FromException<global::Xrpl.Client.XrplResponse<global::Xrpl.Models.Methods.AccountInfo>>(Error("actNotFound"));
+
+                    global::Xrpl.Models.Methods.AccountInfo info = new global::Xrpl.Models.Methods.AccountInfo
+                    {
+                        AccountData = new global::Xrpl.Models.Ledger.LOAccountRoot { Account = Carol },
+                    };
+                    return System.Threading.Tasks.Task.FromResult(new global::Xrpl.Client.XrplResponse<global::Xrpl.Models.Methods.AccountInfo>(info, default, null, null, null, null, false));
+                case nameof(global::Xrpl.Client.IXrplClient.AmmInfo):
+                    AmmInfoCalls++;
+                    return System.Threading.Tasks.Task.FromException<global::Xrpl.Client.XrplResponse<global::Xrpl.Models.Methods.AMMInfoResponse>>(Error("actMalformed"));
+                default:
+                    throw new NotSupportedException(targetMethod?.Name);
+            }
+        }
+    }
 }
