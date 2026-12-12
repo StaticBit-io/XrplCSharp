@@ -1,5 +1,11 @@
 # Changes
 
+## 11.30.1.0 11/12/2026
+
+* `Xrpl.BinaryCodec` decoding bounds how deep objects and arrays nest, as rippled's `STVar` and `STObject` do (`depth > 10` throws). `StObject.FromParser` and `StArray.FromParser` recursed without a bound, so a blob of object and array headers (`"EA"` x 4000, `"F9"` x 4000, `"F9EA"` x 2000) overflowed the stack, which no `catch` stops: one blob ended the process of a service decoding untrusted input. Past depth 10 the decode throws `BinaryCodecException`. The depth is counted on `BinaryParser` (`EnterNested` / `ExitNested`, internal), one level per field and one per array element
+  * Tests: `TestUNestingDepth` (the three blobs, ten nested objects decode, eleven throw, an array element counts as a level, the depth of one sibling is released before the next)
+* `Xrpl` is 11.30.1.0 and `Xrpl.BinaryCodec` 11.27.2.0, so `Xrpl` consumers receive the fixed codec; `Xrpl.AddressCodec` and `Xrpl.Keypairs` are unchanged
+
 ## 11.30.0.0 08/12/2026
 
 * `LedgerRules.FromFeatures(ServerFeatures features)` is public (was internal). It builds the rules from a `feature` response the caller already holds, as `FromNodeAsync` does, including `FixCleanup3_5_0Known`, which rules built by hand cannot set. A null response throws `ArgumentNullException`.
