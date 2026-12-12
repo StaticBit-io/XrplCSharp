@@ -90,7 +90,7 @@ public class TestUXrpld350Api
     [TestMethod]
     public void MaxRequestBytes_DefaultsToTheXrpldLimit()
     {
-        Assert.AreEqual(1_000_000, new ConnectionOptions().MaxRequestBytes);
+        Assert.AreEqual(1_000_000, new XrplClient.ClientOptions().MaxRequestBytes);
     }
 
     /// <summary>

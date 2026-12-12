@@ -32,7 +32,7 @@ namespace Xrpl.Client.Exceptions
     }
 
     /// <summary>
-    /// A request whose serialized form is larger than <see cref="ConnectionOptions.MaxRequestBytes"/>.
+    /// A request whose serialized form is larger than <see cref="Connection.ConnectionOptions.MaxRequestBytes"/>.
     /// It was refused before it was sent; the connection is untouched.
     /// </summary>
     /// <remarks>
