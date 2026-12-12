@@ -451,4 +451,23 @@ public class TestUFixCleanup3_5_0
         Assert.ThrowsExactly<OverflowException>(() => XrplAmountMath.Add(max, one, Fixed));
         Assert.IsNull(StepMath.CheckedAdd(max, one, Fixed));
     }
+
+    /// <summary>
+    /// The snapshot loader reads an LP token's pool and its holders' pool-asset lines for every
+    /// route - the payment from each source asset, not only the first - and for the accounts of a
+    /// direct step that moves the LP token through its AMM, which no route names.
+    /// </summary>
+    [TestMethod]
+    public void SnapshotLoader_LpTokenReads_CoverEveryRouteAndDirectStep()
+    {
+        DexSnapshot.LpTokenReads reads = new DexSnapshot.LpTokenReads();
+        reads.AddRoute(new StrandBuilder.Request { Source = Alice, Destination = Bob, Deliver = Eur, SendMax = Usd });
+        reads.AddRoute(new StrandBuilder.Request { Source = Dan, Destination = Bob, Deliver = Eur, SendMax = Lpt });
+        reads.AddDirect(Carol, Amm, LpCode);
+
+        Assert.IsTrue(reads.Tokens.Any(t => XrplAmount.SameAsset(t, Lpt)), "the extra route's source asset");
+        IReadOnlyCollection<string> holders = reads.HoldersOf(Lpt);
+        CollectionAssert.IsSubsetOf(new[] { Alice, Bob, Dan, Carol }, holders.ToList());
+        CollectionAssert.DoesNotContain(holders.ToList(), Amm, "the AMM holds no authorization");
+    }
 }

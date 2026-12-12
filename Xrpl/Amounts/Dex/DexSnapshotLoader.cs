@@ -312,6 +312,10 @@ namespace Xrpl.Amounts
 
             List<StrandBuilder.Request> routes = new List<StrandBuilder.Request> { request };
             routes.AddRange(plan.ExtraRequests);
+            LpTokenReads lpTokenReads = new LpTokenReads();
+            foreach (StrandBuilder.Request route in routes)
+                lpTokenReads.AddRoute(route);
+
             foreach (StrandBuilder.Request route in routes)
             foreach (IReadOnlyList<PathElement> path in planned)
             {
@@ -320,6 +324,7 @@ namespace Xrpl.Amounts
                     switch (hop.Kind)
                     {
                         case StrandBuilder.HopKind.Direct:
+                            lpTokenReads.AddDirect(hop.Source, hop.Destination, hop.Currency);
                             accounts.Add(hop.Source);
                             accounts.Add(hop.Destination);
                             AddLine(lines, hop.Source, hop.Destination, hop.Currency);
@@ -428,14 +433,16 @@ namespace Xrpl.Amounts
             // or MPTokens of the pool's assets of everyone who would hold or give the LP token.
             async Task AddLpTokenPoolsAsync()
             {
-                List<IssuedCurrency> lpTokens = new List<IssuedCurrency>();
-                foreach (IssuedCurrency asset in books.SelectMany(b => new[] { b.In, b.Out }).Concat(new[] { request.SendMax, request.Deliver }))
+                foreach ((IssuedCurrency In, IssuedCurrency Out) book in books)
                 {
-                    if (asset != null && IsLpTokenCode(asset) && !lpTokens.Exists(t => XrplAmount.SameAsset(t, asset)))
-                        lpTokens.Add(asset);
+                    lpTokenReads.AddToken(book.In);
+                    lpTokenReads.AddToken(book.Out);
                 }
 
-                foreach (IssuedCurrency lpToken in lpTokens)
+                foreach (DexOffer offer in offers)
+                    lpTokenReads.AddOffer(offer);
+
+                foreach (IssuedCurrency lpToken in lpTokenReads.Tokens)
                 {
                     DexAmmPool pool = pools.Find(p => string.Equals(p.Account, lpToken.Issuer, StringComparison.Ordinal));
                     if (pool == null)
@@ -452,17 +459,11 @@ namespace Xrpl.Amounts
                     if (pool.LpTokenCurrency != null && !string.Equals(pool.LpTokenCurrency, lpToken.Currency, StringComparison.OrdinalIgnoreCase))
                         continue;
 
-                    HashSet<string> holders = new HashSet<string>(StringComparer.Ordinal) { request.Source, request.Destination };
-                    foreach (DexOffer offer in offers)
-                    {
-                        if (XrplAmount.SameAsset(offer.TakerPays.Asset, lpToken) || XrplAmount.SameAsset(offer.TakerGets.Asset, lpToken))
-                            holders.Add(offer.Account);
-                    }
-
+                    IReadOnlyCollection<string> holders = lpTokenReads.HoldersOf(lpToken);
                     foreach (IssuedCurrency poolAsset in new[] { pool.Balance.Asset, pool.Balance2.Asset })
                     {
                         AddIssuer(accounts, poolAsset);
-                        foreach (string holder in holders.Where(h => !string.IsNullOrEmpty(h) && h != DexSnapshot.UnlimitedTaker))
+                        foreach (string holder in holders)
                         {
                             if (XrplAmount.KindOf(poolAsset) == AmountKind.Iou)
                                 AddLine(lines, holder, poolAsset.Issuer, poolAsset.Currency);
@@ -1088,12 +1089,98 @@ namespace Xrpl.Amounts
             PoolAsync(client, new AMMInfoRequest { Asset = asset, Asset2 = asset2, LedgerIndex = at }, cancellationToken);
 
         /// <summary>
+        /// The LP tokens a load must resolve to their pools, and who would hold or give each: every
+        /// route's accounts (the payment from each source asset, not only the first), the accounts
+        /// of a direct step that moves the LP token - one of them may be its AMM, the other a holder
+        /// the route does not name - and the owners of offers trading it.
+        /// </summary>
+        internal sealed class LpTokenReads
+        {
+            private readonly List<IssuedCurrency> _tokens = new List<IssuedCurrency>();
+            private readonly HashSet<string> _routeAccounts = new HashSet<string>(StringComparer.Ordinal);
+            private readonly List<(string Currency, string Account)> _directAccounts = new List<(string, string)>();
+            private readonly List<(IssuedCurrency Token, string Owner)> _offerOwners = new List<(IssuedCurrency, string)>();
+
+            internal IReadOnlyList<IssuedCurrency> Tokens => _tokens;
+
+            internal void AddRoute(StrandBuilder.Request route)
+            {
+                AddToken(route.SendMax);
+                AddToken(route.Deliver);
+                AddAccount(_routeAccounts, route.Source);
+                AddAccount(_routeAccounts, route.Destination);
+            }
+
+            /// <summary>
+            /// A direct step moving <paramref name="currency"/>: either account may be the AMM whose
+            /// LP token it is, so both are tried as its issuer; one that is no AMM's reads no pool.
+            /// </summary>
+            internal void AddDirect(string source, string destination, string currency)
+            {
+                if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(destination) || !IsLpTokenCode(currency))
+                    return;
+
+                AddToken(new IssuedCurrency { Currency = currency, Issuer = source });
+                AddToken(new IssuedCurrency { Currency = currency, Issuer = destination });
+                _directAccounts.Add((currency, source));
+                _directAccounts.Add((currency, destination));
+            }
+
+            internal void AddOffer(DexOffer offer)
+            {
+                foreach (IssuedCurrency asset in new[] { offer.TakerPays.Asset, offer.TakerGets.Asset })
+                {
+                    if (IsLpTokenCode(asset))
+                    {
+                        AddToken(asset);
+                        _offerOwners.Add((asset, offer.Account));
+                    }
+                }
+            }
+
+            internal void AddToken(IssuedCurrency asset)
+            {
+                if (asset != null && IsLpTokenCode(asset) && !_tokens.Exists(t => XrplAmount.SameAsset(t, asset)))
+                    _tokens.Add(asset);
+            }
+
+            /// <summary>The accounts whose authorization for <paramref name="lpToken"/>'s pool assets the engine checks, the AMM itself left out.</summary>
+            internal IReadOnlyCollection<string> HoldersOf(IssuedCurrency lpToken)
+            {
+                HashSet<string> holders = new HashSet<string>(_routeAccounts, StringComparer.Ordinal);
+                foreach ((string currency, string account) in _directAccounts)
+                {
+                    if (string.Equals(currency, lpToken.Currency, StringComparison.OrdinalIgnoreCase))
+                        holders.Add(account);
+                }
+
+                foreach ((IssuedCurrency token, string owner) in _offerOwners)
+                {
+                    if (XrplAmount.SameAsset(token, lpToken))
+                        holders.Add(owner);
+                }
+
+                holders.Remove(lpToken.Issuer);
+                holders.Remove(DexSnapshot.UnlimitedTaker);
+                return holders;
+            }
+
+            private static void AddAccount(HashSet<string> accounts, string account)
+            {
+                if (!string.IsNullOrEmpty(account))
+                    accounts.Add(account);
+            }
+        }
+
+        private static bool IsLpTokenCode(string currency) =>
+            currency is { Length: 40 } code && code.StartsWith("03", StringComparison.Ordinal);
+
+        /// <summary>
         /// An LP token's currency: 160 bits starting with 0x03, the code <c>ammLPTCurrency</c> gives
         /// every pool, so only such a currency costs an <c>amm_info</c> read.
         /// </summary>
         private static bool IsLpTokenCode(IssuedCurrency asset) =>
-            XrplAmount.KindOf(asset) == AmountKind.Iou && asset.Currency is { Length: 40 } code &&
-            code.StartsWith("03", StringComparison.Ordinal);
+            XrplAmount.KindOf(asset) == AmountKind.Iou && IsLpTokenCode(asset.Currency);
 
         private static bool TradesLpToken(DexOffer offer) => IsLpTokenCode(offer.TakerPays.Asset) || IsLpTokenCode(offer.TakerGets.Asset);
 
