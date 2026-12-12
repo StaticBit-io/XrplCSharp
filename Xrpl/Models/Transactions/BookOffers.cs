@@ -221,8 +221,11 @@ namespace Xrpl.Models.Transactions
         /// <summary>
         /// The exchange rate, as the ratio taker_pays divided by taker_gets.<br/>
         /// For fairness, offers that have the same quality are automatically taken first-in, first-out.
+        /// null when it lies beyond <see cref="decimal"/>'s range; <see cref="BookQuality"/> and
+        /// <see cref="RemainingQuality"/> hold it over the ledger's whole range.
         /// </summary>
         [JsonPropertyName("quality")]
+        [JsonConverter(typeof(DecimalOrNullConverter))]
         public decimal? Quality { get; set; }
     }
 }

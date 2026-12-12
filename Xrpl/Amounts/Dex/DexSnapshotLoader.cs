@@ -368,7 +368,10 @@ namespace Xrpl.Amounts
                     return;
 
                 offers.Add(offer);
-                if (fundsFromBook && funds != null && !readAnyway.Contains(offer.Account))
+
+                // An LP token's offer owner is read in full: whether it may hold the LP token
+                // depends on its lines to the pool's assets, which the book does not report.
+                if (fundsFromBook && funds != null && !readAnyway.Contains(offer.Account) && !TradesLpToken(offer))
                 {
                     if (!bookOwners.TryGetValue(offer.Account, out List<DexOffer> owned))
                         bookOwners[offer.Account] = owned = new List<DexOffer>();
@@ -415,6 +418,58 @@ namespace Xrpl.Amounts
                     pools.Add(pool);
                     AddHolding(pool.Account, pool.Balance.Asset);
                     AddHolding(pool.Account, pool.Balance2.Asset);
+                }
+            }
+
+            await AddLpTokenPoolsAsync().ConfigureAwait(false);
+
+            // fixCleanup3_5_0 lets only an account authorized for both of a pool's assets hold its
+            // LP token: for each LP token the transaction or a book trades, the pool, and the lines
+            // or MPTokens of the pool's assets of everyone who would hold or give the LP token.
+            async Task AddLpTokenPoolsAsync()
+            {
+                List<IssuedCurrency> lpTokens = new List<IssuedCurrency>();
+                foreach (IssuedCurrency asset in books.SelectMany(b => new[] { b.In, b.Out }).Concat(new[] { request.SendMax, request.Deliver }))
+                {
+                    if (asset != null && IsLpTokenCode(asset) && !lpTokens.Exists(t => XrplAmount.SameAsset(t, asset)))
+                        lpTokens.Add(asset);
+                }
+
+                foreach (IssuedCurrency lpToken in lpTokens)
+                {
+                    DexAmmPool pool = pools.Find(p => string.Equals(p.Account, lpToken.Issuer, StringComparison.Ordinal));
+                    if (pool == null)
+                    {
+                        pool = await PoolAsync(client, new AMMInfoRequest { AmmAccount = lpToken.Issuer, LedgerIndex = at }, cancellationToken).ConfigureAwait(false);
+                        if (pool == null)
+                            continue;
+
+                        pools.Add(pool);
+                        AddHolding(pool.Account, pool.Balance.Asset);
+                        AddHolding(pool.Account, pool.Balance2.Asset);
+                    }
+
+                    if (pool.LpTokenCurrency != null && !string.Equals(pool.LpTokenCurrency, lpToken.Currency, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    HashSet<string> holders = new HashSet<string>(StringComparer.Ordinal) { request.Source, request.Destination };
+                    foreach (DexOffer offer in offers)
+                    {
+                        if (XrplAmount.SameAsset(offer.TakerPays.Asset, lpToken) || XrplAmount.SameAsset(offer.TakerGets.Asset, lpToken))
+                            holders.Add(offer.Account);
+                    }
+
+                    foreach (IssuedCurrency poolAsset in new[] { pool.Balance.Asset, pool.Balance2.Asset })
+                    {
+                        AddIssuer(accounts, poolAsset);
+                        foreach (string holder in holders.Where(h => !string.IsNullOrEmpty(h) && h != DexSnapshot.UnlimitedTaker))
+                        {
+                            if (XrplAmount.KindOf(poolAsset) == AmountKind.Iou)
+                                AddLine(lines, holder, poolAsset.Issuer, poolAsset.Currency);
+                            else
+                                AddHolding(holder, poolAsset);
+                        }
+                    }
                 }
             }
 
@@ -1024,18 +1079,31 @@ namespace Xrpl.Amounts
             };
         }
 
-        private static async Task<DexAmmPool> PoolAsync(
+        private static Task<DexAmmPool> PoolAsync(
             IXrplClient client,
             IssuedCurrency asset,
             IssuedCurrency asset2,
             LedgerIndex at,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken) =>
+            PoolAsync(client, new AMMInfoRequest { Asset = asset, Asset2 = asset2, LedgerIndex = at }, cancellationToken);
+
+        /// <summary>
+        /// An LP token's currency: 160 bits starting with 0x03, the code <c>ammLPTCurrency</c> gives
+        /// every pool, so only such a currency costs an <c>amm_info</c> read.
+        /// </summary>
+        private static bool IsLpTokenCode(IssuedCurrency asset) =>
+            XrplAmount.KindOf(asset) == AmountKind.Iou && asset.Currency is { Length: 40 } code &&
+            code.StartsWith("03", StringComparison.Ordinal);
+
+        private static bool TradesLpToken(DexOffer offer) => IsLpTokenCode(offer.TakerPays.Asset) || IsLpTokenCode(offer.TakerGets.Asset);
+
+        private static async Task<DexAmmPool> PoolAsync(IXrplClient client, AMMInfoRequest request, CancellationToken cancellationToken)
         {
             AMMInfo amm;
             try
             {
                 AMMInfoResponse response = await client
-                    .AmmInfo(new AMMInfoRequest { Asset = asset, Asset2 = asset2, LedgerIndex = at }, cancellationToken)
+                    .AmmInfo(request, cancellationToken)
                     .Typed()
                     .ConfigureAwait(false);
                 amm = response?.Amm;
@@ -1071,6 +1139,7 @@ namespace Xrpl.Amounts
                 SlotAccount = amm.AuctionSlot?.Account,
                 SlotAuthAccounts = authorized,
                 SlotExpiration = amm.AuctionSlot?.Expiration is { } expiration ? DateTimeUtils.ToRippleTime(expiration) : null,
+                LpTokenCurrency = amm.LPTokenBalance.CurrencyCode,
             };
         }
 
