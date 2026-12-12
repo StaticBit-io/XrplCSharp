@@ -15,6 +15,39 @@ namespace Xrpl.BinaryCodec.Binary
         protected internal int Size;
         /// <summary> cursor position </summary>
         protected internal int Cursor;
+
+        /// <summary>
+        /// The deepest a field may sit below the outermost object, as rippled's <c>STVar</c> and
+        /// <c>STObject</c> allow: <c>depth &gt; 10</c> throws there.
+        /// </summary>
+        internal const int MaxNestingDepth = 10;
+
+        private int _depth;
+
+        /// <summary>
+        /// Enters the level of a field about to be parsed, refusing it past
+        /// <see cref="MaxNestingDepth"/>. Pair every call with <see cref="ExitNested"/> in a
+        /// <c>finally</c>.
+        /// </summary>
+        /// <remarks>
+        /// Objects and arrays parse recursively, so without the bound a blob of nothing but their
+        /// headers recursed until the stack overflowed - which no <c>catch</c> stops, so one
+        /// hostile blob ended the process of any service decoding untrusted input. The depth lives
+        /// on the parser because every nested reader is handed the same instance.
+        /// </remarks>
+        /// <exception cref="BinaryCodecException">The field would sit deeper than <see cref="MaxNestingDepth"/>.</exception>
+        internal void EnterNested()
+        {
+            if (_depth >= MaxNestingDepth)
+            {
+                throw new BinaryCodecException($"Maximum nesting depth of {MaxNestingDepth} exceeded");
+            }
+
+            _depth++;
+        }
+
+        /// <summary> Leaves the level <see cref="EnterNested"/> entered. </summary>
+        internal void ExitNested() => _depth--;
         /// <summary> END of parser </summary>
         /// <returns>bool result</returns>
         public bool End() => Cursor >= Size;

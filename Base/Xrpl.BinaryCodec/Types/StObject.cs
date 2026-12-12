@@ -137,7 +137,16 @@ namespace Xrpl.BinaryCodec.Types
                     break;
                 }
                 var sizeHint = field.IsVlEncoded ? parser.ReadVlLength() : (int?)null;
-                var st = field.FromParser(parser, sizeHint);
+                ISerializedType st;
+                parser.EnterNested();
+                try
+                {
+                    st = field.FromParser(parser, sizeHint);
+                }
+                finally
+                {
+                    parser.ExitNested();
+                }
                 so.Fields[field] = st ?? throw new InvalidOperationException("Parsed " + field + " as null");
             }
             return so;

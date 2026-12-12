@@ -71,7 +71,16 @@ namespace Xrpl.BinaryCodec.Types
                 }
                 var so = new StObject();
                 var sizeHint = field.IsVlEncoded ? parser.ReadVlLength() : (int?)null;
-                so.Fields[field] = field.FromParser(parser);
+                // An element is an object one level below its array, as in rippled's STArray
+                parser.EnterNested();
+                try
+                {
+                    so.Fields[field] = field.FromParser(parser);
+                }
+                finally
+                {
+                    parser.ExitNested();
+                }
                 stArray.Add(so);
             }
             return stArray;
