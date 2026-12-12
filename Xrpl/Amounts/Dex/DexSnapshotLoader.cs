@@ -668,13 +668,10 @@ namespace Xrpl.Amounts
 
         /// <summary>
         /// <see cref="DexSnapshot.UnlimitedTaker"/>: the most XRP there is, plenty of each issued
-        /// currency it holds or pays through, and room for anything it receives.
-        /// </summary>
-        /// <summary>
-        /// <see cref="DexSnapshot.UnlimitedTaker"/>'s account and lines: authorized, holding plenty,
-        /// to the peers of its planned steps, to what it pays and receives, and to the issued-currency
-        /// assets of the pools whose LP token it moves, which <c>fixCleanup3_5_0</c> checks it is
-        /// authorized for.
+        /// currency it holds or pays through, and room for anything it receives. Its lines are
+        /// authorized: to the peers of its planned steps, to what it pays and receives, and to the
+        /// issued-currency assets of the pools whose LP token it moves, which <c>fixCleanup3_5_0</c>
+        /// checks it is authorized for.
         /// </summary>
         internal static void AddUnlimitedTaker(
             StrandBuilder.Request request,
