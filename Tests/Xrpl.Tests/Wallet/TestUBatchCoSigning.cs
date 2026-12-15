@@ -149,6 +149,31 @@ namespace Xrpl.Tests.Wallet.Tests
         }
 
         [TestMethod]
+        [DataRow(24, false)]
+        [DataRow(25, true)]
+        public void TestUValidateBatch_BatchSignersCount_CappedAt24(int count, bool throws)
+        {
+            // rippled Batch::preflight: more than kMaxBatchSigners (8 * 3) is temARRAY_TOO_LARGE
+            JsonObject outer = OuterBatch(
+                InnerPayment(Other.ClassicAddress),
+                InnerPayment(Root.ClassicAddress, new JsonObject { ["Amount"] = "3000000" }));
+            JsonArray batchSigners = new JsonArray();
+            for (int i = 0; i < count; i++)
+                batchSigners.Add(new JsonObject { ["BatchSigner"] = new JsonObject { ["Account"] = XrplWallet.Generate().ClassicAddress } });
+            outer["BatchSigners"] = batchSigners;
+            Dictionary<string, object> batch = ToDict(outer);
+
+            if (!throws)
+            {
+                Validation.ValidateBatch(batch);
+                return;
+            }
+
+            var ex = Assert.ThrowsExactly<System.ArgumentException>(() => Validation.ValidateBatch(batch));
+            StringAssert.Contains(ex.Message, "temARRAY_TOO_LARGE");
+        }
+
+        [TestMethod]
         public void TestUValidateBatch_OuterReserveSponsorship_Throws()
         {
             Dictionary<string, object> batch = ToDict(OuterBatch(

@@ -39,6 +39,34 @@ namespace Xrpl.BinaryCodec.Tests
         }
 
         [TestMethod]
+        public void MptAmount_NegativeZero_IsEncodedAsPositiveZero()
+        {
+            Amount amount = Amount.FromJson(MptAmountJson("-0"));
+            Assert.AreEqual("0", amount.ToJson()["value"]!.GetValue<string>());
+        }
+
+        [TestMethod]
+        public void MptAmount_ExponentFormBeyondInt64Max_Throws()
+        {
+            Assert.ThrowsExactly<BinaryCodecException>(() => Amount.FromJson(MptAmountJson("1e19")));
+        }
+
+        /// <summary>
+        /// rippled fixCleanup3_4_0 (NFTokenHelpers.cpp) refuses a non-native amount whose currency is
+        /// the code XRP; the encoder never accepts an issued amount with that currency.
+        /// </summary>
+        [TestMethod]
+        public void IssuedAmount_WithCurrencyXrp_Throws()
+        {
+            Assert.ThrowsExactly<InvalidJsonException>(() => Amount.FromJson(new JsonObject
+            {
+                ["currency"] = "XRP",
+                ["issuer"] = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",
+                ["value"] = "1",
+            }));
+        }
+
+        [TestMethod]
         public void MptAmount_NegativeInteger_Accepted()
         {
             Amount amount = Amount.FromJson(MptAmountJson("-5"));

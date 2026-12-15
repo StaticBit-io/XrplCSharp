@@ -361,6 +361,72 @@ public class TestUPaymentFlow
 
         Assert.AreEqual("tecNO_DST", PaymentFlow.Evaluate(snapshot, payment, new LedgerRules { FixCleanup3_5_0 = true }).EngineResult);
     }
+
+    /// <summary>
+    /// A 100 XRP fee dwarfs the 10 XRP reserve: alice holds 30 XRP, so she covers 15 XRP plus the
+    /// reserve but not 15 XRP plus the fee.
+    /// </summary>
+    private static (DexSnapshot Snapshot, Payment Payment) XrpPaymentWorld()
+    {
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = 800_000_000,
+            ReserveBase = 10_000_000,
+            ReserveIncrement = 2_000_000,
+            Accounts = new[]
+            {
+                new DexAccount { Address = Alice, Balance = 30_000_000 },
+                new DexAccount { Address = Bob, Balance = 10_000_000_000 },
+                new DexAccount { Address = Carol, Balance = 10_000_000_000 },
+            },
+        };
+        Payment payment = new Payment
+        {
+            Account = Alice,
+            Destination = Bob,
+            Amount = new Currency { Value = "15000000" },
+            Fee = new Currency { Value = "100000000" },
+        };
+        return (snapshot, payment);
+    }
+
+    /// <summary>
+    /// rippled #6568, <c>Payment::doApply</c>: a sender who is not the fee payer keeps only its
+    /// reserve; the fee is the payer's, so the sender's balance is not charged with it.
+    /// </summary>
+    [TestMethod]
+    public void XrpPayment_FromDelegatedSender_OnlyKeepsTheReserve()
+    {
+        (DexSnapshot snapshot, Payment payment) = XrpPaymentWorld();
+        payment.Delegate = Carol;
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, payment);
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(XrplAmount.FromUnits(Xrp, AmountKind.Xrp, -15_000_000), result.BalanceChanges.Single(c => c.Account == Alice).Change);
+        Assert.AreEqual(XrplAmount.FromUnits(Xrp, AmountKind.Xrp, -100_000_000), result.BalanceChanges.Single(c => c.Account == Carol).Change);
+    }
+
+    [TestMethod]
+    public void XrpPayment_FromSelfPayingSender_KeepsTheFeeToo()
+    {
+        (DexSnapshot snapshot, Payment payment) = XrpPaymentWorld();
+
+        Assert.AreEqual("tecUNFUNDED_PAYMENT", PaymentFlow.Evaluate(snapshot, payment).EngineResult);
+    }
+
+    [TestMethod]
+    public void XrpPayment_WithSponsorPayingTheFee_OnlyKeepsTheReserve()
+    {
+        (DexSnapshot snapshot, Payment payment) = XrpPaymentWorld();
+        payment.Sponsor = Carol;
+        payment.SponsorFlags = SponsorCoverage.spfSponsorFee;
+
+        Assert.AreEqual("tesSUCCESS", PaymentFlow.Evaluate(snapshot, payment).EngineResult);
+
+        payment.SponsorFlags = SponsorCoverage.spfSponsorReserve;
+        Assert.AreEqual("tecUNFUNDED_PAYMENT", PaymentFlow.Evaluate(snapshot, payment).EngineResult);
+    }
 }
 
 internal static class TestAmountExtensions

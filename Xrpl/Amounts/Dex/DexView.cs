@@ -594,15 +594,16 @@ namespace Xrpl.Amounts
     internal sealed class DexWorld
     {
         /// <exception cref="ArgumentException">The snapshot lists a trust line or an MPT holding twice, or a hybrid offer names no domain.</exception>
-        internal DexWorld(DexSnapshot snapshot, string feeAccount = null, ulong fee = 0)
-            : this(DexIndex.Of(snapshot), feeAccount, fee)
+        internal DexWorld(DexSnapshot snapshot, string feeAccount = null, ulong fee = 0, string feePayer = null)
+            : this(DexIndex.Of(snapshot), feeAccount, fee, feePayer)
         {
         }
 
-        internal DexWorld(DexIndex index, string feeAccount = null, ulong fee = 0)
+        internal DexWorld(DexIndex index, string feeAccount = null, ulong fee = 0, string feePayer = null)
         {
             Index = index ?? throw new ArgumentNullException(nameof(index));
             FeeAccount = feeAccount;
+            FeePayer = feePayer ?? feeAccount;
             Fee = fee;
             Accounts = new DexAccounts(index.Accounts);
         }
@@ -613,6 +614,13 @@ namespace Xrpl.Amounts
 
         /// <summary>The account that paid the transaction's fee, charged before anything moves.</summary>
         internal string FeeAccount { get; }
+
+        /// <summary>
+        /// The account whose balance carries the fee (<c>STTx::getFeePayerID</c>): the sender, unless a
+        /// delegate or a fee sponsor pays. <see cref="FeeAccount"/> stays the sender, whose sequence
+        /// or ticket the transaction consumes.
+        /// </summary>
+        internal string FeePayer { get; }
 
         /// <summary>The fee, in drops.</summary>
         internal ulong Fee { get; }
@@ -1069,7 +1077,7 @@ namespace Xrpl.Amounts
         internal XrplAmount SnapshotBalance(HoldingKey key)
         {
             XrplAmount start = Initial(key).Current;
-            if (key.Issuer.Length == 0 && string.Equals(key.Account, World.FeeAccount, StringComparison.Ordinal) &&
+            if (key.Issuer.Length == 0 && string.Equals(key.Account, World.FeePayer, StringComparison.Ordinal) &&
                 World.Accounts.TryGetValue(key.Account, out DexAccount account))
             {
                 return XrplAmount.FromUnits(start.Asset, AmountKind.Xrp, checked((long)account.Balance));
@@ -1193,7 +1201,7 @@ namespace Xrpl.Amounts
             if (exists)
             {
                 ulong drops = dex.Balance;
-                if (string.Equals(account, World.FeeAccount, StringComparison.Ordinal))
+                if (string.Equals(account, World.FeePayer, StringComparison.Ordinal))
                     drops = drops >= World.Fee ? drops - World.Fee : 0;
                 balance = XrplAmount.FromUnits(XrpAsset, AmountKind.Xrp, checked((long)drops));
             }
@@ -1913,6 +1921,34 @@ namespace Xrpl.Amounts
             return issuance.CanTransfer ? null : "tecNO_AUTH";
         }
 
+        /// <summary>
+        /// <c>canTransferLPToken</c>: null unless <paramref name="lpTokenIssuer"/> is an AMM account
+        /// and a pool asset is an MPT that may not move from <paramref name="from"/> to
+        /// <paramref name="to"/>, in which case the <c>canTransfer</c> error. Like rippled, it reads
+        /// the issuer's AMM only, not the LP token's currency.
+        /// </summary>
+        internal string CanTransferLpToken(string from, string to, string lpTokenIssuer)
+        {
+            if (string.IsNullOrEmpty(lpTokenIssuer) || !World.PoolAccounts.Contains(lpTokenIssuer))
+                return null;
+
+            foreach (DexAmmPool pool in World.Pools)
+            {
+                if (!string.Equals(pool.Account, lpTokenIssuer, StringComparison.Ordinal))
+                    continue;
+
+                foreach (IssuedCurrency poolAsset in new[] { pool.Balance.Asset, pool.Balance2.Asset })
+                {
+                    if (XrplAmount.KindOf(poolAsset) == AmountKind.Mpt && CanTransfer(poolAsset, from, to) is { } refused)
+                        return refused;
+                }
+
+                return null;
+            }
+
+            return null;
+        }
+
         /// <summary><c>accountHolds</c> with <c>ZeroIfFrozen</c> (and for an MPT <c>ZeroIfUnauthorized</c>).</summary>
         internal XrplAmount AccountHolds(string account, IssuedCurrency asset)
         {
@@ -1923,6 +1959,10 @@ namespace Xrpl.Amounts
 
             HoldingKey key = HoldingKey.Of(account, asset);
             if (!Read(key).Exists || IsFrozen(account, asset) || IsDeepFrozen(account, asset))
+                return XrplAmount.Zero(asset);
+
+            // getLineIfUsable (rippled #7418): an LP token with an untransferable MPT in its pool is not spendable.
+            if (CanTransferLpToken(account, account, asset.Issuer) != null)
                 return XrplAmount.Zero(asset);
 
             return Spendable(key).WithAsset(asset);

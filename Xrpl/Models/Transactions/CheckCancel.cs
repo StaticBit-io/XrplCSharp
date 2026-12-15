@@ -52,6 +52,10 @@ namespace Xrpl.Models.Transactions
             Common.ValidateBaseTransaction(tx);
             if (tx.TryGetValue("CheckID", out var CheckID) && CheckID is not string {})
                 throw new ValidationException("CheckCancel: invalid CheckID");
+            // rippled 3.5.0 CheckCancel.cpp preflight, gated on fixCleanup3_3_0 (earlier nodes answer
+            // tecNO_ENTRY: no check has a zero id, so the transaction can never succeed).
+            if (Common.IsZeroHash256(CheckID))
+                throw new ValidationException("CheckCancel: CheckID must not be zero");
         }
     }
 
