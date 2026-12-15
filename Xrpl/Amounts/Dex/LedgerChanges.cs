@@ -98,7 +98,7 @@ namespace Xrpl.Amounts
 
             HashSet<HoldingKey> keys = new HashSet<HoldingKey>(final.TouchedHoldings());
             if (world.Fee > 0)
-                keys.Add(HoldingKey.Of(world.FeeAccount, new IssuedCurrency { Currency = "XRP" }));
+                keys.Add(HoldingKey.Of(world.FeePayer, new IssuedCurrency { Currency = "XRP" }));
 
             List<BalanceChange> balances = new List<BalanceChange>();
             foreach (HoldingKey key in keys)

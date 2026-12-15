@@ -186,6 +186,10 @@ namespace Xrpl.Models.Transactions
                     throw new ValidationException("OfferCreate: DomainID must be a string");
                 if (domainIdStr.Length != 64 || !System.Text.RegularExpressions.Regex.IsMatch(domainIdStr, "^[0-9A-Fa-f]{64}$"))
                     throw new ValidationException("OfferCreate: DomainID must be a 64-character hexadecimal string (256-bit hash)");
+                // rippled 3.5.0 OfferCreate.cpp preflight, gated on fixCleanup3_2_0: a zero id cannot be
+                // a PermissionedDomain keylet.
+                if (Common.IsZeroHash256(domainIdStr))
+                    throw new ValidationException("OfferCreate: DomainID must not be zero");
             }
 
             if (tx.TryGetValue("Flags", out var flags) && flags is uint flagValue)

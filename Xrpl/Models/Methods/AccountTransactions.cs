@@ -326,15 +326,17 @@ namespace Xrpl.Models.Methods
     public class AccountTransactionsDelegateFilter
     {
         /// <summary>
-        /// <c>"actor"</c> for transactions the account sent on behalf of another account,
-        /// <c>"authorizer"</c> for transactions another account sent on its behalf.
+        /// <c>"actor"</c> for transactions owned by the requested account but signed by another
+        /// account (the delegate), <c>"authorizer"</c> for transactions signed by the requested
+        /// account on behalf of another account (the delegator).
         /// </summary>
         [JsonPropertyName("delegate_filter")]
         public string DelegateFilter { get; set; }
 
         /// <summary>
-        /// The other side of the delegation: the delegating account for <c>"actor"</c>, the
-        /// delegate for <c>"authorizer"</c>. Omitted matches any counterparty.
+        /// Narrows the filter to one counterparty: the specific signer (delegate) for
+        /// <c>"actor"</c>, the specific owner (delegator) for <c>"authorizer"</c>. Omitted matches
+        /// any counterparty.
         /// </summary>
         [JsonPropertyName("counter_party")]
         public string CounterParty { get; set; }

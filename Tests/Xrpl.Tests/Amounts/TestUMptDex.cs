@@ -525,4 +525,74 @@ public class TestUMptDex
         StringAssert.EndsWith(open, "0000000000000000");
         Assert.AreEqual(64, both.Length);
     }
+    private const string Amm = "amm";
+    private const string LpCode = "0300000000000000000000000000000000000001";
+    private static readonly IssuedCurrency Lpt = new IssuedCurrency { Currency = LpCode, Issuer = Amm };
+
+    /// <summary>
+    /// An Usd(MPT)/XRP pool whose LP token alice and bob hold lines for; alice holds 10 of it.
+    /// </summary>
+    private static DexSnapshot LpTokenPoolWorld(bool canTransfer)
+    {
+        DexTrustLine Line(string holder, string balance) => new DexTrustLine
+        {
+            Account = holder,
+            Balance = XrplAmount.Parse(Lpt, balance),
+            Limit = XrplAmount.Parse(Lpt, "9999999999999999e80"),
+            PeerAuthorized = true,
+        };
+
+        return new DexSnapshot
+        {
+            ParentCloseTime = 800_000_000,
+            ReserveBase = 10_000_000,
+            ReserveIncrement = 2_000_000,
+            Accounts = new[] { Account(Alice), Account(Bob), Account(Gw), Account(Amm) },
+            MptIssuances = new[] { Issuance(UsdId, 1000, canTransfer: canTransfer) },
+            MptHoldings = new[] { Holding(Amm, UsdId, 500) },
+            TrustLines = new[] { Line(Alice, "10"), Line(Bob, "0") },
+            Pools = new[] { new DexAmmPool { Account = Amm, Balance = Units(Usd, 500), Balance2 = Drops(500_000_000), LpTokenCurrency = LpCode } },
+        };
+    }
+
+    private static Payment LpTokenPay(string from, string to) =>
+        new Payment { Account = from, Destination = to, Amount = XrplAmount.Parse(Lpt, "1").ToCurrency(), Fee = new Currency { Value = "10" } };
+
+    /// <summary>
+    /// rippled #7418, <c>DirectStepI::check</c> with <c>canTransferLPToken</c>: an LP token does not
+    /// redeem through its AMM while a pool asset is an MPT that forbids transfers between the
+    /// accounts, and does once the MPT may be transferred.
+    /// </summary>
+    [TestMethod]
+    public void LpTokenPayment_ThroughAmmWithUntransferableMpt_IsRefused()
+    {
+        Assert.AreEqual("tecNO_AUTH", PaymentFlow.Evaluate(LpTokenPoolWorld(canTransfer: false), LpTokenPay(Alice, Bob), V2).EngineResult);
+        Assert.AreEqual("tesSUCCESS", PaymentFlow.Evaluate(LpTokenPoolWorld(canTransfer: true), LpTokenPay(Alice, Bob), V2).EngineResult);
+    }
+
+    /// <summary>
+    /// The issuer of the pool's MPT is exempt from <c>canTransfer</c>: it redeems the LP token it holds.
+    /// </summary>
+    [TestMethod]
+    public void LpTokenPayment_FromThePoolMptIssuer_IsNotRefused()
+    {
+        DexSnapshot snapshot = LpTokenPoolWorld(canTransfer: false);
+        DexSnapshot issuerHolds = new DexSnapshot
+        {
+            ParentCloseTime = snapshot.ParentCloseTime,
+            ReserveBase = snapshot.ReserveBase,
+            ReserveIncrement = snapshot.ReserveIncrement,
+            Accounts = snapshot.Accounts,
+            MptIssuances = snapshot.MptIssuances,
+            MptHoldings = snapshot.MptHoldings,
+            TrustLines = new[]
+            {
+                new DexTrustLine { Account = Gw, Balance = XrplAmount.Parse(Lpt, "10"), Limit = XrplAmount.Parse(Lpt, "9999999999999999e80"), PeerAuthorized = true },
+                snapshot.TrustLines.Single(l => l.Account == Bob),
+            },
+            Pools = snapshot.Pools,
+        };
+
+        Assert.AreEqual("tesSUCCESS", PaymentFlow.Evaluate(issuerHolds, LpTokenPay(Gw, Bob), V2).EngineResult);
+    }
 }

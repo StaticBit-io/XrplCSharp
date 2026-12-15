@@ -1,5 +1,32 @@
 # Changes
 
+## 11.32.0.0 15/12/2026
+
+Fixes from the xrpld 3.1.3 to 3.4.1 release notes that the SDK had not picked up:
+
+Payment engine (`PaymentFlow`):
+
+* An LP token cannot move through its AMM while an MPT in the pool forbids the transfer (rippled #7418, `canTransferLPToken`). `DirectStep.Check` refuses such a hop after the freeze check with the `canTransfer` error (`tecNO_AUTH`), and `DexView.AccountHolds` reads such an LP token as zero (`getLineIfUsable`). No amendment check: only MPTokensV2 puts an MPT in a pool. New internal `DexView.CanTransferLpToken`
+* XRP payment reserve when the sender does not pay the fee (rippled #6568). A sender whose fee a delegate or a fee sponsor (`spfSponsorFee`) pays must keep the reserve only, not `max(reserve, fee)`. `DexWorld.FeePayer` (new, internal; `STTx::getFeePayerID` through `GetFeePayer`) now carries the fee: the fee debit in the view, `LedgerChanges` and the rolled snapshot follow it. `FeeAccount` stays the sender, whose sequence or ticket is consumed. `OfferCreateCrossing` still charges the fee to the sender
+* Tests: `TestUMptDex.LpTokenPayment_ThroughAmmWithUntransferableMpt_IsRefused`, `LpTokenPayment_FromThePoolMptIssuer_IsNotRefused`; `TestUPaymentFlow.XrpPayment_FromDelegatedSender_OnlyKeepsTheReserve`, `XrpPayment_FromSelfPayingSender_KeepsTheFeeToo`, `XrpPayment_WithSponsorPayingTheFee_OnlyKeepsTheReserve`
+
+Models:
+
+* Validators reject an all-zero 256-bit ID, which no ledger object can have: `Payment.DomainID`, `OfferCreate.DomainID`, `NFTokenCancelOffer.NFTokenOffers` (any element), `PaymentChannelClaim.Channel`, `PaymentChannelFund.Channel` (rippled `fixCleanup3_2_0`), `CheckCash.CheckID`, `CheckCancel.CheckID` (`fixCleanup3_3_0`). The check is unconditional: without the amendment the node answers `tecNO_ENTRY` (or a no-op `tesSUCCESS` for `NFTokenCancelOffer`) instead of `temMALFORMED`. New `Common.IsZeroHash256`
+* `LedgerStateFix` validation: `LedgerFixType` must be numeric; type 1 (NFToken page link) requires `Owner` and forbids `BookDirectory`; type 2 (book exchange rate) requires `BookDirectory`, forbids `Owner` and rejects a zero `BookDirectory`; any other type throws (rippled `tefINVALID_LEDGER_FIX_TYPE`)
+* `ServerDefinitions` reads the sections `server_definitions` returns since xrpld 3.3.0: `TransactionFormats` and `LedgerEntryFormats` (new `ServerDefinitionsFormatField`, `ServerDefinitionsOptionality`), `TransactionFlags`, `LedgerEntryFlags`, `AccountSetFlags`. They are null from an older node
+* `AccountTransactionsDelegateFilter`: the XML docs of `DelegateFilter` values were inverted. `actor` is a transaction of the requested account signed by its delegate; `authorizer` is one the requested account signed as a delegate for another
+* Tests: `TestUZeroIdAndFormats`
+
+Sugar:
+
+* `Autofill` fee for `LoanPay` follows rippled `LoanPay::calculateBaseFee`: a late loan pays the base fee only (`LoanPayments.IsPaymentLate`, due instant late unless `fixCleanup3_4_0`), and the 20-increment cap applies only under `fixCleanup3_1_3`. This adds two requests to the autofill of a `LoanPay`: `feature` (through `LedgerRules.FromNodeAsync`; default rules if it fails) and the closed ledger's close time
+* Tests: `TestUAutofillFees.TestUCalculateFee_LoanPay_LateLoan_UsesBaseFee`, `LoanNotYetDue_ChargesIncrements`, `AtDueInstant_FollowsFixCleanup3_4_0`, `WithoutFixCleanup3_1_3_IsNotCapped`, `WithFixCleanup3_1_3_IsCapped`
+
+Binary codec: tests only, pinning behaviour the codec already had: `TestUMinorFixes.IssuedAmount_WithCurrencyXrp_Throws`, `MptAmount_NegativeZero_IsEncodedAsPositiveZero`, `MptAmount_ExponentFormBeyondInt64Max_Throws`
+
+* `Xrpl` is 11.32.0.0
+
 ## 11.31.0.0 12/12/2026
 
 xrpld 3.5.0 API changes the models lacked:

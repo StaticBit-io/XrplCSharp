@@ -787,6 +787,103 @@ public class TestUAutofillFees
         Assert.AreEqual("240", tx["Fee"]);
     }
 
+    private static Dictionary<string, FeatureInfo> Amendments(params (string Name, bool Enabled)[] features)
+    {
+        Dictionary<string, FeatureInfo> result = new Dictionary<string, FeatureInfo>();
+        for (int i = 0; i < features.Length; i++)
+            result[i.ToString("X64")] = new FeatureInfo { Name = features[i].Name, Enabled = features[i].Enabled };
+        return result;
+    }
+
+    private static readonly DateTime ClosedAt = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>rippled LoanPay.cpp: a loan past NextPaymentDueDate is charged the normal cost.</summary>
+    [TestMethod]
+    public async Task TestUCalculateFee_LoanPay_LateLoan_UsesBaseFee()
+    {
+        var client = new FeeTestClient(MAINNET_BASE_FEE, RESERVE_INC)
+        {
+            LoanEntry = CreateLoan(paymentRemaining: 50, nextPaymentDueDate: ClosedAt.AddSeconds(-10)),
+            ClosedLedgerCloseTime = ClosedAt,
+        };
+        var tx = CreateLoanPayTx(amount: "1000");
+
+        await client.CalculateFeePerTransactionType(tx);
+
+        Assert.AreEqual("12", tx["Fee"]);
+    }
+
+    [TestMethod]
+    public async Task TestUCalculateFee_LoanPay_LoanNotYetDue_ChargesIncrements()
+    {
+        var client = new FeeTestClient(MAINNET_BASE_FEE, RESERVE_INC)
+        {
+            LoanEntry = CreateLoan(paymentRemaining: 50, nextPaymentDueDate: ClosedAt.AddSeconds(10)),
+            ClosedLedgerCloseTime = ClosedAt,
+        };
+        var tx = CreateLoanPayTx(amount: "1000"); // 10 payments -> 2 increments
+
+        await client.CalculateFeePerTransactionType(tx);
+
+        Assert.AreEqual("24", tx["Fee"]);
+    }
+
+    /// <summary>The due instant itself is on time from fixCleanup3_4_0 (exclusive), late before it (inclusive).</summary>
+    [TestMethod]
+    public async Task TestUCalculateFee_LoanPay_AtDueInstant_FollowsFixCleanup3_4_0()
+    {
+        var onTime = new FeeTestClient(MAINNET_BASE_FEE, RESERVE_INC)
+        {
+            LoanEntry = CreateLoan(paymentRemaining: 50, nextPaymentDueDate: ClosedAt),
+            ClosedLedgerCloseTime = ClosedAt,
+            FeatureSet = Amendments(("fixCleanup3_1_3", true), ("fixCleanup3_4_0", true)),
+        };
+        var txOnTime = CreateLoanPayTx(amount: "1000");
+        await onTime.CalculateFeePerTransactionType(txOnTime);
+        Assert.AreEqual("24", txOnTime["Fee"]);
+
+        var late = new FeeTestClient(MAINNET_BASE_FEE, RESERVE_INC)
+        {
+            LoanEntry = CreateLoan(paymentRemaining: 50, nextPaymentDueDate: ClosedAt),
+            ClosedLedgerCloseTime = ClosedAt,
+            FeatureSet = Amendments(("fixCleanup3_1_3", true), ("fixCleanup3_4_0", false)),
+        };
+        var txLate = CreateLoanPayTx(amount: "1000");
+        await late.CalculateFeePerTransactionType(txLate);
+        Assert.AreEqual("12", txLate["Fee"]);
+    }
+
+    /// <summary>rippled LoanPay.cpp caps the increments only when fixCleanup3_1_3 is enabled.</summary>
+    [TestMethod]
+    public async Task TestUCalculateFee_LoanPay_WithoutFixCleanup3_1_3_IsNotCapped()
+    {
+        var client = new FeeTestClient(MAINNET_BASE_FEE, RESERVE_INC)
+        {
+            LoanEntry = CreateLoan(paymentRemaining: 500),
+            FeatureSet = Amendments(("fixCleanup3_1_3", false)),
+        };
+        var tx = CreateLoanPayTx(amount: "1000000"); // 10000 payments / 5 = 2000 increments
+
+        await client.CalculateFeePerTransactionType(tx);
+
+        Assert.AreEqual("24000", tx["Fee"]);
+    }
+
+    [TestMethod]
+    public async Task TestUCalculateFee_LoanPay_WithFixCleanup3_1_3_IsCapped()
+    {
+        var client = new FeeTestClient(MAINNET_BASE_FEE, RESERVE_INC)
+        {
+            LoanEntry = CreateLoan(paymentRemaining: 500),
+            FeatureSet = Amendments(("fixCleanup3_1_3", true)),
+        };
+        var tx = CreateLoanPayTx(amount: "1000000");
+
+        await client.CalculateFeePerTransactionType(tx);
+
+        Assert.AreEqual("240", tx["Fee"]);
+    }
+
     [TestMethod]
     public async Task TestUCalculateFee_LoanPay_LoanNotFound_UsesBaseFee()
     {
@@ -898,8 +995,10 @@ public class TestUAutofillFees
         uint paymentRemaining,
         string periodicPayment = "100",
         string loanServiceFee = "0",
-        int loanScale = 0) => new()
+        int loanScale = 0,
+        DateTime? nextPaymentDueDate = null) => new()
         {
+            NextPaymentDueDate = nextPaymentDueDate,
             PaymentRemaining = paymentRemaining,
             PeriodicPayment = XrplNumber.Parse(periodicPayment),
             LoanServiceFee = XrplNumber.Parse(loanServiceFee),
@@ -1026,7 +1125,18 @@ internal class FeeTestClient : IXrplClient
         return Task.FromResult(new XrplResponse<ServerState>(state, default, null, null, null, null, false));
     }
 
-    public Task<XrplResponse<ServerFeatures>> ServerFeatures(string feature = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    /// <summary>Amendments reported by <see cref="ServerFeatures"/>; null makes the call fail.</summary>
+    public Dictionary<string, FeatureInfo>? FeatureSet { get; set; }
+
+    /// <summary>Close time of the closed ledger reported by <see cref="Ledger"/>; null makes the call fail.</summary>
+    public DateTime? ClosedLedgerCloseTime { get; set; }
+
+    public Task<XrplResponse<ServerFeatures>> ServerFeatures(string feature = null, CancellationToken cancellationToken = default)
+    {
+        if (FeatureSet is null)
+            throw new NotImplementedException();
+        return Task.FromResult(new XrplResponse<ServerFeatures>(new ServerFeatures { Features = FeatureSet }, default, null, null, null, null, false));
+    }
 
     public Task<uint> GetLedgerIndex(CancellationToken cancellationToken = default) => Task.FromResult(100u);
     // virtual, so a test that needs a balance can answer one without a second 180-line
@@ -1071,7 +1181,13 @@ internal class FeeTestClient : IXrplClient
     public Task<XrplResponse<AccountTransactions>> AccountTransactions(AccountTransactionsRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public Task<XrplResponse<GatewayBalancesResponse>> GatewayBalances(GatewayBalancesRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public Task<XrplResponse<NoRippleCheck>> NoRippleCheck(NoRippleCheckRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public Task<XrplResponse<LOLedger>> Ledger(LedgerRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<XrplResponse<LOLedger>> Ledger(LedgerRequest request, CancellationToken cancellationToken = default)
+    {
+        if (ClosedLedgerCloseTime is null)
+            throw new NotSupportedException();
+        LOLedger response = new LOLedger { LedgerEntity = new LedgerEntity { CloseTime = ClosedLedgerCloseTime } };
+        return Task.FromResult(new XrplResponse<LOLedger>(response, default, null, null, null, null, false));
+    }
     public Task<XrplResponse<LOBaseLedger>> LedgerClosed(LedgerClosedRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public Task<XrplResponse<LOLedgerCurrentIndex>> LedgerCurrent(LedgerCurrentRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public Task<XrplResponse<LOLedgerData>> LedgerData(LedgerDataRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();

@@ -394,8 +394,17 @@ namespace Xrpl.Amounts
                 return "terNO_ACCOUNT";
 
             // A pure issue or redeem cannot be frozen.
-            if (!(context.IsLast && context.IsFirst) && CheckFreeze(view, _source, _destination, _currency) is { } frozen)
-                return frozen;
+            if (!(context.IsLast && context.IsFirst))
+            {
+                if (CheckFreeze(view, _source, _destination, _currency) is { } frozen)
+                    return frozen;
+
+                // rippled #7418: an LP token redeemed against its AMM (the destination is the issuer on
+                // this hop) cannot move while a pool MPT forbids the transfer. No amendment check: only
+                // MPTokensV2 lets an MPT into a pool.
+                if (view.CanTransferLpToken(_source, _destination, _destination) is { } untransferable)
+                    return untransferable;
+            }
 
             if (context.PreviousStep?.DirectStepSourceAccount is { } previousSource &&
                 CheckNoRipple(view, previousSource, _source, _destination, _currency) is { } noRipple)

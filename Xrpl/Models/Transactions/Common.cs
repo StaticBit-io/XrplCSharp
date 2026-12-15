@@ -235,6 +235,15 @@ namespace Xrpl.Models.Transactions
         }
 
         /// <summary>
+        /// Whether <paramref name="value"/> is a 64-character all-zero hex string. A zero 256-bit id
+        /// cannot be a ledger key, so rippled rejects it with <c>temMALFORMED</c> where the amendment
+        /// named at the call site is enabled (<c>fixCleanup3_2_0</c> / <c>fixCleanup3_3_0</c>); no
+        /// ledger object it could refer to exists on any version.
+        /// </summary>
+        public static bool IsZeroHash256(object value)
+            => value is string { Length: 64 } s && s.All(c => c == '0');
+
+        /// <summary>
         /// Validates a DomainID value: a 64-character hex UInt256. On
         /// MPTokenIssuanceCreate a zero domain is temMALFORMED; on
         /// MPTokenIssuanceSet zero is legal (it clears the domain), so the

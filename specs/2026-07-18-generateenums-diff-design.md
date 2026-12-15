@@ -10,7 +10,7 @@ Auditing the SDK's `Base/Xrpl.BinaryCodec/Enums/definitions.json` against a live
 
 Non-goals for this effort:
 - **Part (a)** of #42 (generating `Xrpl.Models` `TransactionType`/`LedgerEntryType` from `definitions.json`) — separate later effort.
-- **Transaction/ledger formats** (`TRANSACTION_FORMATS`/`LEDGER_ENTRY_FORMATS` optionality) — these are NOT part of `server_definitions`; they are macro-derived and already covered by the protocol-watch workflow (#46).
+- **Transaction/ledger formats** (`TRANSACTION_FORMATS`/`LEDGER_ENTRY_FORMATS` optionality) — not diffed here. They are part of `server_definitions` since rippled 3.3.0 (together with `TRANSACTION_FLAGS`, `LEDGER_ENTRY_FLAGS`, `ACCOUNT_SET_FLAGS`), but this command compares only the five sections below; the macro-derived formats stay covered by the protocol-watch workflow (#46).
 - **Auto-writing `definitions.json`** — `diff` only reads and reports.
 
 ## Diffable surface
