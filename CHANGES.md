@@ -16,9 +16,13 @@ Models:
 * `LedgerStateFix` validation: `LedgerFixType` must be numeric; type 1 (NFToken page link) requires `Owner` and forbids `BookDirectory`; type 2 (book exchange rate) requires `BookDirectory`, forbids `Owner` and rejects a zero `BookDirectory`; any other type throws (rippled `tefINVALID_LEDGER_FIX_TYPE`)
 * `ServerDefinitions` reads the sections `server_definitions` returns since xrpld 3.3.0: `TransactionFormats` and `LedgerEntryFormats` (new `ServerDefinitionsFormatField`, `ServerDefinitionsOptionality`), `TransactionFlags`, `LedgerEntryFlags`, `AccountSetFlags`. They are null from an older node
 * `AccountTransactionsDelegateFilter`: the XML docs of `DelegateFilter` values were inverted. `actor` is a transaction of the requested account signed by its delegate; `authorizer` is one the requested account signed as a delegate for another
-* Tests: `TestUZeroIdAndFormats`
+* `Batch` validation rejects more than 24 `BatchSigners` (rippled `kMaxBatchSigners`, `temARRAY_TOO_LARGE`)
+* Tests: `TestUZeroIdAndFormats`, `TestUBatchCoSigning.TestUValidateBatch_BatchSignersCount_CappedAt24`
 
 Sugar:
+
+* `ComposeSugar.ComposeSignatures` resolves and checks the quorum of `Signers` against the initiator's SignerList: the `Delegate` when the transaction has one, otherwise the `Account` (rippled #7064, `STTx::getInitiator`). It used the `Account`'s list for a delegated transaction, so the delegate's signers failed as unknown
+* Tests: `TestUComposeDelegateSignerList`
 
 * `Autofill` fee for `LoanPay` follows rippled `LoanPay::calculateBaseFee`: a late loan pays the base fee only (`LoanPayments.IsPaymentLate`, due instant late unless `fixCleanup3_4_0`), and the 20-increment cap applies only under `fixCleanup3_1_3`. This adds two requests to the autofill of a `LoanPay`: `feature` (through `LedgerRules.FromNodeAsync`; default rules if it fails) and the closed ledger's close time
 * Tests: `TestUAutofillFees.TestUCalculateFee_LoanPay_LateLoan_UsesBaseFee`, `LoanNotYetDue_ChargesIncrements`, `AtDueInstant_FollowsFixCleanup3_4_0`, `WithoutFixCleanup3_1_3_IsNotCapped`, `WithFixCleanup3_1_3_IsCapped`

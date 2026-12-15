@@ -127,10 +127,12 @@ public sealed class BatchResponse : TransactionResponse, IBatch
 
 public partial class Validation
 {
+    private const int MaxBatchSigners = 24;
+
     /// <summary>
     /// Verify the form and type of a Batch at runtime, following rippled's Batch::preflight:
-    /// between 2 and 8 inner transactions, no nested Batch, and every inner carrying
-    /// tfInnerBatchTxn with Fee "0" and an empty SigningPubKey.
+    /// between 2 and 8 inner transactions, no nested Batch, every inner carrying
+    /// tfInnerBatchTxn with Fee "0" and an empty SigningPubKey, and at most 24 BatchSigners.
     /// </summary>
     /// <remarks>
     /// Vault, LoanBroker and Loan inners are not rejected. rippled refuses them
@@ -260,6 +262,10 @@ public partial class Validation
             HashSet<string> seenAccounts = new HashSet<string>(StringComparer.Ordinal);
 
             List<object> batchSigners = batchSignersEnumerable.Cast<object>().ToList();
+            // rippled Batch::preflight: kMaxBatchSigners = kMaxBatchTxCount (8) * 3
+            if (batchSigners.Count > MaxBatchSigners)
+                throw new ArgumentException($"Batch: BatchSigners must not contain more than {MaxBatchSigners} entries (temARRAY_TOO_LARGE).");
+
             for (var i = 0; i < batchSigners.Count; i++)
             {
                 var wrapper = batchSigners[i];
