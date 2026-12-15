@@ -122,6 +122,8 @@ namespace Xrpl.Amounts
             HashSet<string> touched = new HashSet<string>(final.TouchedAccounts(), StringComparer.Ordinal);
             if (world.FeeAccount != null)
                 touched.Add(world.FeeAccount);
+            if (world.FeePayer != null)
+                touched.Add(world.FeePayer);
 
             foreach (string address in touched)
             {

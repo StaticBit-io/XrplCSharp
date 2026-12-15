@@ -1,3 +1,4 @@
+using System.Linq;
 
 
 // https://github.com/XRPLF/xrpl.js/blob/main/packages/xrpl/src/models/transactions/NFTokenCancelOffer.ts
@@ -57,6 +58,11 @@ namespace Xrpl.Models.Transactions
 
             if (offers.Count == 0)
                 throw new ValidationException("NFTokenCancelOffer: empty field NFTokenOffers");
+
+            // rippled 3.5.0 NFTokenCancelOffer.cpp preflight, gated on fixCleanup3_2_0: a zero offer id
+            // cannot be passed as a ledger entry key.
+            if (offers.Any(Common.IsZeroHash256))
+                throw new ValidationException("NFTokenCancelOffer: NFTokenOffers must not contain a zero offer id");
         }
 
     }

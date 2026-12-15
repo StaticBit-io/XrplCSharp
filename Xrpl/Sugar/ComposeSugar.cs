@@ -20,7 +20,8 @@ namespace Xrpl.Sugar
     /// Ledger-driven signature composition (#43): routes portable multisig
     /// Signer entries into tx.Signers, SponsorSignature.Signers or
     /// CounterpartySignature.Signers by looking up the SignerLists of the
-    /// transaction's Account, Sponsor and (for LoanSet) Counterparty.
+    /// transaction's initiator (the Delegate when present, otherwise the Account),
+    /// Sponsor and (for LoanSet) Counterparty.
     /// </summary>
     public static class ComposeSugar
     {
@@ -43,6 +44,11 @@ namespace Xrpl.Sugar
             JsonObject first = XrplBinaryCodec.Decode(parts[0]).AsObject();
             string account = first["Account"]?.GetValue<string>()
                 ?? throw new ValidationException("Transaction is missing the Account field.");
+            // rippled checks tx.Signers against the initiator's SignerList (STTx::getInitiator):
+            // the Delegate when present, otherwise the Account
+            string? delegateAccount = first["Delegate"]?.GetValue<string>();
+            string initiator = delegateAccount ?? account;
+            string initiatorRole = delegateAccount is null ? "Account" : "Delegate";
             string? sponsor = first["Sponsor"]?.GetValue<string>();
             // XLS-66: the LoanSet borrower co-signs through CounterpartySignature, with its own
             // SignerList when it is a multisig account
@@ -67,7 +73,7 @@ namespace Xrpl.Sugar
             LOSignerList? counterpartySignerList = null;
             if (seenSigners.Count > 0)
             {
-                accountSignerList = await GetSignerList(client, account, cancellationToken).ConfigureAwait(false);
+                accountSignerList = await GetSignerList(client, initiator, cancellationToken).ConfigureAwait(false);
                 sponsorSignerList = sponsor is null
                     ? null
                     : await GetSignerList(client, sponsor, cancellationToken).ConfigureAwait(false);
@@ -85,9 +91,9 @@ namespace Xrpl.Sugar
                     bool inCounterparty = counterpartyList.Contains(signer);
                     int roles = (inAccount ? 1 : 0) + (inSponsor ? 1 : 0) + (inCounterparty ? 1 : 0);
                     if (roles > 1)
-                        throw new ValidationException($"Ambiguous signer role for {signer}: present in more than one of the Account's, the Sponsor's and the Counterparty's SignerLists. Compose offline with explicit side signers.");
+                        throw new ValidationException($"Ambiguous signer role for {signer}: present in more than one of the {initiatorRole}'s, the Sponsor's and the Counterparty's SignerLists. Compose offline with explicit side signers.");
                     if (roles == 0)
-                        throw new ValidationException($"Unknown signer {signer}: not in the Account's SignerList{(sponsor is null ? "" : ", the Sponsor's SignerList")}{(counterparty is null ? "" : ", the Counterparty's SignerList")}.");
+                        throw new ValidationException($"Unknown signer {signer}: not in the {initiatorRole}'s SignerList{(sponsor is null ? "" : ", the Sponsor's SignerList")}{(counterparty is null ? "" : ", the Counterparty's SignerList")}.");
                     if (inSponsor)
                         sponsorSide.Add(signer);
                     if (inCounterparty)
@@ -99,7 +105,7 @@ namespace Xrpl.Sugar
 
             // Quorum pre-check by weights, for each side using the multisig form
             JsonObject result = XrplBinaryCodec.Decode(composed.TxBlob).AsObject();
-            ValidateQuorum(accountSignerList, result["Signers"] as JsonArray, "Account");
+            ValidateQuorum(accountSignerList, result["Signers"] as JsonArray, initiatorRole);
             ValidateQuorum(sponsorSignerList, result["SponsorSignature"]?["Signers"] as JsonArray, "Sponsor");
             ValidateQuorum(counterpartySignerList, result["CounterpartySignature"]?["Signers"] as JsonArray, "Counterparty");
 

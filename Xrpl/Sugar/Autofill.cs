@@ -480,8 +480,8 @@ namespace Xrpl.Sugar
         /// <summary>
         /// Number of base fee increments a LoanPay transaction is charged: one per
         /// kLoanPaymentsPerFeeIncrement payments the transaction is expected to process,
-        /// capped at kLoanMaximumPaymentsPerTransaction / kLoanPaymentsPerFeeIncrement.
-        /// Returns 1 whenever rippled falls back to the normal cost.
+        /// capped (under fixCleanup3_1_3) at kLoanMaximumPaymentsPerTransaction / kLoanPaymentsPerFeeIncrement.
+        /// Returns 1 whenever rippled falls back to the normal cost, including a loan that is already late.
         /// </summary>
         private static async Task<BigInteger> GetLoanPayFeeIncrements(IXrplClient client, Dictionary<string, object> tx, CancellationToken cancellationToken = default)
         {
@@ -507,6 +507,15 @@ namespace Xrpl.Sugar
             if (loan.PaymentRemaining is null or <= LOAN_PAYMENTS_PER_FEE_INCREMENT)
                 return BigInteger.One;
 
+            // rippled LoanPay::calculateBaseFee (3.5.0) charges a late loan the normal cost: without
+            // tfLoanLatePayment the payment fails anyway. Both lookups degrade to "not late" and
+            // the newest rules when the node cannot answer, as the Loan lookup does.
+            LedgerRules rules = await FetchLoanPayRules(client, cancellationToken);
+            if (loan.NextPaymentDueDate is not null
+                && await FetchParentCloseTime(client, cancellationToken) is { } parentCloseTime
+                && LoanPayments.IsPaymentLate(loan, parentCloseTime, dueTimeIsLate: !rules.FixCleanup3_4_0))
+                return BigInteger.One;
+
             if (loan.PeriodicPayment is not { } periodic
                 || LoanPayments.RoundUpToAsset(periodic, integralAsset, loan.LoanScale ?? 0) is not { } roundedPayment
                 || roundedPayment <= 0)
@@ -524,7 +533,9 @@ namespace Xrpl.Sugar
             // The payment handler never processes more than kLoanMaximumPaymentsPerTransaction payments.
             // Divided rather than multiplied: a periodic payment near decimal.MaxValue overflows when
             // scaled up, while dividing the amount by a constant never can.
-            if (amount / LOAN_MAX_PAYMENTS_PER_TRANSACTION >= regularPayment)
+            // rippled applies the cap only under fixCleanup3_1_3 (LoanPay.cpp, fixEnabled313); before it
+            // the increments grow with the estimate, so an uncapped fee is what such a node requires.
+            if (rules.FixCleanup3_1_3 && amount / LOAN_MAX_PAYMENTS_PER_TRANSACTION >= regularPayment)
                 return LOAN_MAX_FEE_INCREMENTS;
 
             // Overpayments do about as much work as a full payment, so they round up.
@@ -536,7 +547,44 @@ namespace Xrpl.Sugar
             if (increments < 1)
                 return BigInteger.One;
 
-            return increments > LOAN_MAX_FEE_INCREMENTS ? LOAN_MAX_FEE_INCREMENTS : new BigInteger(increments);
+            return rules.FixCleanup3_1_3 && increments > LOAN_MAX_FEE_INCREMENTS
+                ? LOAN_MAX_FEE_INCREMENTS
+                : new BigInteger(increments);
+        }
+
+        /// <summary>
+        /// The amendment rules LoanPay's fee depends on, or the newest rules when the node cannot
+        /// report them. A cancellation asked for by the caller is not a fallback.
+        /// </summary>
+        private static async Task<LedgerRules> FetchLoanPayRules(IXrplClient client, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                return await LedgerRules.FromNodeAsync(client, cancellationToken);
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                return new LedgerRules();
+            }
+        }
+
+        /// <summary>
+        /// Close time of the last closed ledger, which is the parent of the ledger a transaction
+        /// submitted now lands in: what rippled's <c>view.parentCloseTime()</c> reads while it
+        /// estimates the fee. Null when the node cannot report it.
+        /// </summary>
+        private static async Task<DateTime?> FetchParentCloseTime(IXrplClient client, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                LedgerRequest request = new LedgerRequest { LedgerIndex = new LedgerIndex(LedgerIndexType.Closed) };
+                LOLedger response = await client.Ledger(request, cancellationToken).Typed();
+                return (response?.LedgerEntity as LedgerEntity)?.CloseTime;
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                return null;
+            }
         }
 
         /// <summary>

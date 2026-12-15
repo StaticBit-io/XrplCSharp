@@ -84,6 +84,9 @@ namespace Xrpl.Models.Transactions
                 throw new ValidationException("PaymentChannelFund: missing field Channel");
             if (Channel is not string)
                 throw new ValidationException("PaymentChannelFund: Channel must be a string");
+            // rippled 3.5.0 PaymentChannelFund.cpp preflight, gated on fixCleanup3_2_0.
+            if (Common.IsZeroHash256(Channel))
+                throw new ValidationException("PaymentChannelFund: Channel must not be zero");
             if (!tx.TryGetValue("Amount", out var Amount) || Amount is null)
                 throw new ValidationException("PaymentChannelFund: missing field Amount");
             if (Amount is not string)

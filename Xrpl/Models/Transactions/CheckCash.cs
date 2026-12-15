@@ -96,6 +96,10 @@ namespace Xrpl.Models.Transactions
 
             if (tx.TryGetValue("CheckID", out var CheckID) && CheckID is not string { })
                 throw new ValidationException("CheckCash: invalid CheckID");
+            // rippled 3.5.0 CheckCash.cpp preflight, gated on fixCleanup3_3_0 (earlier nodes answer
+            // tecNO_ENTRY: no check has a zero id, so the transaction can never succeed).
+            if (Common.IsZeroHash256(CheckID))
+                throw new ValidationException("CheckCash: CheckID must not be zero");
         }
     }
 

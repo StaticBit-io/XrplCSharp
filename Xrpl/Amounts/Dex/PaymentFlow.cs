@@ -78,7 +78,7 @@ namespace Xrpl.Amounts
             if (PreflightExtras(payment, rules) is { } malformedExtras)
                 return NotApplied(snapshot, malformedExtras);
 
-            DexWorld world = new DexWorld(snapshot, account, fee)
+            DexWorld world = new DexWorld(snapshot, account, fee, payment.GetFeePayer())
             {
                 RecordPasses = true,
                 Sequence = payment.Sequence,
@@ -131,7 +131,7 @@ namespace Xrpl.Amounts
 
             return amount.Kind == AmountKind.Mpt
                 ? DirectMpt(world, view, payment, account, destination, destinationAccount, amount, maxSource, deliverMin, partialPayment)
-                : DirectXrp(world, view, payment, account, destination, destinationAccount, amount, fee);
+                : DirectXrp(world, view, payment, account, destination, destinationAccount, amount, fee, payment.GetFeePayer());
         }
 
         /// <summary>
@@ -521,12 +521,17 @@ namespace Xrpl.Amounts
             string destination,
             DexAccount destinationAccount,
             XrplAmount amount,
-            ulong fee)
+            ulong fee,
+            string feePayer)
         {
             DexSnapshot snapshot = world.Snapshot;
             DexAccount source = world.Accounts[account];
             decimal reserve = snapshot.ReserveBase + (decimal)snapshot.ReserveIncrement * source.OwnerCount;
-            decimal required = amount.StMantissa + Math.Max(reserve, fee);
+
+            // Payment::doApply (rippled #6568): the balance is read before the fee, and only a sender who
+            // also pays the fee must keep it; with a delegate or fee sponsor paying, the reserve alone.
+            bool accountIsPayer = string.Equals(feePayer, account, StringComparison.Ordinal);
+            decimal required = amount.StMantissa + (accountIsPayer ? Math.Max(reserve, fee) : reserve);
             if (source.Balance < required)
                 return Applied(world, new DexView(world, view.Rules), "tecUNFUNDED_PAYMENT", null, null);
 
