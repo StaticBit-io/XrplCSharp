@@ -1,5 +1,12 @@
 # Changes
 
+## 11.32.1.0 22/12/2026
+
+* `AutofillSugar.CheckAccountDeleteBlockers` finds every object that blocks an `AccountDelete`. It relied on `deletion_blockers_only`, which leaves out `Loan`, `LoanBroker` and `AMM` before xrpld 3.6.0 (rippled #8869). It now reads all pages of `account_objects` from one validated ledger and checks the types itself, and the exception names the type it found
+* Tests: `TestUSubmitMultiAndDeleteBlockers.TestUCheckAccountDeleteBlockers_*`
+* `System.Text.Json` 10.0.16 in `Xrpl.BinaryCodec` (was 10.0.15): fixes the denial of service CVE-2026-128145 (GHSA-jhxf-6qff-p2jg) for applications that take the library from the package rather than from the shared framework, such as .NET Framework and Unity
+* `Xrpl` is 11.32.1.0, `Xrpl.BinaryCodec` is 11.27.3.0
+
 ## 11.32.0.0 15/12/2026
 
 Fixes from the xrpld 3.1.3 to 3.4.1 release notes that the SDK had not picked up:

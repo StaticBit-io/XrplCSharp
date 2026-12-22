@@ -899,19 +899,69 @@ namespace Xrpl.Sugar
             return ledgerSequence + LEDGER_OFFSET;
         }
 
+        /// <summary>
+        /// Checks that the account of an AccountDelete owns nothing that blocks its deletion, such as a trust
+        /// line, an escrow, a vault or a loan. The node refuses such a transaction with
+        /// <c>tecHAS_OBLIGATIONS</c> and keeps its fee.
+        /// </summary>
+        /// <remarks>
+        /// Not called by <c>Autofill</c> or <c>Submit</c>. It covers the objects <c>account_objects</c> lists in a
+        /// validated ledger, not the other conditions of an AccountDelete, such as the account's sequence.
+        /// </remarks>
+        /// <param name="client">The client to read the account's objects with.</param>
+        /// <param name="tx">The AccountDelete transaction; only its <c>Account</c> is read.</param>
+        /// <param name="cancellationToken">Cancels the requests.</param>
+        /// <exception cref="XrplException">The account owns an object that blocks its deletion.</exception>
         public static async Task CheckAccountDeleteBlockers(this IXrplClient client, Dictionary<string, object> tx, CancellationToken cancellationToken = default)
         {
+            string account = (string)tx["Account"];
             LedgerIndex index = new LedgerIndex(LedgerIndexType.Validated);
-            AccountObjectsRequest request = new AccountObjectsRequest((string)tx["Account"])
+            object marker = null;
+            do
             {
-                LedgerIndex = index,
-                DeletionBlockersOnly = true,
-            };
-            AccountObjects response = await client.AccountObjects(request, cancellationToken).Typed();
-            if (response.AccountObjectList?.Count > 0)
-            {
-                throw new XrplException($"Account {(string)tx["Account"]} cannot be deleted; there are Escrows, PayChannels, RippleStates, or Checks associated with the account.");
+                // Not deletion_blockers_only: before xrpld 3.6.0 it leaves out Loan, LoanBroker and AMM (rippled #8869).
+                AccountObjectsRequest request = new AccountObjectsRequest(account)
+                {
+                    LedgerIndex = index,
+                    Marker = marker,
+                };
+                AccountObjects response = await client.AccountObjects(request, cancellationToken).Typed().ConfigureAwait(false);
+
+                BaseLedgerEntry blocker = response?.AccountObjectList?.FirstOrDefault(entry => IsDeletionBlocker(entry.LedgerEntryType));
+                if (blocker is not null)
+                {
+                    throw new XrplException($"Account {account} cannot be deleted; it has at least one object that blocks deletion: {blocker.LedgerEntryTypeName}.");
+                }
+
+                // A marker is only good for the ledger it came from, and "validated" moves on between the pages.
+                if (response?.LedgerIndex is { } ledgerIndex)
+                    index = new LedgerIndex(ledgerIndex);
+                marker = response?.Marker;
             }
+            while (marker is not null);
         }
+
+        /// <summary>
+        /// The types rippled marks <c>DeletionBlocker::Yes</c> in ledger_entries.macro, and the XChainBridge types that
+        /// releases up to 3.5.0 still have. A type this SDK does not know is left to the node.
+        /// </summary>
+        private static bool IsDeletionBlocker(LedgerEntryType? type) => type
+            is LedgerEntryType.AMM
+            or LedgerEntryType.Bridge
+            or LedgerEntryType.Check
+            or LedgerEntryType.Escrow
+            or LedgerEntryType.Loan
+            or LedgerEntryType.LoanBroker
+            or LedgerEntryType.MPToken
+            or LedgerEntryType.MPTokenIssuance
+            or LedgerEntryType.NFTokenPage
+            or LedgerEntryType.PayChannel
+            or LedgerEntryType.PermissionedDomain
+            or LedgerEntryType.RippleState
+            or LedgerEntryType.Sponsorship
+            or LedgerEntryType.TransactionProposal
+            or LedgerEntryType.Vault
+            or LedgerEntryType.XChainOwnedClaimID
+            or LedgerEntryType.XChainOwnedCreateAccountClaimID;
     }
 }
