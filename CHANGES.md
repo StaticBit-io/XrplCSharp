@@ -1,5 +1,11 @@
 # Changes
 
+## 11.32.1.0 22/12/2026
+
+* `AutofillSugar.CheckAccountDeleteBlockers` finds every object that blocks an `AccountDelete`. It relied on `deletion_blockers_only`, which leaves out `Loan`, `LoanBroker` and `AMM` before xrpld 3.6.0 (rippled #8869). It now reads all pages of `account_objects` from one validated ledger and checks the types itself, and the exception names the type it found
+* Tests: `TestUSubmitMultiAndDeleteBlockers.TestUCheckAccountDeleteBlockers_*`
+* `Xrpl` is 11.32.1.0
+
 ## 11.32.0.0 15/12/2026
 
 Fixes from the xrpld 3.1.3 to 3.4.1 release notes that the SDK had not picked up:
