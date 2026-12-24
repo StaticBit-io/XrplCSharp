@@ -65,8 +65,8 @@ namespace Xrpl.BinaryCodec
         /// <exception cref="ArgumentException">A hash has the wrong number of bytes.</exception>
         /// <exception cref="InvalidAmountValueException">The value of an issued amount is not a number.</exception>
         /// <exception cref="BinaryCodecException">
-        /// An amount is out of range or not whole where it has to be, or a value is read but has no binary form, such as a
-        /// path step with an empty account.
+        /// An amount is out of range or not whole where it has to be, or a path step or a bridge has an empty account. For a
+        /// network other than the XRP Ledger also: a value is read but has no binary form, such as a negative result code.
         /// </exception>
         /// <exception cref="NullReferenceException">A member is <c>null</c>.</exception>
         public string Encode(JsonNode json) => Serialize(NotNull(json), null, null, signingOnly: false);
@@ -84,8 +84,8 @@ namespace Xrpl.BinaryCodec
         /// <exception cref="ArgumentException">A hash has the wrong number of bytes.</exception>
         /// <exception cref="InvalidAmountValueException">The value of an issued amount is not a number.</exception>
         /// <exception cref="BinaryCodecException">
-        /// An amount is out of range or not whole where it has to be, or a value is read but has no binary form, such as a
-        /// path step with an empty account.
+        /// An amount is out of range or not whole where it has to be, or a path step or a bridge has an empty account. For a
+        /// network other than the XRP Ledger also: a value is read but has no binary form, such as a negative result code.
         /// </exception>
         /// <exception cref="NullReferenceException">A member is <c>null</c>.</exception>
         public string EncodeForSigning(JsonNode json)
@@ -103,8 +103,8 @@ namespace Xrpl.BinaryCodec
         /// <exception cref="ArgumentException">A hash has the wrong number of bytes.</exception>
         /// <exception cref="InvalidAmountValueException">The value of an issued amount is not a number.</exception>
         /// <exception cref="BinaryCodecException">
-        /// An amount is out of range or not whole where it has to be, or a value is read but has no binary form, such as a
-        /// path step with an empty account.
+        /// An amount is out of range or not whole where it has to be, or a path step or a bridge has an empty account. For a
+        /// network other than the XRP Ledger also: a value is read but has no binary form, such as a negative result code.
         /// </exception>
         /// <exception cref="NullReferenceException">A member is <c>null</c>.</exception>
         /// <exception cref="Xrpl.AddressCodec.EncodingFormatException"><paramref name="signingAccount"/> is not a classic address.</exception>

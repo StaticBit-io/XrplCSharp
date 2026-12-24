@@ -10,16 +10,9 @@ namespace Xrpl.BinaryCodec.Types
 {
     public class Amount : ISerializedType
     {
-        private readonly ProtocolDefinitions _definitions;
-
-        /// <summary>
-        /// Whether this is an amount of the native currency. For the XRP Ledger the answer has always been <c>true</c> for
-        /// an MPT amount as well.
-        /// </summary>
-        public bool IsNative()
+        /// <summary> true for an amount of the native currency, false for an issued currency and for an MPT </summary>
+        public virtual bool IsNative()
         {
-            if (this is MptAmount && !_definitions.IsBuiltIn)
-                return false;
             return (this.Value.ToBytes()[0] & 0x80) == 0;
         }
 
@@ -33,6 +26,11 @@ namespace Xrpl.BinaryCodec.Types
 
         public const int MaximumIouPrecision = 16;
 
+        /// <exception cref="BinaryCodecException">
+        /// The currency is XRP and the issuer is an account other than <see cref="AccountId.Zero"/>, the value
+        /// is not of the kind the currency calls for, or the issuer of an issued currency is empty or
+        /// <see cref="AccountId.Zero"/>.
+        /// </exception>
         [XrplFacade]
         public Amount(AmountValue value, Currency currency = null, AccountId issuer = null) :
             this(ProtocolDefinitions.Xrpl, value, currency, issuer)
@@ -55,18 +53,28 @@ namespace Xrpl.BinaryCodec.Types
         /// <param name="value">The value.</param>
         /// <param name="currency">The currency, or <c>null</c> for the native one.</param>
         /// <param name="issuer">The issuer, or <c>null</c> for the default of the currency.</param>
+        /// <exception cref="BinaryCodecException">The parts contradict each other, or the issuer cannot be one.</exception>
         internal Amount(ProtocolDefinitions definitions, AmountValue value, Currency currency = null, AccountId issuer = null)
         {
-            _definitions = definitions;
-            _hasGivenIssuer = issuer != null;
             Currency = currency ?? definitions.Native;
+            // The serialized form follows the value alone, so a mismatch would drop the currency and the
+            // issuer, or write the zero currency that the servers refuse to read.
+            if (Currency.IsNative && issuer != null && !issuer.IsZero)
+                throw new BinaryCodecException($"{Currency.NativeCode} (the zero currency) cannot have an issuer.");
+            if (Currency.IsNative == value.IsIou)
+                throw new BinaryCodecException(Currency.IsNative
+                    ? $"An issued amount cannot have the zero currency, which is {Currency.NativeCode}."
+                    : "An amount in an issued currency must have an issued currency value.");
+            AccountId.ThrowIfEmpty(issuer, "Amount issuer");
+            if (!Currency.IsNative && issuer != null && issuer.IsZero)
+                throw new BinaryCodecException("The issuer of an issued amount cannot be the zero account.");
+            _hasGivenIssuer = issuer != null;
             Issuer = issuer ?? DefaultIssuer(Currency, definitions);
             Value = value;
         }
 
         private Amount(Amount other, AmountValue value)
         {
-            _definitions = other._definitions;
             _hasGivenIssuer = other._hasGivenIssuer;
             Currency = other.Currency;
             Issuer = other.Issuer;
@@ -74,15 +82,15 @@ namespace Xrpl.BinaryCodec.Types
         }
 
         /// <summary>
-        /// Whether the kind of the value, the currency and the issuer agree: drops in the native currency and without an
-        /// issuer, or an issued value with a currency and an account. It is not meant for an MPT amount.
+        /// What an object of a parsed set asks of an amount beyond the constructor: a native amount was given no issuer,
+        /// not even the zero account, and an issued one was given its issuer. The kind of the value and the zero issuer are
+        /// looked at again, because <see cref="Value"/> can be replaced and the bytes of an account can be changed. It is
+        /// not meant for an MPT amount.
         /// </summary>
         internal bool IsConsistent
             => Currency.IsNative
                 ? Value is NativeValue && !_hasGivenIssuer
-                : Value is IouValue && _hasGivenIssuer && Issuer.Buffer.Length == 20 && !IsZeroAccount(Issuer);
-
-        private static bool IsZeroAccount(AccountId account) => Array.TrueForAll(account.Buffer, b => b == 0);
+                : Value is IouValue && _hasGivenIssuer && !Issuer.IsZero;
 
         /// <summary>
         /// The issuer of an amount that names none. The XRP Ledger's amounts have always held the public objects; the
@@ -207,14 +215,18 @@ namespace Xrpl.BinaryCodec.Types
                 if (issuerToken.GetValueKind() != JsonValueKind.String)
                     throw new InvalidJsonException("Property `issuer` must be string.");
 
-                string value = valueToken.GetValue<string>();
                 Currency currency = Currency.FromString(currencyToken.GetValue<string>(), definitions);
-                if (HasNoPlaceForAnIssuer(currency, definitions))
-                    throw new InvalidJsonException($"An amount with an issuer cannot be in {definitions.NativeCurrencyCode}, the native currency.");
+                if (currency.IsNative)
+                    throw new InvalidJsonException(
+                        $"Amount object with an issuer cannot have the zero currency, which is {definitions.NativeCurrencyCode}.");
+
                 AccountId issuer = new AccountId(issuerToken.GetValue<string>());
+                if (issuer.IsZero)
+                    throw new InvalidJsonException("The issuer of an issued amount cannot be the zero account.");
+
                 return new Amount(
                     definitions,
-                    AmountValue.FromString(value, currency.IsNative, definitions.NativeCurrencyCode),
+                    AmountValue.FromString(valueToken.GetValue<string>(), native: false, definitions.NativeCurrencyCode),
                     currency,
                     issuer);
             }
@@ -223,13 +235,6 @@ namespace Xrpl.BinaryCodec.Types
                 throw new InvalidJsonException($"Can not create Amount from `{kind}`");
             }
         }
-
-        /// <summary>
-        /// Whether an amount that has an issuer names the native currency. The servers refuse it, in JSON and in
-        /// bytes. For the XRP Ledger this codec has always taken it and dropped the issuer, and still does.
-        /// </summary>
-        private static bool HasNoPlaceForAnIssuer(Currency currency, ProtocolDefinitions definitions)
-            => currency.IsNative && !definitions.IsBuiltIn;
 
         private static Amount NativeFromString(string value, ProtocolDefinitions definitions)
             => new Amount(definitions, AmountValue.FromString(value, native: true, definitions.NativeCurrencyCode));
@@ -262,17 +267,10 @@ namespace Xrpl.BinaryCodec.Types
                 var currBytes = new byte[20];
                 System.Array.Copy(bytes, 8, currBytes, 0, 20);
                 var curr = Currency.FromParser(new BufferParser(currBytes, parser.Definitions));
-                if (HasNoPlaceForAnIssuer(curr, parser.Definitions))
-                {
-                    throw new BinaryCodecException(
-                        $"An amount with an issuer cannot be in {parser.Definitions.NativeCurrencyCode}, the native currency.");
-                }
                 
                 var issuerBytes = new byte[20];
                 System.Array.Copy(bytes, 28, issuerBytes, 0, 20);
                 var issuer = AccountId.FromParser(new BufferParser(issuerBytes, parser.Definitions));
-                if (!parser.Definitions.IsBuiltIn && IsZeroAccount(issuer))
-                    throw new BinaryCodecException("The issuer of an amount cannot be the zero account.");
                 
                 return new Amount(parser.Definitions, value, curr, issuer);
             }
@@ -296,7 +294,7 @@ namespace Xrpl.BinaryCodec.Types
 
         public static Amount operator *(Amount a, decimal b)
         {
-            return a.WithValue(a.DecimalValue() * b);
+            return a.NewValue(a.DecimalValue() * b);
         }
 
         public static bool operator <(decimal a, Amount b)
@@ -309,18 +307,10 @@ namespace Xrpl.BinaryCodec.Types
             return a > b.DecimalValue();
         }
 
-        public Amount NewValue(decimal @decimal)
+        /// <summary> An amount of the same asset with another value </summary>
+        public virtual Amount NewValue(decimal @decimal)
         {
-            return WithValue(@decimal);
-        }
-
-        private Amount WithValue(decimal value)
-        {
-            string text = value.ToString(CultureInfo.InvariantCulture);
-            // The currency of an MPT amount is a placeholder. The XRP Ledger's side has always made drops of it.
-            if (this is MptAmount mpt && !_definitions.IsBuiltIn)
-                return new MptAmount(text, mpt.MptIssuanceId.ToString(), _definitions);
-
+            string text = @decimal.ToString(CultureInfo.InvariantCulture);
             return new Amount(this, AmountValue.FromString(text, Currency.IsNative, Currency.NativeCode));
         }
     }

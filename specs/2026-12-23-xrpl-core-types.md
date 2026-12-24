@@ -487,7 +487,7 @@ Found in the review of 3.2 and accepted. None comes from what a node sends.
 | `OnConnectionStatus`, `OnSessionEnded` | contained and dropped |
 | `OnError` | contained, or lost with its task; the connection goes on |
 | `OnPing` | contained while the connection is active. In the ping that waits for an answer it counts as a failed ping and reconnects, except for `OperationCanceledException`, `ObjectDisposedException` and `NotConnectedException`, which are dropped |
-| `OnDisconnect` | **not handled, in two places.** `OnceClose`: no `OnSessionEnded` and no reconnect. Tried with the published 11.32.1: the client stays without a socket in the state `Connected`, and a request waits for the whole `ConnectionAcquisitionTimeout`. `OnConnectionFailed`: it is awaited at `connection.cs:3204`, before the loop is started at 3210, so a failed first attempt is not retried. 3.2 and 3.3 change no behavior; it needs a fix of its own in `dev` |
+| `OnDisconnect` | contained since 11.33.0 (#394), at all three calls: `OnSessionEnded` and the reconnect, or the announcement of a close for good, follow. The exception goes to `OnError` with `disconnectHandlerError`; nobody waits for that handler, so one that waits for the connection does not hold up the reconnect. Up to 11.32.1 it was not handled: after a close the client stayed without a socket in the state `Connected`, and a failed first attempt was not retried. A handler that does not return still holds everything up |
 
 ## 5. Doubtful cases and their proof
 
@@ -695,8 +695,7 @@ which is over by then; the end of the session rejects it.
 
 ## 8. Open risks
 
-1. **An exception out of `OnDisconnect` ends the client silently** (section 4, two places). Old, independent of this work, and more likely to
-   be met by `Xahau` users, whose handlers are new. The owner decides about a fix in `dev`.
+1. Closed: an exception out of `OnDisconnect` used to end the client silently. Fixed in `dev` with #394 and carried over (section 4).
 2. `ws` can still be used to send past every check, by anyone who has the `Connection`. The specification says so (6.3).
 3. The admission code of the experiment proves that the contract is sufficient. It is not the implementation: races of
    admission with a close, with `ChangeServer` and with a permanent close code need the tests of 3.5. A close code after which the
