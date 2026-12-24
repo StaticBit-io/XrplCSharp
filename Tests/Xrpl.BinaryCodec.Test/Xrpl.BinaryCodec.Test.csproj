@@ -29,6 +29,10 @@
 		<EmbeddedResource Include="Fixtures\Number\vectors.txt.gz" LogicalName="XrplTests.Fixtures.Number.vectors.txt.gz" />
 	</ItemGroup>
 	<ItemGroup>
+		<Content Include="Fixtures\Recorded*.json" CopyToOutputDirectory="PreserveNewest" />
+		<Content Include="..\..\Base\Xrpl.BinaryCodec\Enums\definitions.json" Link="Fixtures\definitions.json" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+	<ItemGroup>
 		<ProjectReference Include="..\..\Base\Xrpl.BinaryCodec\Xrpl.BinaryCodec.csproj" />
 	</ItemGroup>
 </Project>
