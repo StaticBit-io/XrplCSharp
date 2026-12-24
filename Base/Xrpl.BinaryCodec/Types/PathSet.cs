@@ -333,6 +333,7 @@ namespace Xrpl.BinaryCodec.Types
         {
             var pathSet = new PathSet();
             Path path = null;
+            bool ended = false;
             while (!parser.End())
             {
                 byte rawType = parser.ReadOne();
@@ -343,6 +344,7 @@ namespace Xrpl.BinaryCodec.Types
                     {
                         throw new BinaryCodecException("Empty path in pathset");
                     }
+                    ended = true;
                     break;
                 }
                 if (path == null)
@@ -392,6 +394,10 @@ namespace Xrpl.BinaryCodec.Types
                 var hop = new PathHop(account, issuer, currency, mptIssuanceId);
                 path.Add(hop);
 
+            }
+            if (parser.RequiresWholeObject && !ended)
+            {
+                throw new BinaryCodecException($"{parser.Place()} ends without its end marker.");
             }
             return pathSet;
         }

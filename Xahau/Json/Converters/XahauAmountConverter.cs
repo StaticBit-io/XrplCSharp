@@ -51,7 +51,7 @@ internal sealed class XahauAmountConverter : ValueConverter<XahauAmount>
             return;
         }
         writer.WriteStartObject();
-        writer.WriteString("currency", value.Currency);
+        writer.WriteString("currency", Code(value.Currency));
         writer.WriteString("issuer", value.Issuer);
         writer.WriteString("value", value.Value);
         writer.WriteEndObject();

@@ -140,6 +140,9 @@ internal static partial class LedgerText
         return bytes;
     }
 
+    /// <summary>A currency code in a form that a node and the codec read, given one that a node prints.</summary>
+    internal static string ReadableCurrency(string currency) => currency == NoCurrencyText ? NoCurrency : currency;
+
     internal static bool IsNoCurrency(string currencyBytes) => currencyBytes == NoCurrency;
 
     /// <summary>
