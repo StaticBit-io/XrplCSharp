@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -9,6 +10,7 @@ using Xahau.Json;
 using Xahau.Models.Common;
 using Xahau.Models.Metadata;
 using Xahau.Models.Transactions;
+using Xahau.Protocol;
 
 namespace Xahau.Tests
 {
@@ -197,6 +199,115 @@ namespace Xahau.Tests
             Assert.AreEqual(AffectedNodeKind.Unknown, meta.AffectedNodes![0].Kind);
             Assert.AreEqual("999", meta.TransactionResult);
             Assert.AreEqual("AffectedNodes[0].MovedNode", unknown.Single());
+        }
+
+        private const string WholeExecution =
+            """
+            {"HookResult":3,"HookHash":"AA","HookAccount":"r","HookReturnCode":"0","HookReturnString":"",
+             "HookInstructionCount":"1","HookExecutionIndex":0,"HookStateChangeCount":0,"HookEmitCount":0}
+            """;
+
+        private const string WholeEmission = """{"HookHash":"AA","HookAccount":"r","EmittedTxnID":"BB"}""";
+
+        private const string WholeEmitDetails =
+            """{"EmitGeneration":1,"EmitBurden":"1","EmitParentTxnID":"AA","EmitNonce":"BB","EmitHookHash":"CC"}""";
+
+        private static XahauTransactionMetadata WholeMetadataWith(string member)
+            => NetworkVectors.Transaction(
+                "{\"meta\":{\"TransactionIndex\":1,\"TransactionResult\":\"tesSUCCESS\",\"AffectedNodes\":[]" + member + "}}").Meta!;
+
+        [TestMethod]
+        public void TestUWhole_MetadataCutBetweenTwoFieldsIsAnError()
+        {
+            // A real execution, and a delivered amount, so that most fields that metadata can have are there.
+            foreach (string kind in new[] { "HookEmissions", "DeliveredAmount" })
+            {
+                NetworkVector vector = NetworkVectors.Metadata.First(v => v.Json.Contains($"\"{kind}\"", StringComparison.Ordinal));
+                JsonObject fields = XahauProtocol.Codec.Decode(vector.Blob).AsObject();
+                JsonObject kept = new();
+                int boundaries = 0;
+                foreach (KeyValuePair<string, JsonNode?> field in fields)
+                {
+                    string cut = kept.Count == 0 ? "" : XahauProtocol.Codec.Encode(kept);
+                    StringAssert.StartsWith(vector.Blob, cut);
+
+                    XahauTransactionMetadata meta = NetworkVectors.Transaction($$"""{"meta":"{{cut}}"}""").Meta!;
+
+                    Assert.IsNotNull(meta.DecodeError, $"{vector}, before {field.Key}");
+                    Assert.AreEqual(cut, meta.Blob);
+                    Assert.AreEqual(kept.ContainsKey("TransactionIndex"), meta.TransactionIndex is not null);
+                    Assert.AreEqual(kept.ContainsKey("AffectedNodes"), meta.AffectedNodes is not null);
+                    kept[field.Key] = field.Value!.DeepClone();
+                    boundaries++;
+                }
+                Assert.IsTrue(boundaries >= 4, vector.ToString());
+                Assert.AreEqual(vector.Blob, XahauProtocol.Codec.Encode(kept));
+            }
+        }
+
+        [TestMethod]
+        [DataRow("TransactionIndex")]
+        [DataRow("TransactionResult")]
+        [DataRow("AffectedNodes")]
+        public void TestUWhole_MetadataNeedsItsThreeFields(string name)
+        {
+            foreach (bool isNull in new[] { false, true })
+            {
+                JsonObject whole = JsonNode.Parse(
+                    """{"TransactionIndex":1,"TransactionResult":"tesSUCCESS","AffectedNodes":[]}""")!.AsObject();
+                Assert.IsNull(NetworkVectors.Transaction($$"""{"meta":{{whole.ToJsonString()}}}""").Meta!.DecodeError);
+                whole.Remove(name);
+                if (isNull)
+                    whole[name] = null;
+
+                XahauTransactionMetadata meta = NetworkVectors.Transaction($$"""{"meta":{{whole.ToJsonString()}}}""").Meta!;
+
+                StringAssert.Contains(meta.DecodeError ?? "", name);
+                Assert.AreEqual(name == "TransactionIndex" ? null : 1u, meta.TransactionIndex);
+                Assert.AreEqual(name == "TransactionResult" ? null : "tesSUCCESS", meta.TransactionResult);
+                Assert.AreEqual(name == "AffectedNodes", meta.AffectedNodes is null);
+            }
+        }
+
+        [TestMethod]
+        public void TestUWhole_EveryRequiredMemberOfAnExecutionIsNeeded()
+            => AssertNeedsItsMembers(WholeExecution, execution =>
+                WholeMetadataWith($$""","HookExecutions":[{"HookExecution":{{execution}}}]""").DecodeError);
+
+        [TestMethod]
+        public void TestUWhole_EveryRequiredMemberOfAnEmissionIsNeeded()
+            => AssertNeedsItsMembers(WholeEmission, emission =>
+                WholeMetadataWith($$""","HookEmissions":[{"HookEmission":{{emission}}}]""").DecodeError);
+
+        [TestMethod]
+        public void TestUWhole_EveryRequiredMemberOfEmitDetailsIsNeeded()
+            => AssertNeedsItsMembers(WholeEmitDetails, details =>
+                ((XahauTransactionUnknown)NetworkVectors.Transaction(
+                    $$"""{"TransactionType":"Invoke","EmitDetails":{{details}}}""")).DecodeError);
+
+        /// <summary>The whole object is read without an error, and none of it can be missing or <c>null</c>.</summary>
+        private static void AssertNeedsItsMembers(string json, Func<string, string?> errorOf)
+        {
+            Assert.IsNull(errorOf(json));
+            foreach (string name in JsonNode.Parse(json)!.AsObject().Select(member => member.Key).ToList())
+            {
+                JsonObject changed = JsonNode.Parse(json)!.AsObject();
+                changed[name] = null;
+                Assert.IsNotNull(errorOf(changed.ToJsonString()), name + " is null");
+                changed.Remove(name);
+                Assert.IsNotNull(errorOf(changed.ToJsonString()), name + " is missing");
+            }
+        }
+
+        [TestMethod]
+        public void TestUWhole_ANullAmongTheNodesIsAnError()
+        {
+            XahauTransactionMetadata meta = NetworkVectors.Transaction(
+                """{"meta":{"TransactionIndex":1,"TransactionResult":"tesSUCCESS","AffectedNodes":[null]}}""").Meta!;
+
+            Assert.IsNotNull(meta.DecodeError);
+            Assert.IsNull(meta.AffectedNodes);
+            Assert.AreEqual("tesSUCCESS", meta.TransactionResult);
         }
     }
 }

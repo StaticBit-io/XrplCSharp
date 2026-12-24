@@ -440,6 +440,40 @@ namespace Xahau.Tests
             Assert.AreEqual(expected, delivered);
         }
 
+        [TestMethod]
+        [DataRow("\"delivered_amount\":{\"value\":\"3\"}", "unavailable")]
+        [DataRow("\"delivered_amount\":null", "unavailable")]
+        [DataRow("\"DeliveredAmount\":{\"value\":\"3\"}", "unavailable")]
+        [DataRow("\"DeliveredAmount\":7", "unavailable")]
+        [DataRow("\"DeliveredAmount\":\"3\",\"delivered_amount\":7", "3")]
+        [DataRow("\"DeliveredAmount\":7,\"delivered_amount\":\"3\"", "3")]
+        [DataRow("\"HookExecutions\":7", null)]
+        public void TestUDelivered_IsNeverGuessedWhenSomethingCannotBeRead(string member, string? expected)
+            => Assert.AreEqual(expected, Delivered(
+                "{\"TransactionIndex\":1,\"TransactionResult\":\"tesSUCCESS\",\"AffectedNodes\":[]," + member + "}"));
+
+        [TestMethod]
+        public void TestUDelivered_IsNeverGuessedFromCutMetadata()
+        {
+            // The delivered amount is there in the first and cut away in the second; both say tesSUCCESS nowhere.
+            string withAmount = XahauProtocol.Codec.Encode(
+                JsonNode.Parse("""{"TransactionIndex":1,"DeliveredAmount":"3"}""")!);
+            string without = XahauProtocol.Codec.Encode(JsonNode.Parse("""{"TransactionIndex":1}""")!);
+
+            Assert.AreEqual("3", Delivered($"\"{withAmount}\""));
+            Assert.IsNull(Delivered($"\"{withAmount[..^2]}\""));
+            Assert.IsNull(Delivered($"\"{without}\""));
+            Assert.IsNull(Delivered("""{"TransactionResult":"tesSUCCESS"}"""));
+        }
+
+        /// <summary>What a payment of 5 drops with this metadata delivered.</summary>
+        private static string? Delivered(string meta)
+        {
+            XahauDeliveredAmount? delivered = NetworkVectors.Transaction(
+                "{\"TransactionType\":\"Payment\",\"Amount\":\"5\",\"meta\":" + meta + "}").DeliveredAmount;
+            return delivered is null ? null : delivered.Amount?.Value ?? "unavailable";
+        }
+
         private static string ThisFile([CallerFilePath] string path = "") => path;
     }
 }
