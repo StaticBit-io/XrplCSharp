@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -16,9 +17,12 @@ internal static class Program
 {
     private const string Usage = """
         Usage:
-          update <node-url> <release> [--timeout <sec>]   rewrite Xahau/Protocol/definitions.json and source.json
+          update <node-url> <release> [--timeout <sec>]   rewrite Xahau/Protocol/definitions.json, source.json,
+                                                          transactions.json and the sources in xahaud/
                                                           from a node that runs <release>
-          diff <node-url> [--timeout <sec>]               compare them with a node
+          diff <node-url> [--timeout <sec>]               compare definitions.json and source.json with a node
+          table                                           rewrite transactions.json from the sources in xahaud/
+          table --check [--timeout <sec>]                 compare both with the sources of the pinned commit
         The node URL is JSON-RPC over http or https. Exit codes: 0 done or no difference, 1 difference, 2 error.
         """;
 
@@ -31,17 +35,20 @@ internal static class Program
     /// <summary>One run of the tool.</summary>
     /// <param name="args">The command line.</param>
     /// <param name="handler">What sends the requests.</param>
-    /// <param name="protocolFolder">Folder of the two files; by default that of the repository the tool was built in.</param>
+    /// <param name="protocolFolder">Folder of the files; by default that of the repository the tool was built in.</param>
     internal static async Task<int> RunAsync(string[] args, HttpMessageHandler handler, string? protocolFolder = null)
     {
         try
         {
             List<string> positional = new List<string>();
             TimeSpan timeout = TimeSpan.FromSeconds(60);
+            bool check = false;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--timeout" && i + 1 < args.Length)
                     timeout = TimeSpan.FromSeconds(int.Parse(args[++i]));
+                else if (args[i] == "--check" && args[0] == "table")
+                    check = true;
                 else if (args[i].StartsWith('-'))
                     return Fail($"Unknown or incomplete option '{args[i]}'.");
                 else
@@ -56,6 +63,8 @@ internal static class Program
                 return await UpdateAsync(http, new Uri(updateUrl), release, protocolFolder ?? ProtocolFolder(), CancellationToken.None);
             if (positional is ["diff", string diffUrl])
                 return await DiffAsync(http, new Uri(diffUrl), protocolFolder ?? ProtocolFolder(), CancellationToken.None);
+            if (positional is ["table"])
+                return await TableAsync(http, check, protocolFolder ?? ProtocolFolder(), CancellationToken.None);
 
             return Fail(Usage);
         }
@@ -76,7 +85,7 @@ internal static class Program
     {
         List<string> warnings = new List<string>();
 
-        // Before anything else: the two files would name one release and hold the protocol of another.
+        // Before anything else: the files would name one release and hold the protocol of another.
         NodeClient node = new NodeClient(http, url);
         string build = await node.BuildVersionAsync(cancellationToken);
         if (build != release)
@@ -86,6 +95,7 @@ internal static class Program
         string commit = await github.CommitAsync(release, cancellationToken);
         string binarySha256 = await github.BinarySha256Async(release, cancellationToken);
         string macro = await github.FeaturesMacroAsync(commit, cancellationToken);
+        TransactionSources sources = await TransactionSources.DownloadAsync(github, commit, cancellationToken);
 
         JsonObject answer = await node.DefinitionsAsync(cancellationToken);
         (IReadOnlyList<string> inLedger, uint ledgerIndex) = await node.AmendmentsAsync(cancellationToken);
@@ -95,6 +105,7 @@ internal static class Program
 
         // A file the library cannot read must not be written.
         ProtocolDefinitions.Parse(definitions, XahauProtocol.Rules);
+        XahauTransactionTable table = TransactionTable.Generate(sources, sections);
 
         XahauSource source = new XahauSource(
             release,
@@ -109,10 +120,50 @@ internal static class Program
         foreach (string warning in warnings)
             Console.Error.WriteLine($"warning: {warning}");
 
-        await ReplaceTogetherAsync(
-            folder, cancellationToken, ("definitions.json", definitions), ("source.json", source.ToJson()));
-        Console.WriteLine($"Written for {release} ({commit}), ledger {ledgerIndex}, {source.Amendments.Count} amendments.");
+        (string Name, string Text)[] files = new[]
+        {
+            ("definitions.json", definitions),
+            ("source.json", source.ToJson()),
+            ("transactions.json", table.ToJson()),
+        }.Concat(sources.Files()).ToArray();
+        await ReplaceTogetherAsync(folder, cancellationToken, files);
+        Console.WriteLine($"Written for {release} ({commit}), ledger {ledgerIndex}, {source.Amendments.Count} amendments, "
+            + $"{table.Types.Count} transaction types.");
         return 0;
+    }
+
+    private static async Task<int> TableAsync(HttpClient http, bool check, string folder, CancellationToken cancellationToken)
+    {
+        JsonObject definitions = JsonNode.Parse(
+            await File.ReadAllTextAsync(Path.Combine(folder, "definitions.json"), cancellationToken))!.AsObject();
+        TransactionSources copies = await TransactionSources.ReadAsync(folder, cancellationToken);
+        string table = TransactionTable.Generate(copies, definitions).ToJson();
+
+        if (!check)
+        {
+            await ReplaceTogetherAsync(folder, cancellationToken, ("transactions.json", table));
+            Console.WriteLine("transactions.json written.");
+            return 0;
+        }
+
+        XahauSource source = XahauSource.FromJson(
+            await File.ReadAllTextAsync(Path.Combine(folder, "source.json"), cancellationToken));
+        TransactionSources pinned =
+            await TransactionSources.DownloadAsync(new ReleaseClient(http), source.Commit, cancellationToken);
+
+        List<string> differences = copies.Files().Zip(pinned.Files())
+            .Where(pair => pair.First.Text != pair.Second.Text)
+            .Select(pair => $"{pair.First.Name} is not the file of commit {source.Commit}.")
+            .ToList();
+        string committed = await File.ReadAllTextAsync(Path.Combine(folder, "transactions.json"), cancellationToken);
+        if (committed.Replace("\r\n", "\n") != table)
+            differences.Add("transactions.json is not what the sources give.");
+
+        foreach (string line in differences)
+            Console.WriteLine(line);
+        if (differences.Count == 0)
+            Console.WriteLine($"The table fits the sources of {source.Release}.");
+        return differences.Count > 0 ? 1 : 0;
     }
 
     private static async Task<int> DiffAsync(HttpClient http, Uri url, string folder, CancellationToken cancellationToken)
@@ -155,7 +206,10 @@ internal static class Program
         try
         {
             foreach ((string name, string text) in files)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Target(name))!);
                 await File.WriteAllTextAsync(Temporary(name), text, cancellationToken);
+            }
             foreach ((string name, _) in files)
                 File.Move(Temporary(name), Target(name), overwrite: true);
         }

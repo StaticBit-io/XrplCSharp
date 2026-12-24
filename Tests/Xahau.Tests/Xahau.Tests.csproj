@@ -16,6 +16,7 @@
     <None Include="..\..\.ci-config\xahaud-validators.txt" Link="xahaud-validators.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\Hooks\*.wasm" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\Responses\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Xahau\Protocol\xahaud\*" Link="xahaud\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Xahau\Xahau.csproj" />
