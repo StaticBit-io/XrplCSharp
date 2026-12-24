@@ -66,7 +66,10 @@ public sealed class AffectedNode
     [JsonIgnore]
     public LedgerEntryFields? PreviousFields => Body?.PreviousFields;
 
-    /// <summary>The transaction that changed the object before this one.</summary>
+    /// <summary>
+    /// The transaction that changed the object before this one, for a changed object; a deleted one has it in
+    /// <see cref="FinalFields"/>.
+    /// </summary>
     [JsonIgnore]
     public string? PreviousTxnId => Body?.PreviousTxnId;
 

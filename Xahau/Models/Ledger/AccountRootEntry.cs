@@ -172,7 +172,8 @@ public sealed class AccountRootEntry : XahauThreadedEntry
 
     /// <summary>
     /// A counter that the node raises when a transaction of another account concerns this one, as a stakeholder whose
-    /// hooks may run or by a write into its hook state.
+    /// hooks may run or by a write into its hook state, and when a hook writes into the state during a transaction of the
+    /// account itself.
     /// </summary>
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? TouchCount { get; init; }

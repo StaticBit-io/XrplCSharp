@@ -19,8 +19,8 @@ namespace Xahau.Models.Ledger;
 /// the fields that changed in <c>PreviousFields</c>. There <c>null</c> means that the field is unchanged, or that the
 /// object did not have it before the transaction, not that it was empty; the two cannot be told apart. A field that the
 /// transaction removed is in <c>PreviousFields</c> and <c>null</c> in <c>FinalFields</c>. Metadata never has
-/// <c>Indexes</c>, <c>RandomData</c> and <c>RandomDigests</c>, and has <c>PreviousTxnID</c> and
-/// <c>PreviousTxnLgrSeq</c> on the node, not among its fields.
+/// <c>Indexes</c>, <c>RandomData</c> and <c>RandomDigests</c>. <c>PreviousTxnID</c> and <c>PreviousTxnLgrSeq</c> are on
+/// the node itself for a changed object, and in <c>FinalFields</c> for a deleted one.
 /// </para>
 /// <para>
 /// Read it as <see cref="XahauLedgerEntry"/> and not as one of its classes where the type is not certain: only then does

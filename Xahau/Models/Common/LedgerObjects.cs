@@ -8,8 +8,8 @@ using Xahau.Json.Converters;
 namespace Xahau.Models.Common;
 
 /// <summary>
-/// One hook position of an account, in its <c>Hook</c> object and in <c>account_info</c>: what it sets apart from the
-/// hook's definition.
+/// One hook position of an account. The <c>Hook</c> object holds only what the position sets apart from the hook's
+/// definition; <c>account_info</c> gives the values in effect, filled in from the definition.
 /// </summary>
 [InnerObject("Hook", Without = new[] { "CreateCode" }, Because = "SetHook puts the code into the HookDefinition only.")]
 public sealed class InstalledHook
@@ -24,7 +24,10 @@ public sealed class InstalledHook
     /// <summary>The namespace of the state, 256 bits in hex.</summary>
     public string? HookNamespace { get; init; }
 
-    /// <summary>The parameters set for this account.</summary>
+    /// <summary>
+    /// In the <c>Hook</c> object, the parameters set for this account; in <c>account_info</c>, those in effect, the ones
+    /// of the definition included.
+    /// </summary>
     [WrappedList("HookParameter")]
     public IReadOnlyList<HookParameter>? HookParameters { get; init; }
 
