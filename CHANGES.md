@@ -1,5 +1,26 @@
 # Changes
 
+## 11.33.0.0 24/12/2026
+
+Binary codec, stricter input:
+
+* **Breaking**: `Amount` refuses the zero currency (XRP) together with an issuer. `{"value","currency":"00..00","issuer"}` throws `InvalidJsonException`; `new Amount("1", "XRP", issuer)` throws `BinaryCodecException`. Both used to encode as drops of XRP and drop the issuer. An issued amount with the zero currency read from bytes throws `BinaryCodecException`, as rippled refuses it. Migration: pass XRP as a string of drops, without an issuer
+* **Breaking**: the `Amount(AmountValue, Currency, AccountId)` constructor refuses a value that is not of the currency's kind (drops with an issued currency, an issued value with XRP)
+* **Breaking**: `Amount` refuses an issued currency whose issuer is the zero account (`rrrrrrrrrrrrrrrrrrrrrhoLvTp`): `InvalidJsonException` from JSON, `BinaryCodecException` from bytes and from the constructor. rippled refuses to read such an amount. Migration: name the real issuer
+* **Breaking**: `new Issue(currency, issuer)` with XRP and an issuer throws `BinaryCodecException`. It used to encode as XRP and drop the issuer. Migration: `new Issue()`
+* **Breaking**: an empty account (`""`) throws `BinaryCodecException` in a path step (`account`, `issuer`), in `LockingChainDoor` / `IssuingChainDoor` of an `XChainBridge`, and as the issuer of an `Amount` or `Issue` built in code. A path step or a door used to be written without its 20 bytes, which shifted the rest of the blob.
+* **Breaking**: `IsNative()` of an `MptAmount` is false (was true). Code that used it to tell drops from issued amounts has to handle `MptAmount` first: its `Currency` and `Issuer` hold no asset
+* `operator *` and `NewValue` of an `MptAmount` return an `MptAmount` of the same issuance (was XRP drops without the issuance ID); a result that is not a whole number or exceeds the MPT maximum throws `BinaryCodecException`. `Amount.NewValue` and `Amount.IsNative` are virtual
+* `DecimalValue()` of a negative MPT amount read from bytes is negative (was positive)
+* Tests: `TestUNativeCurrencyWithIssuer`, `TestUMptAmountArithmetic`, `TestUEmptyAccount`
+
+Client:
+
+* An exception from a consumer's `OnDisconnect` handler no longer stops `OnSessionEnded` and the reconnect, neither after a closed socket nor after a failed connection attempt. It is reported through `OnError` with `errorMessage` `disconnectHandlerError`
+* Tests: `TestUOnDisconnectHandlerFailure`
+
+* `Xrpl` is 11.33.0.0, `Xrpl.BinaryCodec` is 11.28.0.0
+
 ## 11.32.1.0 22/12/2026
 
 * `AutofillSugar.CheckAccountDeleteBlockers` finds every object that blocks an `AccountDelete`. It relied on `deletion_blockers_only`, which leaves out `Loan`, `LoanBroker` and `AMM` before xrpld 3.6.0 (rippled #8869). It now reads all pages of `account_objects` from one validated ledger and checks the types itself, and the exception names the type it found

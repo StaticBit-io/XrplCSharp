@@ -22,11 +22,21 @@ namespace Xrpl.BinaryCodec.Types
         }
 
         public MptAmount(bool isPositive, ulong mptValue, Hash192 mptIssuanceId)
-            : base(AmountValue.FromMpt(mptValue.ToString()), null, null)
+            : base(AmountValue.FromMpt((isPositive ? "" : "-") + mptValue.ToString(CultureInfo.InvariantCulture)), null, null)
         {
             IsPositive = isPositive;
             MptValue = mptValue;
             MptIssuanceId = mptIssuanceId;
+        }
+
+        /// <inheritdoc />
+        public override bool IsNative() => false;
+
+        /// <summary> An amount of the same issuance with another value </summary>
+        /// <exception cref="BinaryCodecException">the value is not a whole number or exceeds the MPT maximum</exception>
+        public override Amount NewValue(decimal @decimal)
+        {
+            return new MptAmount(@decimal.ToString(CultureInfo.InvariantCulture), MptIssuanceId.ToString());
         }
 
         public override void ToBytes(IBytesSink sink)

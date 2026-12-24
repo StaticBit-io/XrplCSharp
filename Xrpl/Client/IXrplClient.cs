@@ -163,7 +163,11 @@ namespace Xrpl.Client
         /// <summary>The socket finished connecting.</summary>
         event OnConnected OnConnected;
 
-        /// <summary>The socket closed.</summary>
+        /// <summary>
+        /// The socket closed, or an attempt to open one failed. An exception from a handler does not stop
+        /// the reconnect; it is reported through <see cref="OnError"/> as <c>disconnectHandlerError</c>.
+        /// With several handlers attached, only the task of the last one is observed.
+        /// </summary>
         event OnDisconnect OnDisconnect;
 
         /// <summary>
