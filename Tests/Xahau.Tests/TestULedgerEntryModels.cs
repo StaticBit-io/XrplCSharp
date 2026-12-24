@@ -42,7 +42,8 @@ namespace Xahau.Tests
 
         private static XahauLedgerEntry Entry(string json) => NetworkVectors.Read<XahauLedgerEntry>(json);
 
-        private static string Write(object value) => JsonSerializer.Serialize(value, value.GetType(), XahauJsonOptions.Default);
+        /// <summary>Written as the base class, which is what writes an unknown object with all it was read from.</summary>
+        private static string Write(XahauLedgerEntry entry) => JsonSerializer.Serialize(entry, XahauJsonOptions.Default);
 
         private static List<JsonPropertyInfo> Members(Type type)
             => XahauJsonOptions.Default.GetTypeInfo(type).Properties.Where(property => property.Set is not null).ToList();
@@ -287,7 +288,7 @@ namespace Xahau.Tests
             Assert.AreEqual(XahauLedgerEntryType.NFTokenPage, entry.Type);
             Assert.IsNull(entry.DecodeError);
             Assert.AreEqual("16D683DA89D3C6D6FC7465ECECD77BCC0980AA40786DBF8FF4586455FFB4FE7A", entry.Id);
-            NetworkVectors.AssertSameFields(json, Write((XahauLedgerEntry)entry), "NFTokenPage");
+            NetworkVectors.AssertSameFields(json, Write(entry), "NFTokenPage");
         }
 
         [TestMethod]
@@ -356,7 +357,7 @@ namespace Xahau.Tests
             Assert.AreEqual(2147745793u, account.Flags);
             Assert.IsTrue(account.EntryFlags!.Value.HasFlag(AccountRootFlags.DisallowIncomingRemit));
             Assert.AreEqual(2147745793u, (uint)account.EntryFlags.Value);
-            NetworkVectors.AssertSameFields(json, Write((XahauLedgerEntry)account), "account_info");
+            NetworkVectors.AssertSameFields(json, Write(account), "account_info");
         }
 
         [TestMethod]
@@ -383,7 +384,7 @@ namespace Xahau.Tests
 
             Assert.IsNotNull(entry.DecodeError);
             Assert.AreEqual(blob[..^2], entry.Blob);
-            Assert.AreEqual(blob[..^2], ((XahauLedgerEntryUnknown)Entry(Write((XahauLedgerEntry)entry))).Blob);
+            Assert.AreEqual(blob[..^2], ((XahauLedgerEntryUnknown)Entry(Write(entry))).Blob);
         }
 
         [TestMethod]
