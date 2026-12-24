@@ -72,16 +72,24 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
     /// <param name="currency">
     /// Three letters, digits or <c>&lt;&gt;(){}[]|?!@#$%^&amp;*</c>, or 40 hex digits; not XAH.
     /// </param>
-    /// <param name="issuer">The classic address of the issuer.</param>
+    /// <param name="issuer">The classic address of the issuer; not the zero account and not ACCOUNT_ONE.</param>
     /// <param name="value">
-    /// The number, with at most 16 significant digits. Written with 16 digits its exponent is from -96 to 80.
+    /// The number, with at most 16 significant digits. Written with 16 digits its exponent is from -96 to 80. In
+    /// the text there is no leading zero, a point has digits on both sides, and the digits before the exponent, read
+    /// as one integer, fit into 64 bits; <c>1e20</c> is taken and <c>100000000000000000000</c> is not.
     /// </param>
     /// <exception cref="ArgumentException">
     /// The currency is XAH, looks like it or is not a currency code, the issuer is not an account or is the zero
-    /// account, or the value is not a number that a token amount can hold.
+    /// account or ACCOUNT_ONE, or the value is not a number that a token amount can hold, written as the node reads
+    /// it.
     /// </exception>
     public static XahauAmount Issued(string currency, string issuer, string value)
-        => Token(currency, LedgerText.CreatedCurrencyBytes(currency), issuer, value);
+    {
+        XahauAmount amount = Token(currency, LedgerText.CreatedCurrencyBytes(currency), issuer, value);
+        LedgerText.CheckCreatedIssuer(issuer);
+        LedgerText.CheckNodeValue(value);
+        return amount;
+    }
 
     /// <summary>Reads the three members of the JSON object form.</summary>
     internal static XahauAmount ReadToken(string currency, string issuer, string value)

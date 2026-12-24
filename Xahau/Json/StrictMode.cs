@@ -86,6 +86,12 @@ internal sealed class UnknownMemberWalker
             foreach (JsonProperty entry in element.EnumerateObject())
                 Walk(entry.Value, info.ElementType!, Join(path, entry.Name));
         }
+        // No contract to compare with, and not a type that keeps everything. A scalar given an object is left to
+        // the reader, which refuses it.
+        else if (info.Kind == JsonTypeInfoKind.None && CanHaveMembers(type))
+        {
+            throw CannotLook(converter.GetType(), path);
+        }
     }
 
     private void WalkObject(JsonElement element, JsonTypeInfo info, string path, bool reportUnknown = true)

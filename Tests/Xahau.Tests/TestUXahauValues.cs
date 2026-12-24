@@ -683,6 +683,69 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
+        public void TestUValues_AccountOneIsNoIssuerToCreateAndIsRead()
+        {
+            ArgumentException amount = Assert.ThrowsExactly<ArgumentException>(
+                () => XahauAmount.Issued("USD", AccountOne, "1"));
+            ArgumentException issue = Assert.ThrowsExactly<ArgumentException>(
+                () => XahauIssue.Issued("USD", AccountOne));
+
+            StringAssert.Contains(amount.Message, "ACCOUNT_ONE");
+            StringAssert.Contains(issue.Message, "ACCOUNT_ONE");
+            // The balance of every trust line has it as its issuer.
+            XahauAmount balance = Read<XahauAmount>($$"""{"currency":"USD","issuer":"{{AccountOne}}","value":"-5"}""");
+            Assert.AreEqual(AccountOne, balance.Issuer);
+            ThroughCodec("Balance", balance);
+            Assert.AreEqual(
+                AccountOne, Read<XahauIssue>($$"""{"currency":"USD","issuer":"{{AccountOne}}"}""").Issuer);
+        }
+
+        [TestMethod]
+        [DataRow("007")]
+        [DataRow("00")]
+        [DataRow("-01.5")]
+        [DataRow(".5")]
+        [DataRow("5.")]
+        [DataRow("5.e2")]
+        [DataRow("100000000000000000000")]
+        [DataRow("0.00000000000000000000000000000001")]
+        public void TestUAmount_CreatingRefusesAValueThatTheNodeDoesNotRead(string value)
+        {
+            ArgumentException error = Assert.ThrowsExactly<ArgumentException>(
+                () => XahauAmount.Issued("USD", Issuer, value));
+
+            StringAssert.Contains(error.Message, "scientific");
+            Assert.AreEqual(
+                value, Read<XahauAmount>($$"""{"currency":"USD","issuer":"{{Issuer}}","value":"{{value}}"}""").Value);
+        }
+
+        [TestMethod]
+        [DataRow("0")]
+        [DataRow("+1")]
+        [DataRow("-0.50")]
+        [DataRow("1E+20")]
+        [DataRow("10000000000000000000")]
+        [DataRow("0.0000000000000000000000000000001")]
+        public void TestUAmount_CreatingTakesWhatTheNodeReads(string value)
+            => Assert.AreEqual(value, XahauAmount.Issued("USD", Issuer, value).Value);
+
+        private sealed class Dated
+        {
+            public DateTimeOffset When { get; set; }
+        }
+
+        [TestMethod]
+        [DataRow("""{"When":{"x":1}}""")]
+        [DataRow("""{"When":[1]}""")]
+        public void TestUOptions_StrictModeRefusesMembersWhereThereIsNoContract(string json)
+        {
+            InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(
+                () => JsonSerializer.Deserialize<Dated>(json, XahauJsonOptions.CreateStrict(new List<string>())));
+
+            StringAssert.Contains(error.Message, "'When'");
+        }
+
+        [TestMethod]
         public void TestUDeliveredAmount_IsAnAmountOrUnavailable()
         {
             XahauDeliveredAmount unavailable = Read<XahauDeliveredAmount>("\"unavailable\"");
