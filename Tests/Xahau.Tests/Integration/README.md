@@ -44,6 +44,8 @@ The validators and the publisher of their list are invented. Their keys are publ
 
 To get a proof as a file, run `dotnet run --project Tools/XahauXpop -- create <transaction.json> tesSUCCESS --seed <seed>`.
 
+Sign only with throwaway seeds of the stand, both here and with `XpopFixtures.Sign`. The inner transaction is a real XRP Ledger transaction, and anyone who has the proof can read it. If the account exists on XRPL mainnet, the transaction is valid there too.
+
 Almost every fault in a proof gives `temMALFORMED`. To test for one of them, look for its message with `XahauStand.LogAsync` as well. It returns `null` when `XAHAU_TEST_NODE_URL` is set.
 
 ## Expected tests

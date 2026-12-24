@@ -76,9 +76,14 @@ namespace Xahau.Tests.Integration
         /// <summary>Checks the result and, where the log of the node can be read, the reason in it.</summary>
         private static async Task AssertResultAsync(JsonNode result, string engineResult, string? reason)
         {
+            // The result first: a log that cannot be read must not hide what the node answered.
+            Assert.AreEqual(engineResult, result["engine_result"]!.GetValue<string>(), result["tx_json"]!["hash"]!.GetValue<string>());
+            if (reason == null)
+                return;
+
+            // Null means out of reach. A log that was read and lacks the hash is an empty text and fails here.
             string? log = await XahauStand.LogAsync(result["tx_json"]!["hash"]!.GetValue<string>());
-            Assert.AreEqual(engineResult, result["engine_result"]!.GetValue<string>(), log);
-            if (reason != null && log != null)
+            if (log != null)
                 StringAssert.Contains(log, reason);
         }
     }

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.Http;
 using System.Text;
@@ -33,6 +34,8 @@ namespace Xahau.Tests.Integration
 
         /// <summary>The stand closes a ledger every 4 seconds, so this is far beyond any healthy wait.</summary>
         private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(60);
+
+        private static readonly TimeSpan LogLimit = TimeSpan.FromSeconds(30);
 
         private static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
 
@@ -150,25 +153,66 @@ namespace Xahau.Tests.Integration
         /// share one result code, and only its log says which of them failed.
         /// </summary>
         /// <returns>The lines, or <c>null</c> if <c>XAHAU_TEST_NODE_URL</c> names a node, whose log is out of reach.</returns>
-        /// <exception cref="InvalidOperationException">The log of the stand's container cannot be read.</exception>
+        /// <exception cref="InvalidOperationException">The log of the stand's container cannot be read, or there is no <c>docker</c>.</exception>
+        /// <exception cref="TimeoutException">Reading the log took longer than 30 seconds.</exception>
         internal static async Task<string?> LogAsync(string text)
         {
             if (Environment.GetEnvironmentVariable("XAHAU_TEST_NODE_URL") is { Length: > 0 })
                 return null;
 
-            ProcessStartInfo start = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (string argument in new[] { "exec", Container, "grep", "-F", "--", text, "/var/lib/xahaud/debug.log" })
-                start.ArgumentList.Add(argument);
-            using Process process = Process.Start(start)!;
-            Task<string> error = process.StandardError.ReadToEndAsync();
-            string lines = await process.StandardOutput.ReadToEndAsync();
-            await process.WaitForExitAsync();
-
+            (int exitCode, string lines, string problem) = await RunAsync(
+                "docker", ["exec", Container, "grep", "-F", "--", text, "/var/lib/xahaud/debug.log"], LogLimit);
             // 1 is grep's answer for no such line, but also docker's for a container that is not there.
-            string problem = await error;
-            return process.ExitCode is 0 or 1 && problem.Length == 0
+            return exitCode is 0 or 1 && problem.Length == 0
                 ? lines
-                : throw new InvalidOperationException($"Reading the log of {Container} gave {process.ExitCode}: {problem}");
+                : throw new InvalidOperationException($"Reading the log of {Container} gave {exitCode}: {problem}");
+        }
+
+        /// <summary>Runs a program that reads the log and gives its exit code and what it wrote.</summary>
+        /// <param name="program">The program, found through PATH.</param>
+        /// <param name="arguments">Its arguments.</param>
+        /// <param name="limit">How long it may take. After that it is killed with everything it started.</param>
+        /// <exception cref="InvalidOperationException">The program cannot be started.</exception>
+        /// <exception cref="TimeoutException">The program took longer than the limit.</exception>
+        internal static async Task<(int ExitCode, string Output, string Error)> RunAsync(
+            string program, string[] arguments, TimeSpan limit)
+        {
+            ProcessStartInfo start = new ProcessStartInfo(program, arguments)
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using Process process = Start(start);
+            using CancellationTokenSource timeout = new CancellationTokenSource(limit);
+            try
+            {
+                // Both at once: a program blocks when nobody empties one of its pipes.
+                string[] texts = await Task.WhenAll(
+                    process.StandardOutput.ReadToEndAsync(timeout.Token), process.StandardError.ReadToEndAsync(timeout.Token));
+                await process.WaitForExitAsync(timeout.Token);
+                return (process.ExitCode, texts[0], texts[1]);
+            }
+            catch (OperationCanceledException exception)
+            {
+                process.Kill(entireProcessTree: true);
+                throw new TimeoutException(
+                    $"Reading the log of {Container} with '{program}' did not finish within {limit}.", exception);
+            }
+        }
+
+        private static Process Start(ProcessStartInfo start)
+        {
+            try
+            {
+                return Process.Start(start)!;
+            }
+            catch (Win32Exception exception)
+            {
+                throw new InvalidOperationException(
+                    $"'{start.FileName}' cannot be started, and it is needed to read the log of {Container}. For a node "
+                    + $"without that container set XAHAU_TEST_NODE_URL, which skips the log: {exception.Message}",
+                    exception);
+            }
         }
 
         private static async Task<JsonObject> SignAndSubmitAsync(JsonObject tx, string secret)

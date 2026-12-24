@@ -30,4 +30,4 @@ bd2b2f012f7e2aba6d7fc3e0aafd32cffd4ef2b54f33592669ca4a3868d8b7ff  reject.wasm
 
 After a change, build the hook again, commit it together with its source and update this list.
 
-`accept.c` and `reject.wat` contain the licence of the code they are taken from.
+`accept.c` and `reject.wat` contain the two licence notices of the code they are taken from.

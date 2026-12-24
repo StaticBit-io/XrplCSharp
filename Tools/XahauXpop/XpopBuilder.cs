@@ -34,6 +34,10 @@ internal static class XpopBuilder
     private static readonly ProtocolCodec Codec = new ProtocolCodec(ProtocolDefinitions.Xrpl);
 
     /// <summary>Signs a transaction of the XRP Ledger.</summary>
+    /// <remarks>
+    /// Only for throwaway seeds of the stand. The signature is valid on XRPL mainnet too, and the proof shows the transaction to
+    /// everybody.
+    /// </remarks>
     /// <param name="transaction">The transaction. It is not changed.</param>
     /// <param name="seed">The seed of the account. The node wants the same key here and on the <c>Import</c>.</param>
     /// <returns>A copy with <c>SigningPubKey</c> and <c>TxnSignature</c>.</returns>

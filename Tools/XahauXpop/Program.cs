@@ -16,6 +16,8 @@ internal static class Program
                           as tesSUCCESS. --seed signs the transaction first. --expires is the date of the
                           validator list, by default a year from now
           publisher-key   print the key for [import_vl_keys] in .ci-config/xahaud-validators.txt
+        Use --seed only with throwaway seeds of the stand. The signed transaction is a real one of the XRP Ledger, and it
+        is readable in the proof: if the account exists on XRPL mainnet, anybody can submit it there.
         Exit codes: 0 done, 2 error.
         """;
 
