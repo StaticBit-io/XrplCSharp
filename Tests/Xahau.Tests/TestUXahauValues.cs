@@ -392,10 +392,12 @@ namespace Xahau.Tests
         {
             const string Text = """{"a": 1.50, "b":[ null ]}""";
 
-            Holder holder = Read<Holder>($$"""{"Raw":{{Text}}}""");
+            string json = "{\"Raw\":" + Text + "}";
+
+            Holder holder = Read<Holder>(json);
 
             Assert.AreEqual(Text, holder.Raw!.Value.ToString());
-            Assert.AreEqual($$"""{"Raw":{{Text}}}""", Json(holder));
+            Assert.AreEqual(json, Json(holder));
             Assert.AreEqual(holder.Raw.Value, new XahauRawJson(Encoding.UTF8.GetBytes(Text)));
             Assert.AreEqual(1.5m, holder.Raw.Value.ToJsonElement().GetProperty("a").GetDecimal());
             Assert.IsTrue(default(XahauRawJson).IsEmpty);
