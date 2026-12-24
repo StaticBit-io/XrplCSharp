@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Base\Xrpl.BinaryCodec\Xrpl.BinaryCodec.csproj" />
+    <ProjectReference Include="..\Xrpl.Core\Xrpl.Core.csproj" />
   </ItemGroup>
 
 </Project>
