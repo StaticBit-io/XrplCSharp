@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -62,22 +64,48 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
+        [DataRow("9999999999999900e-2", "99999999999999")]
+        [DataRow("1000000000000000e-3", "1000000000000")]
+        [DataRow("-1000000000000000e-96", "-1e-81")]
+        [DataRow("1000000000000000e80", "100000000000000000000e75")]
+        [DataRow("0.0010", "1e-3")]
+        [DataRow("0", "-0")]
+        [DataRow("0.000", "0e80")]
+        public void TestUDifference_ComparesTheValueOfAnIssuedAmountAsANumber(string node, string codec)
+            => Assert.IsNull(Difference(IssuedAmount(node), IssuedAmount(codec), ""));
+
+        [TestMethod]
+        [DataRow("9999999999999900e-2", "99999999999998")]
+        [DataRow("1000000000000001e80", "1000000000000000e80")]
+        [DataRow("1", "-1")]
+        [DataRow("1e-81", "0")]
+        [DataRow("10", "1")]
+        [DataRow("1", "one")]
+        public void TestUDifference_TellsDifferentValuesOfAnIssuedAmountApart(string node, string codec)
+            => Assert.IsNotNull(Difference(IssuedAmount(node), IssuedAmount(codec), ""));
+
+        [TestMethod]
+        public void TestUDifference_LeavesAValueOutsideAnIssuedAmountAsText()
+        {
+            foreach ((string node, string codec) in new[]
+            {
+                ("""{"value":"10e-1"}""", """{"value":"1"}"""),
+                ("""{"currency":"USD","value":"10e-1"}""", """{"currency":"USD","value":"1"}"""),
+                ("""{"currency":"USD","issuer":"r","value":"10e-1","other":1}""", """{"currency":"USD","issuer":"r","value":"1","other":1}"""),
+                ("""{"currency":"USD","issuer":"r","value":"1","limit":"10e-1"}""", """{"currency":"USD","issuer":"r","value":"1","limit":"1"}"""),
+            })
+            {
+                Assert.IsNotNull(Difference(JsonNode.Parse(node), JsonNode.Parse(codec), ""), node);
+            }
+        }
+
+        [TestMethod]
         public void TestUVectors_DecodeGivesTheNodeJson()
             => AssertEveryVector(vector =>
             {
-                JsonObject node = (JsonObject)vector.Json.DeepClone();
-                if (vector.Kind == "entry")
-                {
-                    // The index is the key of a ledger object, not a part of it: the node adds it to the answer.
-                    string? index = node["index"]?.GetValue<string>();
-                    if (index != vector.Hash)
-                        return $"index: the node says {index}";
-                    node.Remove("index");
-                }
-
                 ProtocolDefinitions definitions = XahauProtocol.Definitions;
                 return Difference(
-                    NodeJson.Normalize(node, definitions),
+                    NormalizedNodeJson(vector),
                     NodeJson.Normalize(XahauProtocol.Codec.Decode(vector.Blob), definitions),
                     "");
             });
@@ -88,6 +116,14 @@ namespace Xahau.Tests
             {
                 string blob = XahauProtocol.Codec.Encode(XahauProtocol.Codec.Decode(vector.Blob));
                 return blob == vector.Blob ? null : $"blob: {vector.Blob} was written as {blob}";
+            });
+
+        [TestMethod]
+        public void TestUVectors_EncodeOfTheNodeJsonGivesTheBytes()
+            => AssertEveryVector(vector =>
+            {
+                string blob = XahauProtocol.Codec.Encode(NormalizedNodeJson(vector));
+                return blob == vector.Blob ? null : $"blob: {vector.Blob} was written from the node's JSON as {blob}";
             });
 
         [TestMethod]
@@ -146,6 +182,22 @@ namespace Xahau.Tests
                     + string.Join(", ", types.Except(covered).Order(StringComparer.Ordinal)));
         }
 
+        private static JsonNode NormalizedNodeJson(Vector vector)
+        {
+            JsonObject node = (JsonObject)vector.Json.DeepClone();
+            if (vector.Kind == "entry")
+            {
+                // The index is the key of a ledger object, not a part of it: the node adds it to the answer.
+                string? index = node["index"]?.GetValue<string>();
+                Assert.AreEqual(vector.Hash, index, "index");
+                node.Remove("index");
+            }
+            return NodeJson.Normalize(node, XahauProtocol.Definitions);
+        }
+
+        private static JsonNode IssuedAmount(string value)
+            => new JsonObject { ["currency"] = "USD", ["issuer"] = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh", ["value"] = value };
+
         private static IEnumerable<string> Names(JsonObject definitions, string section, string kind)
             => definitions[section]!.AsObject()
                 .Select(type => type.Key)
@@ -191,7 +243,10 @@ namespace Xahau.Tests
                 return null;
             if (node is JsonObject left && codec is JsonObject right)
             {
+                // The node writes some amounts in scientific form and the codec never does (design 4.4).
+                bool amounts = IsIssuedAmount(left) && IsIssuedAmount(right);
                 return left.Select(m => m.Key).Union(right.Select(m => m.Key))
+                    .Where(key => !(amounts && key == "value" && SameNumber(left[key], right[key])))
                     .Select(key => Difference(left[key], right[key], path + "." + key))
                     .FirstOrDefault(difference => difference != null);
             }
@@ -202,6 +257,33 @@ namespace Xahau.Tests
                     .FirstOrDefault(difference => difference != null);
             }
             return $"{path.TrimStart('.')}: node {node?.ToJsonString() ?? "nothing"}, codec {codec?.ToJsonString() ?? "nothing"}";
+        }
+
+        private static bool IsIssuedAmount(JsonObject members)
+            => members.Count == 3 && members.ContainsKey("currency") && members.ContainsKey("issuer") && members.ContainsKey("value");
+
+        private static bool SameNumber(JsonNode? first, JsonNode? second)
+            => first is JsonValue a && a.TryGetValue(out string? left)
+                && second is JsonValue b && b.TryGetValue(out string? right)
+                && Exact(left) is { } number && number == Exact(right);
+
+        /// <summary>
+        /// The sign, the digits without zeros at either end, and the power of ten they are multiplied by; or <c>null</c> if
+        /// the text is not a number. Neither double nor decimal holds 16 digits with exponents up to 80.
+        /// </summary>
+        private static (bool Negative, string Digits, int Exponent)? Exact(string text)
+        {
+            Match match = Regex.Match(text, @"^(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]{1,4}))?\z");
+            if (!match.Success)
+                return null;
+
+            string digits = (match.Groups[2].Value + match.Groups[3].Value).TrimStart('0');
+            string significant = digits.TrimEnd('0');
+            if (significant.Length == 0)
+                return (false, "0", 0);
+
+            int written = match.Groups[4].Success ? int.Parse(match.Groups[4].Value, CultureInfo.InvariantCulture) : 0;
+            return (match.Groups[1].Length > 0, significant, written - match.Groups[3].Length + digits.Length - significant.Length);
         }
 
         private static void AssertNormalizesTo(string expected, JsonNode json)
