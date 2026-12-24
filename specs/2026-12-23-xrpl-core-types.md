@@ -22,8 +22,11 @@ packed against the published `Xrpl` 11.32.1, and used by a program compiled agai
 4. **A stream frame goes to the library whole.** The core checks the session and the order, and knows nothing of the content.
 5. **After `Xrpl.Core` 1.0.0 no abstract member is added to a public class.** NuGet may pair an older `Xrpl` with a newer
    core, and its `Connection` would then fail to load. New hooks are virtual with a default.
-6. `Xrpl.Core` does not enable nullable annotations for the project. Moved types have none that a consumer's compiler
-   sees today, and annotating them would give new warnings to users. New files start with `#nullable enable`.
+6. **A member that existed before stays without nullable annotations**: annotating it would give new warnings to users. The
+   project does not set `<Nullable>`; `#nullable enable` stands only in files whose members are all new. That is why the two
+   base classes are `partial`.
+7. **Every new protected member begins with `Core`.** A name inherited by `Connection` wins over a type inside every subclass a
+   user has. With a property `Socket`, a subclass that says `Socket.OSSupportsIPv4` did not compile any more.
 
 ## 2. Types
 
@@ -277,7 +280,7 @@ New in the core: `LedgerConnection`, `LedgerRequestManager`, `TransportOptions`,
 `LedgerKey`, `KeyDerivation`, `DerivedKey` (3.4); `SessionAdmission`, `ISessionRequests`, `SessionRejectedException` (3.5).
 
 Nothing in `Client/Json` moves. Small converters without a model, `UInt64HexJsonConverter` for one, can be forwarded later if
-`Xahau` needs them; moving one is always possible, taking it back is not.
+`Xahau` needs them. Each type that moves later raises the lowest `Xrpl` that can stand next to the core (section 5).
 
 ## 3. The two split classes
 
@@ -291,11 +294,13 @@ Nothing in `Client/Json` moves. Small converters without a model, `UInt64HexJson
 - `config` becomes a view: `(ConnectionOptions)Options`. There is one field, so `ChangeServer` still publishes server and options
   under one lock, and the object a caller passed is still the object he gets back, `ClientOptions` included.
 - The four fields are public and a user may assign them. The base class therefore asks for them every time and never keeps
-  them. `Socket` and `AttemptTimer` return a reference to the field, so there is one storage and an assignment from either
+  them. `CoreSocket` and `CoreAttemptTimer` return a reference to the field, so there is one storage and an assignment from either
   side is seen by the other, as today. `ws` stays `volatile`; the base class uses `Volatile.Read` and `Volatile.Write`.
   For `Xahau` this is a gain: its fields are private.
 - The keep-alive ping was the only request the transport sent through `Request`. It becomes a request of the core itself:
-  same JSON, same credentials, result read as `JsonElement`. The admission step uses the same path.
+  same JSON, same credentials, and the same check of the result: an object passes, a missing one and `null` count as an empty
+  object, anything else is a failed ping. An `internal` flag on `TaskInfo` marks such a request, and only the flag keeps it away
+  from `CoreCreateResult`: a user may ask for `GRequest<JsonElement, R>` himself.
 
 ### Non-public members that cross the boundary
 
@@ -304,23 +309,23 @@ moves. Between the halves of the split types:
 
 | Used by what stays | Replaced by |
 | --- | --- |
-| `Connection.EnsureConnectionForRequest`, `GetAdminCredentials`, `SendOrReject` (`Request`, `GRequest`) | `SendAsync` |
-| `TakeOver`, `ConnectCoreAsync`, `SetConnectionState` and thirteen more (`ChangeServer`) | `ChangeServerCore` |
-| `OnError`, `OnWarning` raised by the stream dispatch | `RaiseErrorAsync`, `RaiseWarningAsync`, `HasErrorHandler`, `HasWarningHandler` |
-| `lastActivityTime`, set by the stream dispatch | set by the core before it calls `DispatchStreamAsync` |
-| `RequestManager.promisesAwaitingResponse`, `timeoutsAwaitingResponse`, `DisposeTimeout`, `RejectOwned`, `CompleteWithResult`, `TaskInfo.TimeoutTimer` | `Register`, `Complete` |
-| `ApplyAdminCredentials` | the same, protected |
+| `Connection.EnsureConnectionForRequest`, `GetAdminCredentials`, `SendOrReject` (`Request`, `GRequest`) | `CoreSendAsync` |
+| `TakeOver`, `ConnectCoreAsync`, `SetConnectionState` and thirteen more (`ChangeServer`) | `CoreChangeServerAsync` |
+| `OnError`, `OnWarning` raised by the stream dispatch | `CoreRaiseErrorAsync`, `CoreRaiseWarningAsync`, `CoreHasErrorHandler`, `CoreHasWarningHandler` |
+| `lastActivityTime`, set by the stream dispatch | set by the core before it calls `CoreDispatchStreamAsync` |
+| `RequestManager.promisesAwaitingResponse`, `timeoutsAwaitingResponse`, `DisposeTimeout`, `RejectOwned`, `CompleteWithResult`, `TaskInfo.TimeoutTimer` | `CoreRegister`, `CoreComplete` |
+| `ApplyAdminCredentials` | `CoreApplyAdminCredentials` |
 
 | Used by what moves | Replaced by |
 | --- | --- |
-| `config` and the options | `Options`, `TransportOptions` |
-| `requestManager` | `Requests` |
-| `RequestManager.HandleResponse`, `BaseResponse` | `HandleFrame`, `ResponseEnvelope` |
-| `XrplErrorClassifier.Classify` | `DescribeError` |
-| `OnServerWarning`, `RippleResponseWarning` | `DispatchWarningsAsync` |
-| `ProcessStreamMessageAsync` | `DispatchStreamAsync` |
+| `config` and the options | `CoreOptions`, `TransportOptions` |
+| `requestManager` | `CoreRequests` |
+| `RequestManager.HandleResponse`, `BaseResponse` | `CoreHandleFrame`, `ResponseEnvelope` |
+| `XrplErrorClassifier.Classify` | `CoreDescribeError` |
+| `OnServerWarning`, `RippleResponseWarning` | `CoreDispatchWarningsAsync` |
+| `ProcessStreamMessageAsync` | `CoreDispatchStreamAsync` |
 | `Request`, `XrplResponse<T>` (ping) | a request of the core |
-| `ws`, `timer`, `connectionManager` | `Socket`, `AttemptTimer`, `Waiters` |
+| `ws`, `timer`, `connectionManager` | `CoreSocket`, `CoreAttemptTimer`, `CoreWaiters` |
 | `BaseResponse` bounds of `result` | `ResultOffset`, `ResultLength`; `BaseResponse` gets an `internal` accessor inside `Xrpl` |
 
 Tests keep their access: `Xrpl.Core` gives `InternalsVisibleTo` to `Xrpl.Tests` and `Xahau.Tests`. They use `ActiveSessionId`, `IsMessageProcessorRunning`, `IsPingTimerRunning`, `IOnMessageFastPath`,
@@ -330,85 +335,119 @@ as before, and `OnConnectionError`, `OnDisconnect`, `OnError`, `OnMessageReceive
 
 ## 4. Contracts
 
-The C# below was compiled, with `Xrpl` on top of it and with a small Xahau connection that references only the core.
+These declarations, bodies replaced by `throw`, were compiled as a core of their own. `Xrpl` and a small Xahau connection were
+compiled against that assembly, and the same two against the experimental implementation. `TransportOptions` has the 18 settable
+properties of `ConnectionOptions`, names and defaults unchanged.
 
 ```csharp
+#nullable enable
+using System;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Xrpl.Client;
+using Xrpl.Client.Exceptions;
+
 namespace Xrpl.Core;
 
-public class TransportOptions { /* the 18 settable properties of ConnectionOptions, names and defaults unchanged */ }
-
-public abstract class LedgerConnection
+public abstract partial class LedgerConnection
 {
-    protected LedgerConnection(string server, TransportOptions options);      // validates; options are kept, not copied
-    protected TransportOptions Options { get; }
-    protected Task ChangeServerCore(string server, TransportOptions options, CancellationToken cancellationToken);
-    protected Task<object> SendAsync(Func<AdminCredentials, PendingRequest> create, RequestFailurePolicy? policyOverride, CancellationToken cancellationToken);
-    protected bool HasErrorHandler { get; }
-    protected bool HasWarningHandler { get; }
-    protected Task RaiseErrorAsync(string error, string errorMessage, string message, object data);
-    protected Task RaiseWarningAsync(string warning, string message);
+    // Validates the options and keeps the object, not a copy. Calls no overridable member.
+    protected LedgerConnection(string server, TransportOptions options) => throw null!;
 
-    protected abstract LedgerRequestManager Requests { get; }
-    protected abstract ConnectionManager Waiters { get; }
-    protected abstract ref WebSocketClient Socket { get; }                    // returns the field
-    protected abstract ref System.Timers.Timer AttemptTimer { get; }          // returns the field
-    protected abstract Task DispatchStreamAsync(byte[] frame);
-    protected abstract Task DispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame);
-    protected abstract string DescribeError(Exception error);
+    protected TransportOptions CoreOptions => throw null!;
+    protected bool CoreHasErrorHandler => throw null!;
+    protected bool CoreHasWarningHandler => throw null!;
+
+    protected Task CoreChangeServerAsync(string server, TransportOptions? options, CancellationToken cancellationToken) => throw null!;
+    protected Task<object> CoreSendAsync(Func<AdminCredentials?, PendingRequest> create, RequestFailurePolicy? policyOverride, CancellationToken cancellationToken) => throw null!;
+    protected Task CoreRaiseErrorAsync(string? error, string? errorMessage, string? message, object? data) => throw null!;
+    protected Task CoreRaiseWarningAsync(string warning, string? message) => throw null!;
+
+    protected abstract LedgerRequestManager CoreRequests { get; }
+    protected abstract ConnectionManager CoreWaiters { get; }
+    protected abstract ref WebSocketClient? CoreSocket { get; }               // returns the field
+    protected abstract ref System.Timers.Timer? CoreAttemptTimer { get; }     // returns the field
+    protected abstract Task CoreDispatchStreamAsync(byte[]? frame);
+    protected abstract Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame);
+    protected abstract string CoreDescribeError(Exception error);
 }
 
-public abstract class LedgerRequestManager
+public abstract partial class LedgerRequestManager
 {
-    protected internal (ResponseEnvelope Envelope, bool Handled) HandleFrame(byte[] frame);
-    protected PendingRequest Register(Guid id, string message, string command, Type resultType, TimeSpan timeout, CancellationToken cancellationToken);
-    protected void Complete(Guid id, ResponseEnvelope envelope, byte[] frame);
-    protected static void ValidateTimeout(TimeSpan timeout);
-    protected static string ApplyAdminCredentials(string json, AdminCredentials credentials);
+    // sessionId is null for a frame that did not come from a socket.
+    protected internal (ResponseEnvelope Envelope, bool Handled) CoreHandleFrame(byte[] frame, long? sessionId) => throw null!;
+    protected PendingRequest CoreRegister(Guid id, string message, string? command, Type resultType, TimeSpan timeout, CancellationToken cancellationToken) => throw null!;
+    protected void CoreComplete(Guid id, ResponseEnvelope envelope, byte[]? frame) => throw null!;
+    protected static void CoreValidateTimeout(TimeSpan timeout) => throw null!;
+    protected static string CoreApplyAdminCredentials(string json, AdminCredentials? credentials) => throw null!;
 
-    protected virtual ResponseEnvelope ReadEnvelope(byte[] frame);            // default: ResponseEnvelope.Read
-    protected abstract object CreateResult(ResponseEnvelope envelope, byte[] frame, Type resultType);
-    protected abstract Exception CreateNodeError(ResponseEnvelope envelope, byte[] frame);
+    protected virtual ResponseEnvelope CoreReadEnvelope(byte[] frame) => ResponseEnvelope.Read(frame);
+    protected abstract object? CoreCreateResult(ResponseEnvelope envelope, byte[]? frame, Type resultType);
+    protected abstract Exception CoreCreateNodeError(ResponseEnvelope envelope, byte[] frame);
 }
 
-public sealed class PendingRequest { public PendingRequest(Guid id, string message, Task<object> promise); Guid Id; string Message; Task<object> Promise; }
+// Made by CoreRegister only. Knows its manager, its own entry in the table and the session it was written on.
+public sealed class PendingRequest
+{
+    internal PendingRequest() => throw null!;
 
+    public Guid Id => throw null!;
+    public string Message => throw null!;
+    public Task<object> Promise => throw null!;
+}
+
+// A library that reads envelopes itself fills it with an object initializer.
 public readonly struct ResponseEnvelope
 {
-    Guid? Id; string Type; string Status; string Error; bool HasError; bool HasWarnings; int ResultOffset; int ResultLength;
-    object Document;                                                          // the library's own envelope, if it made one
-    public static ResponseEnvelope Read(byte[] frame);
+    public Guid? Id { get; init; }              // null: missing, or not a GUID in a string
+    public string? Type { get; init; }
+    public string? Status { get; init; }
+    public string? Error { get; init; }
+    public bool HasError { get; init; }         // error, error_message or error_exception is there
+    public bool HasWarnings { get; init; }
+    public int ResultOffset { get; init; }      // position in the frame
+    public int ResultLength { get; init; }      // 0: no result; a JSON null is there, with length 4
+    public object? Document { get; init; }      // the library's own envelope, if it made one
+
+    public static ResponseEnvelope Read(byte[] frame) => throw null!;
 }
 ```
 
 ### What the overridable members may rely on, and what is asked of them
 
-**No event and no overridable member that does work is called under a lock of the transport.** The four members that only
-return a field are, and must do nothing else. The semaphore of the connect attempt is
-held while the synchronous part of `AdmitSessionAsync` and of an `OnConnected` handler runs, and the receive loop starts
-only after that part returns. **Code there that blocks a thread on an answer, or on
-`Connect` or `ChangeServer`, never gets it.** It has to await. This is so today for `OnConnected`.
+**No event and no overridable member that does work is called under a lock of the transport.** The four that only return a field
+are, and must do nothing else. The semaphore of the connect attempt is held while the synchronous part of an `OnConnected`
+handler runs, and the receive loop starts only after that part returns. **Code there that blocks a thread on an answer, or on
+`Connect` or `ChangeServer`, never gets it.** It has to await.
 
-| Member | Called on | At the same time as others | If it throws |
+| Member | Called on | Overlap | If it throws |
 | --- | --- | --- | --- |
-| `Requests`, `Waiters`, `Socket`, `AttemptTimer` | any thread, also under `_transitionLock`; not from the base constructor | yes; only return a field | not allowed |
-| `ReadEnvelope`, `CreateResult`, `CreateNodeError` | the receive loop, synchronously: nothing else is received until it returns | no | reported as `badMessage`. From `CreateResult` and `CreateNodeError` the request is rejected first with an `XrplException` that has it inside; without that the caller would wait for the timeout |
-| `DescribeError` | the receive loop | no | the text of the original error is used |
-| `DispatchStreamAsync` | one background reader, in the order of arrival. A frame without a queue (before the first connect, after a disconnect) runs on its own task and out of order | a reader stuck in a handler is left behind after 2 seconds, so an old one can overlap a new one | `OnError` with `streamHandlerError`, and the next frame follows. `OperationCanceledException` is dropped silently |
-| `DispatchWarningsAsync` | a pool thread, after the response has been completed | yes | lost |
-| `AdmitSessionAsync` (3.5) | the thread that opened the socket, until its first `await` | no; one per session | counts as `Retry` |
+| `CoreRequests`, `CoreWaiters`, `CoreSocket`, `CoreAttemptTimer` | any thread, also under `_transitionLock` | yes | not allowed |
+| `CoreReadEnvelope`, `CoreCreateResult`, `CoreCreateNodeError`, `CoreDescribeError` | the receive loop, synchronously: that socket receives nothing until they return. Also the thread of whoever calls public `HandleResponse`, `Resolve` or `OnMessage` | one at a time per socket, but a retiring socket overlaps the new one, and direct callers overlap both. **Keep no state between calls** | from the first three: `OnError` with `badMessage`, or, from a direct call of `HandleResponse` or `Resolve`, to the caller. `CoreCreateResult` and `CoreCreateNodeError` have the request rejected first, with an `XrplException` that holds the exception. `CoreDescribeError`: the text of the original error is used |
+| `CoreDispatchStreamAsync` | one background reader, in the order of arrival. A frame without a queue (before the first connect, after a disconnect) runs on its own task and out of order | a reader stuck in a handler is left behind after 2 seconds, so an old one can overlap a new one | `OnError` with `streamHandlerError`, and the next frame follows. `OperationCanceledException` is dropped silently |
+| `CoreDispatchWarningsAsync` | a pool thread, after the response has been completed | yes | lost |
 
-- The session of a frame is checked right before `DispatchStreamAsync`. The library parses, raises `OnError` with `badMessage`
-  itself if it cannot, raises warnings, then the event, in this order and awaited one by one. `frame` is null only after
-  `OnMessage(null)`.
-- `DispatchWarningsAsync` runs only when `HasWarnings` is set. It makes text from the frame only if somebody listens.
+- The session of a frame is checked right before `CoreDispatchStreamAsync`. The library parses, raises `OnError` with
+  `badMessage` itself if it cannot, raises warnings, then the event, in this order and awaited one by one. `frame` is null only
+  after `OnMessage(null)`.
+- `CoreDispatchWarningsAsync` runs only when `HasWarnings` is set. It makes text from the frame only if somebody listens.
 - `frame` is an array of exact size that nobody reuses. The envelope and the result may keep it.
-- `Complete` is for a response that did not come through `HandleFrame`; only then `frame` may be null.
-- `RaiseErrorAsync` and `RaiseWarningAsync` pass on what the handler throws. With several handlers all are called and only the
-  last one is awaited, as today.
-- `SendAsync` waits for the connection by the policy, then calls `create`, then writes, in this order. `create` runs only when
-  the client is connected, so a refused request has no id assigned and leaves nothing in the table.
+- What a missing or `null` result means is the library's decision; `Xrpl` reads both as an empty object, as today.
+- `CoreComplete` is for a response that did not come through `CoreHandleFrame`; only then `frame` may be null.
+- `CoreRaiseErrorAsync` and `CoreRaiseWarningAsync` pass on what the handler throws. With several handlers all are called and
+  only the last one is awaited, as today.
+- `CoreSendAsync` waits for the connection by the policy, then calls `create`, then writes. `create` runs only when the client is
+  connected, so a refused request leaves nothing in the table. It hands the caller's token to `CoreRegister`, and does not throw
+  after that call: nobody would remove the entry.
+- A `PendingRequest` carries the session it was written on, and a frame comes with the session of its socket. In 3.2 this changes
+  nothing. From 3.5 a frame completes only a request of the same session, or one bound to none (public `CreateRequest`); a frame
+  without a session (public `HandleResponse`, `OnMessage`) completes any, as today. A late send failure rejects only that very
+  entry, not a new request with the same id.
 - `PendingRequest.Promise` continues asynchronously; the caller never resumes on the receive loop.
-- Callers in the table are released after the socket has left `ws`. A request from such a continuation sees no connection.
+- Requests are rejected after the socket has left `ws`, so one sent from such a continuation sees no connection. The exception:
+  when the client gives up on a failing `OnConnected`, it rejects first and takes the socket out after (`connection.cs:3692`, `3699`).
 - The classes are not disposable. The client's `Dispose` starts `Disconnect` and does not wait for it.
 
 ### Exceptions out of event handlers
@@ -418,13 +457,14 @@ only after that part returns. **Code there that blocks a thread on an answer, or
 | `OnConnected` | handled: `OnError`, then a reconnect with growing delay; after `MaxReconnectAttempts` failures in a row the client stops with `ConnectHandlerFailed` |
 | `OnConnectionStatus`, `OnSessionEnded` | contained and dropped |
 | `OnError` | contained, or lost with its task; the connection goes on |
-| `OnPing` | contained while the connection is active; in the ping that waits for an answer it counts as a failed ping and reconnects |
-| `OnDisconnect` | **not handled.** The code after it is skipped: no `OnSessionEnded`, no reconnect. Tried with the published 11.32.1: the server closes with 1001, the handler throws, and the client stays without a socket in the state `Connected`; a request then waits for the whole `ConnectionAcquisitionTimeout`. 3.2 and 3.3 leave it as it is, because they change no behavior. It needs a fix of its own in `dev` |
+| `OnPing` | contained while the connection is active. In the ping that waits for an answer it counts as a failed ping and reconnects, except for `OperationCanceledException`, `ObjectDisposedException` and `NotConnectedException`, which are dropped |
+| `OnDisconnect` | **not handled, in two places.** `OnceClose`: no `OnSessionEnded` and no reconnect. Tried with the published 11.32.1: the client stays without a socket in the state `Connected`, and a request waits for the whole `ConnectionAcquisitionTimeout`. `OnConnectionFailed`: it is awaited at `connection.cs:3204`, before the loop is started at 3210, so a failed first attempt is not retried. 3.2 and 3.3 change no behavior; it needs a fix of its own in `dev` |
 
 ## 5. Doubtful cases and their proof
 
 A program compiled against the published `Xrpl` 11.32.1 was run with that package and then, not rebuilt, with the assemblies
-of the scratch copy, in which the two classes are split and 41 types forwarded. Its output of 53 lines was the same. `dotnet pack` compared the scratch
+of the scratch copy, in which the two classes are split and 41 types forwarded. Its `.deps.json` was updated to name the new
+assembly, which is what a package update does. Its output of 53 lines was the same. `dotnet pack` compared the scratch
 packages with the published one for both frameworks: no difference that breaks, no suppression needed.
 
 | Case | Result |
@@ -433,11 +473,14 @@ packages with the published one for both frameworks: no difference that breaks, 
 | Public field moved to a base class: read, written, taken by reference, in an expression tree | **breaks**: `MissingFieldException`, and `dotnet pack` reports `CP0002` for each. `GetField` by name still finds it, which hides the problem |
 | The same fields declared on `Connection`, reached from the base class by reference | works, no report |
 | Static method called as `Connection.Base64Encode` | works in both places; stays because of the source, see below |
+| New DLLs next to the old `.deps.json` | **fails**: every use of `Connection` throws `FileNotFoundException` for `Xrpl.Core`. Replacing only the DLLs is not supported; the release notes say so. Without any `.deps.json` the application runs |
+| A subclass of `Connection` that uses `System.Net.Sockets.Socket`, or types of its own named `Options`, `Requests`, `Waiters` | compiles against 11.32.1 and against the names with `Core`. With a base class that had `Socket`, `Options`, `Requests` and `Waiters` each of them was `CS1061` |
+| `Xahau` next to an `Xrpl` older than the split | **`CS0433`** where a moved type is named: it is in both `Xrpl.dll` and `Xrpl.Core.dll`. The first `Xrpl` with forwards is the lowest that works. NuGet has no constraint for "conflicts with", so 7.3 documents it |
 | Property, delegate to a method, expression tree over a property of the base class | works |
 | Reflection by name: `GetEvent`, `GetProperty`, `GetMethod` on `Connection` | finds the inherited public member. `DeclaringType`, `BindingFlags.DeclaredOnly` and private fields see the difference |
 | `Type.GetType("Xrpl.Client.WebSocketClient, Xrpl")`, `Assembly.GetType` | follow the forward. `Assembly.GetTypes()` of `Xrpl` no longer lists a moved type |
 | `ConnectionOptions` without members of its own: object initializer, defaults, JSON out and in, order of properties, `nameof`, subclass | same text, same values |
-| Subclass of `Connection` compiled before the split, with members named `Options`, `Requests`, `RaiseErrorAsync`, `DescribeError` | runs its own; the base class is not disturbed. Recompiled: warnings `CS0108` and `CS0114`, an error only where the user treats warnings as errors |
+| Subclass of `Connection` compiled before the split, with members named `Options`, `Requests`, `RaiseErrorAsync`, `DescribeError` | runs its own. With these names in the base class too, compiling it again gave warnings `CS0108` and `CS0114`; the prefix `Core` avoids that |
 | Replaced `requestManager` | used by the transport |
 | `RequestManager`: all public methods, both `HandleResponse`, `Resolve` with an envelope that has no frame, timeout text | same results |
 | Ten kinds of frames without a connection: events, their order and text | same |
@@ -445,23 +488,24 @@ packages with the published one for both frameworks: no difference that breaks, 
 | `const` and default values: `Rejected` as the last enum member, `TextWalletKdf` as a default argument | numbers are compiled into the application, so new members go last |
 | `using static Xrpl.Client.Connection` and a static member of a base class | the source does not compile (`CS0103`): `using static` imports only what the class itself declares |
 
-The same program compiled from source against the scratch copy: it compiles and gives the same output. The only new diagnostics are the warnings of the subclass above.
+The same program compiled from source against the scratch copy, before the names got their prefix, gave the same output.
 
 The unit tests of `Xrpl.Tests` on the scratch copy, with only `TestURequestManagerCancellation` changed as planned: 2546 passed, none failed. The same with the admission of section 6 added.
 
 ### The check
 
-`Tools/CoreBoundary/CoreBoundary.cs` reads compiled metadata: signatures, method bodies, attributes, generic constraints. It fails if a
-type of `core-types.txt` mentions one that is not on the list, or if the rest of `Xrpl` uses a non-public member of it.
-It runs on today's `Xrpl.dll`: no error for the 42 types that move whole. With `SessionEndReason` taken off the list it reports `OnSessionEnded`. It is committed for 3.2: while everything is still one assembly, the compiler does not
-see a wrong reference, and this does. After 3.3 the compiler does the job and the tool can go.
+`Tools/CoreBoundary/CoreBoundary.cs` reads compiled metadata: a type of `core-types.txt` must not mention one that is not on the
+list, and the rest of `Xrpl` must not use a non-public member of it. On today's `Xrpl.dll`: no error for the 42 types that move whole. With `SessionEndReason` taken off the list it reports `OnSessionEnded`. It is a help for 3.2, while
+everything is still one assembly, and not a proof; its header lists what it does not see. After 3.3 the compiler does the job
+and the tool can go.
 
 ## 6. Admission: what an open socket means today
 
 Task 3.5 changes these places. The Xahau connection of the experiment ran against a scripted server: a `submit` issued while the node had not
 answered arrived after the answer; a wrong network gave the same exception object to `Connect`, to a waiting request and to a
 later one, and the server had received only `server_info`; no answer ended in `ReconnectExhaustedException` after the first
-attempt and the two allowed ones; `Disconnect` in the middle did not hang.
+attempt and the two allowed ones; `Disconnect` in the middle did not hang. `server_info` carried no admin credentials, the later
+`submit` did.
 
 | Place | Asks today | Has to ask |
 | --- | --- | --- |
@@ -471,21 +515,86 @@ attempt and the two allowed ones; `Disconnect` in the middle did not hang.
 | `ReconnectLoopAsync`, before and after an attempt | socket open, then drops its counter | waits for the verdict first. Otherwise a node that never answers is tried forever, each time from attempt 1 |
 | `RetireCurrentSessionAndReconnectAsync`, when its attempt failed | `IsConnected` | session admitted |
 | `OnceOpen` | marks the session opened, starts the reader, releases the waiting | starts the reader, admits, **then** marks it opened and releases. A session that was never admitted ends without `OnSessionEnded` |
-| public `IsConnected`, `State`, the health check | socket open | socket open, as today |
+| public `IsConnected`, `State` | socket open | socket open, as today |
+| the end of `OnceOpen`, the ping timer, both pings | generation, or nothing | this session, its socket, admitted |
 
-- The verdict is applied under `_transitionLock`, after a second look: same generation, same session, same socket, not
-  retiring. An answer for an earlier session cannot pass that.
-- Every path that ends a session settles its admission and cancels the token of the step: a takeover, a close, a new attempt.
-  Nothing may run a continuation inline there, the lock is held.
-- `Rejected` follows the way that exists for a failing `OnConnected`: note the cause, announce, reject, disconnect. The
-  exception that the step gave is thrown to every caller, the same object each time; its stack trace is that of the last throw.
-  A takeover by `Connect` or `ChangeServer` clears it.
-- **Found on the way.** A request is registered and written without a break, but another thread can change the server between
-  the two. The sweep rejects the request, and it is still written, to the new server. For `submit` the caller is told "failed"
-  while the transaction is on its way. 3.5 binds a request to the session it was prepared for; `TestUSessionChanges_BetweenPreparingAndWriting`
-  has to assert that too.
-- Task 5.7 needs the identity of the node for `submit` only. `Connection` can start reading it in `AdmitSessionAsync`, return
-  `Accepted` at once and send the `submit` with the session id it was read on.
+Interface, compiled in the same way:
+
+```csharp
+// default(SessionAdmission) is Retry: a step that decided nothing opens nothing.
+public readonly struct SessionAdmission
+{
+    public static SessionAdmission Accepted => throw null!;
+    public static SessionAdmission Retry(string reason) => throw null!;
+    public static SessionAdmission Rejected(SessionRejectedException error) => throw null!;
+}
+
+// Works until its session ends, also after admission. Never carries admin_user and admin_password.
+public interface ISessionRequests
+{
+    long SessionId { get; }
+    Task<JsonElement> SendAsync(string command, JsonObject? parameters, CancellationToken cancellationToken);
+}
+
+public abstract partial class LedgerConnection
+{
+    protected virtual TimeSpan CoreAdmissionTimeout => TimeSpan.FromSeconds(10);
+    protected virtual ValueTask<SessionAdmission> CoreAdmitSessionAsync(ISessionRequests session, CancellationToken cancellationToken) => new(SessionAdmission.Accepted);
+
+    // Throws DisconnectedException unless this very session is live and admitted. Task 5.7 needs it.
+    protected Task<object> CoreSendAsync(long sessionId, Func<AdminCredentials?, PendingRequest> create) => throw null!;
+}
+```
+
+**The step**
+
+- Inside `CoreAdmitSessionAsync` only `session.SendAsync` may be used. `Request`, `CoreSendAsync`, `Connect`, `ChangeServer` and the
+  waits need an admitted session and cannot complete there, awaited or not.
+- It runs on the thread that opens the socket, with the semaphore of the connect attempt held and the receive loop not started,
+  until its first `await`. It must not block; `CoreAdmissionTimeout` starts to count at that `await`.
+- An exception and a timeout count as `Retry`. A step that is given up may still run and overlap the next one: its `session` is
+  dead and its result ignored. Its token stays valid until it returns.
+- Its requests never carry `admin_user` and `admin_password`: the node is not known to be ours yet. Nothing else is written
+  before admission. The `Authorization` header and the other headers of the handshake go out before any admission, by nature.
+
+**The verdict**
+
+- It is applied under `_transitionLock`, after a second look: same generation, same session, same socket, not retiring. Under that
+  lock the admission is only settled and its cancellation source detached; `Cancel` and `Dispose` follow outside, as for the
+  source of the reconnect loop. What a callback throws is contained.
+- Every path that ends a session settles its admission, before it raises `OnDisconnect` and before it releases anyone.
+- `Rejected`: note the cause, announce, reject, disconnect, as for a failing `OnConnected`. The signal that waiters sleep on gets
+  the exception itself, in the step that records it. A status handler that calls `ChangeServer` at once therefore cannot turn the
+  rejection into success for a caller who waited before. Every caller gets the same exception object. `Connect` and
+  `ChangeServer` clear it for later callers.
+- `WaitForConnectionAsync`, `Connect`, `ChangeServer` and the check before a request throw it; `WaitForConnectionOutcomeAsync` has
+  to catch it and return `Rejected`.
+- A request is written only on the session it was prepared for. Today another thread can change the server between registering
+  and writing: the caller is told "failed", and a `submit` still goes out, to the new server.
+
+**The end of `OnceOpen` and the ping.** An automatic reconnect keeps the generation (`StartReconnectLoop(closingGeneration)`,
+`connection.cs:3958`) and opens a new session. A slow `OnConnected` of session A that returns after B opened passes the check at
+3555, announces `Connected` and starts a ping timer that writes to B, before B is admitted. In 3.5 the timer belongs to a
+session. The announcement, the start of the timer and both kinds of ping check session, socket and admission.
+
+**Order of the events when a session ends**
+
+| Way | Order, each awaited before the next step |
+| --- | --- |
+| The socket closes | `OnDisconnect`, `OnSessionEnded`, then the reconnect loop starts and the status follows |
+| `ChangeServer` | status `Connecting`, pending requests rejected, `OnSessionEnded`, then the new connection. No `OnDisconnect` |
+| Ping timeout, dead socket | status `RestoringConnection`, pending requests rejected, `OnSessionEnded`, then the new connection. No `OnDisconnect` |
+| `Connect` over a socket that is no longer open | pending requests rejected, status `Connecting`, `OnSessionEnded`, then the new connection |
+| `Disconnect` | status `Disconnected`, `OnSessionEnded`. `OnDisconnect` comes from the close and has no fixed place |
+| `OnConnected` failed, to be tried again | the loop and the close run side by side. `OnDisconnect` and `OnSessionEnded` come from the close; if the next session is there first, neither comes |
+
+- `OnSessionEnded` comes at most once per session, and only for one that had opened; from 3.5 only for one that was admitted.
+  It reports a loss. A handler that awaits a new subscription there waits for the connection that waits for the handler.
+  Subscriptions are restored from `OnConnected`, which from 3.5 comes after admission.
+- An operation that another thread starts meanwhile does not wait for these handlers.
+
+Task 5.7 needs the identity of the node for `submit` only. `Connection` can start reading it in `CoreAdmitSessionAsync`, return
+`Accepted` at once and send the `submit` with `CoreSendAsync(sessionId, create)`.
 
 ## 7. Corrections to the plan
 
@@ -493,31 +602,33 @@ attempt and the two allowed ones; `Disconnect` in the middle did not hang.
 | --- | --- | --- | --- |
 | 3.1 table | "the connection exceptions" | listed one by one; `ValidationException` moves, `RippleException` and `NotFoundException` stay | key derivation throws the first; nothing in the core uses the others |
 | 3.1 table | keys and helpers not mentioned | `RFC1751`, `XummExtension`, `TextWalletKdf`, `StringConversion`, `DateTimeUtils`, `HexStringHelper` move | 3.4 and section 3 of the specification need them. `RFC1751` is in the global namespace and stays there |
-| 3.2 | `public ConnectionManager connectionManager; // moved up, same name` | stays on `Connection`, with `ws` and `timer`; `Waiters`, `Socket`, `AttemptTimer` in the base class | a field in a base class is not found by a compiled application. The sentence "owns the connection manager" in 5.1 of the specification is meant in this way |
+| 3.2 | `public ConnectionManager connectionManager; // moved up, same name` | stays on `Connection`, with `ws` and `timer`; `CoreWaiters`, `CoreSocket`, `CoreAttemptTimer` in the base class | a field in a base class is not found by a compiled application. 5.1 of the specification is corrected too |
+| 3.2 | `Requests`, `Options`, `Raise...` | every new protected member begins with `Core` | decision 7 |
 | 3.2 | new types without a namespace | `Xrpl.Core` | decision 2 |
-| 3.2 | `DispatchStreamAsync(envelope, frame)` | `DispatchStreamAsync(frame)` | `Xrpl` reads a stream frame as `BaseResponse`, not `ErrorResponse`. An envelope from the core would be a second pass over every frame and could refuse frames that are read today |
-| 3.2 | the core reads the envelope | virtual `ReadEnvelope`, and `Document` in the envelope | public `HandleResponse` returns `BaseResponse`; without this each response is read once more |
-| 3.2 | no way to send | `SendAsync(create, policy, token)` | `Request` and `GRequest` need the private check, credentials and write |
-| 3.2 | `Register` without the command | with it, and `ValidateTimeout`, `ApplyAdminCredentials`, `Complete` | text of the timeout; the order of checks; public `Resolve` |
+| 3.2 | `DispatchStreamAsync(envelope, frame)` | `CoreDispatchStreamAsync(frame)` | `Xrpl` reads a stream frame as `BaseResponse`, not `ErrorResponse`. An envelope from the core would be a second pass over every frame and could refuse frames that are read today |
+| 3.2 | the core reads the envelope | virtual `CoreReadEnvelope`, and `Document` in the envelope | public `HandleResponse` returns `BaseResponse`; without this each response is read once more |
+| 3.2 | no way to send | `CoreSendAsync(create, policy, token)` | `Request` and `GRequest` need the private check, credentials and write |
+| 3.2 | `Register` without the command | with it, and `CoreValidateTimeout`, `CoreApplyAdminCredentials`, `CoreComplete`; an opaque `PendingRequest`; the session of a frame | text of the timeout; the order of checks; public `Resolve`; a GUID that is used again must not complete or reject the wrong request |
 | 3.2 | ping not mentioned | a request of the core | it used `Connection.Request` |
 | 3.2 | "`Raise...` for the events that moved up" | only `OnError` and `OnWarning` | the others are raised by the transport alone |
 | 3.2 | statics not mentioned | `Base64Encode` and `Base64Decode` stay | `using static` |
-| 3.3 | members get `EditorBrowsable` | the two base classes too; no `<Nullable>`; the consumer script requires `Xrpl.Core` | decision 6 |
+| 3.3 | members get `EditorBrowsable` | the two base classes too; documentation comments may change (`cref`); no `<Nullable>`; the consumer script requires `Xrpl.Core` | decision 6 |
 | 3.4 | new `TextKeyKdf`, "word list" | `TextWalletKdf` moves; the words are in NBitcoin | two enums for one thing; there is no such file |
-| 3.4 | algorithm optional everywhere | mandatory in `KeyDerivation` where a seed is generated | `XrplWallet.DEFAULT_ALGORITHM` can be changed by the user and is invisible to the core |
-| 3.5 | no time limit | `AdmissionTimeout`, enforced by the core | a step that ignores its token would stop the client for good |
-| 3.5 | `ISessionRequests` for the step | has `SessionId`, lives as long as the session; `SendAsync(sessionId, create)` | 5.7 |
+| 3.4 | algorithm optional everywhere | mandatory in `KeyDerivation` where a seed is generated | `XrplWallet.DEFAULT_ALGORITHM` can be changed by the user and is invisible to the core. Only `FromEntropy` and `FromNormalizedText` read it; `Generate()` has the constant `ed25519` compiled into its callers, secret numbers default to `secp256k1`. No default changes |
+| 3.5 | no time limit | `CoreAdmissionTimeout`, enforced by the core from the first `await` | a step that ignores its token would stop the client for good |
+| 3.5 | `ISessionRequests` for the step | has `SessionId`, lives as long as the session; `CoreSendAsync(sessionId, create)`; no admin credentials | 5.7; an unknown node |
 | 3.5 | `Rejected` | last in both enums | the numbers are compiled into applications |
 | 4.5 | `XahauConnection` | `internal sealed` | `WebsocketSendAsync` and `OnMessage` are public in the base class |
 
 ## 8. Open risks
 
-1. **An exception out of `OnDisconnect` ends the client silently** (section 4). Old, independent of this work, and more likely to
+1. **An exception out of `OnDisconnect` ends the client silently** (section 4, two places). Old, independent of this work, and more likely to
    be met by `Xahau` users, whose handlers are new. The owner decides about a fix in `dev`.
 2. `ws` can still be used to send past every check, by anyone who has the `Connection`. The specification says so (6.3).
 3. The admission code of the experiment proves that the contract is sufficient. It is not the implementation: races of
    admission with a close, with `ChangeServer` and with a permanent close code need the tests of 3.5. A close code after which the
    client does not reconnect, arriving while the loop waits for the verdict, has to end the loop too.
-4. Reflection over `Connection` with `DeclaredOnly`, or over all types of the assembly `Xrpl`, sees fewer members. No
+4. `Xahau` next to an old `Xrpl` does not compile where a moved type is named (section 5). 7.3 documents the lowest version.
+5. Reflection over `Connection` with `DeclaredOnly`, or over all types of the assembly `Xrpl`, sees fewer members. No
    validation tool reports it. Three model tests of this repository scan the assembly; none looks for a type that moves.
-5. Not tried: `net11.0` at run time (its package was validated), Blazor WebAssembly, trimming and AOT.
+6. Not tried: `net11.0` at run time (its package was validated), Blazor WebAssembly, trimming and AOT.

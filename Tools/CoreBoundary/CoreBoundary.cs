@@ -10,6 +10,13 @@
 //
 // Also lists the non-public members of moving types that the rest of the assembly, or one of the
 // other assemblies, uses: the core gives InternalsVisibleTo to test projects only.
+//
+// A help, not a proof. It does not see: constants, which the compiler copies; attributes on
+// parameters, return values and events; typeof in an attribute for names that do not begin with
+// "Xrpl."; that a protected internal member is closed to staying code that does not derive from its
+// type. Overloads are one member, so a public one hides an internal one. Types with a '!' never fail,
+// their references are only listed.
+//
 // Exit code 1 when a type that moves whole mentions one that stays, or a type that is not split uses
 // something non-public that moves.
 
