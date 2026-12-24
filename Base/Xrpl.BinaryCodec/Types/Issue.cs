@@ -50,6 +50,7 @@ namespace Xrpl.BinaryCodec.Types
         /// </summary>
         public Issue(Currency currency, AccountId issuer)
         {
+            AccountId.ThrowIfEmpty(issuer, "Issue issuer");
             Currency = currency ?? Currency.Xrp;
             Issuer = issuer;
             MptIssuanceId = null;

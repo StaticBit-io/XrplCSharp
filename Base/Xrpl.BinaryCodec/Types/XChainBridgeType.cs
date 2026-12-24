@@ -19,6 +19,9 @@ namespace Xrpl.BinaryCodec.Types
         public XChainBridgeType(AccountId lockingDoor, Issue lockingIssue,
                                 AccountId issuingDoor, Issue issuingIssue)
         {
+            AccountId.ThrowIfEmpty(lockingDoor, nameof(LockingChainDoor));
+            AccountId.ThrowIfEmpty(issuingDoor, nameof(IssuingChainDoor));
+
             LockingChainDoor = lockingDoor;
             LockingChainIssue = lockingIssue;
             IssuingChainDoor = issuingDoor;

@@ -1532,6 +1532,55 @@ public class Connection
         }
     }
 
+    /// <summary>
+    /// Raises <see cref="OnDisconnect"/> and contains an exception from the consumer's handler, reporting
+    /// it through <see cref="OnError"/> as <c>disconnectHandlerError</c>. Both callers have cleared the
+    /// socket and have yet to start the reconnect loop, so an escaping exception would leave the client
+    /// without a socket and with nothing to open the next one.
+    /// </summary>
+    private async Task NotifyDisconnectAsync(int? code, string? description)
+    {
+        OnDisconnect handler = OnDisconnect;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await handler.Invoke(code, description);
+        }
+        catch (Exception handlerError)
+        {
+            Debug.WriteLine($"{DateTime.Now}OnDisconnect handler threw: {handlerError.Message}");
+            await NotifyHandlerFailureAsync("disconnectHandlerError", handlerError);
+        }
+    }
+
+    /// <summary>
+    /// Reports an exception thrown by a consumer's connection handler through <see cref="OnError"/>.
+    /// An exception from the <see cref="OnError"/> handler itself is contained.
+    /// </summary>
+    private async Task NotifyHandlerFailureAsync(string errorMessage, Exception handlerError)
+    {
+        OnError errorHandler = OnError;
+        if (errorHandler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await errorHandler
+                .Invoke(error: "error", errorMessage, handlerError.Message, data: handlerError)
+                .ConfigureAwait(false);
+        }
+        catch (Exception notifyError)
+        {
+            Debug.WriteLine($"{DateTime.Now}OnError handler threw while reporting {errorMessage}: {notifyError.Message}");
+        }
+    }
+
     private ReconnectInfo BuildReconnectInfo(int? explicitAttempt = null, TimeSpan? delay = null)
     {
         var attempt = explicitAttempt ?? _reconnectAttempts;
@@ -3194,15 +3243,12 @@ public class Connection
         // wasOpen is true, and the client still needs to reconnect.
         if (willReconnect)
         {
-            if (OnDisconnect is not null)
-            {
-                // For a network drop, use a neutral message to avoid Critical logging in
-                // consuming apps that log OnDisconnect messages as errors
-                string disconnectMessage = isNetworkDrop
-                    ? "Network connection lost, reconnecting..."
-                    : error.Message;
-                await OnDisconnect?.Invoke(code: null, disconnectMessage)!;
-            }
+            // For a network drop, use a neutral message to avoid Critical logging in
+            // consuming apps that log OnDisconnect messages as errors
+            string disconnectMessage = isNetworkDrop
+                ? "Network connection lost, reconnecting..."
+                : error.Message;
+            await NotifyDisconnectAsync(code: null, disconnectMessage);
 
             // Under the transition that opened the failed socket, unless a loop is already running
             // for it - this callback runs for each failed attempt of that loop too, and restarting
@@ -3596,20 +3642,7 @@ public class Connection
     /// <param name="error">The exception thrown by the handler.</param>
     private async Task OnConnectHandlerFailedAsync(WebSocketClient failedSocket, ConnectionSession failedSession, Exception error)
     {
-        var errorHandler = OnError;
-        if (errorHandler is not null)
-        {
-            try
-            {
-                await errorHandler
-                    .Invoke(error: "error", errorMessage: "connectHandlerError", error.Message, data: error)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception notifyError)
-            {
-                Debug.WriteLine($"{DateTime.Now}OnError handler threw while reporting OnConnected failure: {notifyError.Message}");
-            }
-        }
+        await NotifyHandlerFailureAsync("connectHandlerError", error).ConfigureAwait(false);
 
         // Ownership first, before anything below counts or tears down. WebSocketClient.Connect invokes
         // its OnConnect callback without awaiting it, so this can run after a newer socket has replaced
@@ -3906,17 +3939,11 @@ public class Connection
 
         if (code == null)
         {
-            if (OnDisconnect is not null)
-            {
-                await OnDisconnect?.Invoke(code: 1011, description: "Internal error - disconnect code was undefined")!;
-            }
+            await NotifyDisconnectAsync(code: 1011, description: "Internal error - disconnect code was undefined");
         }
         else
         {
-            if (OnDisconnect is not null)
-            {
-                await OnDisconnect?.Invoke(code, userMessage)!;
-            }
+            await NotifyDisconnectAsync(code, userMessage);
         }
 
         // The socket that carried this session has closed for real, so the session is over too.
