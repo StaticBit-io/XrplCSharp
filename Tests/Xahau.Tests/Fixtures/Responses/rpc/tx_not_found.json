@@ -1,0 +1,1 @@
+{"error":"txnNotFound","error_code":29,"error_message":"Transaction not found.","searched_all":true,"api_version":2,"request":{"command":"tx","id":16,"max_ledger":28050067,"min_ledger":28050057,"transaction":"0000000000000000000000000000000000000000000000000000000000000001"},"status":"error","type":"response"}
