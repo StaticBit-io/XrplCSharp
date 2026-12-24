@@ -64,17 +64,24 @@ namespace Xrpl.BinaryCodec.Types
         public static StArray FromParser(BinaryParser parser, int? hint = null)
         {
             var stArray = new StArray();
+            bool ended = false;
             while (!parser.End())
             {
                 var field = parser.ReadField();
                 if (field.Ordinal == BinarySerializer.ArrayEndMarkerCode)
                 {
+                    ended = true;
                     break;
+                }
+                if (parser.RequiresWholeObject && field.Ordinal == BinarySerializer.ObjectEndMarkerCode)
+                {
+                    throw new BinaryCodecException(
+                        $"The end marker of an object is at {parser.Place()}[{stArray.Count}], where an element belongs.");
                 }
                 var so = new StObject(parser.Definitions);
                 var sizeHint = field.IsVlEncoded ? parser.ReadVlLength() : (int?)null;
                 // An element is an object one level below its array, as in rippled's STArray
-                parser.EnterNested();
+                parser.EnterNested(field, stArray.Count);
                 try
                 {
                     so.Fields[field] = parser.Definitions.ReadValue(field, parser, null);
@@ -84,6 +91,10 @@ namespace Xrpl.BinaryCodec.Types
                     parser.ExitNested();
                 }
                 stArray.Add(so);
+            }
+            if (parser.RequiresWholeObject && !ended)
+            {
+                throw new BinaryCodecException($"{parser.Place()} ends without its end marker.");
             }
             return stArray;
         }
