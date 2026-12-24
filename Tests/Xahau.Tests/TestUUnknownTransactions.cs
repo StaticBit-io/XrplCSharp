@@ -5,7 +5,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -30,32 +29,6 @@ namespace Xahau.Tests
         /// <summary>UInt8 field 200, which no definitions have, with the value 1.</summary>
         private const string UnknownField = "0010C801";
 
-        /// <summary>Stands for a class of the library until there are some.</summary>
-        private sealed class TestTrustSet : XahauTransactionResponse
-        {
-            public XahauAmount? LimitAmount { get; init; }
-
-            public uint? QualityIn { get; init; }
-
-            public uint? QualityOut { get; init; }
-        }
-
-        private sealed class TestPayment : XahauTransactionResponse
-        {
-            public XahauAmount? Amount { get; init; }
-
-            [JsonInclude]
-            internal XahauAmount? DeliverMax { get => null; init => Amount ??= value; }
-
-            internal override XahauAmount? RequestedAmount => Amount;
-        }
-
-        private static readonly TransactionReader WithTestClasses = new(new Dictionary<XahauTransactionType, Type>
-        {
-            [XahauTransactionType.TrustSet] = typeof(TestTrustSet),
-            [XahauTransactionType.Payment] = typeof(TestPayment),
-        });
-
         private static NetworkVector Vector(string type) => NetworkVectors.Transactions.First(v => v.Type == type);
 
         private static XahauTransactionUnknown Unknown(XahauTransactionResponse transaction)
@@ -63,9 +36,6 @@ namespace Xahau.Tests
             Assert.IsInstanceOfType<XahauTransactionUnknown>(transaction);
             return (XahauTransactionUnknown)transaction;
         }
-
-        private static XahauTransactionResponse ReadWithTestClasses(string json)
-            => WithTestClasses.Read(JsonElement.Parse(json), XahauJsonOptions.Default);
 
         private static string TrustSet(string currency) =>
             $$$"""
@@ -273,7 +243,7 @@ namespace Xahau.Tests
                 ? fields[..^1] + "," + meta + "}"
                 : $$"""{"{{holder}}":{{fields}},{{meta}}}""";
 
-            TestTrustSet read = (TestTrustSet)ReadWithTestClasses(json);
+            TrustSetResponse read = (TrustSetResponse)NetworkVectors.Transaction(json);
 
             Assert.AreEqual("100", read.LimitAmount!.Value);
             Assert.AreEqual("tesSUCCESS", read.Result);
@@ -285,7 +255,7 @@ namespace Xahau.Tests
         {
             string json = TrustSet("USD").Replace("\"100\"", "\"a lot\"", StringComparison.Ordinal);
 
-            XahauTransactionUnknown unknown = Unknown(ReadWithTestClasses(json));
+            XahauTransactionUnknown unknown = Unknown(NetworkVectors.Transaction(json));
 
             StringAssert.Contains(unknown.DecodeError, "a lot");
             Assert.AreEqual(XahauTransactionType.TrustSet, unknown.TransactionType);
@@ -300,7 +270,7 @@ namespace Xahau.Tests
                 {"tx_json":{{{TrustSet("USD")}}},"meta":{"TransactionResult":"tecPATH_DRY","AffectedNodes":5,"HookExecutions":[{}]}}
                 """;
 
-            TestTrustSet read = (TestTrustSet)ReadWithTestClasses(json);
+            TrustSetResponse read = (TrustSetResponse)NetworkVectors.Transaction(json);
 
             Assert.AreEqual("tecPATH_DRY", read.Result);
             Assert.IsNotNull(read.Meta!.DecodeError);
@@ -310,12 +280,8 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUStrict_ShowsWhatReadingHides()
         {
-            JsonSerializerOptions reading = new(XahauJsonOptions.Default);
-            reading.Converters.Add(new TransactionConverter(WithTestClasses));
-            reading.MakeReadOnly();
             List<string> unknown = new();
-            JsonSerializerOptions strict = new(XahauJsonOptions.Default);
-            strict.Converters.Add(new StrictConverterFactory(reading, unknown));
+            JsonSerializerOptions strict = XahauJsonOptions.CreateStrict(unknown);
 
             string trustSet = TrustSet("USD").Trim();
             string json =
@@ -414,9 +380,9 @@ namespace Xahau.Tests
         {
             string blob = XahauProtocol.Codec.Encode(JsonNode.Parse(TrustSet(readable))!);
 
-            XahauTransactionResponse read = ReadWithTestClasses(TrustSet(printed));
+            XahauTransactionResponse read = NetworkVectors.Transaction(TrustSet(printed));
 
-            Assert.AreEqual(printed, ((TestTrustSet)read).LimitAmount!.Currency);
+            Assert.AreEqual(printed, ((TrustSetResponse)read).LimitAmount!.Currency);
             Assert.AreEqual(blob, XahauBinary.Encode(read));
             NetworkVectors.AssertSameFields(
                 TrustSet(printed), JsonSerializer.Serialize(read, XahauJsonOptions.Default), "Default keeps the text.");
@@ -478,7 +444,7 @@ namespace Xahau.Tests
         [DataRow("Payment", "Amount", "tecPATH_DRY", "", null)]
         [DataRow("EscrowCreate", "Amount", "tesSUCCESS", "", null)]
         public void TestUDelivered_IsFoundAsTheNodeFindsIt(string type, string member, string result, string more, string? expected)
-            => Assert.AreEqual(expected, Delivered(ReadWithTestClasses(
+            => Assert.AreEqual(expected, Delivered(NetworkVectors.Transaction(
                 $$$"""
                 {"TransactionType":"{{{type}}}","{{{member}}}":"5",
                  "meta":{"TransactionIndex":1,"TransactionResult":"{{{result}}}","AffectedNodes":[]{{{more}}}}}
@@ -512,27 +478,13 @@ namespace Xahau.Tests
 
         /// <summary>What a payment of 5 drops with this metadata delivered.</summary>
         private static string? Delivered(string meta)
-            => Delivered(ReadWithTestClasses(
+            => Delivered(NetworkVectors.Transaction(
                 "{\"TransactionType\":\"Payment\",\"Amount\":\"5\",\"meta\":" + meta + "}"));
 
         private static string? Delivered(XahauTransactionResponse transaction)
             => transaction.DeliveredAmount is XahauDeliveredAmount delivered
                 ? delivered.Amount?.Value ?? "unavailable"
                 : null;
-
-        [TestMethod]
-        public void TestUClass_EncodesTheVectorsToTheirBytes()
-        {
-            List<NetworkVector> vectors = NetworkVectors.Transactions.Where(v => v.Type == "TrustSet").ToList();
-            Assert.AreNotEqual(0, vectors.Count);
-            foreach (NetworkVector vector in vectors)
-            {
-                XahauTransactionResponse read = ReadWithTestClasses(vector.Json);
-
-                Assert.IsInstanceOfType<TestTrustSet>(read);
-                Assert.AreEqual(vector.Blob, XahauBinary.Encode(read), vector.ToString());
-            }
-        }
 
         private static string ThisFile([CallerFilePath] string path = "") => path;
     }

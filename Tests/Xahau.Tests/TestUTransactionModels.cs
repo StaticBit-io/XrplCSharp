@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -23,19 +26,13 @@ namespace Xahau.Tests
         /// </summary>
         private const string ReadAsUnknown =
             """
-            Payment EscrowCreate EscrowFinish AccountSet EscrowCancel SetRegularKey OfferCreate OfferCancel TicketCreate
-            SignerListSet PaymentChannelCreate PaymentChannelFund PaymentChannelClaim CheckCreate CheckCash CheckCancel
-            DepositPreauth TrustSet AccountDelete SetHook Clawback
-            URITokenMint URITokenBurn URITokenBuy URITokenCreateSellOffer URITokenCancelSellOffer
-            OracleSet OracleDelete
-            Entropy SetManifest Cron CronSet SetRemarks Remit GenesisMint Import ClaimReward Invoke
-            EnableAmendment SetFee UNLModify EmitFailure UNLReport
-            NFTokenMint NFTokenBurn NFTokenCreateOffer NFTokenCancelOffer NFTokenAcceptOffer NFTokenModify
-            AMMClawback AMMCreate AMMDeposit AMMWithdraw AMMVote AMMBid AMMDelete
+            SetHook URITokenMint URITokenBurn URITokenBuy URITokenCreateSellOffer URITokenCancelSellOffer
+            Entropy SetManifest Cron CronSet SetRemarks Remit GenesisMint Import ClaimReward Invoke EmitFailure
+            UNLReport NFTokenMint NFTokenBurn NFTokenCreateOffer NFTokenCancelOffer NFTokenAcceptOffer
+            NFTokenModify AMMClawback AMMCreate AMMDeposit AMMWithdraw AMMVote AMMBid AMMDelete
             XChainCreateClaimID XChainCommit XChainClaim XChainAccountCreateCommit XChainAddClaimAttestation
-            XChainAddAccountCreateAttestation XChainModifyBridge XChainCreateBridge
-            DIDSet DIDDelete LedgerStateFix
-            MPTokenIssuanceCreate MPTokenIssuanceDestroy MPTokenIssuanceSet MPTokenAuthorize
+            XChainAddAccountCreateAttestation XChainModifyBridge XChainCreateBridge DIDSet DIDDelete
+            LedgerStateFix MPTokenIssuanceCreate MPTokenIssuanceDestroy MPTokenIssuanceSet MPTokenAuthorize
             CredentialCreate CredentialAccept CredentialDelete PermissionedDomainSet PermissionedDomainDelete
             """;
 
@@ -89,6 +86,93 @@ namespace Xahau.Tests
                 Assert.IsNotNull(XahauJsonOptions.Default.GetTypeInfo(model));
             }
         }
+
+        /// <summary>
+        /// The only test of the members of types that have no vector: a field that is missing or misspelt in a class
+        /// would be read as an unknown member and nowhere else.
+        /// </summary>
+        [TestMethod]
+        public void TestUClasses_HaveTheFieldsOfTheTable()
+        {
+            foreach ((XahauTransactionType type, Type model) in TransactionModels.All)
+            {
+                List<string> expected = Format(type).Fields.Select(field => field.Name).ToList();
+                List<string> actual = OwnJsonNames(model).ToList();
+
+                CollectionAssert.AreEquivalent(
+                    expected, actual, $"{type}: table {string.Join(' ', expected)}; class {string.Join(' ', actual)}");
+            }
+        }
+
+        /// <summary>
+        /// A type with flags of its own has them as <c>TypeFlags</c>: the names of the table, and the universal flags
+        /// whose bit the type does not use for something else.
+        /// </summary>
+        [TestMethod]
+        public void TestUClasses_HaveTheFlagsOfTheTable()
+        {
+            foreach ((XahauTransactionType type, Type model) in TransactionModels.All)
+            {
+                IReadOnlyDictionary<string, uint> flags = Format(type).Flags;
+                PropertyInfo? property = model.GetProperty("TypeFlags");
+                if (flags.Count == 0)
+                {
+                    Assert.IsNull(property, $"{type} has no flags.");
+                    continue;
+                }
+
+                Assert.IsNotNull(property, $"{type} has flags.");
+                Assert.IsNotNull(property.GetCustomAttribute<JsonIgnoreAttribute>(), $"{type}: Flags is the member.");
+                Type enumeration = Nullable.GetUnderlyingType(property.PropertyType)!;
+                Assert.IsNotNull(enumeration.GetCustomAttribute<FlagsAttribute>(), type.ToString());
+                Dictionary<string, uint> expected = new(flags) { ["None"] = 0 };
+                foreach ((string name, uint value) in XahauTransactionTable.Current.UniversalFlags)
+                {
+                    if (!flags.Values.Contains(value))
+                        expected[name] = value;
+                }
+                AssertSameNames(expected, enumeration);
+            }
+        }
+
+        /// <summary>The numbers of <c>SetFlag</c> and <c>ClearFlag</c> are an enumeration, not bits.</summary>
+        [TestMethod]
+        public void TestUClasses_HaveTheSetFlagValuesOfTheTable()
+        {
+            foreach ((XahauTransactionType type, Type model) in TransactionModels.All)
+            {
+                IReadOnlyDictionary<string, uint> values = Format(type).SetFlagValues;
+                if (values.Count == 0)
+                    continue;
+                foreach (string member in new[] { "SetFlag", "ClearFlag" })
+                {
+                    Type enumeration = Nullable.GetUnderlyingType(model.GetProperty(member)!.PropertyType)!;
+                    Assert.IsTrue(enumeration.IsEnum, $"{type}.{member}");
+                    AssertSameNames(values.ToDictionary(), enumeration);
+                }
+            }
+        }
+
+        private static XahauTransactionFormat Format(XahauTransactionType type)
+            => XahauTransactionTable.Current.ByName[type.ToString()];
+
+        private static void AssertSameNames(Dictionary<string, uint> expected, Type enumeration)
+        {
+            Assert.AreEqual(typeof(uint), Enum.GetUnderlyingType(enumeration), enumeration.Name);
+            Dictionary<string, uint> actual = Enum.GetNames(enumeration).ToDictionary(
+                name => name,
+                name => Convert.ToUInt32(Enum.Parse(enumeration, name), CultureInfo.InvariantCulture));
+            CollectionAssert.AreEquivalent(expected.ToList(), actual.ToList(), enumeration.Name);
+        }
+
+        /// <summary>The members that a class adds to those of every transaction.</summary>
+        private static IEnumerable<string> OwnJsonNames(Type model)
+            => XahauJsonOptions.Default.GetTypeInfo(model).Properties
+                // The other names that a node has for a member belong to properties that are not public.
+                .Where(property => property.AttributeProvider is PropertyInfo { GetMethod.IsPublic: true } member
+                    && member.DeclaringType == model
+                    && member.GetCustomAttribute<JsonIgnoreAttribute>() is null)
+                .Select(property => property.Name);
 
         /// <summary>A class gets this test with its registration: it has no part for single types.</summary>
         [TestMethod]
