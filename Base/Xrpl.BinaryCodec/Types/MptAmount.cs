@@ -12,8 +12,14 @@ namespace Xrpl.BinaryCodec.Types
         public readonly bool IsPositive;
         public readonly ulong MptValue;
 
-        public MptAmount(string value, string mptIssuanceId) 
-            : base(AmountValue.FromMpt(value), null, null)
+        [XrplFacade]
+        public MptAmount(string value, string mptIssuanceId)
+            : this(value, mptIssuanceId, ProtocolDefinitions.Xrpl)
+        {
+        }
+
+        internal MptAmount(string value, string mptIssuanceId, ProtocolDefinitions definitions)
+            : base(definitions, AmountValue.FromMpt(value))
         {
             var parsed = decimal.Parse(value, NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
             IsPositive = parsed >= 0;
@@ -21,8 +27,14 @@ namespace Xrpl.BinaryCodec.Types
             MptIssuanceId = Hash192.FromHex(mptIssuanceId);
         }
 
+        [XrplFacade]
         public MptAmount(bool isPositive, ulong mptValue, Hash192 mptIssuanceId)
-            : base(AmountValue.FromMpt(mptValue.ToString()), null, null)
+            : this(isPositive, mptValue, mptIssuanceId, ProtocolDefinitions.Xrpl)
+        {
+        }
+
+        internal MptAmount(bool isPositive, ulong mptValue, Hash192 mptIssuanceId, ProtocolDefinitions definitions)
+            : base(definitions, AmountValue.FromMpt(mptValue.ToString()))
         {
             IsPositive = isPositive;
             MptValue = mptValue;
@@ -53,10 +65,13 @@ namespace Xrpl.BinaryCodec.Types
         public static new MptAmount FromParser(BinaryParser parser, int? hint = null)
         {
             var bytes = parser.Read(33);
-            return FromBytes(bytes);
+            return FromBytes(bytes, parser.Definitions);
         }
 
-        public static MptAmount FromBytes(byte[] bytes)
+        [XrplFacade]
+        public static MptAmount FromBytes(byte[] bytes) => FromBytes(bytes, ProtocolDefinitions.Xrpl);
+
+        internal static MptAmount FromBytes(byte[] bytes, ProtocolDefinitions definitions)
         {
             if (bytes.Length != 33)
                 throw new ArgumentException("MPT Amount must be exactly 33 bytes", nameof(bytes));
@@ -72,7 +87,7 @@ namespace Xrpl.BinaryCodec.Types
             Array.Copy(bytes, 9, hash192Bytes, 0, 24);
             var mptIssuanceId = new Hash192(hash192Bytes);
             
-            return new MptAmount(isPositive, mptValue, mptIssuanceId);
+            return new MptAmount(isPositive, mptValue, mptIssuanceId, definitions);
         }
     }
 }

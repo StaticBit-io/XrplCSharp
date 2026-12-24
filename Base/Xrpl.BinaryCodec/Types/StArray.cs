@@ -1,6 +1,5 @@
 ﻿using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Text.Json.Nodes;
 using Xrpl.BinaryCodec.Binary;
 using Xrpl.BinaryCodec.Enums;
@@ -50,9 +49,12 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary> Deserialize StArray </summary>
         /// <param name="token">json token</param>
         /// <returns></returns>
-        public static StArray FromJson(JsonNode token)
+        [XrplFacade]
+        public static StArray FromJson(JsonNode token) => FromJson(token, ProtocolDefinitions.Xrpl, false);
+
+        internal static StArray FromJson(JsonNode token, ProtocolDefinitions definitions, bool strict)
         {
-            return new StArray(token.AsArray().Select(n => StObject.FromJson(n)));
+            return StObject.ParseArray(token, definitions, strict, token);
         }
         /// <summary>
         /// Construct a StArray from a BinaryParser
@@ -65,17 +67,17 @@ namespace Xrpl.BinaryCodec.Types
             while (!parser.End())
             {
                 var field = parser.ReadField();
-                if (field == Field.ArrayEndMarker)
+                if (field.Ordinal == BinarySerializer.ArrayEndMarkerCode)
                 {
                     break;
                 }
-                var so = new StObject();
+                var so = new StObject(parser.Definitions);
                 var sizeHint = field.IsVlEncoded ? parser.ReadVlLength() : (int?)null;
                 // An element is an object one level below its array, as in rippled's STArray
                 parser.EnterNested();
                 try
                 {
-                    so.Fields[field] = field.FromParser(parser);
+                    so.Fields[field] = parser.Definitions.ReadValue(field, parser, null);
                 }
                 finally
                 {

@@ -11,6 +11,11 @@ namespace Xrpl.BinaryCodec.Binary
     /// </summary>
     public class BinarySerializer : IBytesSink
     {
+        // The markers end every object and array of every network. They are compared and written by code: each
+        // definitions set has field objects of its own for them.
+        internal const int ObjectEndMarkerCode = (14 << 16) | 1;
+        internal const int ArrayEndMarkerCode = (15 << 16) | 1;
+
         public readonly IBytesSink _sink;
         /// <summary>
         /// create a value to this BinarySerializer
@@ -93,9 +98,14 @@ namespace Xrpl.BinaryCodec.Binary
                 throw new InvalidOperationException(
                     $"Field {f} is a discardable field");
             }
-            var n = Field.CalculateHeader(f.Ordinal >> 16, f.Ordinal & 0xFFFF);
-            Put(n);
-            return n.Length;
+            return AddFieldHeader(f.Ordinal);
+        }
+
+        private int AddFieldHeader(int fieldCode)
+        {
+            byte[] header = Field.CalculateHeader(fieldCode >> 16, fieldCode & 0xFFFF);
+            Put(header);
+            return header.Length;
         }
 
         /// <inheritdoc />
@@ -129,11 +139,11 @@ namespace Xrpl.BinaryCodec.Binary
                 value.ToBytes(_sink);
                 if (field.Type == FieldType.StObject)
                 {
-                    AddFieldHeader(Field.ObjectEndMarker);
+                    AddFieldHeader(ObjectEndMarkerCode);
                 }
                 else if (field.Type == FieldType.StArray)
                 {
-                    AddFieldHeader(Field.ArrayEndMarker);
+                    AddFieldHeader(ArrayEndMarkerCode);
                 }
             }
         }

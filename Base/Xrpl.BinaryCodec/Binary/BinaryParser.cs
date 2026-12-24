@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using Xrpl.BinaryCodec.Enums;
 
@@ -23,6 +24,23 @@ namespace Xrpl.BinaryCodec.Binary
         internal const int MaxNestingDepth = 10;
 
         private int _depth;
+
+        /// <summary>Creates a parser that reads with the definitions of the XRP Ledger.</summary>
+        [XrplFacade]
+        protected BinaryParser() : this(ProtocolDefinitions.Xrpl)
+        {
+        }
+
+        private protected BinaryParser(ProtocolDefinitions definitions)
+        {
+            Definitions = definitions ?? throw new ArgumentNullException(nameof(definitions));
+        }
+
+        /// <summary>
+        /// The network whose bytes these are. Every parser made while reading a value takes the definitions of the
+        /// parser it reads from.
+        /// </summary>
+        internal ProtocolDefinitions Definitions { get; }
 
         /// <summary>
         /// Enters the level of a field about to be parsed, refusing it past
@@ -77,17 +95,12 @@ namespace Xrpl.BinaryCodec.Binary
         ///  Read the field from the BinaryParser
         /// </summary>
         /// <returns>The field represented by the bytes at the head of the BinaryParser</returns>
-        /// <exception cref="InvalidOperationException">Couldn't parse field </exception>
+        /// <exception cref="KeyNotFoundException">The definitions have no field with this code.</exception>
         public Field ReadField()
         {
-            var fieldCode = ReadFieldCode();
-            var field = Field.Values[fieldCode];
-            if (field == null)
-            {
-                throw new InvalidOperationException(
-                    "Couldn't parse field from " +
-                    $"{fieldCode:x}");
-            }
+            int fieldCode = ReadFieldCode();
+            if (!Definitions.TryGetField(fieldCode, out Field field))
+                throw new KeyNotFoundException($"Couldn't parse field from {fieldCode:x}");
 
             return field;
         }

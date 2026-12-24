@@ -11,6 +11,17 @@ namespace Xrpl.BinaryCodec.Enums
             Ordinal = ordinal;
             Name = name;
         }
+
+        private protected EnumItem(string name, int ordinal, bool isParsed) : this(name, ordinal)
+        {
+            IsParsed = isParsed;
+        }
+
+        /// <summary>
+        /// Whether this entry was made by <see cref="ProtocolDefinitions.Parse"/>. Every other one means the XRP Ledger.
+        /// </summary>
+        internal bool IsParsed { get; }
+
         public int CompareTo(EnumItem other)
         {
             return Math.Sign(Ordinal - other.Ordinal);

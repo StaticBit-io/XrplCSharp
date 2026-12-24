@@ -1,6 +1,5 @@
 ﻿using System.Text.Json.Nodes;
 using Xrpl.BinaryCodec.Binary;
-using Xrpl.BinaryCodec.Enums;
 using Xrpl.BinaryCodec.Hashing;
 using Xrpl.BinaryCodec.Types;
 
@@ -41,14 +40,19 @@ namespace Xrpl.BinaryCodec.ShaMapTree
             return HashPrefix.Transaction;
         }
 
-        public static TransactionResult FromJson(JsonNode obj)
+        [XrplFacade]
+        public static TransactionResult FromJson(JsonNode obj) => FromJson(obj, ProtocolDefinitions.Xrpl);
+
+        internal static TransactionResult FromJson(JsonNode obj, ProtocolDefinitions definitions)
         {
-            return new TransactionResult(obj, obj["meta"]);
+            return new TransactionResult(
+                StObject.FromJson(obj, definitions, false),
+                StObject.FromJson(obj["meta"], definitions, false));
         }
 
         public Hash256 Hash()
         {
-            return (Hash256)Tx[Field.hash];
+            return (Hash256)Tx.Get("hash");
         }
     }
 
@@ -59,7 +63,7 @@ namespace Xrpl.BinaryCodec.ShaMapTree
             var hash = reader.ReadHash256();
             var txn = reader.ReadVlStObject();
             var meta = reader.ReadVlStObject();
-            txn[Field.hash] = hash;
+            txn.Set("hash", hash);
             return new TransactionResult(txn, meta, ledgerIndex);
         }
     }

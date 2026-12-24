@@ -24,14 +24,24 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary>
         /// Native XRP Currency
         /// </summary>
-        public static readonly Currency Xrp = new Currency(new byte[20]);
+        public static readonly Currency Xrp = new Currency(new byte[20], ProtocolDefinitions.XrplNativeCurrencyCode);
         /// <summary>
         /// Constructs a Currency object
         /// </summary>
         /// <param name="buffer">bytes buffer</param>
-        public Currency(byte[] buffer) : base(buffer)
+        [XrplFacade]
+        public Currency(byte[] buffer) : this(buffer, ProtocolDefinitions.XrplNativeCurrencyCode)
         {
-            IsoCode = GetCurrencyCodeFromTlcBytes(buffer, out IsNative);
+        }
+
+        /// <summary>
+        /// Constructs a Currency object of a network
+        /// </summary>
+        /// <param name="buffer">bytes buffer</param>
+        /// <param name="nativeCode">the text of the zero currency on that network</param>
+        internal Currency(byte[] buffer, string nativeCode) : base(buffer)
+        {
+            IsoCode = GetCurrencyCodeFromTlcBytes(buffer, nativeCode, out IsNative);
         }
         /// <summary>
         /// get currency code from bytes: <c>XRP</c> for the zero currency, the three characters of a
@@ -42,7 +52,11 @@ namespace Xrpl.BinaryCodec.Types
         /// <param name="bytes">bytes</param>
         /// <param name="isNative">will true if currency is XRP</param>
         /// <returns></returns>
+        [XrplFacade]
         public static string GetCurrencyCodeFromTlcBytes(byte[] bytes, out bool isNative)
+            => GetCurrencyCodeFromTlcBytes(bytes, ProtocolDefinitions.XrplNativeCurrencyCode, out isNative);
+
+        private static string GetCurrencyCodeFromTlcBytes(byte[] bytes, string nativeCode, out bool isNative)
         {
             int i;
             var zeroInNonCurrencyBytes = true;
@@ -57,7 +71,7 @@ namespace Xrpl.BinaryCodec.Types
             if (allZero)
             {
                 isNative = true;
-                return "XRP";
+                return nativeCode;
             }
             // Standard XRPL format: currency code at bytes 12-14
             if (zeroInNonCurrencyBytes)
@@ -91,9 +105,12 @@ namespace Xrpl.BinaryCodec.Types
         /// </summary>
         /// <param name="token">json field</param>
         /// <returns></returns>
-        public new static Currency FromJson(JsonNode token)
+        [XrplFacade]
+        public new static Currency FromJson(JsonNode token) => FromJson(token, ProtocolDefinitions.Xrpl);
+
+        internal static Currency FromJson(JsonNode token, ProtocolDefinitions definitions)
         {
-            return token == null ? null : FromString(token.GetValue<string>());
+            return token == null ? null : FromString(token.GetValue<string>(), definitions);
         }
         /// <summary>
         /// decode currency from string
@@ -101,20 +118,23 @@ namespace Xrpl.BinaryCodec.Types
         /// <param name="str">string currency code</param>
         /// <returns></returns>
         /// <exception cref="InvalidOperationException"></exception>
-        public static Currency FromString(string str)
+        [XrplFacade]
+        public static Currency FromString(string str) => FromString(str, ProtocolDefinitions.Xrpl);
+
+        internal static Currency FromString(string str, ProtocolDefinitions definitions)
         {
-            if (str == "XRP")
+            if (string.Equals(str, definitions.NativeCurrencyCode, StringComparison.Ordinal))
             {
-                return Xrp;
+                return definitions.Native;
             }
             // ReSharper disable once SwitchStatementMissingSomeCases
             switch (str.Length)
             {
                 case 40:
-                    return new Currency(B16.Decode(str));
+                    return new Currency(B16.Decode(str), definitions.NativeCurrencyCode);
                 case 3:
                     // Standard XRPL currency format: code at bytes 12-14
-                    return new Currency(EncodeCurrency(str));
+                    return new Currency(EncodeCurrency(str), definitions.NativeCurrencyCode);
             }
             throw new InvalidOperationException(
                 "Currency must either be a 3 letter iso code " +
@@ -137,10 +157,12 @@ namespace Xrpl.BinaryCodec.Types
             return currencyBytes;
         }
 
+        [XrplFacade]
         public static implicit operator Currency(string v)
         {
             return FromString(v);
         }
+        [XrplFacade]
         public static implicit operator Currency(JsonNode v)
         {
             return FromJson(v);
@@ -166,7 +188,7 @@ namespace Xrpl.BinaryCodec.Types
         /// <returns>A Blob object</returns>
         public new static Currency FromParser(BinaryParser parser, int? hint = null)
         {
-            return new Currency(parser.Read(20));
+            return new Currency(parser.Read(20), parser.Definitions.NativeCurrencyCode);
         }
     }
 }

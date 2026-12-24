@@ -21,7 +21,11 @@ namespace Xrpl.BinaryCodec.Enums
             return JsonValue.Create(ToString());
         }
 
-        protected SerializedEnumItem(string name, int ordinal) : base(name, ordinal)
+        protected SerializedEnumItem(string name, int ordinal) : this(name, ordinal, isParsed: false)
+        {
+        }
+
+        private protected SerializedEnumItem(string name, int ordinal, bool isParsed) : base(name, ordinal, isParsed)
         {
             var width = Marshal.SizeOf(default(TOrd));
             switch (width)

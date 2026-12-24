@@ -1,11 +1,15 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 
+using Xrpl.BinaryCodec.Binary;
 using Xrpl.BinaryCodec.Enums;
 using Xrpl.BinaryCodec.Types;
+using Xrpl.BinaryCodec.Util;
 
 namespace Xrpl.BinaryCodec
 {
@@ -23,6 +27,12 @@ namespace Xrpl.BinaryCodec
     /// </remarks>
     public sealed class ProtocolDefinitions
     {
+        /// <summary>
+        /// Code of the XRP Ledger's native currency, for the static members of <see cref="Currency"/>: they are
+        /// initialized while the XRP Ledger set is being built and cannot ask it.
+        /// </summary>
+        internal const string XrplNativeCurrencyCode = "XRP";
+
         private static readonly Lazy<ProtocolDefinitions> XrplDefinitions =
             new Lazy<ProtocolDefinitions>(CreateXrpl, LazyThreadSafetyMode.ExecutionAndPublication);
 
@@ -32,13 +42,20 @@ namespace Xrpl.BinaryCodec
         private readonly Table<LedgerEntryType> _ledgerEntryTypes;
         private readonly Table<EngineResult> _transactionResults;
 
+        // Filled as fields are met, because the static tables can still grow after the XRP Ledger set is made. A race
+        // writes the same codec twice.
+        private readonly ConcurrentDictionary<Field, FieldCodec> _codecs = new ConcurrentDictionary<Field, FieldCodec>();
+
         private ProtocolDefinitions(
             ProtocolRules rules,
             Table<Field> fields,
             Table<TransactionType> transactionTypes,
             Table<LedgerEntryType> ledgerEntryTypes,
-            Table<EngineResult> transactionResults)
+            Table<EngineResult> transactionResults,
+            Currency native)
         {
+            Native = native;
+            Permissions = rules.NamedPermissions ? new PermissionNames(transactionTypes.Items) : null;
             _rules = rules;
             _fields = fields;
             _transactionTypes = transactionTypes;
@@ -47,7 +64,11 @@ namespace Xrpl.BinaryCodec
         }
 
         /// <summary>The XRP Ledger tables built into this library. The objects are the public static ones, such as <see cref="Field.Flags"/>.</summary>
-        public static ProtocolDefinitions Xrpl => XrplDefinitions.Value;
+        public static ProtocolDefinitions Xrpl
+        {
+            [XrplFacade]
+            get => XrplDefinitions.Value;
+        }
 
         /// <summary>Code of the native currency.</summary>
         public string NativeCurrencyCode => _rules.NativeCurrencyCode;
@@ -83,6 +104,87 @@ namespace Xrpl.BinaryCodec
             => field.Type == FieldType.Uint64 && _rules.DecimalUInt64Fields.Contains(field.Name);
 
         internal bool NamedPermissions => _rules.NamedPermissions;
+
+        /// <summary>The names of permissions, or <c>null</c> when <c>PermissionValue</c> is a plain number.</summary>
+        internal PermissionNames Permissions { get; }
+
+        /// <summary>The native currency: twenty zero bytes that are written as <see cref="NativeCurrencyCode"/>.</summary>
+        internal Currency Native { get; }
+
+        /// <summary>Finds a field this library itself needs.</summary>
+        /// <exception cref="KeyNotFoundException">The definitions have no field of this name.</exception>
+        internal Field GetField(string name)
+            => TryGetField(name, out Field field)
+                ? field
+                : throw new KeyNotFoundException($"The definitions have no field '{name}'.");
+
+        /// <summary>
+        /// The field of this set that has the name and the code of <paramref name="field"/>, which can come from
+        /// another set.
+        /// </summary>
+        /// <exception cref="ProtocolMismatchException">This set has no such field.</exception>
+        internal Field Own(Field field) => Own(_fields, field, "field");
+
+        /// <inheritdoc cref="Own(Field)"/>
+        internal TransactionType Own(TransactionType type) => Own(_transactionTypes, type, "transaction type");
+
+        /// <inheritdoc cref="Own(Field)"/>
+        internal LedgerEntryType Own(LedgerEntryType type) => Own(_ledgerEntryTypes, type, "ledger entry type");
+
+        /// <inheritdoc cref="Own(Field)"/>
+        internal EngineResult Own(EngineResult result) => Own(_transactionResults, result, "transaction result");
+
+        private T Own<T>(Table<T> table, T item, string what) where T : EnumItem
+        {
+            if (table.TryOwn(item, out T own))
+                return own;
+
+            string here = table.TryGetName(item.Ordinal, out string other)
+                ? $"where this code is '{other}'"
+                : "which have no such code";
+            throw new ProtocolMismatchException(
+                $"The {what} '{item.Name}' (code {item.Ordinal}) is not part of the {NativeCurrencyCode} definitions, {here}.");
+        }
+
+        /// <summary>Reads the value of one of this set's fields. The parser has to carry this set.</summary>
+        internal ISerializedType ReadValue(Field field, BinaryParser parser, int? hint)
+        {
+            FromParser custom = field.CustomFromParser;
+            return custom != null ? custom(parser, hint) : CodecOf(field).FromParser(parser, hint);
+        }
+
+        /// <summary>Builds the value of one of this set's fields from JSON.</summary>
+        internal ISerializedType ValueFromJson(Field field, JsonNode token, bool strict)
+        {
+            FromJson custom = field.CustomFromJson;
+            return custom != null ? custom(token) : CodecOf(field).FromJson(token, this, strict);
+        }
+
+        /// <exception cref="InvalidOperationException">No value can have the type of the field.</exception>
+        internal FieldCodec CodecOf(Field field)
+        {
+            if (_codecs.TryGetValue(field, out FieldCodec codec))
+                return codec;
+
+            codec = FieldCodecs.Bind(field, this);
+            _codecs[field] = codec;
+            return codec;
+        }
+
+        internal TransactionType TransactionTypeFromJson(JsonNode token) => _transactionTypes.FromJson(token, "transaction type");
+
+        internal LedgerEntryType LedgerEntryTypeFromJson(JsonNode token) => _ledgerEntryTypes.FromJson(token, "ledger entry type");
+
+        internal EngineResult TransactionResultFromJson(JsonNode token) => _transactionResults.FromJson(token, "transaction result");
+
+        internal TransactionType ReadTransactionType(BinaryParser parser)
+            => _transactionTypes.Get(Bits.ToUInt16(parser.Read(2), 0), "transaction type");
+
+        internal LedgerEntryType ReadLedgerEntryType(BinaryParser parser)
+            => _ledgerEntryTypes.Get(Bits.ToUInt16(parser.Read(2), 0), "ledger entry type");
+
+        internal EngineResult ReadTransactionResult(BinaryParser parser)
+            => _transactionResults.Get(parser.Read(1)[0], "transaction result");
 
         /// <summary>
         /// Builds a set from a definitions file in the form of a node's <c>server_definitions</c>: the sections
@@ -123,11 +225,12 @@ namespace Xrpl.BinaryCodec
             RuntimeHelpers.RunClassConstructor(typeof(EngineResult).TypeHandle);
 
             return new ProtocolDefinitions(
-                new ProtocolRules("XRP", StObject.BaseTenUint64Fields, namedPermissions: true),
+                new ProtocolRules(XrplNativeCurrencyCode, StObject.BaseTenUint64Fields, namedPermissions: true),
                 new Table<Field>(Field.Values),
                 new Table<TransactionType>(TransactionType.Values),
                 new Table<LedgerEntryType>(LedgerEntryType.Values),
-                new Table<EngineResult>(EngineResult.Values));
+                new Table<EngineResult>(EngineResult.Values),
+                Currency.Xrp);
         }
 
         /// <summary>One table by name and by code, over either a live static enumeration or private dictionaries.</summary>
@@ -173,6 +276,43 @@ namespace Xrpl.BinaryCodec
 
             public bool TryGet(int code, out T item)
                 => _static != null ? _static.TryGet(code, out item) : _byCode.TryGetValue(code, out item);
+
+            /// <summary>Every entry, read again on each enumeration.</summary>
+            public IEnumerable<T> Items => _static != null ? (IEnumerable<T>)_static : _byName.Values;
+
+            /// <summary>Finds the entry with both the name and the code of <paramref name="item"/>.</summary>
+            public bool TryOwn(T item, out T own)
+            {
+                // Everything that was not parsed is an XRP Ledger entry, registered in the static tables or not.
+                if (_static != null && !item.IsParsed)
+                {
+                    own = item;
+                    return true;
+                }
+
+                if (TryGet(item.Ordinal, out own) && ReferenceEquals(own, item))
+                    return true;
+                return TryGet(item.Name, out own) && own.Ordinal == item.Ordinal;
+            }
+
+            /// <exception cref="KeyNotFoundException">No entry has this code.</exception>
+            public T Get(int code, string what)
+                => TryGet(code, out T item)
+                    ? item
+                    : throw new KeyNotFoundException($"The code {code} is not a {what} of these definitions.");
+
+            /// <summary>Finds the entry that a JSON string names or a JSON number numbers.</summary>
+            /// <exception cref="KeyNotFoundException">There is no such entry.</exception>
+            public T FromJson(JsonNode token, string what)
+            {
+                if (token.GetValueKind() != JsonValueKind.String)
+                    return Get(token.GetValue<int>(), what);
+
+                string name = token.GetValue<string>();
+                return TryGet(name, out T item)
+                    ? item
+                    : throw new KeyNotFoundException($"'{name}' is not a {what} of these definitions.");
+            }
 
             public bool TryGetCode(string name, out int code)
             {
@@ -262,7 +402,8 @@ namespace Xrpl.BinaryCodec
                         fields,
                         ReadCodes(sections, "TRANSACTION_TYPES", -1, ushort.MaxValue, TransactionType.CreateUnregistered),
                         ReadCodes(sections, "LEDGER_ENTRY_TYPES", -1, ushort.MaxValue, LedgerEntryType.CreateUnregistered),
-                        ReadCodes(sections, "TRANSACTION_RESULTS", short.MinValue, byte.MaxValue, EngineResult.CreateUnregistered));
+                        ReadCodes(sections, "TRANSACTION_RESULTS", short.MinValue, byte.MaxValue, EngineResult.CreateUnregistered),
+                        new Currency(new byte[20], rules.NativeCurrencyCode));
                 }
             }
 

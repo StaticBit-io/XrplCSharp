@@ -17,6 +17,7 @@ using Xrpl.BinaryCodec.Util;
 
 namespace Xrpl.BinaryCodec
 {
+    [XrplFacade]
     public class XrplBinaryCodec
     {
         static uint PAYMENT_CHANNEL_CLAIM_PREFIX = 0x434C4D00u;

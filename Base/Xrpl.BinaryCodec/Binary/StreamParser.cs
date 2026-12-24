@@ -10,7 +10,12 @@ namespace Xrpl.BinaryCodec.Binary
 
         /// <summary> Initialize parser from stream  </summary>
         /// <param name="stream">stream</param>
-        public StreamParser(Stream stream)
+        [XrplFacade]
+        public StreamParser(Stream stream) : this(stream, ProtocolDefinitions.Xrpl)
+        {
+        }
+
+        internal StreamParser(Stream stream, ProtocolDefinitions definitions) : base(definitions)
         {
             _stream = stream;
             Size = (int) _stream.Length;
