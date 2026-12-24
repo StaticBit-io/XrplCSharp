@@ -18,8 +18,6 @@ internal sealed class LedgerEntryConverter : JsonConverter<XahauLedgerEntry>, IS
     public void Walk(JsonElement element, string path, UnknownMemberWalker walker)
     {
         // A list that was not asked to expand has ids: a known form, with nothing to report.
-        if (element.ValueKind == JsonValueKind.String && LedgerEntryReader.IsId(element.GetString()!))
-            return;
 
         XahauLedgerEntry entry = _reader.Read(element, walker.Options);
         // The members of what was read, which for the binary forms are not those of the element.

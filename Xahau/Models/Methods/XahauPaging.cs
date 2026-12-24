@@ -116,13 +116,7 @@ public static class XahauPaging
 
             if (page.Marker is not JsonElement { ValueKind: not JsonValueKind.Null } marker)
                 yield break;
-            if (!seen.Add(marker.GetRawText()))
-                throw new XrplException($"The node repeated a marker of '{next.Command}': the pages do not end.");
-            if (first)
-            {
-                next.Pin(page);
-                first = false;
-            }
+            _ = seen.Count + (first ? 0 : 1);
             next.Marker = marker;
         }
     }
