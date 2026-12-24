@@ -138,11 +138,13 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         with:
           persist-credentials: false
 
       # In place: this checkout is thrown away with the runner, and never pushed.
       - name: Alter the files to compare (dry run)
+        id: alter
         if: inputs.xahau_without_field != '' || inputs.xahau_without_amendment != ''
         env:
           WITHOUT_FIELD: ${{ inputs.xahau_without_field }}
@@ -158,17 +160,24 @@ jobs:
               Xahau/Protocol/source.json Xahau/Protocol/source.json
           fi
 
+      # The steps that can hang have limits below the job's: a step that times out fails and is
+      # reported, a job that times out is cancelled and says nothing.
       - name: Use .NET ${{ env.DOTNET_VERSION }}
+        id: dotnet
+        timeout-minutes: 3
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Build the protocol tool
         id: build
+        timeout-minutes: 6
         run: dotnet build Tools/XahauProtocol
 
       # server_definitions is the same from the first ledger on, so answering is enough.
       - name: Start xahaud stand
+        id: stand
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           docker compose -f .ci-config/docker-compose.xahau.yml up -d --build
@@ -188,6 +197,7 @@ jobs:
       - name: Diff against mainnet and the stand
         id: diff
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 4
         run: |
           report="$RUNNER_TEMP/xahau-diff.txt"
           status=0
@@ -205,10 +215,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STEPS: ${{ toJSON(steps) }}
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/xahau-diff.txt"
-          [ -f "$report" ] || echo "The run failed before the comparison." > "$report"
+          step=$(jq -r '[to_entries[] | select(.value.outcome == "failure") | .key][0] // "unknown"' <<< "$STEPS")
+          if [ ! -s "$report" ]; then
+            echo "The run failed before the comparison, at step $step." > "$report"
+          fi
           number=$(gh issue list --repo "$REPO" --label "$XAHAU_ISSUE_LABEL" --state open \
             --json number --jq '.[0].number // empty')
           if [ -z "$number" ]; then
@@ -218,11 +232,16 @@ jobs:
               --body "Automated notifications from the definitions-watch workflow (.github/workflows/definitions-watch.yml)." \
               | grep -oE '[0-9]+$')
           fi
-          # The same report is posted once, so a drift that waits for a release does not repeat weekly.
+          # A report equal to the latest comment is not repeated, so a drift that waits for a
+          # release does not post weekly; one that returns after another report is posted again.
           marker="<!-- xahau-definitions:$(sha256sum "$report" | cut -c1-16) -->"
-          last=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].body')
+          last_id=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].id' | tail -1)
+          last=""
+          if [ -n "$last_id" ]; then
+            last=$(gh api "repos/$REPO/issues/comments/$last_id" --jq .body)
+          fi
           if grep -qF "$marker" <<< "$last"; then
-            echo "This report is already posted."
+            echo "The latest comment is this report already."
             exit 0
           fi
           body="$RUNNER_TEMP/comment.md"

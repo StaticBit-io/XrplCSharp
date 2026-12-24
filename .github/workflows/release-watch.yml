@@ -15,6 +15,11 @@ name: Release Watch
 #   xrpl_release, xahau_release
 #                 stand in for the newest upstream release. Either one forces a dry run,
 #                 so that an invented number can never reach an issue or a branch
+#
+# The rippled bump is pushed and opened from the default branch only: its PR goes to dev, and a
+# branch cut from another ref would carry that ref with it. The weekly run by hand on
+# feat/xahau is therefore
+#   gh workflow run release-watch.yml --ref feat/xahau -f target=xahau
 # Weekly check: is the CI standalone stand on the latest stable rippled
 # release? When a newer stable release is published to the apt channel, the
 # workflow regenerates the stand config for it (.ci-config/generate-amendments.sh),
@@ -178,6 +183,25 @@ jobs:
           fi
           echo "bump=true" >> "$GITHUB_OUTPUT"
 
+      - name: Check that this ref may open the bump PR
+        id: guard
+        env:
+          BUMP: ${{ steps.detect.outputs.bump }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # A scheduled run always is on the default branch, whatever its payload holds.
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$REF" = "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "may_open_pr=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "may_open_pr=false" >> "$GITHUB_OUTPUT"
+          if [ "$BUMP" = "true" ]; then
+            echo "::notice::no bump PR from $REF: it goes to dev and would carry this branch with it. Start the workflow on $DEFAULT_BRANCH to open it."
+          fi
+
       - name: Regenerate stand config
         if: steps.detect.outputs.bump == 'true'
         id: regen
@@ -219,7 +243,7 @@ jobs:
           [ "$ok" = "true" ]
 
       - name: Open bump PR
-        if: steps.detect.outputs.bump == 'true' && steps.smoke.outcome == 'success' && env.CAN_PR == 'true' && env.DRY_RUN != 'true'
+        if: steps.detect.outputs.bump == 'true' && steps.smoke.outcome == 'success' && env.CAN_PR == 'true' && env.DRY_RUN != 'true' && steps.guard.outputs.may_open_pr == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT }}
         run: |
@@ -346,6 +370,7 @@ jobs:
       # The bump branch has to start at the base of its PR. A dry run opens none and tries
       # the files of the ref it was started on.
       - uses: actions/checkout@v4
+        id: checkout
         with:
           ref: ${{ env.DRY_RUN == 'true' && github.ref || env.XAHAU_BASE_BRANCH }}
           token: ${{ env.DRY_RUN != 'true' && (steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT) || github.token }}
@@ -378,7 +403,9 @@ jobs:
           echo "bump=$bump" >> "$GITHUB_OUTPUT"
 
       - name: Use .NET ${{ env.DOTNET_VERSION }}
+        id: dotnet
         if: steps.decide.outputs.bump == 'true'
+        timeout-minutes: 5
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
@@ -386,6 +413,9 @@ jobs:
       - name: Move the pin, the definitions and the genesis file, and prove the stand
         id: bump
         if: steps.decide.outputs.bump == 'true'
+        # Below the job's limit: a step that times out fails and is reported, a job that
+        # times out is cancelled and says nothing.
+        timeout-minutes: 20
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # For the calls the protocol tool makes to the GitHub API.
@@ -405,6 +435,7 @@ jobs:
         run: docker compose -f .ci-config/docker-compose.xahau.yml down
 
       - name: Open bump PR
+        id: pr
         if: steps.bump.outcome == 'success' && env.CAN_PR == 'true' && env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT }}
@@ -447,6 +478,7 @@ jobs:
           REPO: ${{ github.repository }}
           NEW_RELEASE: ${{ steps.check.outputs.new_release }}
           FAILED: ${{ job.status != 'success' }}
+          STEPS: ${{ toJSON(steps) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -459,16 +491,23 @@ jobs:
               --body "Automated notifications from the release-watch workflow (.github/workflows/release-watch.yml)." \
               | grep -oE '[0-9]+$')
           fi
+          release=${NEW_RELEASE:-unknown}
           if [ "$FAILED" = "true" ]; then
-            marker="<!-- xahau-release-watch:failure:$NEW_RELEASE -->"
-            text="Moving to xahaud \`${NEW_RELEASE:-unknown}\` **failed**; see $RUN_URL"
+            step=$(jq -r '[to_entries[] | select(.value.outcome == "failure") | .key][0] // "unknown"' <<< "$STEPS")
+            marker="<!-- xahau-release-watch:failure:$step:$release -->"
+            text="Moving to xahaud \`$release\` **failed** at step \`$step\`; see $RUN_URL"
           else
-            marker="<!-- xahau-release-watch:$NEW_RELEASE -->"
-            text="xahaud \`$NEW_RELEASE\` is out and the stand runs it, but no PR credentials are configured. By hand: \`.ci-config/xahau-release-watch.sh bump $NEW_RELEASE\`, then open a PR into \`$XAHAU_BASE_BRANCH\`. Run: $RUN_URL"
+            marker="<!-- xahau-release-watch:$release -->"
+            text="xahaud \`$release\` is out and the stand runs it, but no PR credentials are configured. By hand: \`.ci-config/xahau-release-watch.sh bump $release\`, then open a PR into \`$XAHAU_BASE_BRANCH\`. Run: $RUN_URL"
           fi
-          existing=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].body')
-          if grep -qF "$marker" <<< "$existing"; then
-            echo "Already notified."
+          # Only the latest comment counts: a failure that returns after something else is news.
+          last_id=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].id' | tail -1)
+          last=""
+          if [ -n "$last_id" ]; then
+            last=$(gh api "repos/$REPO/issues/comments/$last_id" --jq .body)
+          fi
+          if grep -qF "$marker" <<< "$last"; then
+            echo "The latest comment already says this."
             exit 0
           fi
           gh issue comment "$number" --repo "$REPO" --body "$(printf '%s\n%s\n' "$marker" "$text")"

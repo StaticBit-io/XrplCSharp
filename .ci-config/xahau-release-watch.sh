@@ -69,8 +69,13 @@ start_stand() {
   docker compose -f "$COMPOSE" up -d --build
   local i seq
   for i in $(seq 1 60); do
+    # A release that dropped an amendment of the genesis file cannot follow its ledger.
+    if [ -n "$(node_info amendment_blocked 2>/dev/null)" ]; then
+      echo "::error::the node is amendment blocked: the genesis file holds an amendment this release does not know (dropped by it, or newer than it)" >&2
+      return 1
+    fi
     seq=$(node_info validated_ledger seq 2>/dev/null) || seq=0
-    if [ "$seq" -ge 3 ]; then return 0; fi
+    if [ "${seq:-0}" -ge 3 ]; then return 0; fi
     sleep 2
   done
   echo "::error::the stand did not validate ledger 3" >&2
@@ -92,7 +97,7 @@ protocol_tool() {
 }
 
 bump() {
-  local release=$1 digest sha warnings build blocked
+  local release=$1 digest sha warnings build
   require_release "$release"
   warnings=${XAHAU_WARNINGS:-$(mktemp)}
 
@@ -122,8 +127,6 @@ bump() {
   start_stand
   build=$(node_info build_version)
   [ "$build" = "$release" ] || { echo "::error::the stand runs '$build', not $release" >&2; exit 1; }
-  blocked=$(node_info amendment_blocked)
-  [ -z "$blocked" ] || { echo "::error::the node is amendment blocked" >&2; exit 1; }
   protocol_tool diff "$NODE"
   echo "The stand runs $release and agrees with the files."
 }
