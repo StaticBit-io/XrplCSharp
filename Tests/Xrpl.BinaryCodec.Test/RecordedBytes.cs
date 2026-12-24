@@ -40,8 +40,14 @@ namespace XrplTests.BinaryCodecLib
             JsonNode file = JsonNode.Parse(File.ReadAllText(OutputPath(InputsFile)))!;
             return file["inputs"]!.AsArray()
                 .Select(input => (input!["name"]!.GetValue<string>(), input["json"]!.AsObject()))
+                .Append(("code/blob-three-byte-length", BlobWithThreeByteLength()))
                 .ToList();
         }
+
+        // The shortest blob whose length takes three bytes; 25 thousand hex characters are not
+        // worth keeping in the inputs file.
+        private static JsonObject BlobWithThreeByteLength() =>
+            new JsonObject { ["MemoData"] = Convert.ToHexString(Enumerable.Range(0, 12481).Select(i => (byte)i).ToArray()) };
 
         /// <summary>One entry for each pair of input and operation.</summary>
         public static SortedDictionary<string, string> Compute()
