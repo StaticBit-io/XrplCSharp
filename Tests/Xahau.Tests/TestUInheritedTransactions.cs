@@ -30,6 +30,7 @@ namespace Xahau.Tests
         private const string Credentials = $$$"""[{"Credential":{"Issuer":"{{{One}}}","CredentialType":"4B5943"}}]""";
 
         /// <summary>The fields of each type, without those that every transaction has.</summary>
+        [TransactionSamples]
         private static readonly Dictionary<XahauTransactionType, string> Fields = new()
         {
             [XahauTransactionType.Payment] = $$$"""
@@ -123,7 +124,10 @@ namespace Xahau.Tests
                 """,
         };
 
-        private static IEnumerable<object[]> Types => Fields.Keys.Select(type => new object[] { type });
+        private static IEnumerable<object[]> Samples
+            => TransactionSamples.All.Select(sample => new object[] { sample.Type, sample.Fields });
+
+        private static IEnumerable<object[]> Classes => TransactionModels.All.Keys.Select(type => new object[] { type });
 
         private static string Json(XahauTransactionType type, string fields, string more = "")
             => $$$"""
@@ -132,10 +136,10 @@ namespace Xahau.Tests
                 """;
 
         [TestMethod]
-        [DynamicData(nameof(Types))]
-        public void TestUHandMade_HasEveryFieldAndReadsAndWritesItBack(XahauTransactionType type)
+        [DynamicData(nameof(Samples))]
+        public void TestUHandMade_HasEveryFieldAndReadsAndWritesItBack(XahauTransactionType type, string fields)
         {
-            string json = Json(type, Fields[type]);
+            string json = Json(type, fields);
             CollectionAssert.IsSubsetOf(
                 XahauTransactionTable.Current.ByName[type.ToString()].Fields.Select(field => field.Name).ToList(),
                 JsonNode.Parse(json)!.AsObject().Select(member => member.Key).ToList(),
@@ -159,7 +163,7 @@ namespace Xahau.Tests
 
         /// <summary>A member that a transaction need not have, or that the node left out, is <c>null</c>.</summary>
         [TestMethod]
-        [DynamicData(nameof(Types))]
+        [DynamicData(nameof(Classes))]
         public void TestURead_DoesNotNeedAnyFieldOfTheType(XahauTransactionType type)
         {
             XahauTransactionResponse read = NetworkVectors.Transaction($$$"""{"TransactionType":"{{{type}}}"}""");

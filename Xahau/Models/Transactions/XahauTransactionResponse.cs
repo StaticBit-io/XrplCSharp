@@ -204,10 +204,11 @@ public abstract class XahauTransactionResponse
     public string? Result => Meta?.TransactionResult;
 
     /// <summary>
-    /// What a payment or a cashed check delivered, which can be less than its amount. It is
+    /// What a payment or a cashed check delivered, which can be less than its amount, or what a deleted account left to its
+    /// destination. It is
     /// <see cref="XahauDeliveredAmount.Unavailable"/> when the metadata has an amount that could not be read, and
     /// <c>null</c> for other types, when the transaction failed, without metadata, and when the metadata could not be read
-    /// far enough to tell.
+    /// far enough to tell. An <c>AccountDelete</c> has it only where its metadata records it.
     /// </summary>
     /// <remarks>
     /// Binary metadata names the amount only when it can differ from the one asked for. Otherwise it is the amount asked

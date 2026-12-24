@@ -1,0 +1,59 @@
+# xahaud RPC methods the library Xahau will never have a request model for.
+#
+# Read by .ci-config/check-rpc-methods.sh --node xahaud, which compares the methods registered in
+# xahaud's src/xrpld/rpc/detail/Handler.cpp with the `Command = "..."` values under Xahau/. A method
+# that is neither implemented nor listed here fails the check.
+#
+# One method per line: `name  # category: reason`, with the categories of rpc-methods-ignore.txt:
+#
+#   admin       Role::ADMIN in the dispatch table (src/xrpld/rpc/detail/Handler.cpp)
+#   signing     admin-only unless the node enables public signing; the SDK signs locally
+#   cli         command-line wrapper, never dispatched as an RPC method
+#   deprecated  documented as deprecated, or registered for API v1 only
+#   internal    public role but undocumented; reports node internals
+#   covered     public, but what it does the SDK already does another way
+#   gap         public and documented, not implemented yet; reported as GAP on every run
+#
+# An entry for a method that is now implemented or no longer exists upstream is reported as
+# STALE and fails the check, so the list cannot outlive what it describes.
+
+blacklist               # admin: Role::ADMIN
+can_delete              # admin: Role::ADMIN, online deletion control
+catalogue_create        # admin: Role::ADMIN, ledger export to a file on the node
+catalogue_load          # admin: Role::ADMIN, ledger import from a file on the node
+catalogue_status        # admin: Role::ADMIN
+catalogue_unpin         # admin: Role::ADMIN
+connect                 # admin: Role::ADMIN, peer management
+consensus_info          # admin: Role::ADMIN
+fetch_info              # admin: Role::ADMIN
+get_counts              # admin: Role::ADMIN
+inject                  # admin: Role::ADMIN, puts a transaction straight into the open ledger
+ledger_accept           # admin: Role::ADMIN, standalone mode only
+ledger_cleaner          # admin: Role::ADMIN
+ledger_request          # admin: Role::ADMIN
+log_level               # admin: Role::ADMIN
+logrotate               # admin: Role::ADMIN
+peer_reservations_add   # admin: Role::ADMIN
+peer_reservations_del   # admin: Role::ADMIN
+peer_reservations_list  # admin: Role::ADMIN
+peers                   # admin: Role::ADMIN
+print                   # admin: Role::ADMIN
+pwa_info                # admin: Role::ADMIN
+pwa_list                # admin: Role::ADMIN
+stop                    # admin: Role::ADMIN
+unl_list                # admin: Role::ADMIN
+validation_create       # admin: Role::ADMIN
+validator_info          # admin: Role::ADMIN
+validator_list_sites    # admin: Role::ADMIN
+validators              # admin: Role::ADMIN
+wallet_propose          # admin: Role::ADMIN
+
+sign                    # signing: refused to non-admins unless the node enables public signing (SignHandler.cpp)
+sign_for                # signing: refused to non-admins unless the node enables public signing (SignFor.cpp)
+
+ledger_header           # deprecated: minApiVer = maxApiVer = 1; `ledger` does the same
+owner_info              # deprecated: superseded by `account_objects`
+tx_history              # deprecated: minApiVer = maxApiVer = 1; removed in API v2
+
+submit_multisigned      # covered: the SDK combines signatures itself and sends the blob through `submit`; this method only takes tx_json for clients that cannot
+tx_reduce_relay         # internal: returns overlay relay metrics (TxReduceRelay.cpp), undocumented
