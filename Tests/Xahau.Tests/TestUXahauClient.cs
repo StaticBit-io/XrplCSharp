@@ -34,19 +34,29 @@ namespace Xahau.Tests
         private const string User = "the-admin";
         private const string Password = "a-password-nobody-may-see";
         private const string MainnetInfo = "{\"info\":{\"network_id\":21337},\"native_currency_code\":\"XAH\"}";
+        private const string RecordedMainnetInfo =
+            "{\"info\":{\"build_version\":\"2026.12.7-release+4453\",\"complete_ledgers\":\"1-28050287\",\"server_state\":\"full\","
+            + "\"load_factor\":1,\"io_latency_ms\":1,\"jq_trans_overflow\":\"0\",\"uptime\":558992,\"network_id\":21337,"
+            + "\"validation_quorum\":0,\"published_ledger\":28050287,\"time\":\"2026-Dec-24 23:22:13.207000 UTC\","
+            + "\"load_factor_server\":1,\"last_close\":{\"converge_time_s\":4.004,\"proposers\":19},"
+            + "\"complete_ledgers_pinned\":\"empty\",\"peers\":123,\"ports\":[{\"port\":\"4000\",\"protocol\":[\"ws\",\"http\"]}],"
+            + "\"validated_ledger\":{\"seq\":28050287,"
+            + "\"hash\":\"E4050D6F84AD8E3DF15801F1613544C0590D49887CF352E026DD1FDD3EB5BC5D\",\"age\":3,"
+            + "\"base_fee_xrp\":0.00001,\"reserve_base_xrp\":1,\"reserve_inc_xrp\":0.2,\"base_fee_native\":0.00001,"
+            + "\"reserve_base_native\":1,\"reserve_inc_native\":0.2}}}";
         private const string TestnetInfo = "{\"info\":{\"network_id\":21338},\"native_currency_code\":\"XAH\"}";
 
         [TestMethod]
         [DataRow(MainnetInfo, 21337u, "XAH")]
         [DataRow("{\"info\":{\"network_id\":21338},\"native_currency_code\":\"XRP\"}", 21338u, "XRP")]
         [DataRow("{\"info\":{\"network_id\":21338},\"native_currency_code\":\"xah\"}", 21338u, "xah")]
-        [DataRow("{\"info\":{\"network_id\":21338}}", 21338u, null)]
+        [DataRow("{\"info\":{\"network_id\":21338},\"native_currency_code\":null}", 21338u, null)]
+        [DataRow("{\"info\":{\"network_id\":21338},\"native_currency_code\":21338}", 21338u, null)]
         [DataRow("{\"info\":{},\"native_currency_code\":\"XAH\"}", null, "XAH")]
         [DataRow("{\"info\":{\"network_id\":\"21338\"},\"native_currency_code\":\"XAH\"}", null, "XAH")]
         [DataRow("{\"info\":{\"network_id\":4294988634},\"native_currency_code\":\"XAH\"}", null, "XAH")]
         [DataRow("{\"network_id\":21338,\"native_currency_code\":\"XAH\"}", null, "XAH")]
-        [DataRow("{\"info\":[21338],\"native_currency_code\":21338}", null, null)]
-        [DataRow("{}", null, null)]
+        [DataRow("{\"info\":{}}", null, null)]
         public async Task TestUAnotherNetwork_IsRefusedForGoodAndGetsNothing(string info, uint? id, string? currency)
         {
             using ScriptedNode node = Node(info);
@@ -105,20 +115,69 @@ namespace Xahau.Tests
             Assert.AreEqual(Password, sent["admin_password"]!.GetValue<string>());
         }
 
+        /// <summary>
+        /// The public address of the main network leaves <c>native_currency_code</c> out, over WebSocket and HTTP. The
+        /// answer is the one recorded there on 2026-12-24, without what names the host.
+        /// </summary>
         [TestMethod]
-        [DataRow(true)]
-        [DataRow(false)]
-        public async Task TestUNoVerdict_IsTriedAgain(bool withError)
+        [DataRow(RecordedMainnetInfo, false)]
+        [DataRow("{\"info\":{\"network_id\":21338}}", true)]
+        public async Task TestUMissingCurrency_IsNoReasonToRefuseARegisteredId(string info, bool isTest)
+        {
+            using ScriptedNode node = Node(info);
+            using XahauClient client = new(node.Url, isTest ? XahauNetwork.Testnet : XahauNetwork.Mainnet, Quick());
+
+            await Within(client.Connect());
+            await Within(client.Request<JsonElement>("fee"));
+
+            Assert.AreEqual("server_info,fee", (await node.SessionAsync(0)).Commands);
+        }
+
+        [TestMethod]
+        [DataRow("{\"info\":{\"network_id\":5000}}", "does not name its native currency")]
+        [DataRow("{\"info\":{\"network_id\":5000},\"native_currency_code\":7}", "not a text")]
+        [DataRow("{\"info\":{\"network_id\":5000},\"native_currency_code\":\"XRP\"}", "is XRP")]
+        [DataRow("{\"info\":{\"network_id\":5000},\"native_currency_code\":\"XAH\"}", null)]
+        public async Task TestUCustomNetwork_HasToNameTheCurrency(string info, string? expected)
+        {
+            using ScriptedNode node = Node(info);
+            using XahauClient client = new(node.Url, XahauNetwork.Custom(5000, isTest: true), Quick());
+
+            if (expected is null)
+            {
+                await Within(client.Connect());
+                return;
+            }
+            NetworkMismatchException refused =
+                await Assert.ThrowsExactlyAsync<NetworkMismatchException>(() => Within(client.Connect()));
+            StringAssert.Contains(refused.Message, expected);
+            AssertIsOnlyServerInfo(await node.SessionAsync(0));
+        }
+
+        [TestMethod]
+        [DataRow("slowDown")]
+        [DataRow("silent")]
+        [DataRow("closes")]
+        [DataRow("{}")]
+        [DataRow("{\"info\":[21338],\"native_currency_code\":\"XRP\"}")]
+        [DataRow("{\"info\":null}")]
+        public async Task TestUNoVerdict_IsTriedAgain(string first)
         {
             using ScriptedNode node = new((session, request) => (request.Command, session.Index) switch
             {
-                ("server_info", 0) => withError ? session.FailAsync(request, "slowDown") : Task.CompletedTask,
+                ("server_info", 0) => first switch
+                {
+                    "slowDown" => session.FailAsync(request, first),
+                    "silent" => Task.CompletedTask,
+                    "closes" => session.CloseAsync(1001),
+                    _ => session.AnswerAsync(request, first),
+                },
                 ("server_info", _) => session.AnswerAsync(request, TestnetInfo),
                 _ => session.AnswerAsync(request),
             });
             // The time limit is for the silent node only: a slow machine must not fail the other sessions by it.
             using XahauClient client = new(
-                node.Url, XahauNetwork.Testnet, Quick(), TimeSpan.FromSeconds(withError ? 10 : 2));
+                node.Url, XahauNetwork.Testnet, Quick(), TimeSpan.FromSeconds(first == "silent" ? 2 : 10));
 
             await Within(client.Connect());
             await Within(client.Request<JsonElement>("fee"));
@@ -181,6 +240,138 @@ namespace Xahau.Tests
 
             // The refusal is about that server and not about the client.
             await Within(client.ChangeServer(first.Url));
+            await Within(client.Request<JsonElement>("fee"));
+        }
+
+        [TestMethod]
+        public async Task TestUChangeServer_KeepsTheCredentialsUntilTheNextNodeIsAdmitted()
+        {
+            using ScriptedNode first = Node(TestnetInfo);
+            using ScriptedNode second = new((session, request) =>
+                request.Command == "server_info" ? Task.CompletedTask : session.AnswerAsync(request));
+            using XahauClient client = new(first.Url, XahauNetwork.Testnet, Admin());
+            await Within(client.Connect());
+
+            Task changing = client.ChangeServer(second.Url);
+            Task waiting = client.Request<JsonElement>("fee");
+            NodeSession session = await second.SessionAsync(0);
+            NodeRequest question = await session.ReceivedAsync("server_info");
+            AssertIsOnlyServerInfo(session);
+            await session.AnswerAsync(question, TestnetInfo);
+            await Within(changing);
+            await Within(waiting);
+
+            Assert.AreEqual("server_info,fee", session.Commands);
+            StringAssert.Contains(session.Texts.Items[1], Password);
+        }
+
+        [TestMethod]
+        public async Task TestUPing_WaitsForTheAdmission()
+        {
+            using ScriptedNode node = new((session, request) =>
+                request.Command == "server_info" ? Task.CompletedTask : session.AnswerAsync(request));
+            TransportOptions options = Admin();
+            options.UseCustomPing = true;
+            options.HealthCheckInterval = TimeSpan.FromMilliseconds(20);
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, options);
+
+            Task connecting = client.Connect();
+            NodeSession session = await node.SessionAsync(0);
+            NodeRequest question = await session.ReceivedAsync("server_info");
+            // Nothing announces a ping that is not sent, so there is only time to wait for: ten intervals.
+            await Task.Delay(200);
+            AssertIsOnlyServerInfo(session);
+
+            await session.AnswerAsync(question, TestnetInfo);
+            await Within(connecting);
+            await session.ReceivedAsync("ping");
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task TestUDispose_IsTheEnd(bool awaited)
+        {
+            using ScriptedNode node = Node(TestnetInfo);
+            XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            await Within(client.Connect());
+
+            if (awaited)
+                await Within(client.DisposeAsync().AsTask());
+            else
+                client.Dispose();
+            client.Dispose();
+            await Within(client.DisposeAsync().AsTask());
+
+            await Within((await node.SessionAsync(0)).Left.Task);
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.Connect()));
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.ChangeServer(node.Url)));
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.ChangeServer(node.Url, Quick())));
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.Request<JsonElement>("fee")));
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.Request<JsonElement>(new AccountRequest())));
+            Assert.IsFalse(client.IsConnected());
+            Assert.AreEqual(1, node.Sessions.Items.Count);
+        }
+
+        [TestMethod]
+        public async Task TestUDispose_EndsAConnectThatRuns()
+        {
+            using ScriptedNode node = new();
+            XahauClient client = new(node.Url, XahauNetwork.Testnet, Admin());
+            Task connecting = client.Connect();
+            Task waiting = client.Request<JsonElement>("fee");
+            NodeSession session = await node.SessionAsync(0);
+            await session.ReceivedAsync("server_info");
+
+            client.Dispose();
+
+            await Assert.ThrowsAsync<Exception>(() => Within(connecting));
+            await Assert.ThrowsAsync<Exception>(() => Within(waiting));
+            await Within(session.Left.Task);
+            AssertIsOnlyServerInfo(session);
+        }
+
+        /// <summary>A request that nobody waits for any more disturbs neither the next one nor the application.</summary>
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task TestUAbandonedRequest_IsOver(bool byTimeout)
+        {
+            using ScriptedNode node = Node(TestnetInfo, (session, request) =>
+                request.Command == "slow" ? Task.CompletedTask : session.AnswerAsync(request));
+            TransportOptions options = Admin();
+            if (byTimeout)
+                options.RequestTimeout = TimeSpan.FromSeconds(2);
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, options);
+            Observed<string> errors = new();
+            client.OnError += (_, _, _, data) =>
+            {
+                errors.Add($"{data}");
+                return Task.CompletedTask;
+            };
+            await Within(client.Connect());
+            using CancellationTokenSource source = new();
+
+            Task slow = client.Request<JsonElement>("slow", new JsonObject { ["secret"] = "hidden" }, source.Token);
+            NodeSession session = await node.SessionAsync(0);
+            NodeRequest written = await session.ReceivedAsync("slow");
+            if (byTimeout)
+            {
+                global::Xrpl.Client.Exceptions.TimeoutException error =
+                    await Assert.ThrowsExactlyAsync<global::Xrpl.Client.Exceptions.TimeoutException>(() => Within(slow));
+                StringAssert.Contains(error.Message, "slow");
+                Assert.IsFalse(error.ToString().Contains("hidden", StringComparison.Ordinal));
+            }
+            else
+            {
+                source.Cancel();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => Within(slow));
+            }
+
+            await session.FailAsync(written, "tooLate");
+            await session.SendAsync("{\"error\":\"fence\"}");
+            await errors.WaitAsync(data => data.Contains("fence", StringComparison.Ordinal));
+            Assert.AreEqual(1, errors.Items.Count);
             await Within(client.Request<JsonElement>("fee"));
         }
 
@@ -306,7 +497,7 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
-        [DataRow("{\"account\":[\"master_seed\"]}", "AccountAnswer")]
+        [DataRow("{\"account\":[\"in-the-result\"]}", "AccountAnswer at $.account")]
         [DataRow("null", "no result")]
         public async Task TestUUnreadableResult_ReachesTheCallerOnly(string result, string expected)
         {
@@ -321,8 +512,13 @@ namespace Xahau.Tests
             };
             await Within(client.Connect());
 
-            XrplException error = await Assert.ThrowsExactlyAsync<XrplException>(
+            UnreadableResultException error = await Assert.ThrowsExactlyAsync<UnreadableResultException>(
                 () => Within(client.Request<AccountAnswer>("account_info")));
+
+            Assert.AreEqual("account_info", error.Command);
+            Assert.AreEqual(typeof(AccountAnswer), error.ResultType);
+            Assert.AreEqual(result == "null" ? string.Empty : result, error.Raw.ToString());
+            Assert.IsFalse(error.Message.Contains("in-the-result", StringComparison.Ordinal));
 
             StringAssert.Contains(error.Message, expected);
             StringAssert.Contains(error.Message, "account_info");
@@ -367,6 +563,62 @@ namespace Xahau.Tests
         [DataRow("{\"error\":\"\\ud800\"}", "The node reported an error: \"\\ud800\"")]
         public void TestUNodeError_TakesAnyAnswer(string answer, string message) =>
             Assert.AreEqual(message, new XahauNodeException(new XahauRawJson(Encoding.UTF8.GetBytes(answer))).Message);
+
+        /// <summary>The converters of the values repeat what they refuse, and the message must not.</summary>
+        [TestMethod]
+        public async Task TestUUnreadableAmount_IsNotInTheMessage()
+        {
+            using ScriptedNode node = Node(TestnetInfo, (session, request) => session.AnswerAsync(request, "\"in-the-result\""));
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            await Within(client.Connect());
+
+            UnreadableResultException error = await Assert.ThrowsExactlyAsync<UnreadableResultException>(
+                () => Within(client.Request<XahauAmount>("fee")));
+
+            Assert.IsNotNull(error.InnerException);
+            Assert.IsFalse(error.Message.Contains("in-the-result", StringComparison.Ordinal));
+        }
+
+        [TestMethod]
+        [DataRow("\"error\":429,\"status\":\"error\"")]
+        [DataRow("\"error\":{\"code\":429}")]
+        [DataRow("\"error\":\"slow\",\"error_message\":429")]
+        public async Task TestUErrorOfAnotherKind_FailsItsRequestAtOnce(string members)
+        {
+            using ScriptedNode node = Node(TestnetInfo, (session, request) =>
+                session.SendAsync($"{{\"id\":\"{request.Id}\",{members}}}"));
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            await Within(client.Connect());
+
+            XahauNodeException error = await Assert.ThrowsExactlyAsync<XahauNodeException>(
+                () => Within(client.Request<JsonElement>("fee")));
+
+            StringAssert.Contains(error.Message, error.Error == "slow" ? "slow - 429" : "429");
+        }
+
+        /// <summary>A gateway in front of a node reports in its own shape, without an id or a type.</summary>
+        [TestMethod]
+        [DataRow("\"error\":\"slowDown\"", "slowDown")]
+        [DataRow("\"error\":429", "429")]
+        [DataRow("\"type\":\"notice\",\"error_message\":\"busy\"", "")]
+        public async Task TestUNoticeOfAGateway_ReachesOnErrorMasked(string members, string code)
+        {
+            using ScriptedNode node = Node(TestnetInfo);
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            Observed<string> errors = new();
+            client.OnError += (error, _, _, data) =>
+            {
+                errors.Add($"{error}|{data}");
+                return Task.CompletedTask;
+            };
+            await Within(client.Connect());
+
+            await (await node.SessionAsync(0)).SendAsync($"{{{members},\"secret\":\"hidden\"}}");
+
+            string seen = await errors.WaitAsync(_ => true);
+            StringAssert.StartsWith(seen, code + "|");
+            Assert.IsFalse(seen.Contains("hidden", StringComparison.Ordinal), seen);
+        }
 
         /// <summary>The node repeats a message it cannot read as text, and the transport gives such texts to OnError.</summary>
         [TestMethod]
@@ -415,6 +667,10 @@ namespace Xahau.Tests
         [DataRow("not json at all", "not json at all")]
         [DataRow("{\"secret\":\"hidden\"", Secrets.Withheld)]
         [DataRow("{\"\\u0073ecret\" : 1 , \"b\":[true]}", "{\"\\u0073ecret\" : \"<masked>\" , \"b\":[true]}")]
+        [DataRow("{\"url_username\":\"a\",\"username\":\"a\"}", "{\"url_username\":\"<masked>\",\"username\":\"<masked>\"}")]
+        [DataRow("{\"url\":\"http://a:b/c@d@host:1/x\"}", "{\"url\":\"http://<masked>@host:1/x\"}")]
+        [DataRow("{\"url\":\"http://host/x\",\"b\":{\"url\":7}}", "{\"url\":\"http://host/x\",\"b\":{\"url\":7}}")]
+        [DataRow("cut http://a:b@host", Secrets.Withheld)]
         [DataRow("{\"value\":\"{}\",\"a\":{\"value\":\"5\"}}", "{\"value\":\"<masked>\",\"a\":{\"value\":\"5\"}}")]
         [DataRow("{\"seed\":{\"b\":[1,{}]},\"c\":\"\\ud800\"} ", "{\"seed\":\"<masked>\",\"c\":\"\\ud800\"} ")]
         public void TestUMask_ChangesSecretsOnly(string text, string expected) =>
@@ -502,6 +758,7 @@ namespace Xahau.Tests
         private static void AssertIsOnlyServerInfo(NodeSession session)
         {
             Assert.AreEqual("server_info", session.Commands);
+            Assert.AreEqual(1, session.Texts.Items.Count);
             CollectionAssert.AreEquivalent(
                 new[] { "command", "id" },
                 JsonNode.Parse(session.Requests.Items[0].Text)!.AsObject().Select(member => member.Key).ToArray());
@@ -576,6 +833,8 @@ namespace Xahau.Tests
             public void Dispose()
             {
             }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
 #pragma warning restore CS0067
     }

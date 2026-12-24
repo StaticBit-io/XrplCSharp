@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 
@@ -25,6 +26,40 @@ internal sealed class XahauRequestManager : LedgerRequestManager
         string message = CoreApplyAdminCredentials(request.ToJsonString(), credentials);
         return CoreRegister(id, message, () => command, typeof(XahauAnswer), timeout, cancellationToken);
     }
+
+    /// <summary>
+    /// Reads an envelope, also one whose <c>error</c>, <c>error_message</c> or <c>error_exception</c> is not a text, as
+    /// a gateway in front of a node may send. Otherwise the request would wait for its timeout with the answer there.
+    /// </summary>
+    /// <exception cref="JsonException">The frame is not an object, or it is not an error and has a wrong member.</exception>
+    internal static ResponseEnvelope ReadEnvelope(byte[] frame)
+    {
+        try
+        {
+            return ResponseEnvelope.Read(frame);
+        }
+        catch (JsonException)
+        {
+            using JsonDocument document = JsonDocument.Parse(frame);
+            JsonElement root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !(Has(root, "error") || Has(root, "error_message") || Has(root, "error_exception")))
+                throw;
+
+            return new ResponseEnvelope
+            {
+                Id = root.TryGetProperty("id", out JsonElement id) && id.ValueKind == JsonValueKind.String
+                    && id.TryGetGuid(out Guid parsed) ? parsed : null,
+                Status = "error",
+                HasError = true,
+            };
+        }
+    }
+
+    private static bool Has(JsonElement root, string name) =>
+        root.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null;
+
+    /// <inheritdoc/>
+    protected override ResponseEnvelope CoreReadEnvelope(byte[] frame) => ResponseEnvelope.Read(frame);
 
     /// <inheritdoc/>
     protected override object CoreCreateResult(ResponseEnvelope envelope, byte[]? frame, Type resultType) =>

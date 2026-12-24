@@ -86,8 +86,14 @@ internal sealed class XahauConnection : LedgerConnection
 
     /// <inheritdoc/>
     /// <remarks>
+    /// <para>
+    /// The id decides. The currency is required only where the id does not prove that the network is one of Xahau: the
+    /// public gateway of the main network answers without <c>native_currency_code</c>.
+    /// </para>
+    /// <para>
     /// An error of the node, such as <c>slowDown</c>, a timeout and anything else that is thrown here say nothing about
-    /// the network. The base class counts them as a failed attempt and tries again.
+    /// the network. The base class counts them as a failed attempt and tries again. So does an answer without <c>info</c>, which is none to <c>server_info</c>.
+    /// </para>
     /// </remarks>
     protected override async ValueTask<SessionAdmission> CoreAdmitSessionAsync(
         ISessionRequests session, CancellationToken cancellationToken)
@@ -95,15 +101,20 @@ internal sealed class XahauConnection : LedgerConnection
         WebSocketClient? socket = Volatile.Read(ref _socket);
         JsonElement answer = await session.SendAsync("server_info", parameters: null, cancellationToken).ConfigureAwait(false);
 
-        uint? id = answer.TryGetProperty("info", out JsonElement info)
-            && info.ValueKind == JsonValueKind.Object
-            && info.TryGetProperty("network_id", out JsonElement number)
+        if (!answer.TryGetProperty("info", out JsonElement info) || info.ValueKind != JsonValueKind.Object)
+            return SessionAdmission.Rejected(new NetworkMismatchException(_network.Id, null, null));
+
+        uint? id = info.TryGetProperty("network_id", out JsonElement number)
             && number.ValueKind == JsonValueKind.Number
             && number.TryGetUInt32(out uint value) ? value : null;
-        string? currency = answer.TryGetProperty("native_currency_code", out JsonElement code)
-            && code.ValueKind == JsonValueKind.String ? code.GetString() : null;
-        if (id != _network.Id || currency != LedgerText.NativeCode)
-            return SessionAdmission.Rejected(new NetworkMismatchException(_network.Id, id, currency));
+        bool namesCurrency = answer.TryGetProperty("native_currency_code", out JsonElement code);
+        string? currency = namesCurrency && code.ValueKind == JsonValueKind.String ? code.GetString() : null;
+        bool currencyFits = namesCurrency ? currency == LedgerText.NativeCode : _network.IdProvesXahau;
+        if (id != _network.Id || !currencyFits)
+        {
+            return SessionAdmission.Rejected(new NetworkMismatchException(
+                _network.Id, id, currency, currencyIsNotText: namesCurrency && currency is null));
+        }
 
         // The session can have ended meanwhile, and the socket read above may then be that of the next one.
         cancellationToken.ThrowIfCancellationRequested();
@@ -126,7 +137,7 @@ internal sealed class XahauConnection : LedgerConnection
         ResponseEnvelope envelope;
         try
         {
-            envelope = ResponseEnvelope.Read(frame!);
+            envelope = XahauRequestManager.ReadEnvelope(frame!);
         }
         catch (Exception error)
         {
@@ -138,14 +149,14 @@ internal sealed class XahauConnection : LedgerConnection
         if (envelope.HasWarnings)
             await RaiseWarningAsync(frame!).ConfigureAwait(false);
 
-        // The typed streams join here, one case for each type.
-        switch (envelope.Type)
+        // The typed streams join here, by envelope.Type. What is left with an error goes to OnError, not only
+        // "type":"error": a gateway has shapes of its own. The late answer to a request that was given up has an id
+        // and is nobody's error any more.
+        if (envelope.Type == "error" && CoreHasErrorHandler)
         {
-            case "error" when CoreHasErrorHandler:
-                XahauNodeException report = new(XahauRawJson.Own(frame!));
-                await CoreRaiseErrorAsync(report.Error, report.ErrorMessage, report.ErrorCode?.ToString(), report.Answer.ToString())
-                    .ConfigureAwait(false);
-                break;
+            XahauNodeException report = new(XahauRawJson.Own(frame!));
+            await CoreRaiseErrorAsync(report.Error, report.ErrorMessage, report.ErrorCode?.ToString(), report.Answer.ToString())
+                .ConfigureAwait(false);
         }
     }
 

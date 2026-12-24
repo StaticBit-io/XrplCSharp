@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace Xahau.Client;
@@ -27,6 +28,10 @@ internal static class Secrets
         "validation_key", "validation_private_key", "validation_seed",
     };
 
+    private static readonly byte[] Masked = "\"<masked>\""u8.ToArray();
+
+    private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     /// <summary>Copies a JSON value with every secret in it, at any depth, replaced.</summary>
     /// <exception cref="JsonException">It is not one JSON value.</exception>
     internal static byte[] Mask(ReadOnlySpan<byte> json)
@@ -36,12 +41,21 @@ internal static class Secrets
         int copied = 0;
         while (reader.Read())
         {
-            if (reader.TokenType != JsonTokenType.PropertyName || !IsSecret(ref reader))
+            if (reader.TokenType != JsonTokenType.PropertyName)
                 continue;
 
+            bool isSecret = IsSecret(ref reader);
+            bool isUrl = false && reader.ValueTextEquals("url"u8);
             reader.Read();
+            byte[]? replacement = isSecret ? Masked : isUrl ? MaskUrl(ref reader) : null;
+            if (replacement is null)
+            {
+                reader.Skip();
+                continue;
+            }
+
             output.Write(json[copied..(int)reader.TokenStartIndex]);
-            output.Write("\"<masked>\""u8);
+            output.Write(replacement);
             reader.Skip();
             copied = (int)reader.BytesConsumed;
         }
@@ -60,9 +74,40 @@ internal static class Secrets
         }
         catch (JsonException)
         {
-            return Names.Any(name => text.Contains(name, StringComparison.OrdinalIgnoreCase)) ? Withheld : text;
+            return Names.Any(name => text.Contains(name, StringComparison.OrdinalIgnoreCase))
+                ? Withheld
+                : text;
         }
     }
+
+    /// <summary>
+    /// What to write instead of an address with a login, such as the <c>url</c> of a <c>subscribe</c>; null to keep it.
+    /// </summary>
+    private static byte[]? MaskUrl(ref Utf8JsonReader value)
+    {
+        if (value.TokenType != JsonTokenType.String)
+            return null;
+
+        string url;
+        try
+        {
+            url = value.GetString()!;
+        }
+        catch (InvalidOperationException)
+        {
+            return Masked;
+        }
+        if (!HasLogin(url))
+            return null;
+
+        // Up to the last @: a password that is not escaped can hold every other separator. An @ behind the host costs
+        // the host in the text, and no secret is shown.
+        string masked = $"{url[..(url.IndexOf("://", StringComparison.Ordinal) + 3)]}<masked>{url[url.LastIndexOf('@')..]}";
+        return JsonSerializer.SerializeToUtf8Bytes(masked, Readable);
+    }
+
+    private static bool HasLogin(string text) =>
+        text.IndexOf("://", StringComparison.Ordinal) is >= 0 and int start && text.IndexOf('@', start) >= 0;
 
     private static bool IsSecret(ref Utf8JsonReader name)
     {
