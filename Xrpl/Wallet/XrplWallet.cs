@@ -179,7 +179,7 @@ namespace Xrpl.Wallet
         /// <returns>A Wallet derived from a seed.</returns>
         public static XrplWallet FromSeed(string seed, string? masterAddress = null, string? algorithm = null)
         {
-            return XrplWallet.DeriveWallet(Xrpl.Core.Probe.Pass(seed), masterAddress, algorithm);
+            return XrplWallet.DeriveWallet(seed, masterAddress, algorithm);
         }
 
         /// <summary>
