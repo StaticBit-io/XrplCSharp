@@ -102,7 +102,7 @@ internal sealed class XahauConnection : LedgerConnection
         JsonElement answer = await session.SendAsync("server_info", parameters: null, cancellationToken).ConfigureAwait(false);
 
         if (!answer.TryGetProperty("info", out JsonElement info) || info.ValueKind != JsonValueKind.Object)
-            return SessionAdmission.Rejected(new NetworkMismatchException(_network.Id, null, null));
+            return SessionAdmission.Retry("the answer to server_info has no info");
 
         uint? id = info.TryGetProperty("network_id", out JsonElement number)
             && number.ValueKind == JsonValueKind.Number
@@ -152,7 +152,7 @@ internal sealed class XahauConnection : LedgerConnection
         // The typed streams join here, by envelope.Type. What is left with an error goes to OnError, not only
         // "type":"error": a gateway has shapes of its own. The late answer to a request that was given up has an id
         // and is nobody's error any more.
-        if (envelope.Type == "error" && CoreHasErrorHandler)
+        if (envelope.HasError && envelope.Id is null && CoreHasErrorHandler)
         {
             XahauNodeException report = new(XahauRawJson.Own(frame!));
             await CoreRaiseErrorAsync(report.Error, report.ErrorMessage, report.ErrorCode?.ToString(), report.Answer.ToString())

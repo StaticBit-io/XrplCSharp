@@ -272,7 +272,11 @@ The state is checked where a waiting caller is released, where `Connect` returns
 and together with the identity of the session, at the moment a request is written. The last check is the one that matters:
 a new request does not wait for anything today if the socket is open.
 
-- `XahauClient` requires the expected `network_id` and `native_currency_code` equal to `XAH`.
+- `XahauClient` requires the expected `network_id`; a missing or different one is refused. A `native_currency_code` that
+  is there has to be the text `XAH`. If it is missing, the node is accepted for `Mainnet` and `Testnet`, whose ids are
+  registered to Xahau, and refused for `Custom`, whose id a private `rippled` can have too. The public gateway of the main
+  network (`xahau.network`, seen on 2026-12-24) leaves the member out.
+- An answer without `info` is no answer to `server_info` and fails that attempt.
 - No answer in time, or an error instead of an answer, fails that attempt, and reconnection continues with the attempts
   counted. A wrong answer is final: a new
   `ConnectionStopReason`, no reconnection, and `NetworkMismatchException` for `Connect`, `ChangeServer`, every

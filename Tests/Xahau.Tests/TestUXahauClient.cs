@@ -55,7 +55,6 @@ namespace Xahau.Tests
         [DataRow("{\"info\":{},\"native_currency_code\":\"XAH\"}", null, "XAH")]
         [DataRow("{\"info\":{\"network_id\":\"21338\"},\"native_currency_code\":\"XAH\"}", null, "XAH")]
         [DataRow("{\"info\":{\"network_id\":4294988634},\"native_currency_code\":\"XAH\"}", null, "XAH")]
-        [DataRow("{\"network_id\":21338,\"native_currency_code\":\"XAH\"}", null, "XAH")]
         [DataRow("{\"info\":{}}", null, null)]
         public async Task TestUAnotherNetwork_IsRefusedForGoodAndGetsNothing(string info, uint? id, string? currency)
         {
@@ -161,6 +160,7 @@ namespace Xahau.Tests
         [DataRow("{}")]
         [DataRow("{\"info\":[21338],\"native_currency_code\":\"XRP\"}")]
         [DataRow("{\"info\":null}")]
+        [DataRow("{\"network_id\":21338,\"native_currency_code\":\"XAH\"}")]
         public async Task TestUNoVerdict_IsTriedAgain(string first)
         {
             using ScriptedNode node = new((session, request) => (request.Command, session.Index) switch

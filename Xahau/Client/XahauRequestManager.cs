@@ -59,7 +59,7 @@ internal sealed class XahauRequestManager : LedgerRequestManager
         root.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null;
 
     /// <inheritdoc/>
-    protected override ResponseEnvelope CoreReadEnvelope(byte[] frame) => ResponseEnvelope.Read(frame);
+    protected override ResponseEnvelope CoreReadEnvelope(byte[] frame) => ReadEnvelope(frame);
 
     /// <inheritdoc/>
     protected override object CoreCreateResult(ResponseEnvelope envelope, byte[]? frame, Type resultType) =>

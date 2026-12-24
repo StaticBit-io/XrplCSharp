@@ -197,7 +197,7 @@ public class XahauClient : IXahauClient
             await _connection.DisconnectAndWaitAsync(CloseLimit).ConfigureAwait(false);
     }
 
-    private bool IsDisposed => Volatile.Read(ref _disposed) > 1;
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     private async Task OpenAsync(Func<Task> open)
     {

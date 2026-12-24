@@ -22,7 +22,7 @@ internal static class Secrets
 
     private static readonly HashSet<string> Names = new(StringComparer.OrdinalIgnoreCase)
     {
-        "admin_user", "admin_password", "password", "url_password",
+        "admin_user", "admin_password", "username", "password", "url_username", "url_password",
         "secret", "seed", "seed_hex", "regular_seed", "passphrase",
         "master_key", "master_seed", "master_seed_hex",
         "validation_key", "validation_private_key", "validation_seed",
@@ -45,14 +45,11 @@ internal static class Secrets
                 continue;
 
             bool isSecret = IsSecret(ref reader);
-            bool isUrl = false && reader.ValueTextEquals("url"u8);
+            bool isUrl = !isSecret && reader.ValueTextEquals("url"u8);
             reader.Read();
             byte[]? replacement = isSecret ? Masked : isUrl ? MaskUrl(ref reader) : null;
             if (replacement is null)
-            {
-                reader.Skip();
                 continue;
-            }
 
             output.Write(json[copied..(int)reader.TokenStartIndex]);
             output.Write(replacement);
@@ -74,7 +71,7 @@ internal static class Secrets
         }
         catch (JsonException)
         {
-            return Names.Any(name => text.Contains(name, StringComparison.OrdinalIgnoreCase))
+            return HasLogin(text) || Names.Any(name => text.Contains(name, StringComparison.OrdinalIgnoreCase))
                 ? Withheld
                 : text;
         }

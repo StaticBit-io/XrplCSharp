@@ -34,7 +34,7 @@ public sealed record XahauNetwork
     public bool IsTest { get; }
 
     // These two ids are registered to Xahau. Any other one a private network of the XRP Ledger can have too.
-    internal bool IdProvesXahau => Id == 0;
+    internal bool IdProvesXahau => Id is MainnetId or TestnetId;
 
     /// <summary>Another network with the native currency XAH, such as a private one.</summary>
     /// <remarks>

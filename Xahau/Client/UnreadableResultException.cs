@@ -48,6 +48,6 @@ public sealed class UnreadableResultException : XrplException
             return $"The node carried '{command}' out, but its answer has no result.";
 
         string place = innerException is JsonException { Path: string path } ? $" at {path}" : string.Empty;
-        return $"The node carried '{command}' out, but the result cannot be read as {resultType.Name}: {innerException?.Message}{place}";
+        return $"The node carried '{command}' out, but the result cannot be read as {resultType.Name}{place}.";
     }
 }
