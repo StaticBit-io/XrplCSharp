@@ -70,7 +70,7 @@ public sealed class SetHookEntry
 
     /// <summary>
     /// The name of the hook, 4 to 16 bytes of UTF-8 in hex. A hook with a name runs only for a transaction that has
-    /// the same <c>HookName</c>.
+    /// the same <c>HookName</c>. An empty text in an update removes the name.
     /// </summary>
     public string? HookName { get; init; }
 

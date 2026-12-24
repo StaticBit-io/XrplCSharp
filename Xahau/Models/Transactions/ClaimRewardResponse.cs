@@ -29,7 +29,10 @@ public enum ClaimRewardFlags : uint
     /// <summary>No flag.</summary>
     None = 0,
 
-    /// <summary>Stops collecting rewards.</summary>
+    /// <summary>
+    /// Stops collecting rewards. The node takes it only as the sole flag, without
+    /// <see cref="tfFullyCanonicalSig"/>.
+    /// </summary>
     tfOptOut = 0x00000001,
 
     /// <summary>The signature has to be in its one canonical form; every new transaction has it anyway.</summary>

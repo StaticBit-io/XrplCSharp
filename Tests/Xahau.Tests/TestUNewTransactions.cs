@@ -228,6 +228,19 @@ namespace Xahau.Tests
             Assert.IsNull(remarks[1].RemarkValue);
         }
 
+        /// <summary>
+        /// The node takes <c>tfOptOut</c> only alone, but a transaction that has another flag beside it is still read as
+        /// it is.
+        /// </summary>
+        [TestMethod]
+        public void TestUFlags_OfClaimRewardAreReadAsTheyAre()
+        {
+            ClaimRewardResponse read = (ClaimRewardResponse)NetworkVectors.Transaction(
+                """{"TransactionType":"ClaimReward","Flags":2147483649}""");
+
+            Assert.AreEqual(ClaimRewardFlags.tfOptOut | ClaimRewardFlags.tfFullyCanonicalSig, read.TypeFlags);
+        }
+
         /// <summary>The proof of an import is JSON; the class gives its text and does not look into it.</summary>
         [TestMethod]
         public void TestUImport_GivesTheTextOfTheProof()

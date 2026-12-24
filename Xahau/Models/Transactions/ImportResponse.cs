@@ -9,8 +9,8 @@ public sealed class ImportResponse : XahauTransactionResponse
     public string? Blob { get; init; }
 
     /// <summary>
-    /// An account whose hooks are told of the import. It is not the sender and has to exist. With it, the import that
-    /// creates the account of the sender is not free.
+    /// An account whose hooks are told of the import. It is not the sender and has to exist. With it, the account of
+    /// the sender has to exist already: an import that creates an account has no <c>Issuer</c>.
     /// </summary>
     public string? Issuer { get; init; }
 
