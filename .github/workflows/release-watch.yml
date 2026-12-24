@@ -1,5 +1,20 @@
 name: Release Watch
 
+# Two watchers, one job each, so that a failure of one neither hides nor stops the other:
+# `watch` for rippled (described below) and `xahau` for xahaud.
+#
+# `xahau` compares the release in Xahau/Protocol/source.json with the newest xahaud release
+# and, when that is newer, moves the pin, the definitions and the genesis file together
+# (.ci-config/xahau-release-watch.sh), proves the stand and opens a PR into
+# XAHAU_BASE_BRANCH with the same credentials.
+#
+# Inputs of a run started by hand:
+#   target        which of the two runs
+#   dry_run       no issue, comment, label, branch or pull request. The run is red when a
+#                 watcher finds that the release differs from the pin
+#   xrpl_release, xahau_release
+#                 stand in for the newest upstream release. Either one forces a dry run,
+#                 so that an invented number can never reach an issue or a branch
 # Weekly check: is the CI standalone stand on the latest stable rippled
 # release? When a newer stable release is published to the apt channel, the
 # workflow regenerates the stand config for it (.ci-config/generate-amendments.sh),
@@ -27,6 +42,22 @@ on:
   schedule:
     - cron: '30 6 * * 1' # Mondays 06:30 UTC, offset from protocol-watch
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which watcher to run'
+        type: choice
+        options: [all, xrpl, xahau]
+        default: all
+      dry_run:
+        description: 'Write no issue, branch or pull request'
+        type: boolean
+        default: false
+      xrpl_release:
+        description: 'Stands in for the newest rippled release (forces a dry run)'
+        type: string
+      xahau_release:
+        description: 'Stands in for the newest xahaud release (forces a dry run)'
+        type: string
 
 permissions:
   contents: read
@@ -38,6 +69,16 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # The base of the Xahau bump PR: feat/xahau until task 7.4 merges it, dev from then on.
+  XAHAU_BASE_BRANCH: feat/xahau
+  XAHAU_ISSUE_TITLE: 'Release watch: xahaud'
+  XAHAU_ISSUE_LABEL: xahau-release-watch
+  # A scheduled run has no inputs, so this is false there.
+  DRY_RUN: ${{ inputs.dry_run == true || inputs.xrpl_release != '' || inputs.xahau_release != '' }}
+  # SDK 11 builds the net11.0 target; SDK 10 brings the runtime the net10.0 tool runs on.
+  DOTNET_VERSION: |
+    10.0.x
+    11.0.x
   UPSTREAM: XRPLF/rippled
   # The stand builds from the XRP Ledger Foundation packages rather than a third-party
   # Docker Hub image: that publisher had not shipped 3.4.0 five days after the release,
@@ -52,11 +93,13 @@ env:
 
 jobs:
   watch:
+    # True on schedule too, where there is no target.
+    if: inputs.target != 'xahau'
     runs-on: ubuntu-latest
     steps:
       - name: Mint GitHub App token
         id: app-token
-        if: env.HAS_APP == 'true'
+        if: env.HAS_APP == 'true' && env.DRY_RUN != 'true'
         uses: actions/create-github-app-token@v3
         with:
           # Accepts the numeric App ID as well as the Client ID.
@@ -68,17 +111,23 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          token: ${{ steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT || github.token }}
+          token: ${{ env.DRY_RUN != 'true' && (steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT) || github.token }}
+          persist-credentials: ${{ env.DRY_RUN != 'true' }}
 
       - name: Detect release drift
         id: detect
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          XRPL_RELEASE: ${{ inputs.xrpl_release }}
         run: |
           set -euo pipefail
-          latest=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
-          # Stable releases are plain X.Y.Z; anything else here is unexpected.
-          echo "$latest" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+          latest=${XRPL_RELEASE:-$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)}
+          # Stable releases are plain X.Y.Z; anything else here is unexpected. The whole value
+          # has to match, not one line of it: later steps expand it into their scripts.
+          if [[ ! "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::not a stable rippled release: ${latest@Q}"
+            exit 1
+          fi
           # Two forms of the pin: the upstream version to compare against the release tag, and
           # the full deb version, because the channel can republish the same release as -2 and
           # that is a real change this workflow should not step over.
@@ -99,6 +148,11 @@ jobs:
             | awk '/^Package: xrpld$/ { p = 1; next } /^Version: / { if (p) print $2; p = 0 }' \
             | grep -E "^${latest}-[0-9]+$" | LC_ALL=C sort -V | tail -1) || true
           echo "deb_version=$deb_version" >> "$GITHUB_OUTPUT"
+
+          # What makes a dry run red, whether or not there is a package to bump to yet.
+          if [ "$latest" != "$pinned" ] || { [ -n "$deb_version" ] && [ "$deb_version" != "$pinned_full" ]; }; then
+            echo "drift=true" >> "$GITHUB_OUTPUT"
+          fi
 
           if [ -z "$deb_version" ]; then
             if [ "$latest" = "$pinned" ]; then
@@ -165,7 +219,7 @@ jobs:
           [ "$ok" = "true" ]
 
       - name: Open bump PR
-        if: steps.detect.outputs.bump == 'true' && steps.smoke.outcome == 'success' && env.CAN_PR == 'true'
+        if: steps.detect.outputs.bump == 'true' && steps.smoke.outcome == 'success' && env.CAN_PR == 'true' && env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT }}
         run: |
@@ -198,7 +252,7 @@ jobs:
             --body-file "$body_file"
 
       - name: Notify on tracking issue (no PR credentials or smoke failure)
-        if: steps.detect.outputs.bump == 'true' && (steps.smoke.outcome != 'success' || env.CAN_PR != 'true')
+        if: steps.detect.outputs.bump == 'true' && (steps.smoke.outcome != 'success' || env.CAN_PR != 'true') && env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -232,7 +286,7 @@ jobs:
           gh issue comment "$number" --repo "$REPO" --body "$comment"
 
       - name: Notify on tracking issue (workflow failure)
-        if: failure()
+        if: failure() && env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -263,3 +317,168 @@ jobs:
           comment=$(printf '%s\nRelease-watch run **failed** before completing (token mint, drift detection, config regeneration or PR creation): %s/%s/actions/runs/%s\n\nThe stand pin was not changed; see the run log.\n' \
             "$marker" "$GITHUB_SERVER_URL" "$REPO" "${{ github.run_id }}")
           gh issue comment "$number" --repo "$REPO" --body "$comment"
+
+      - name: Report the drift (dry run)
+        if: env.DRY_RUN == 'true' && steps.detect.outputs.drift == 'true'
+        env:
+          LATEST: ${{ steps.detect.outputs.latest }}
+          PINNED: ${{ steps.detect.outputs.pinned }}
+          SMOKE: ${{ steps.smoke.outcome }}
+        run: |
+          echo "::error::dry run: rippled $LATEST differs from the pin $PINNED (smoke test: ${SMOKE:-not run}); nothing was written"
+          exit 1
+
+  xahau:
+    if: inputs.target != 'xrpl'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Mint GitHub App token
+        id: app-token
+        if: env.HAS_APP == 'true' && env.DRY_RUN != 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_WATCH_APP_ID }}
+          private-key: ${{ secrets.RELEASE_WATCH_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # The bump branch has to start at the base of its PR. A dry run opens none and tries
+      # the files of the ref it was started on.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DRY_RUN == 'true' && github.ref || env.XAHAU_BASE_BRANCH }}
+          token: ${{ env.DRY_RUN != 'true' && (steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT) || github.token }}
+          persist-credentials: ${{ env.DRY_RUN != 'true' }}
+
+      - name: Detect release drift
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          XAHAU_RELEASE: ${{ inputs.xahau_release }}
+        run: bash .ci-config/xahau-release-watch.sh --check
+
+      - name: Decide whether to bump
+        id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEWER: ${{ steps.check.outputs.newer }}
+          NEW_RELEASE: ${{ steps.check.outputs.new_release }}
+        run: |
+          set -euo pipefail
+          # git accepts "+" in a branch name, URLs and shells are happier without it.
+          branch="xahau-release-watch/${NEW_RELEASE//+/-}"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          bump=$NEWER
+          if [ "$bump" = "true" ] && [ "$DRY_RUN" != "true" ] \
+            && [ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --state open --json number --jq '.[0].number // empty')" ]; then
+            echo "Bump PR for $NEW_RELEASE is already open."
+            bump=false
+          fi
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+
+      - name: Use .NET ${{ env.DOTNET_VERSION }}
+        if: steps.decide.outputs.bump == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Move the pin, the definitions and the genesis file, and prove the stand
+        id: bump
+        if: steps.decide.outputs.bump == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # For the calls the protocol tool makes to the GitHub API.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_RELEASE: ${{ steps.check.outputs.new_release }}
+          XAHAU_WARNINGS: ${{ runner.temp }}/xahau-update-warnings.txt
+        run: |
+          bash .ci-config/xahau-release-watch.sh bump "$NEW_RELEASE"
+          git diff --stat
+
+      - name: Show the node's log
+        if: failure() && steps.bump.outcome == 'failure'
+        run: docker compose -f .ci-config/docker-compose.xahau.yml logs --no-color --tail 200 xahaud
+
+      - name: Stop the stand
+        if: always() && steps.decide.outputs.bump == 'true'
+        run: docker compose -f .ci-config/docker-compose.xahau.yml down
+
+      - name: Open bump PR
+        if: steps.bump.outcome == 'success' && env.CAN_PR == 'true' && env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT }}
+          OLD_RELEASE: ${{ steps.check.outputs.old_release }}
+          NEW_RELEASE: ${{ steps.check.outputs.new_release }}
+          BRANCH: ${{ steps.decide.outputs.branch }}
+          WARNINGS: ${{ runner.temp }}/xahau-update-warnings.txt
+        run: |
+          set -euo pipefail
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor }}@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add .ci-config/Dockerfile.xahaud .ci-config/xahau-genesis.json Xahau/Protocol/definitions.json Xahau/Protocol/source.json
+          git commit -m "ci(xahau): move to xahaud $NEW_RELEASE"
+          git push -u origin "$BRANCH" --force
+          body_file=$(mktemp)
+          {
+            printf '## Summary\n\n'
+            printf 'Automated by the release-watch workflow: xahaud %s -> %s.\n\n' "$OLD_RELEASE" "$NEW_RELEASE"
+            printf -- '- `.ci-config/Dockerfile.xahaud`: release and SHA-256 of the binary\n'
+            printf -- '- `Xahau/Protocol/definitions.json`, `source.json`: read by `XahauProtocol update` from the stand of the new binary\n'
+            printf -- '- `.ci-config/xahau-genesis.json`: regenerated from the new `source.json`\n\n'
+            printf 'The amendment state and `ledgerIndex` in `source.json` come from the stand, which started from the last known mainnet amendments. definitions-watch reports how mainnet differs.\n\n'
+            printf '## Verification\n\n'
+            printf 'The stand was restarted on the new genesis file; it runs the new release, is not amendment blocked, and `XahauProtocol diff` finds no difference.\n\n'
+            printf '## Warnings of update\n\n```\n'
+            head -c 30000 "$WARNINGS" | tr -d '`'
+            printf '\n```\n\nRelease: https://github.com/Xahau/xahaud/releases/tag/%s\n' "${NEW_RELEASE//+/%2B}"
+          } > "$body_file"
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$XAHAU_BASE_BRANCH" --head "$BRANCH" \
+            --title "ci(xahau): move to xahaud $NEW_RELEASE" \
+            --body-file "$body_file"
+
+      - name: Notify on tracking issue (no PR credentials or failure)
+        if: >-
+          always() && env.DRY_RUN != 'true' &&
+          (failure() || (steps.bump.outcome == 'success' && env.CAN_PR != 'true'))
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          NEW_RELEASE: ${{ steps.check.outputs.new_release }}
+          FAILED: ${{ job.status != 'success' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          number=$(gh issue list --repo "$REPO" --label "$XAHAU_ISSUE_LABEL" --state open \
+            --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            gh label create "$XAHAU_ISSUE_LABEL" --repo "$REPO" \
+              --description "xahaud release tracking" --color 0e8a16 2>/dev/null || true
+            number=$(gh issue create --repo "$REPO" --title "$XAHAU_ISSUE_TITLE" --label "$XAHAU_ISSUE_LABEL" \
+              --body "Automated notifications from the release-watch workflow (.github/workflows/release-watch.yml)." \
+              | grep -oE '[0-9]+$')
+          fi
+          if [ "$FAILED" = "true" ]; then
+            marker="<!-- xahau-release-watch:failure:$NEW_RELEASE -->"
+            text="Moving to xahaud \`${NEW_RELEASE:-unknown}\` **failed**; see $RUN_URL"
+          else
+            marker="<!-- xahau-release-watch:$NEW_RELEASE -->"
+            text="xahaud \`$NEW_RELEASE\` is out and the stand runs it, but no PR credentials are configured. By hand: \`.ci-config/xahau-release-watch.sh bump $NEW_RELEASE\`, then open a PR into \`$XAHAU_BASE_BRANCH\`. Run: $RUN_URL"
+          fi
+          existing=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].body')
+          if grep -qF "$marker" <<< "$existing"; then
+            echo "Already notified."
+            exit 0
+          fi
+          gh issue comment "$number" --repo "$REPO" --body "$(printf '%s\n%s\n' "$marker" "$text")"
+
+      - name: Report the drift (dry run)
+        if: env.DRY_RUN == 'true' && steps.check.outputs.drift == 'true'
+        env:
+          OLD_RELEASE: ${{ steps.check.outputs.old_release }}
+          NEW_RELEASE: ${{ steps.check.outputs.new_release }}
+          BUMP: ${{ steps.bump.outcome }}
+        run: |
+          echo "::error::dry run: xahaud $NEW_RELEASE differs from the pin $OLD_RELEASE (bump: ${BUMP:-not run}); nothing was written"
+          exit 1
