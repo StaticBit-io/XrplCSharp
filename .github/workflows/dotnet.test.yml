@@ -8,9 +8,9 @@ env:
 
 on:
   push:
-    branches: [ dev, release ]
+    branches: [ dev, release, feat/xahau ]
   pull_request:
-    branches: [ dev, release ]
+    branches: [ dev, release, feat/xahau ]
   merge_group:
   workflow_dispatch:
 
@@ -94,8 +94,9 @@ jobs:
     # promotion PRs into release, on the push to release that publishes, and on demand.
     # It skips PRs into dev - the queue re-runs it on the merge result - and the push to dev
     # that follows a queued merge, which is the commit the queue has just tested.
+    # feat/xahau has no merge queue, so both its PRs and the pushes that merge them run it.
     if: >-
-      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
+      (github.event_name != 'pull_request' || contains(fromJSON('["release", "feat/xahau"]'), github.base_ref)) &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     # Three runners, each with its own stand: MSTest runs one class at a time per core, and
     # one runner took the suite past 25 minutes. .ci-config/integration-shards.txt assigns
@@ -194,7 +195,7 @@ jobs:
     needs: integration-shard
     if: >-
       always() &&
-      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
+      (github.event_name != 'pull_request' || contains(fromJSON('["release", "feat/xahau"]'), github.base_ref)) &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     steps:
