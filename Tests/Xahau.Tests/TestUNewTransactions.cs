@@ -247,7 +247,7 @@ namespace Xahau.Tests
             RemitResponse read = Read<RemitResponse>(XahauTransactionType.Remit);
 
             Assert.AreEqual(XahauAmount.Native(5), read.Amounts![0].Amount);
-            Assert.AreEqual("1.5", read.Amounts[1].Amount!.Value.Value);
+            Assert.AreEqual("1.5", read.Amounts[1].Amount!.Value);
         }
     }
 }
