@@ -2,6 +2,8 @@ using System;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Xahau.Models.Common;
+
 namespace Xahau.Json.Converters;
 
 /// <summary>
@@ -13,6 +15,12 @@ internal abstract class ValueConverter<T> : JsonConverter<T>, IStrictShape
 {
     /// <summary>The members of the object form.</summary>
     protected abstract string[] Members { get; }
+
+    /// <summary>Whether what is written is for the codec or a node; see <see cref="XahauJsonOptions.Outgoing"/>.</summary>
+    internal bool IsOutgoing { get; init; }
+
+    /// <summary>A currency code in the form to write.</summary>
+    protected string Code(string currency) => IsOutgoing ? LedgerText.ReadableCurrency(currency) : currency;
 
     public void Walk(JsonElement element, string path, UnknownMemberWalker walker)
     {

@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
+using Xahau.Json.Converters;
+
 namespace Xahau.Json;
 
 /// <summary>The serializer options of the models of Xahau.</summary>
@@ -18,6 +20,13 @@ public static class XahauJsonOptions
     /// ignored, in an amount, an issue or a path step too.
     /// </summary>
     public static JsonSerializerOptions Default { get; } = ReadOnly(Create());
+
+    /// <summary>
+    /// The options for what goes into the codec or to a node. They differ from <see cref="Default"/> in one currency:
+    /// 0x00..01, which a node prints as <c>1</c> but neither a node nor the codec reads. It is written as 40 hex digits.
+    /// <see cref="Default"/> keeps the text, so that a model writes the JSON it was read from.
+    /// </summary>
+    internal static JsonSerializerOptions Outgoing { get; } = ReadOnly(CreateOutgoing());
 
     /// <summary>
     /// Options that also record every member that the models do not have, at any depth, which
@@ -40,6 +49,16 @@ public static class XahauJsonOptions
         JsonSerializerOptions strict = Create();
         strict.Converters.Add(new StrictConverterFactory(Default, unknownMembers));
         return ReadOnly(strict);
+    }
+
+    private static JsonSerializerOptions CreateOutgoing()
+    {
+        JsonSerializerOptions outgoing = Create();
+        // Converters in the options go before the ones that the types name.
+        outgoing.Converters.Add(new XahauAmountConverter { IsOutgoing = true });
+        outgoing.Converters.Add(new XahauIssueConverter { IsOutgoing = true });
+        outgoing.Converters.Add(new XahauPathStepConverter { IsOutgoing = true });
+        return outgoing;
     }
 
     private static JsonSerializerOptions Create() => new()
