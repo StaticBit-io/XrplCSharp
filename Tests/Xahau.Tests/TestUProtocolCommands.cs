@@ -1,0 +1,245 @@
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Xahau.Protocol;
+
+using XahauProtocolTool;
+
+namespace Xahau.Tests
+{
+    /// <summary>The commands of the tool against a GitHub and a node that exist only here.</summary>
+    [TestClass]
+    public class TestUProtocolCommands
+    {
+        private const string Release = "2030.1.1-release+1";
+        private const string Old = "old";
+
+        private static readonly string Cron = new string('1', 64);
+        private static readonly string Escrow = new string('4', 64);
+
+        private string _folder = string.Empty;
+
+        [TestInitialize]
+        public void CreateFiles()
+        {
+            _folder = Directory.CreateTempSubdirectory("xahau-protocol-").FullName;
+            File.WriteAllText(DefinitionsFile, Old);
+            File.WriteAllText(SourceFile, Old);
+        }
+
+        [TestCleanup]
+        public void RemoveFiles() => Directory.Delete(_folder, recursive: true);
+
+        private string DefinitionsFile => Path.Combine(_folder, "definitions.json");
+
+        private string SourceFile => Path.Combine(_folder, "source.json");
+
+        [TestMethod]
+        public async Task TestUUpdate_WritesBothFiles()
+        {
+            (int code, string errors) = await UpdateAsync(new FakeServers());
+
+            Assert.AreEqual(0, code, errors);
+            XahauSource source = XahauSource.FromJson(await File.ReadAllTextAsync(SourceFile));
+            Assert.AreEqual(Release, source.Release);
+            Assert.AreEqual(
+                source.DefinitionsSha256, XahauSource.HashDefinitions(await File.ReadAllTextAsync(DefinitionsFile)));
+        }
+
+        [TestMethod]
+        public async Task TestUUpdate_RefusesANodeThatRunsAnotherRelease()
+        {
+            (int code, string errors) = await UpdateAsync(new FakeServers { Build = "2030.2.2-release+2" });
+
+            AssertRefused(code, errors, "2030.2.2-release+2");
+        }
+
+        [TestMethod]
+        public async Task TestUUpdate_RefusesAnErrorOfTheNode()
+        {
+            (int code, string errors) = await UpdateAsync(new FakeServers { DefinitionsError = "noPermission" });
+
+            AssertRefused(code, errors, "noPermission");
+        }
+
+        [TestMethod]
+        public async Task TestUUpdate_RefusesABinaryThatDoesNotMatchItsDigest()
+        {
+            (int code, string errors) = await UpdateAsync(new FakeServers { Downloaded = "another binary" });
+
+            AssertRefused(code, errors, "hashes to");
+        }
+
+        [TestMethod]
+        public async Task TestUUpdate_RefusesANodeThatListsNoAmendments()
+        {
+            (int code, string errors) = await UpdateAsync(new FakeServers { Features = new JsonObject() });
+
+            AssertRefused(code, errors, "amendment");
+        }
+
+        [TestMethod]
+        public async Task TestUUpdate_LeavesBothFilesWhenOneCannotBeWritten()
+        {
+            // A folder where the second file is to be written first.
+            Directory.CreateDirectory(SourceFile + ".tmp");
+
+            (int code, string errors) = await UpdateAsync(new FakeServers());
+
+            AssertRefused(code, errors, "source.json.tmp");
+            Assert.IsFalse(File.Exists(DefinitionsFile + ".tmp"));
+            // The warnings are those of the answer, not of the writing, and are not lost with it.
+            StringAssert.Contains(errors, "warning: retired");
+        }
+
+        [TestMethod]
+        [Timeout(60_000)]
+        public async Task TestUDownload_EndsWhenTheBinaryStopsArriving()
+        {
+            using HttpClient http = new HttpClient(new FakeServers { Stalls = true });
+            ReleaseClient github = new ReleaseClient(http, TimeSpan.FromMilliseconds(200));
+
+            await Assert.ThrowsExactlyAsync<TimeoutException>(
+                () => github.BinarySha256Async(Release, CancellationToken.None));
+        }
+
+        private void AssertRefused(int code, string errors, string reason)
+        {
+            Assert.AreEqual(2, code, errors);
+            StringAssert.Contains(errors, reason);
+            Assert.AreEqual(Old, File.ReadAllText(DefinitionsFile));
+            Assert.AreEqual(Old, File.ReadAllText(SourceFile));
+        }
+
+        // The tool writes to the console of the process; the tests of one class run one after another.
+        private async Task<(int Code, string Errors)> UpdateAsync(FakeServers servers)
+        {
+            TextWriter console = Console.Error;
+            using StringWriter errors = new StringWriter();
+            Console.SetError(errors);
+            try
+            {
+                int code = await Program.RunAsync(new[] { "update", "https://node.test", Release }, servers, _folder);
+                return (code, errors.ToString());
+            }
+            finally
+            {
+                Console.SetError(console);
+            }
+        }
+
+        private sealed class EndlessContent : HttpContent
+        {
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+                => SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+            protected override Task SerializeToStreamAsync(
+                Stream stream, TransportContext? context, CancellationToken cancellationToken)
+                => Task.Delay(Timeout.Infinite, cancellationToken);
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = 0;
+                return false;
+            }
+        }
+
+        private sealed class FakeServers : HttpMessageHandler
+        {
+            private const string Binary = "the binary";
+
+            private const string Macro = """
+                XRPL_FEATURE(Cron, Supported::yes, VoteBehavior::DefaultNo)
+                XRPL_RETIRE(Escrow)
+                """;
+
+            internal string Build { get; init; } = Release;
+
+            internal string Downloaded { get; init; } = Binary;
+
+            internal string? DefinitionsError { get; init; }
+
+            /// <summary>The binary starts to arrive and never ends.</summary>
+            internal bool Stalls { get; init; }
+
+            internal JsonObject Features { get; init; } = new JsonObject
+            {
+                [Cron] = Feature("Cron", enabled: true),
+                [Escrow] = Feature("Escrow", enabled: false),
+            };
+
+            private static JsonObject Feature(string name, bool enabled)
+                => new JsonObject { ["name"] = name, ["enabled"] = enabled, ["ledger_enabled"] = enabled };
+
+            protected override async Task<HttpResponseMessage> SendAsync(
+                HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                Uri url = request.RequestUri!;
+                string body = url.Host switch
+                {
+                    "api.github.com" => url.AbsolutePath.Contains("/releases/") ? ReleaseAnswer() : TagAnswer(),
+                    "raw.githubusercontent.com" => Macro,
+                    "download.test" => Downloaded,
+                    "node.test" => NodeAnswer(await request.Content!.ReadAsStringAsync(cancellationToken)),
+                    _ => throw new InvalidOperationException($"Nothing answers at {url}."),
+                };
+                HttpContent content = Stalls && url.Host == "download.test" ? new EndlessContent() : new StringContent(body);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            }
+
+            private static string TagAnswer()
+                => new JsonObject
+                {
+                    ["object"] = new JsonObject { ["type"] = "commit", ["sha"] = new string('a', 40) },
+                }.ToJsonString();
+
+            private static string ReleaseAnswer()
+                => new JsonObject
+                {
+                    ["assets"] = new JsonArray(new JsonObject
+                    {
+                        ["name"] = Release,
+                        ["digest"] = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Binary))),
+                        ["browser_download_url"] = "https://download.test/binary",
+                    }),
+                }.ToJsonString();
+
+            private string NodeAnswer(string request)
+            {
+                JsonObject result = JsonNode.Parse(request)!["method"]!.GetValue<string>() switch
+                {
+                    "server_info" => new JsonObject { ["info"] = new JsonObject { ["build_version"] = Build } },
+                    "server_definitions" => Definitions(),
+                    "ledger_entry" => new JsonObject
+                    {
+                        ["node"] = new JsonObject { ["Amendments"] = new JsonArray(Cron) },
+                        ["ledger_index"] = 5,
+                    },
+                    string method => throw new InvalidOperationException($"The node has no {method}."),
+                };
+                result["status"] ??= "success";
+                return new JsonObject { ["result"] = result }.ToJsonString();
+            }
+
+            private JsonObject Definitions()
+            {
+                if (DefinitionsError is not null)
+                    return new JsonObject { ["status"] = "error", ["error"] = DefinitionsError };
+
+                JsonObject answer = JsonNode.Parse(XahauProtocol.DefinitionsJson)!.AsObject();
+                answer["features"] = Features.DeepClone();
+                answer["hash"] = new string('B', 64);
+                return answer;
+            }
+        }
+    }
+}
