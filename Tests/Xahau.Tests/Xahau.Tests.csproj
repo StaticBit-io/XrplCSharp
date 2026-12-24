@@ -12,10 +12,13 @@
   <ItemGroup>
     <None Include="coverage.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\.ci-config\Dockerfile.xahaud" Link="Dockerfile.xahaud" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\.ci-config\xahaud-validators.txt" Link="xahaud-validators.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\Hooks\*.wasm" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Xahau\Xahau.csproj" />
     <ProjectReference Include="..\..\Tools\XahauProtocol\XahauProtocol.csproj" />
+    <ProjectReference Include="..\..\Tools\XahauXpop\XahauXpop.csproj" />
     <!-- Only so that the two libraries can be checked for not referencing each other. -->
     <ProjectReference Include="..\..\Xrpl\Xrpl.csproj" />
   </ItemGroup>

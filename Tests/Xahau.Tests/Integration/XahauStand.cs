@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -22,6 +23,9 @@ namespace Xahau.Tests.Integration
         /// </summary>
         private const string GenesisAddress = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
         private const string GenesisSecret = "snoPBrXtMeMyMHUVTgbuqAfg1SUTb";
+
+        /// <summary>The container name in <c>.ci-config/docker-compose.xahau.yml</c>.</summary>
+        private const string Container = "xahaud-service";
 
         private const uint FirstUsableLedger = 3;
 
@@ -139,6 +143,32 @@ namespace Xahau.Tests.Integration
         {
             JsonObject parameters = new JsonObject { ["account"] = address, ["ledger_index"] = "validated" };
             return Succeeded("account_info", await CallAsync("account_info", parameters))["account_data"]!;
+        }
+
+        /// <summary>
+        /// The lines of the node's log that contain a text, such as the hash of a transaction. Many checks of the node
+        /// share one result code, and only its log says which of them failed.
+        /// </summary>
+        /// <returns>The lines, or <c>null</c> if <c>XAHAU_TEST_NODE_URL</c> names a node, whose log is out of reach.</returns>
+        /// <exception cref="InvalidOperationException">The log of the stand's container cannot be read.</exception>
+        internal static async Task<string?> LogAsync(string text)
+        {
+            if (Environment.GetEnvironmentVariable("XAHAU_TEST_NODE_URL") is { Length: > 0 })
+                return null;
+
+            ProcessStartInfo start = new ProcessStartInfo("docker") { RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (string argument in new[] { "exec", Container, "grep", "-F", "--", text, "/var/lib/xahaud/debug.log" })
+                start.ArgumentList.Add(argument);
+            using Process process = Process.Start(start)!;
+            Task<string> error = process.StandardError.ReadToEndAsync();
+            string lines = await process.StandardOutput.ReadToEndAsync();
+            await process.WaitForExitAsync();
+
+            // 1 is grep's answer for no such line, but also docker's for a container that is not there.
+            string problem = await error;
+            return process.ExitCode is 0 or 1 && problem.Length == 0
+                ? lines
+                : throw new InvalidOperationException($"Reading the log of {Container} gave {process.ExitCode}: {problem}");
         }
 
         private static async Task<JsonObject> SignAndSubmitAsync(JsonObject tx, string secret)

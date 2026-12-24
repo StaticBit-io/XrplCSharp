@@ -1,4 +1,9 @@
 # A standalone node reads one section of this file: the publishers whose validator lists it
 # accepts in the proofs that Import carries. While it is empty the node looks for keys in the
 # UNLReport of the ledger, which the stand does not have, so it accepts no proof.
+#
+# TEST KEY. NEVER COPY IT INTO THE CONFIGURATION OF ANOTHER NODE. Its private key is public, in
+# Tools/XahauXpop/TestKeys.cs: whoever has it can make up any proof, and with one change the
+# signing keys of accounts. The unit test TestUXpop compares it with the tool.
 [import_vl_keys]
+ED35D16E6D9DA9ABBD7C78E2E917CEB608422BC45262E63590716ADB5A59CDB83D
