@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -24,12 +25,14 @@ namespace Xrpl.Core
     /// called synchronously on the receive loop, which gets nothing until they return, and the loops
     /// of a retiring and a new socket can overlap: keep no state between calls.
     /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public abstract partial class LedgerRequestManager
     {
         // Stands in for a missing result of a request the transport made.
         private static ReadOnlySpan<byte> EmptyObject => "{}"u8;
 
         /// <summary>Creates an empty table.</summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected LedgerRequestManager()
         {
         }
@@ -38,6 +41,7 @@ namespace Xrpl.Core
         /// Reads what the transport needs to know about a response.
         /// </summary>
         /// <param name="frame">An array of exact size that nobody reuses; the envelope may keep it.</param>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected virtual ResponseEnvelope CoreReadEnvelope(byte[] frame) => ResponseEnvelope.Read(frame);
 
         /// <summary>
@@ -50,12 +54,14 @@ namespace Xrpl.Core
         /// <see cref="CoreComplete"/> without one.
         /// </param>
         /// <param name="resultType">The type the request was registered with.</param>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected abstract object? CoreCreateResult(ResponseEnvelope envelope, byte[]? frame, Type resultType);
 
         /// <summary>
         /// Makes the exception for a response in which the node reports an error. When it throws, the
         /// request is rejected first, as with <see cref="CoreCreateResult"/>.
         /// </summary>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected abstract Exception CoreCreateNodeError(ResponseEnvelope envelope, byte[] frame);
 
         /// <summary>
@@ -70,6 +76,7 @@ namespace Xrpl.Core
         /// stream message or a follow-up, such as an update of <c>path_find</c>.
         /// </returns>
         // sessionId is only carried so far: a frame of any session completes a request.
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected internal (ResponseEnvelope Envelope, bool Handled) CoreHandleFrame(byte[] frame, long? sessionId)
         {
             ResponseEnvelope envelope = CoreReadEnvelope(frame);
@@ -128,6 +135,7 @@ namespace Xrpl.Core
         /// <param name="id">The id of the request.</param>
         /// <param name="envelope">The envelope of the response.</param>
         /// <param name="frame">The frame, or null when there is none.</param>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected void CoreComplete(Guid id, ResponseEnvelope envelope, byte[]? frame)
         {
             if (!promisesAwaitingResponse.TryGetValue(id, out TaskInfo? taskInfo) || taskInfo == null)
@@ -195,6 +203,7 @@ namespace Xrpl.Core
         /// Refuses a timeout that is neither positive nor infinite.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException">The timeout is not usable.</exception>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected static void CoreValidateTimeout(TimeSpan timeout)
         {
             if (timeout != System.Threading.Timeout.InfiniteTimeSpan && timeout <= TimeSpan.Zero)
@@ -211,6 +220,7 @@ namespace Xrpl.Core
         /// Applied to the serialized JSON rather than to the request object so that the credentials
         /// never end up in the request instance that error messages are built from.
         /// </remarks>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected static string CoreApplyAdminCredentials(string json, AdminCredentials? credentials)
         {
             if (credentials is null)
@@ -243,6 +253,7 @@ namespace Xrpl.Core
         /// <param name="cancellationToken">Rejects the request when it is cancelled.</param>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is not usable.</exception>
         /// <exception cref="XrplException">A request with this id is pending already.</exception>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected PendingRequest CoreRegister(
             Guid id,
             string message,

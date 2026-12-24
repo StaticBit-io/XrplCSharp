@@ -8,6 +8,10 @@
                 },
                 {
                     "files": [ "*.csproj" ],
+                    "src": "../Xrpl.Core"
+                },
+                {
+                    "files": [ "*.csproj" ],
                     "src": "../Base/Xrpl.AddressCodec"
                 },
                 {

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -23,6 +24,7 @@ namespace Xrpl.Core;
 /// <see cref="CoreAttemptTimer"/> are, and must only return a field.
 /// </para>
 /// </remarks>
+[EditorBrowsable(EditorBrowsableState.Never)]
 public abstract partial class LedgerConnection
 {
     /// <summary>
@@ -31,6 +33,7 @@ public abstract partial class LedgerConnection
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
     /// <exception cref="ArgumentException">The client cannot run with these options.</exception>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected LedgerConnection(string server, TransportOptions options)
     {
         url = server;
@@ -43,24 +46,31 @@ public abstract partial class LedgerConnection
     /// The options in effect: the very object that was given last, to the constructor or to
     /// <see cref="CoreChangeServerAsync"/>.
     /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected TransportOptions CoreOptions { get; private set; }
 
     /// <summary>Whether <see cref="OnError"/> has a handler.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected bool CoreHasErrorHandler => OnError is not null;
 
     /// <summary>Whether <see cref="OnWarning"/> has a handler.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected bool CoreHasWarningHandler => OnWarning is not null;
 
     /// <summary>The table of the requests in flight.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected abstract LedgerRequestManager CoreRequests { get; }
 
     /// <summary>The callers that wait for the connection.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected abstract ConnectionManager CoreWaiters { get; }
 
     /// <summary>A reference to the field that holds the socket in use.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected abstract ref WebSocketClient? CoreSocket { get; }
 
     /// <summary>A reference to the field that holds the timer of the connection attempt.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected abstract ref System.Timers.Timer? CoreAttemptTimer { get; }
 
     /// <summary>
@@ -75,18 +85,21 @@ public abstract partial class LedgerConnection
     /// What it throws is reported through <see cref="OnError"/> as <c>streamHandlerError</c>, and
     /// the next frame follows; an <see cref="OperationCanceledException"/> is dropped.
     /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected abstract Task CoreDispatchStreamAsync(byte[]? frame);
 
     /// <summary>
     /// Raises the warnings of a response. Runs on a pool thread after the response has been
     /// completed, and only when <see cref="ResponseEnvelope.HasWarnings"/> is set.
     /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected abstract Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame);
 
     /// <summary>
     /// The text a user reads about an error in a response frame. Called on the receive loop, which
     /// waits for it.
     /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected abstract string CoreDescribeError(Exception error);
 
     /// <summary>
@@ -98,6 +111,7 @@ public abstract partial class LedgerConnection
     /// shows <see cref="CoreOptions"/> under that type would fail on every later read.
     /// </param>
     /// <param name="cancellationToken">Cancels the wait for the new connection.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected Task CoreChangeServerAsync(string server, TransportOptions? options, CancellationToken cancellationToken) =>
         ChangeServerAsync(server, options, cancellationToken);
 
@@ -114,6 +128,7 @@ public abstract partial class LedgerConnection
     /// </param>
     /// <param name="policyOverride">Used instead of <see cref="TransportOptions.RequestPolicy"/>.</param>
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected async Task<object> CoreSendAsync(
         Func<TransportOptions, PendingRequest> create,
         RequestFailurePolicy? policyOverride,
@@ -131,6 +146,7 @@ public abstract partial class LedgerConnection
     /// Raises <see cref="OnError"/> and passes on what the handler throws. With several handlers all
     /// are called and only the last one is awaited.
     /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected Task CoreRaiseErrorAsync(string? error, string? errorMessage, string? message, object? data)
     {
         OnError? handler = OnError;
@@ -140,6 +156,7 @@ public abstract partial class LedgerConnection
     /// <summary>
     /// Raises <see cref="OnWarning"/>, in the way <see cref="CoreRaiseErrorAsync"/> does.
     /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected Task CoreRaiseWarningAsync(string warning, string? message)
     {
         OnWarning? handler = OnWarning;
