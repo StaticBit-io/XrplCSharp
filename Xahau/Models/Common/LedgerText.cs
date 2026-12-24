@@ -41,6 +41,10 @@ internal static partial class LedgerText
     [GeneratedRegex(@"\A-?[0-9]+\z")]
     private static partial Regex Drops();
 
+    /// <summary>What <c>amountFromString</c> of the node takes (<c>STAmount.cpp</c>).</summary>
+    [GeneratedRegex(@"\A[-+]?(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE][+-]?[0-9]+)?\z")]
+    private static partial Regex NodeNumber();
+
     [GeneratedRegex(@"\A([-+])?(?=\.?[0-9])([0-9]*)(?:\.([0-9]*))?(?:[eE]([+-]?[0-9]+))?\z")]
     private static partial Regex Number();
 
@@ -166,6 +170,36 @@ internal static partial class LedgerText
         CheckAccount(issuer, nameof(issuer));
         if (issuer == ZeroAccount)
             throw new ArgumentException("The issuer cannot be the zero account.", nameof(issuer));
+    }
+
+    /// <summary>
+    /// <see cref="CheckIssuer"/> for an issuer of a value that is being made. ACCOUNT_ONE is what the balance of a
+    /// trust line has, so reading takes it; the node takes no amount of it from a transaction, and in the bytes of an
+    /// issue it stands for a multi-purpose token.
+    /// </summary>
+    internal static void CheckCreatedIssuer(string issuer)
+    {
+        CheckIssuer(issuer);
+        if (issuer == NoAccount)
+            throw new ArgumentException($"'{issuer}' is ACCOUNT_ONE, which issues nothing.", nameof(issuer));
+    }
+
+    /// <summary>
+    /// Refuses a number that the node's JSON parser does not read, though it is a number: it takes at most 32 digits
+    /// that fit, read as one integer, into 64 bits, no leading zero, and digits on both sides of a point.
+    /// </summary>
+    internal static void CheckNodeValue(string value)
+    {
+        Match match = NodeNumber().Match(value);
+        string digits = match.Groups[1].Value + match.Groups[2].Value;
+        if (!match.Success
+            || digits.Length > 32
+            || !ulong.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+        {
+            throw new ArgumentException(
+                $"The node does not read the value '{value}'; write it in scientific form, such as 15e-1 or 1e20.",
+                nameof(value));
+        }
     }
 
     /// <summary>The rules of <c>toStrand</c> for an account or issuer named in a path.</summary>

@@ -39,17 +39,19 @@ public sealed class XahauIssue : IEquatable<XahauIssue>
     /// <param name="currency">
     /// Three letters, digits or <c>&lt;&gt;(){}[]|?!@#$%^&amp;*</c>, or 40 hex digits; not XAH.
     /// </param>
-    /// <param name="issuer">The classic address of the issuer.</param>
+    /// <param name="issuer">The classic address of the issuer; not the zero account and not ACCOUNT_ONE.</param>
     /// <exception cref="ArgumentException">
     /// The currency is XAH, looks like it, is 0x00..01 or is not a currency code, or the issuer is not an account
-    /// or is the zero account.
+    /// or is the zero account or ACCOUNT_ONE.
     /// </exception>
     public static XahauIssue Issued(string currency, string issuer)
     {
         string bytes = LedgerText.CreatedCurrencyBytes(currency);
         if (LedgerText.IsNoCurrency(bytes))
             throw new ArgumentException("The node takes no issue of the currency 0x00..01.", nameof(currency));
-        return Token(currency, bytes, issuer);
+        XahauIssue issue = Token(currency, bytes, issuer);
+        LedgerText.CheckCreatedIssuer(issuer);
+        return issue;
     }
 
     private static XahauIssue Token(string currency, string bytes, string issuer)
