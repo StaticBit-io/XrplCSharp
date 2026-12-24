@@ -10,6 +10,11 @@ namespace Xrpl.Core;
 /// </summary>
 public class TransportOptions
 {
+    /// <summary>Creates options with the defaults.</summary>
+    public TransportOptions()
+    {
+    }
+
     /// <summary>
     /// Raw <c>user:password</c> pair sent as an HTTP Basic <c>Authorization</c> header on the
     /// WebSocket upgrade handshake. Matches the <c>authorization</c> option of xrpl.js.

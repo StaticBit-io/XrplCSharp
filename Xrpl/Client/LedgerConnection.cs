@@ -28,7 +28,15 @@ public abstract partial class LedgerConnection
 
     public event OnDisconnect OnDisconnect;
 
-    /// <inheritdoc cref="IXrplClient.OnSessionEnded" />
+    /// <summary>
+    /// Raised when a connection session has ended, whichever way it ended. Everything the node held
+    /// against that connection - the subscriptions above all - went with it.
+    /// </summary>
+    /// <remarks>
+    /// It reports a loss, not a readiness: a handler cannot subscribe again from where it stands, that
+    /// belongs into <see cref="OnConnected"/>. Raised at most once per session, and not for an attempt
+    /// that never connected. Handlers are awaited before the client carries on.
+    /// </remarks>
     public event OnSessionEnded OnSessionEnded;
 
     public event OnPing OnPing;
@@ -2857,11 +2865,25 @@ public abstract partial class LedgerConnection
                 throw new DisconnectedException("WebSocket connection was closed before request could be sent");
             }
 
-            // Noted under the lock that a takeover needs, so it is the session of this very socket.
+            // None when the socket is not the one of the active session: a user may have put a socket
+            // of his own into the field.
             // Nothing reads it yet: a response completes a request of any session.
-            request.BindTo(ActiveSessionId);
+            request.BindTo(SessionIdOf(socket));
 
             return socket.SendMessageAsync(payload);
+        }
+    }
+
+    /// <summary>
+    /// The id of the active session if <paramref name="socket"/> is its socket, otherwise null.
+    /// </summary>
+    private long? SessionIdOf(WebSocketClient socket)
+    {
+        lock (_sessionLock)
+        {
+            return _activeSession is not null && ReferenceEquals(_activeSession.Socket, socket)
+                ? _activeSession.SessionId
+                : null;
         }
     }
 
@@ -2997,10 +3019,10 @@ public abstract partial class LedgerConnection
     /// <summary>
     /// rippled requires both <c>admin_user</c> and <c>admin_password</c>; a half-configured pair sends neither.
     /// </summary>
-    private AdminCredentials? GetAdminCredentials() =>
-        string.IsNullOrEmpty(CoreOptions.AdminUser) || string.IsNullOrEmpty(CoreOptions.AdminPassword)
+    private static AdminCredentials? GetAdminCredentials(TransportOptions options) =>
+        string.IsNullOrEmpty(options.AdminUser) || string.IsNullOrEmpty(options.AdminPassword)
             ? null
-            : new AdminCredentials(CoreOptions.AdminUser, CoreOptions.AdminPassword);
+            : new AdminCredentials(options.AdminUser, options.AdminPassword);
 
     public string GetUrl() => url;
 
@@ -4052,11 +4074,11 @@ public abstract partial class LedgerConnection
                 }
 
                 await CoreSendAsync(
-                    credentials => CoreRequests.RegisterCore(
+                    options => CoreRequests.RegisterCore(
                         "ping",
                         parameters: null,
                         timeout: TimeSpan.FromSeconds(45),
-                        credentials,
+                        GetAdminCredentials(options),
                         CancellationToken.None),
                     RequestFailurePolicy.ImmediateFail,
                     CancellationToken.None);
@@ -4611,7 +4633,9 @@ public abstract partial class LedgerConnection
         // to travel down to the stream processor and be reported through OnError as a bad message
         // rather than raised at the entry point, and that must keep being true now that the
         // pipeline carries bytes instead of text.
-        byte[] Frame() => utf8Message ?? (message is null ? null : Encoding.UTF8.GetBytes(message));
+        // Encoded once: the response path and the warnings after it, or the stream path, share it.
+        byte[] encoded = null;
+        byte[] Frame() => utf8Message ?? (message is null ? null : encoded ??= Encoding.UTF8.GetBytes(message));
 
         // Scan message for "id" property to detect response messages
         var isResponse = utf8Message is null ? IsLikelyResponse(message) : IsLikelyResponse(utf8Message);

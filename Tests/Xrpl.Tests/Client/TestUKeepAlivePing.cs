@@ -12,6 +12,8 @@ using System.Threading.Tasks;
 
 using Xrpl.Client;
 using Xrpl.Client.Exceptions;
+using Xrpl.Client.Json;
+using Xrpl.Models.Subscriptions;
 
 namespace Xrpl.Tests.ClientLib
 {
@@ -142,6 +144,67 @@ namespace Xrpl.Tests.ClientLib
             Assert.AreEqual(expected, ping.Replace(id, "ID", StringComparison.Ordinal));
         }
 
+        /// <summary>
+        /// Public <c>Resolve</c> can complete the ping as any other request.
+        /// </summary>
+        [TestMethod]
+        [DataRow("{}", true)]
+        [DataRow("{\"role\":\"admin\"}", true)]
+        [DataRow("null", true)]
+        [DataRow("[]", false)]
+        public async Task TestUResolveOfAWaitingPing_WithTheFrameOfTheEnvelope(string result, bool isPong)
+        {
+            BaseResponse envelope = new RequestManager().HandleResponse(
+                $"{{\"id\":\"{Guid.NewGuid()}\",\"status\":\"success\",\"result\":{result}}}").Response;
+
+            await ResolveWaitingPingAsync(envelope, isPong);
+        }
+
+        /// <summary>
+        /// An envelope that was read by the caller has no frame, so its result counts as missing,
+        /// whatever it was.
+        /// </summary>
+        [TestMethod]
+        [DataRow("{\"status\":\"success\",\"result\":{\"role\":\"admin\"}}")]
+        [DataRow("{\"status\":\"success\",\"result\":[]}")]
+        [DataRow("{\"status\":\"success\"}")]
+        public async Task TestUResolveOfAWaitingPing_WithoutAFrame(string json)
+        {
+            await ResolveWaitingPingAsync(JsonSerializer.Deserialize<BaseResponse>(json, XrplJsonOptions.Default), isPong: true);
+        }
+
+        private async Task ResolveWaitingPingAsync(BaseResponse envelope, bool isPong)
+        {
+            using PingServer server = new PingServer(result: null);
+            _connection = Create(server);
+            int pongs = 0;
+            _connection.OnPing += text =>
+            {
+                if (text == "Pong")
+                {
+                    Interlocked.Increment(ref pongs);
+                }
+
+                return Task.CompletedTask;
+            };
+            await _connection.Connect(CancellationToken.None);
+            await WaitWhileSilentAsync(() => server.WaitingPing is not null, "a ping that waits for its answer");
+            using JsonDocument ping = JsonDocument.Parse(server.WaitingPing);
+            Guid id = ping.RootElement.GetProperty("id").GetGuid();
+
+            if (isPong)
+            {
+                _connection.requestManager.Resolve(id, envelope);
+                await WaitWhileSilentAsync(() => Volatile.Read(ref pongs) >= 1, "the pong");
+                Assert.AreEqual(1, server.Connections);
+            }
+            else
+            {
+                Assert.ThrowsExactly<JsonException>(() => _connection.requestManager.Resolve(id, envelope));
+                await WaitWhileSilentAsync(() => server.Connections >= 2, "a second connection");
+            }
+        }
+
         private static Connection Create(PingServer server, string user = null, string password = null) =>
             new Connection(server.Url, new Connection.ConnectionOptions
             {
@@ -191,7 +254,8 @@ namespace Xrpl.Tests.ClientLib
         }
 
         /// <summary>
-        /// Answers every request with the same result, over any number of connections.
+        /// Answers every request with the same result, over any number of connections. Without a result
+        /// it leaves the ping that waits for its answer unanswered.
         /// </summary>
         private sealed class PingServer : WebSocketTestServerBase
         {
@@ -202,7 +266,10 @@ namespace Xrpl.Tests.ClientLib
             private int _connections;
             private volatile string _waitingPing;
 
-            /// <param name="result">The member <c>result</c> with a comma before it, or nothing.</param>
+            /// <param name="result">
+            /// The member <c>result</c> with a comma before it, an empty text to leave it out, or null
+            /// to leave out the answer.
+            /// </param>
             public PingServer(string result)
             {
                 _result = result;
@@ -244,6 +311,10 @@ namespace Xrpl.Tests.ClientLib
                     if (id != KeepAliveId)
                     {
                         _waitingPing = request;
+                        if (_result is null)
+                        {
+                            continue;
+                        }
                     }
 
                     byte[] response = Encoding.UTF8.GetBytes(

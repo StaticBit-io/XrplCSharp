@@ -361,7 +361,7 @@ public abstract partial class LedgerConnection
     protected bool CoreHasWarningHandler => throw null!;
 
     protected Task CoreChangeServerAsync(string server, TransportOptions? options, CancellationToken cancellationToken) => throw null!;
-    protected Task<object> CoreSendAsync(Func<AdminCredentials?, PendingRequest> create, RequestFailurePolicy? policyOverride, CancellationToken cancellationToken) => throw null!;
+    protected Task<object> CoreSendAsync(Func<TransportOptions, PendingRequest> create, RequestFailurePolicy? policyOverride, CancellationToken cancellationToken) => throw null!;
     protected Task CoreRaiseErrorAsync(string? error, string? errorMessage, string? message, object? data) => throw null!;
     protected Task CoreRaiseWarningAsync(string warning, string? message) => throw null!;
 
@@ -376,9 +376,11 @@ public abstract partial class LedgerConnection
 
 public abstract partial class LedgerRequestManager
 {
+    protected LedgerRequestManager() => throw null!;
+
     // sessionId is null for a frame that did not come from a socket.
     protected internal (ResponseEnvelope Envelope, bool Handled) CoreHandleFrame(byte[] frame, long? sessionId) => throw null!;
-    protected PendingRequest CoreRegister(Guid id, string message, string? command, Type resultType, TimeSpan timeout, CancellationToken cancellationToken) => throw null!;
+    protected PendingRequest CoreRegister(Guid id, string message, Func<string?>? command, Type resultType, TimeSpan timeout, CancellationToken cancellationToken) => throw null!;
     protected void CoreComplete(Guid id, ResponseEnvelope envelope, byte[]? frame) => throw null!;
     protected static void CoreValidateTimeout(TimeSpan timeout) => throw null!;
     protected static string CoreApplyAdminCredentials(string json, AdminCredentials? credentials) => throw null!;
@@ -441,7 +443,16 @@ handler runs, and the receive loop starts only after that part returns. **Code t
 - `CoreSendAsync` waits for the connection by the policy, then calls `create`, then writes. `create` runs only when the client is
   connected, so a refused request leaves nothing in the table. It hands the caller's token to `CoreRegister`, and does not throw
   after that call: nobody would remove the entry.
-- A `PendingRequest` carries the session it was written on, and a frame comes with the session of its socket. In 3.2 this changes
+- `create` gets the options as they are after the wait, read once. Admin credentials and the default timeout come from that object:
+  another thread can replace server and options meanwhile, and two reads could mix those of two servers.
+- `CoreRegister` calls `command` only when the timeout expires. If it throws, the text says `unknown`. In 11.32.1 such a request
+  lost its timeout.
+- `CoreHandleFrame` looks an id up once and completes or rejects exactly that entry. A request that takes the id while
+  `CoreCreateResult` or `CoreCreateNodeError` runs is left alone.
+- The options given to `CoreChangeServerAsync` must be of the library's own type. This is not checked: `config` of `Connection`
+  throws `InvalidCastException` after a plain `TransportOptions`.
+- A `PendingRequest` carries the session it was written on, or none if the socket is not that of the active session: a user can
+  put his own into `ws`. A frame comes with the session of its socket. In 3.2 this changes
   nothing. From 3.5 a frame completes only a request of the same session, or one bound to none (public `CreateRequest`); a frame
   without a session (public `HandleResponse`, `OnMessage`) completes any, as today. A late send failure rejects only that very
   entry, not a new request with the same id.
@@ -449,6 +460,20 @@ handler runs, and the receive loop starts only after that part returns. **Code t
 - Requests are rejected after the socket has left `ws`, so one sent from such a continuation sees no connection. The exception:
   when the client gives up on a failing `OnConnected`, it rejects first and takes the socket out after (`connection.cs:3692`, `3699`).
 - The classes are not disposable. The client's `Dispose` starts `Disconnect` and does not wait for it.
+
+### Where `Xrpl` differs from 11.32.1
+
+Found in the review of 3.2 and accepted. None comes from what a node sends.
+
+| Case | 11.32.1 | Now |
+| --- | --- | --- |
+| The JSON of the ping that waits for its answer, when the application has changed `XrplJsonOptions.Default` or the text holds a lone surrogate | written and read with these options | written and read without options, since the core has none (5.3 of the specification). A result with a trailing comma, which the envelope accepts with `AllowTrailingCommas`, is a failed ping. `WriteIndented` has no effect on the ping |
+| The error classifier throws while a bad frame is reported, for example on a response with a null among its warnings | the task of `OnMessage` fails and nothing is reported | `OnError` with the text of the original error; the task completes |
+| Reading an error response throws | the request waits for its timeout | rejected at once |
+| The command of a request cannot be read when its timeout expires | the request never times out | times out, the text says `unknown` |
+| A response with warnings and no listener | nothing | a task on the pool that finds no listener. A handler added right after the response can still get the warning |
+| The text of a warning for `OnMessage(string)` | the string that was passed in | made from its bytes, so a lone surrogate is replaced |
+| `Resolve(id, null)` for a ping that waits | fails the ping | counts as a missing result |
 
 ### Exceptions out of event handlers
 
@@ -542,7 +567,7 @@ public abstract partial class LedgerConnection
     protected virtual ValueTask<SessionAdmission> CoreAdmitSessionAsync(ISessionRequests session, CancellationToken cancellationToken) => new(SessionAdmission.Accepted);
 
     // Throws DisconnectedException unless this very session is live and admitted. Task 5.7 needs it.
-    protected Task<object> CoreSendAsync(long sessionId, Func<AdminCredentials?, PendingRequest> create) => throw null!;
+    protected Task<object> CoreSendAsync(long sessionId, Func<TransportOptions, PendingRequest> create) => throw null!;
 }
 ```
 
@@ -555,7 +580,8 @@ public abstract partial class LedgerConnection
 - An exception and a timeout count as `Retry`. A step that is given up may still run and overlap the next one: its `session` is
   dead and its result ignored.
 - Its token is cancelled only when the session ends or the step is given up. `Accepted` does not cancel it: what the step has
-  started goes on. The source is disposed only after the step has returned, so the token stays usable until then.
+  started goes on. The source is disposed when both have happened: the step has returned and the session has ended. Until then the
+  token stays usable.
 - Its requests never carry `admin_user` and `admin_password`: the node is not known to be ours yet. Nothing else is written
   before admission. The `Authorization` header and the other headers of the handshake go out before any admission, by nature.
 
@@ -563,7 +589,7 @@ public abstract partial class LedgerConnection
 
 - It is applied under `_transitionLock`, after a second look: same generation, same session, same socket, not retiring. Under that
   lock the admission is only settled. If the session ended or the step was given up, `Cancel` follows outside the lock, as for the
-  source of the reconnect loop, and what a callback throws is contained. `Dispose` waits until the step has returned.
+  source of the reconnect loop, and what a callback throws is contained. `Dispose` waits until the step has returned as well.
 - Every path that ends a session settles its admission, before it raises `OnDisconnect` and before it releases anyone.
 - `Rejected`: note the cause, announce, reject, disconnect, as for a failing `OnConnected`. The signal that waiters sleep on gets
   the exception itself, in the step that records it. A status handler that calls `ChangeServer` at once therefore cannot turn the
@@ -618,7 +644,7 @@ which is over by then; the end of the session rejects it.
 | 3.2 | `DispatchStreamAsync(envelope, frame)` | `CoreDispatchStreamAsync(frame)` | `Xrpl` reads a stream frame as `BaseResponse`, not `ErrorResponse`. An envelope from the core would be a second pass over every frame and could refuse frames that are read today |
 | 3.2 | the core reads the envelope | virtual `CoreReadEnvelope`, and `Document` in the envelope | public `HandleResponse` returns `BaseResponse`; without this each response is read once more |
 | 3.2 | no way to send | `CoreSendAsync(create, policy, token)` | `Request` and `GRequest` need the private check, credentials and write |
-| 3.2 | `Register` without the command | with it, and `CoreValidateTimeout`, `CoreApplyAdminCredentials`, `CoreComplete`; an opaque `PendingRequest`; the session of a frame | text of the timeout; the order of checks; public `Resolve`; a GUID that is used again must not complete or reject the wrong request |
+| 3.2 | `Register` without the command | with a delegate for it, and `CoreValidateTimeout`, `CoreApplyAdminCredentials`, `CoreComplete`; an opaque `PendingRequest`; the session of a frame | text of the timeout; the order of checks; public `Resolve`; a GUID that is used again must not complete or reject the wrong request |
 | 3.2 | ping not mentioned | a request of the core | it used `Connection.Request` |
 | 3.2 | "`Raise...` for the events that moved up" | only `OnError` and `OnWarning` | the others are raised by the transport alone |
 | 3.2 | statics not mentioned | `Base64Encode` and `Base64Decode` stay | `using static` |

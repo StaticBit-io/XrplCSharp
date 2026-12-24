@@ -92,6 +92,12 @@ public abstract partial class LedgerConnection
     /// <summary>
     /// Moves the client to another server. With no <paramref name="options"/> the current ones stay.
     /// </summary>
+    /// <param name="server">The address of the server.</param>
+    /// <param name="options">
+    /// Must be of the type the library itself uses for its options. It is not checked: a library that
+    /// shows <see cref="CoreOptions"/> under that type would fail on every later read.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the wait for the new connection.</param>
     protected Task CoreChangeServerAsync(string server, TransportOptions? options, CancellationToken cancellationToken) =>
         ChangeServerAsync(server, options, cancellationToken);
 
@@ -99,21 +105,23 @@ public abstract partial class LedgerConnection
     /// Waits for the connection by the policy, registers a request, writes it and returns its result.
     /// </summary>
     /// <param name="create">
-    /// Registers the request, with the admin credentials to put into it, or null. Runs only when the
-    /// client is connected, so a refused request leaves nothing in the table. It must hand
+    /// Registers the request. It gets the options as they are after the wait, read once: the admin
+    /// credentials and the default timeout have to come from this object, not from
+    /// <see cref="CoreOptions"/>, which another thread can replace meanwhile together with the server.
+    /// Runs only when the client is connected, so a refused request leaves nothing in the table. It must hand
     /// <paramref name="cancellationToken"/> on to <c>CoreRegister</c> and must not throw after that
     /// call: nobody would remove the entry.
     /// </param>
     /// <param name="policyOverride">Used instead of <see cref="TransportOptions.RequestPolicy"/>.</param>
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
     protected async Task<object> CoreSendAsync(
-        Func<AdminCredentials?, PendingRequest> create,
+        Func<TransportOptions, PendingRequest> create,
         RequestFailurePolicy? policyOverride,
         CancellationToken cancellationToken)
     {
         await EnsureConnectionForRequest(policyOverride, cancellationToken);
 
-        PendingRequest request = create(GetAdminCredentials());
+        PendingRequest request = create(CoreOptions);
         SendOrReject(request);
 
         return await request.Promise;

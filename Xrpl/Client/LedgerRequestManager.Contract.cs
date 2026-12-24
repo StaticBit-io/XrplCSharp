@@ -29,6 +29,11 @@ namespace Xrpl.Core
         // Stands in for a missing result of a request the transport made.
         private static ReadOnlySpan<byte> EmptyObject => "{}"u8;
 
+        /// <summary>Creates an empty table.</summary>
+        protected LedgerRequestManager()
+        {
+        }
+
         /// <summary>
         /// Reads what the transport needs to know about a response.
         /// </summary>
@@ -74,7 +79,9 @@ namespace Xrpl.Core
                 return (envelope, false);
             }
 
-            if (!promisesAwaitingResponse.ContainsKey(id))
+            // Looked up once. The members below run code of the library and of the application, and
+            // meanwhile the request can end and another one take its id: that one is left alone.
+            if (!promisesAwaitingResponse.TryGetValue(id, out TaskInfo? taskInfo))
             {
                 return (envelope, false);
             }
@@ -82,7 +89,7 @@ namespace Xrpl.Core
             if (envelope.Status is null && !envelope.HasError)
             {
                 ResponseFormatException responseError = new ResponseFormatException("Response has no status");
-                this.Reject(id, responseError);
+                this.RejectOwned(id, taskInfo, responseError);
                 return (envelope, true);
             }
 
@@ -95,22 +102,22 @@ namespace Xrpl.Core
                 }
                 catch (Exception ex)
                 {
-                    this.Reject(id, new XrplException($"Failed to read the error of request {id}: {ex.Message}", ex));
+                    this.RejectOwned(id, taskInfo, new XrplException($"Failed to read the error of request {id}: {ex.Message}", ex));
                     throw;
                 }
 
-                this.Reject(id, error);
+                this.RejectOwned(id, taskInfo, error);
                 return (envelope, true);
             }
 
             if (envelope.Status != "success")
             {
                 XrplException error = new XrplException($"unrecognized response.status: ${envelope.Status}");
-                this.Reject(id, error);
+                this.RejectOwned(id, taskInfo, error);
                 return (envelope, true);
             }
 
-            this.CoreComplete(id, envelope, frame);
+            this.Complete(id, taskInfo, envelope, frame);
             return (envelope, true);
         }
 
@@ -131,6 +138,11 @@ namespace Xrpl.Core
                 return;
             }
 
+            this.Complete(id, taskInfo, envelope, frame);
+        }
+
+        private void Complete(Guid id, TaskInfo taskInfo, ResponseEnvelope envelope, byte[]? frame)
+        {
             DisposeTimeout(id, taskInfo);
 
             object? result;
@@ -156,11 +168,14 @@ namespace Xrpl.Core
 
         /// <summary>
         /// The result of a request the transport made itself: an object. A missing one and a null
-        /// count as an empty object, anything else is a failure.
+        /// count as an empty object, anything else is a failure. Without a frame the bounds point
+        /// nowhere, and the result counts as missing.
         /// </summary>
         private static object ReadCoreResult(ResponseEnvelope envelope, byte[]? frame)
         {
-            ReadOnlySpan<byte> json = new ReadOnlySpan<byte>(frame, envelope.ResultOffset, envelope.ResultLength);
+            ReadOnlySpan<byte> json = frame is null
+                ? default
+                : new ReadOnlySpan<byte>(frame, envelope.ResultOffset, envelope.ResultLength);
             if (json.IsEmpty || json.SequenceEqual("null"u8))
             {
                 json = EmptyObject;
@@ -218,7 +233,11 @@ namespace Xrpl.Core
         /// </summary>
         /// <param name="id">The id that stands in <paramref name="message"/>.</param>
         /// <param name="message">The JSON to write.</param>
-        /// <param name="command">The command, for the text of a timeout. The body never goes there.</param>
+        /// <param name="command">
+        /// Gives the command for the text of a timeout; the body never goes there. Called only when the
+        /// timeout expires, on the thread of the timer. If it is null, gives null or throws, the text
+        /// says <c>unknown</c>.
+        /// </param>
         /// <param name="resultType">What <see cref="CoreCreateResult"/> is asked for.</param>
         /// <param name="timeout">Positive, or <see cref="Timeout.InfiniteTimeSpan"/>.</param>
         /// <param name="cancellationToken">Rejects the request when it is cancelled.</param>
@@ -227,7 +246,7 @@ namespace Xrpl.Core
         protected PendingRequest CoreRegister(
             Guid id,
             string message,
-            string? command,
+            Func<string?>? command,
             Type resultType,
             TimeSpan timeout,
             CancellationToken cancellationToken) =>
@@ -255,13 +274,27 @@ namespace Xrpl.Core
             }
 
             string message = CoreApplyAdminCredentials(request.ToJsonString(), credentials);
-            return Register(id, message, command, typeof(JsonElement), isCoreRequest: true, timeout, cancellationToken);
+            return Register(id, message, () => command, typeof(JsonElement), isCoreRequest: true, timeout, cancellationToken);
+        }
+
+        // A command that cannot be read must not cost the request its timeout.
+        private static string DescribeCommand(Func<string?>? command)
+        {
+            try
+            {
+                return command?.Invoke() ?? "unknown";
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Reading the command of a request failed: {ex.Message}");
+                return "unknown";
+            }
         }
 
         private PendingRequest Register(
             Guid id,
             string message,
-            string? command,
+            Func<string?>? command,
             Type resultType,
             bool isCoreRequest,
             TimeSpan timeout,
@@ -317,7 +350,7 @@ namespace Xrpl.Core
                 {
                     try
                     {
-                        this.RejectOwned(id, taskInfo, new TimeoutException($"Timeout for request '{command ?? "unknown"}' with id {id}"));
+                        this.RejectOwned(id, taskInfo, new TimeoutException($"Timeout for request '{DescribeCommand(command)}' with id {id}"));
                     }
                     catch (Exception ex)
                     {

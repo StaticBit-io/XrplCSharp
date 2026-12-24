@@ -52,7 +52,7 @@ namespace Xrpl.Client
 
         /// <summary>
         /// </summary>
-        public void Resolve(Guid id, BaseResponse response) => CoreComplete(id, EnvelopeOf(response), frame: null);
+        public void Resolve(Guid id, BaseResponse response) => CoreComplete(id, EnvelopeOf(response), response?._frame);
 
         /// <inheritdoc/>
         /// <remarks>
@@ -158,19 +158,11 @@ namespace Xrpl.Client
         // secret or seed (channel_authorize), and an exception message ends up in logs and crash reports.
         private static string? CommandOf(object request)
         {
-            try
+            return request switch
             {
-                return request switch
-                {
-                    IDictionary<string, object> dictionary when dictionary.TryGetValue("command", out object? value) => value?.ToString(),
-                    _ => request?.GetType().GetProperty("Command")?.GetValue(request) as string,
-                };
-            }
-            catch (Exception)
-            {
-                // A type can declare the property twice. That must not refuse a request that can be sent.
-                return null;
-            }
+                IDictionary<string, object> dictionary when dictionary.TryGetValue("command", out object? value) => value?.ToString(),
+                _ => request?.GetType().GetProperty("Command")?.GetValue(request) as string,
+            };
         }
 
         public XrplGRequest CreateGRequest<T, R>(
@@ -205,7 +197,7 @@ namespace Xrpl.Client
             string newRequest = JsonSerializer.Serialize(request, serializerOptions);
             string outgoingRequest = CoreApplyAdminCredentials(newRequest, adminCredentials);
 
-            return CoreRegister(newId, outgoingRequest, CommandOf(request), typeof(T), timeout, cancellationToken);
+            return CoreRegister(newId, outgoingRequest, () => CommandOf(request), typeof(T), timeout, cancellationToken);
         }
 
         /// <summary>
@@ -241,7 +233,7 @@ namespace Xrpl.Client
             string newRequest = JsonSerializer.Serialize(request, serializerOptions);
             string outgoingRequest = CoreApplyAdminCredentials(newRequest, adminCredentials);
 
-            return CoreRegister(newId, outgoingRequest, CommandOf(request), typeof(Dictionary<string, object>), timeout, cancellationToken);
+            return CoreRegister(newId, outgoingRequest, () => CommandOf(request), typeof(Dictionary<string, object>), timeout, cancellationToken);
         }
 
         /// <summary>

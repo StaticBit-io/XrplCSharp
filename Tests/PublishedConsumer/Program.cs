@@ -3,7 +3,8 @@
 // removed or changed its signature fails at JIT time with a Missing*/TypeLoad exception.
 // Each check is its own lambda, so one broken member does not hide the others, and its result must
 // equal the one the published package gives: a member can keep its signature and change what it does.
-// No connection is opened: the one attempt goes to a port where nothing listens.
+// No node is needed: one attempt goes to a port where nothing listens, one to a listener that never
+// answers the handshake.
 
 using System;
 using System.Collections.Generic;
@@ -12,6 +13,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -218,6 +221,35 @@ Check("Connection field by reference", "True", () =>
     ref ConnectionManager manager = ref c.connectionManager;
     manager = new ConnectionManager();
     return $"{ReferenceEquals(manager, c.connectionManager)}";
+});
+
+// When an attempt runs out of time the transport stops the timer that stands in the field. The attempt
+// is held open by a listener that does not answer, so the timer can be replaced in between.
+Check("a replaced timer is the one that is stopped", "started, replaced, disposed", () =>
+{
+    TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    Connection c = new Connection($"ws://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}", new ConnectionOptions
+    {
+        MaxReconnectAttempts = 1,
+        ConnectionAttemptTimeout = TimeSpan.FromSeconds(3),
+    });
+    Task connect = c.Connect(CancellationToken.None);
+    using TcpClient attempt = listener.AcceptTcpClient();
+    if (c.timer is not { Enabled: true })
+    {
+        return "no timer of an attempt";
+    }
+
+    using ManualResetEventSlim disposed = new ManualResetEventSlim();
+    System.Timers.Timer own = new System.Timers.Timer(TimeSpan.FromMinutes(10).TotalMilliseconds);
+    own.Disposed += (_, _) => disposed.Set();
+    c.timer = own;
+    string result = disposed.Wait(TimeSpan.FromSeconds(30)) ? "started, replaced, disposed" : "the replaced timer was not touched";
+    c.Disconnect().Wait(TimeSpan.FromSeconds(10));
+    listener.Stop();
+    FailureOf(connect);
+    return result;
 });
 
 Check("a replaced requestManager is used", "RanToCompletion", () =>
