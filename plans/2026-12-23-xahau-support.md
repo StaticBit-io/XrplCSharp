@@ -342,7 +342,7 @@ public abstract partial class LedgerConnection
     protected bool CoreHasWarningHandler => throw null!;
 
     protected Task CoreChangeServerAsync(string server, TransportOptions? options, CancellationToken cancellationToken) => throw null!;
-    protected Task<object> CoreSendAsync(Func<AdminCredentials?, PendingRequest> create, RequestFailurePolicy? policyOverride, CancellationToken cancellationToken) => throw null!;
+    protected Task<object> CoreSendAsync(Func<TransportOptions, PendingRequest> create, RequestFailurePolicy? policyOverride, CancellationToken cancellationToken) => throw null!;
     protected Task CoreRaiseErrorAsync(string? error, string? errorMessage, string? message, object? data) => throw null!;
     protected Task CoreRaiseWarningAsync(string warning, string? message) => throw null!;
 
@@ -357,9 +357,11 @@ public abstract partial class LedgerConnection
 
 public abstract partial class LedgerRequestManager
 {
+    protected LedgerRequestManager() => throw null!;
+
     // sessionId is null for a frame that did not come from a socket.
     protected internal (ResponseEnvelope Envelope, bool Handled) CoreHandleFrame(byte[] frame, long? sessionId) => throw null!;
-    protected PendingRequest CoreRegister(Guid id, string message, string? command, Type resultType, TimeSpan timeout, CancellationToken cancellationToken) => throw null!;
+    protected PendingRequest CoreRegister(Guid id, string message, Func<string?>? command, Type resultType, TimeSpan timeout, CancellationToken cancellationToken) => throw null!;
     protected void CoreComplete(Guid id, ResponseEnvelope envelope, byte[]? frame) => throw null!;
     protected static void CoreValidateTimeout(TimeSpan timeout) => throw null!;
     protected static string CoreApplyAdminCredentials(string json, AdminCredentials? credentials) => throw null!;
@@ -397,7 +399,7 @@ public readonly struct ResponseEnvelope
 ```
 
 - [ ] **Step 1:** Separate commit, no line changed otherwise: every moving type gets a file of its own, so that 3.3 is `git mv` only.
-- [ ] **Step 2:** `Connection : LedgerConnection`. `ConnectionOptions` stays nested, derives from `TransportOptions` and declares nothing. `config` returns `(ConnectionOptions)CoreOptions`; there is no second field. **The public fields `ws`, `timer`, `connectionManager` and `requestManager` stay declared here**: the runtime does not find a field in a base class, and an application compiled against 11.32.1 would fail. The overrides return them. `Base64Encode` and `Base64Decode` stay. `Request` and `GRequest` go through `CoreSendAsync`; `create` passes the token on and does not throw after `CoreRegister`. The base classes are `partial`: members that existed stay without nullable annotations, new ones stand in a file with `#nullable enable`.
+- [ ] **Step 2:** `Connection : LedgerConnection`. `ConnectionOptions` stays nested, derives from `TransportOptions` and declares nothing. `config` returns `(ConnectionOptions)CoreOptions`; there is no second field. **The public fields `ws`, `timer`, `connectionManager` and `requestManager` stay declared here**: the runtime does not find a field in a base class, and an application compiled against 11.32.1 would fail. The overrides return them. `Base64Encode` and `Base64Decode` stay. `Request` and `GRequest` go through `CoreSendAsync`; `create` gets the options as they are after the wait and takes the credentials and the default timeout from them; it passes the token on and does not throw after `CoreRegister`. The base classes are `partial`: members that existed stay without nullable annotations, new ones stand in a file with `#nullable enable`.
 - [ ] **Step 3:** `RequestManager : LedgerRequestManager` keeps its nested types and the signatures that return them. It overrides `CoreReadEnvelope` with the `ErrorResponse` it reads today and passes it on in `Document`. A `PendingRequest` keeps its manager and its own `TaskInfo`, and notes the session it is written on; `CoreHandleFrame` gets the session of the frame. Both are only carried here, 3.5 uses them.
 - [ ] **Step 4:** The keep-alive ping becomes a request of the transport itself, marked by `internal bool IsCoreRequest` on `TaskInfo`; the flag, never the result type, keeps it away from `CoreCreateResult`: `internal PendingRequest RegisterCore(string command, JsonObject parameters, TimeSpan timeout, AdminCredentials credentials, CancellationToken cancellationToken)`. The JSON it sends does not change, nor what counts as a good answer: `result` is an object, missing or null; an array or a scalar is a failed ping. The exception filters of the ping stay. Tests: `result: []` reconnects, and an `OnPing` handler that throws each of `OperationCanceledException`, `ObjectDisposedException`, `NotConnectedException` does not. Task 3.5 uses the same method.
 - [ ] **Step 5:** `TestURequestManagerCancellation` reads private fields of `RequestManager` by reflection. Give it `internal int PendingCount` and `internal int TimerCount` in the base instead. No other test changes.
@@ -475,7 +477,7 @@ public abstract partial class LedgerConnection
     protected virtual ValueTask<SessionAdmission> CoreAdmitSessionAsync(ISessionRequests session, CancellationToken cancellationToken) => new(SessionAdmission.Accepted);
 
     // Throws DisconnectedException unless this very session is live and admitted. Task 5.7 needs it.
-    protected Task<object> CoreSendAsync(long sessionId, Func<AdminCredentials?, PendingRequest> create) => throw null!;
+    protected Task<object> CoreSendAsync(long sessionId, Func<TransportOptions, PendingRequest> create) => throw null!;
 }
 ```
 
@@ -498,6 +500,10 @@ public abstract partial class LedgerConnection
 | `TestUStepThatThrowsOrHangs` | an exception, and a step that never completes and ignores its token, both count as `Retry` |
 | `TestUStepCompletesLate` | a given-up step that completes during the next one changes nothing, and its `session.SendAsync` throws |
 | `TestUAdmissionToken_CallbackBlocksOrThrows` | a callback on the token that calls `ChangeServer` from another thread and waits does not deadlock; one that throws is contained |
+| `TestUAdmissionToken_OutlivesAccepted` | after `Accepted` the token is not cancelled and can still be registered on; the end of the session cancels it |
+| `TestURejected_NobodyWaits` | a rejection that no caller awaits raises no `UnobservedTaskException` |
+| `TestULateFrame_BetweenCreateAndWrite` | a frame of the old socket with a reused id, arriving after `create` and before the write, does not complete the new request |
+| `TestURequest_RegisteredAfterServerSwitch` | a request checked on session A and registered after the switch fails with `DisconnectedException`, and server B receives nothing |
 | `TestUAdmissionRequests_CarryNoCredentials` | with `AdminUser` and `AdminPassword` set, the whole recorded `server_info` has neither, and nothing else arrives before the answer |
 | `TestUDelayedOnConnected_AcrossReconnect` | `OnConnected` of session A returns after an automatic reconnect opened B: no `Connected` status and no ping reach B before it is admitted, with a short `HealthCheckInterval` |
 | `TestUReusedId_OverTwoSockets` | the late answer of a retired socket does not complete a request of the new session with the same id |
@@ -507,8 +513,12 @@ public abstract partial class LedgerConnection
 | `TestUSessionNeverAdmitted_IsNotAnnounced` | neither `OnConnected` nor `OnSessionEnded` for it |
 | `TestUDefault_IsWhatItWas` | with the default method, order of events and release of requests are as recorded before |
 
-- [ ] **Step 2:** Section 6 of the types document is the contract: the places that take an open socket for a connection, the step, the verdict, the ping and the order of events. The state lives on `ConnectionSession`. It is read in `ShouldBeConnected`, `WaitForConnectionAsync` and `Connect`, and under `_transitionLock`, with the identity of the session, where a request is written. The public `IsConnected()` still speaks about the socket. The step runs after the message processor has started and before waiting callers are released; the reconnect loop waits for the verdict before it lets go of its counter.
-- [ ] **Step 3:** Run the tests of tasks 3.2 and 3.3 again. Expected: PASS. Commit `feat: admit a session before sending anything on it`.
+- [ ] **Step 2:** Section 6 of the types document is the contract: the places that take an open socket for a connection, the step, the verdict, the ping and the order of events. The state lives on `ConnectionSession`. It is read in `ShouldBeConnected`, `WaitForConnectionAsync` and `Connect`, and under `_transitionLock`, with the identity of the session, where a request is written. The public `IsConnected()` still speaks about the socket. The step runs after the message processor has started and before waiting callers are released; the reconnect loop waits for the verdict before it lets go of its counter. Three points that are easy to get wrong:
+  - The token of the step is cancelled only when the session ends or the step is given up, never by `Accepted`, and its source is disposed when the step has returned and the session has ended, not after one of the two.
+  - `CoreSendAsync` binds a request to its session right after `create`. `CoreHandleFrame` looks an id up once and completes or rejects exactly the entry it checked (done in 3.2). `create` of both overloads gets the options, read once.
+  - The shared signal carries the exception as its result, or its fault is observed, so that a rejection nobody awaits raises no `UnobservedTaskException`.
+- [ ] **Step 3:** `CHANGES.md` names the one visible change for XRPL: a request that passed the check on session A and is registered after a server switch has rejected what was pending fails with `DisconnectedException`, instead of being written to session B.
+- [ ] **Step 4:** Run the tests of tasks 3.2 and 3.3 again. Expected: PASS. Commit `feat: admit a session before sending anything on it`.
 
 ---
 
@@ -580,7 +590,7 @@ public class XahauClient : IXahauClient
 }
 ```
 
-- [ ] `XahauConnection` is `internal sealed`: the public `WebsocketSendAsync` of its base class would be a way around every check.
+- [ ] `XahauConnection` is `internal sealed`: the public `WebsocketSendAsync` of its base class would be a way around every check. In `create` it takes the credentials and the default timeout from the options it is given, never from `CoreOptions`, and it hands only its own options type to `CoreChangeServerAsync`.
 - [ ] `network_id` is in `result.info`, `native_currency_code` in `result` itself. Same id and `XAH`: accepted. Another value, or an answer without an id: rejected. An error such as `slowDown`, or no answer in 10 seconds: retry. The step uses `session.SendAsync` only. `Custom` throws for ids of 1024 and less.
 - [ ] Tests: a client for `Testnet` and a server that says 21337 throws and has sent nothing but `server_info`, recorded whole and without `admin_user` and `admin_password`; the same with the right id and `XRP`; an address in X-format whose test flag contradicts `IsTest` is refused.
 - [ ] Commit `feat(xahau): client bound to a network`.
@@ -678,7 +688,7 @@ internal static void SigningRules.Check(JsonObject transaction, XahauNetwork net
 
 **Interfaces:** Produces the public `ForeignNetworkException : XrplException`, whose message names the `Xahau` package; `internal readonly record struct NodeIdentity(uint? NetworkId, string? NativeCurrency)`, held on the session.
 
-- [ ] The identity is read with `ISessionRequests` started in `CoreAdmitSessionAsync`, which returns `Accepted` at once. `submit` and `submit_multisigned` go out with `CoreSendAsync(sessionId, create)` on the session whose identity was read. Test: the node changes between reading and writing, and the new one receives nothing.
+- [ ] The identity is read with `ISessionRequests` started in `CoreAdmitSessionAsync`, which returns `Accepted` at once. The reading does not use the token of the step; the end of the session rejects it. `submit` and `submit_multisigned` go out with `CoreSendAsync(sessionId, create)` on the session whose identity was read, with credentials and timeout from the options `create` is given. Test: the node changes between reading and writing, and the new one receives nothing.
 - [ ] The identity of the node is read once per session, automatic reconnects included, and only `submit` and `submit_multisigned` wait for it. Everything else is sent as today. `networkID` is updated from it after a reconnect too.
 - [ ] The transaction is checked **as it was given**, before `Submit` replaces `NetworkID`.
 - [ ] Tests, with a server that records: every row about `Xrpl` in 6.3; `Submit` with a transaction and with a dictionary that say 21337; a signed blob through `SubmitRequest`; `SubmitMulti`; `GRequest`, `AnyRequest` and `Request` with a dictionary; a node with id 5000 that says `XAH`; a reconnect from an XRPL node to one that says `XAH`, with a `submit` waiting. Reading from such a node works and raises `OnWarning` once per session.

@@ -28,12 +28,7 @@ using Submit = Xrpl.Models.Transactions.Submit;
 namespace Xrpl.Client
 {
 
-    public delegate Task OnError(string error, string errorMessage, string message, object data);
-    public delegate Task OnWarning(string warning, string message);
     public delegate Task OnServerWarning(List<RippleResponseWarning> warning, string message);
-    public delegate Task OnConnected();
-    public delegate Task OnDisconnect(int? code, string? description);
-    public delegate Task OnPing(string ping);
     public delegate Task OnLedgerClosed(LedgerStream response);
     public delegate Task OnTransaction(TransactionStream response);
     public delegate Task OnValidationReceived(ValidationStream response);
@@ -43,32 +38,6 @@ namespace Xrpl.Client
     public delegate Task OnPathFind(PathFindStream response);
     public delegate Task OnBookChanges(BookChangesStream response);
     public delegate Task OnServerStatus(ServerStatusStream response);
-
-    /// <summary>
-    /// Why the connection session ended.
-    /// </summary>
-    public enum SessionEndReason
-    {
-        /// <summary>
-        /// The connection dropped, or the SDK tore it down itself to reconnect after a ping
-        /// timeout or a network drop.
-        /// </summary>
-        ConnectionLost,
-
-        /// <summary>The caller moved to another server with <c>ChangeServer</c>.</summary>
-        ServerChanged,
-
-        /// <summary>The caller closed the connection with <c>Disconnect</c>.</summary>
-        UserDisconnected,
-    }
-
-    /// <summary>
-    /// A connection session has ended. Everything the node held against that connection - the
-    /// subscriptions above all - went with it.
-    /// </summary>
-    /// <param name="reason">What ended the session.</param>
-    /// <param name="description">Human-readable detail, for logs.</param>
-    public delegate Task OnSessionEnded(SessionEndReason reason, string description);
 
 
     public interface IXrplClient : IDisposable
@@ -89,7 +58,7 @@ namespace Xrpl.Client
         /// </summary>
         /// <remarks>
         /// Non-zero means events reached this client and never reached its handlers. The queue in
-        /// front of them is bounded (<see cref="Connection.ConnectionOptions.StreamMessageQueueCapacity"/>)
+        /// front of them is bounded (<see cref="Xrpl.Core.TransportOptions.StreamMessageQueueCapacity"/>)
         /// and drops the oldest when full, so a slow handler costs events instead of stalling the
         /// socket - silently, until something reads this. A consumer building state from the
         /// stream should treat any increase as a signal that its state has drifted.
@@ -120,7 +89,7 @@ namespace Xrpl.Client
         /// </remarks>
         long StaleSessionFramesDropped => connection.StaleSessionFramesDropped;
 
-        /// <inheritdoc cref="Connection.WaitForConnectionOutcomeAsync"/>
+        /// <inheritdoc cref="Xrpl.Core.LedgerConnection.WaitForConnectionOutcomeAsync"/>
         /// <remarks>
         /// Defaulted, like <see cref="DroppedStreamMessages"/>: forwarding to
         /// <see cref="connection"/> is the only implementation that means anything, and an external
@@ -834,7 +803,7 @@ namespace Xrpl.Client
         /// <inheritdoc />
         public long DroppedStreamMessages => connection.DroppedStreamMessages;
 
-        /// <inheritdoc cref="Connection.WaitForConnectionOutcomeAsync"/>
+        /// <inheritdoc cref="Xrpl.Core.LedgerConnection.WaitForConnectionOutcomeAsync"/>
         public Task<ConnectionWaitOutcome> WaitForConnectionOutcomeAsync(
             TimeSpan? timeout = null,
             CancellationToken cancellationToken = default) =>

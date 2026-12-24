@@ -41,6 +41,18 @@ namespace Xrpl.Client
         /// </summary>
         internal System.Timers.Timer TimeoutTimer { get; set; }
 
+        /// <summary>
+        /// Whether the transport itself made the request. This flag alone keeps its response away
+        /// from the library that reads results; the result type says nothing, since a caller may
+        /// ask for the same one.
+        /// </summary>
+        internal bool IsCoreRequest { get; set; }
+
+        /// <summary>
+        /// The session the request was written on, or null while it was not written by a connection.
+        /// </summary>
+        internal long? SessionId { get; set; }
+
         public TaskInfo()
         {
             RemoveUponCompletion = true;

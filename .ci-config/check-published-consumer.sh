@@ -24,6 +24,13 @@ dotnet build Tests/PublishedConsumer/PublishedConsumer.csproj -c Release -o "$ap
 echo "Published assemblies, before the swap:"
 (cd "$app" && sha256sum Xrpl*.dll)
 
+# On the published package first: an expected value that is not the published one proves nothing.
+dotnet "$app/PublishedConsumer.dll" > "$work/published.log" || {
+    cat "$work/published.log"
+    echo "::error::the checks expect something the published package does not give"
+    exit 1
+}
+
 # A published Xrpl assembly the repository no longer produces must not stay behind and satisfy
 # the consumer: an upgraded application would not have it either.
 rm "$app"/Xrpl*.dll

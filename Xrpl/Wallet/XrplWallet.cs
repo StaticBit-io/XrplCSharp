@@ -98,11 +98,6 @@ namespace Xrpl.Wallet
             return transaction;
         }
     }
-    public enum TextWalletKdf
-    {
-        Sha256 = 0,
-        Pbkdf2 = 1,
-    }
 
     public class XrplWallet
     {
