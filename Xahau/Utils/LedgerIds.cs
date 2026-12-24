@@ -57,24 +57,25 @@ public static class LedgerIds
     /// <summary>The id of the <c>AccountRoot</c> of an account.</summary>
     /// <param name="account">The account.</param>
     public static string AccountRoot(string account)
-        => throw new NotImplementedException();
+        => Hash(Space.Account, AccountId(account, nameof(account)));
 
     /// <summary>The id of the <c>SignerList</c> of an account.</summary>
     /// <param name="account">The account that the list signs for.</param>
     public static string SignerList(string account)
-        => throw new NotImplementedException();
+        // An account has one list, number 0.
+        => Hash(Space.SignerList, AccountId(account, nameof(account)), new byte[4]);
 
     /// <summary>The id of an <c>Offer</c> made by a transaction with a sequence or a ticket.</summary>
     /// <param name="account">The account that placed the offer.</param>
     /// <param name="sequence">The sequence, or ticket sequence, of the transaction that placed it.</param>
     public static string Offer(string account, uint sequence)
-        => throw new NotImplementedException();
+        => Hash(Space.Offer, AccountId(account, nameof(account)), Number(sequence));
 
     /// <summary>The id of an <c>Offer</c> made by an emitted or time-sequenced transaction.</summary>
     /// <param name="account">The account that placed the offer.</param>
     /// <param name="transactionId">The id of the transaction that placed it.</param>
     public static string Offer(string account, string transactionId)
-        => throw new NotImplementedException();
+        => Hash(Space.Offer, AccountId(account, nameof(account)), Hash256(transactionId, nameof(transactionId)));
 
     /// <summary>The id of the <c>RippleState</c> (trust line) of two accounts in a currency.</summary>
     /// <param name="account1">One side of the line.</param>
@@ -84,43 +85,58 @@ public static class LedgerIds
     /// </param>
     /// <exception cref="ArgumentException">The currency is the native one, which has no trust lines.</exception>
     public static string RippleState(string account1, string account2, string currency)
-        => throw new NotImplementedException();
+    {
+        byte[] low = AccountId(account1, nameof(account1));
+        byte[] high = AccountId(account2, nameof(account2));
+        if (low.AsSpan().SequenceCompareTo(high) > 0)
+            (low, high) = (high, low);
+
+        return Hash(Space.RippleState, low, high, Currency(currency, nameof(currency)));
+    }
 
     /// <summary>The id of an <c>Escrow</c> made by a transaction with a sequence or a ticket.</summary>
     /// <param name="account">The account that created the escrow.</param>
     /// <param name="sequence">The sequence, or ticket sequence, of the transaction that created it.</param>
     public static string Escrow(string account, uint sequence)
-        => throw new NotImplementedException();
+        => Hash(Space.Escrow, AccountId(account, nameof(account)), Number(sequence));
 
     /// <summary>The id of an <c>Escrow</c> made by an emitted or time-sequenced transaction.</summary>
     /// <param name="account">The account that created the escrow.</param>
     /// <param name="transactionId">The id of the transaction that created it.</param>
     public static string Escrow(string account, string transactionId)
-        => throw new NotImplementedException();
+        => Hash(Space.Escrow, AccountId(account, nameof(account)), Hash256(transactionId, nameof(transactionId)));
 
     /// <summary>The id of a <c>PayChannel</c> made by a transaction with a sequence or a ticket.</summary>
     /// <param name="account">The account that pays through the channel.</param>
     /// <param name="destination">The account that is paid.</param>
     /// <param name="sequence">The sequence, or ticket sequence, of the transaction that created it.</param>
     public static string PayChannel(string account, string destination, uint sequence)
-        => throw new NotImplementedException();
+        => Hash(
+            Space.PayChannel,
+            AccountId(account, nameof(account)),
+            AccountId(destination, nameof(destination)),
+            Number(sequence));
 
     /// <summary>The id of a <c>PayChannel</c> made by an emitted or time-sequenced transaction.</summary>
     /// <param name="account">The account that pays through the channel.</param>
     /// <param name="destination">The account that is paid.</param>
     /// <param name="transactionId">The id of the transaction that created it.</param>
     public static string PayChannel(string account, string destination, string transactionId)
-        => throw new NotImplementedException();
+        => Hash(
+            Space.PayChannel,
+            AccountId(account, nameof(account)),
+            AccountId(destination, nameof(destination)),
+            Hash256(transactionId, nameof(transactionId)));
 
     /// <summary>The id of the <c>Hook</c> object of an account, which lists the hooks installed on it.</summary>
     /// <param name="account">The account.</param>
     public static string Hook(string account)
-        => throw new NotImplementedException();
+        => Hash(Space.Hook, AccountId(account, nameof(account)));
 
     /// <summary>The id of the <c>HookDefinition</c> of a hook's code.</summary>
     /// <param name="hookHash">The <c>HookHash</c> of the code, 32 bytes in hex.</param>
     public static string HookDefinition(string hookHash)
-        => throw new NotImplementedException();
+        => Hash(Space.HookDefinition, Hash256(hookHash, nameof(hookHash)));
 
     /// <summary>The id of one <c>HookState</c> entry.</summary>
     /// <param name="account">The account that holds the state.</param>
@@ -130,41 +146,48 @@ public static class LedgerIds
     /// </param>
     /// <param name="ns">The namespace, 32 bytes in hex.</param>
     public static string HookState(string account, string key, string ns)
-        => throw new NotImplementedException();
+        => Hash(
+            Space.HookState,
+            AccountId(account, nameof(account)),
+            Hash256(key, nameof(key)),
+            Hash256(ns, nameof(ns)));
 
     /// <summary>The id of the first page of the <c>DirectoryNode</c> that lists an account's state in a namespace.</summary>
     /// <param name="account">The account that holds the state.</param>
     /// <param name="ns">The namespace, 32 bytes in hex.</param>
     public static string HookStateDirectory(string account, string ns)
-        => throw new NotImplementedException();
+        => Hash(Space.HookStateDirectory, AccountId(account, nameof(account)), Hash256(ns, nameof(ns)));
 
     /// <summary>The id of the <c>EmittedTxn</c> object that holds a transaction a hook emitted.</summary>
     /// <param name="id">The id of the emitted transaction, 32 bytes in hex.</param>
     public static string EmittedTransaction(string id)
-        => throw new NotImplementedException();
+        => Hash(Space.EmittedTransaction, Hash256(id, nameof(id)));
 
     /// <summary>The id of the first page of the <c>DirectoryNode</c> that lists the emitted transactions.</summary>
     public static string EmittedDirectory()
-        => throw new NotImplementedException();
+        => Hash(Space.EmittedDirectory);
 
     /// <summary>The id of a <c>URIToken</c>.</summary>
     /// <param name="issuer">The account that minted the token.</param>
     /// <param name="uri">The bytes of the token's <c>URI</c>.</param>
     public static string UriToken(string issuer, byte[] uri)
-        => throw new NotImplementedException();
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        return Hash(Space.UriToken, AccountId(issuer, nameof(issuer)), uri);
+    }
 
     /// <summary>The id of the <c>ImportVLSequence</c> of a validator list publisher.</summary>
     /// <param name="publicKey">The publisher's key, 33 bytes in hex, starting with <c>ED</c>, <c>02</c> or <c>03</c>.</param>
     public static string ImportVlSequence(string publicKey)
-        => throw new NotImplementedException();
+        => Hash(Space.ImportVlSequence, PublicKey(publicKey, nameof(publicKey)));
 
     /// <summary>The id of the <c>UNLReport</c>, of which a ledger has one.</summary>
     public static string UnlReport()
-        => throw new NotImplementedException();
+        => Hash(Space.UnlReport);
 
     /// <summary>The id of the <c>Random</c> object, of which a ledger has one.</summary>
     public static string Random()
-        => throw new NotImplementedException();
+        => Hash(Space.Random);
 
     /// <summary>The id of a <c>Cron</c> object.</summary>
     /// <param name="startTime">The <c>StartTime</c> of the object, in seconds since the Ripple epoch.</param>
@@ -177,21 +200,133 @@ public static class LedgerIds
     /// time and the owner, so that ids of different times sort by time.
     /// </remarks>
     public static string Cron(uint startTime, string? account)
-        => throw new NotImplementedException();
+    {
+        byte[] id = new byte[HashBytes];
+        Digest(Space.Cron).AsSpan(0, 8).CopyTo(id);
+        BinaryPrimitives.WriteUInt32BigEndian(id.AsSpan(8), startTime);
+        if (account is not null)
+            Digest(Space.Cron, Number(startTime), AccountId(account, nameof(account))).AsSpan(0, 20).CopyTo(id.AsSpan(12));
+
+        return Convert.ToHexString(id);
+    }
 
     /// <summary>The id of the <c>AppLoader</c> of an account.</summary>
     /// <param name="account">The owner.</param>
     public static string AppLoader(string account)
-        => throw new NotImplementedException();
+        => Hash(Space.AppLoader, AccountId(account, nameof(account)));
 
     /// <summary>The id of the on-ledger <c>Manifest</c> of a validator.</summary>
     /// <param name="publicKey">
     /// The master key, the manifest's <c>PublicKey</c>: 33 bytes in hex, starting with <c>ED</c>, <c>02</c> or <c>03</c>.
     /// </param>
     public static string Manifest(string publicKey)
-        => throw new NotImplementedException();
+        => Hash(Space.Manifest, PublicKey(publicKey, nameof(publicKey)));
 
     /// <summary>The id of the first page of the <c>DirectoryNode</c> that lists the on-ledger manifests.</summary>
     public static string ManifestDirectory()
-        => throw new NotImplementedException();
+        => Hash(Space.ManifestDirectory);
+
+    private static string Hash(Space space, params byte[][] parts)
+        => Convert.ToHexString(Digest(space, parts));
+
+    private static byte[] Digest(Space space, params byte[][] parts)
+    {
+        int length = 2;
+        foreach (byte[] part in parts)
+            length += part.Length;
+
+        byte[] input = new byte[length];
+        BinaryPrimitives.WriteUInt16BigEndian(input, (ushort)space);
+        int offset = 2;
+        foreach (byte[] part in parts)
+        {
+            part.CopyTo(input, offset);
+            offset += part.Length;
+        }
+
+        return Sha512.Half(input);
+    }
+
+    private static byte[] Number(uint value)
+    {
+        byte[] bytes = new byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
+        return bytes;
+    }
+
+    private static byte[] AccountId(string address, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(address, parameter);
+        if (!XrplCodec.IsValidClassicAddress(address))
+            throw new ArgumentException($"'{address}' is not a classic address.", parameter);
+
+        return XrplCodec.DecodeAccountID(address);
+    }
+
+    private static byte[] Hash256(string hex, string parameter)
+        => Hex(hex, HashBytes, parameter);
+
+    private static byte[] PublicKey(string hex, string parameter)
+    {
+        byte[] key = Hex(hex, PublicKeyBytes, parameter);
+        if (key[0] is not (0xED or 0x02 or 0x03))
+            throw new ArgumentException("A public key starts with ED, 02 or 03.", parameter);
+
+        return key;
+    }
+
+    private static byte[] Hex(string hex, int length, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(hex, parameter);
+        if (hex.Length == length * 2)
+        {
+            bool isHex = true;
+            foreach (char c in hex)
+                isHex &= char.IsAsciiHexDigit(c);
+
+            if (isHex)
+                return Convert.FromHexString(hex);
+        }
+
+        throw new ArgumentException($"Expected {length} bytes as {length * 2} hex digits.", parameter);
+    }
+
+    private static byte[] Currency(string currency, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(currency, parameter);
+        byte[] bytes;
+        if (currency.Length == 3)
+        {
+            bytes = new byte[CurrencyBytes];
+            for (int i = 0; i < currency.Length; i++)
+            {
+                if (!CurrencyCodeCharacters.Contains(currency[i]))
+                    throw new ArgumentException($"'{currency}' is not a currency code.", parameter);
+
+                bytes[12 + i] = (byte)currency[i];
+            }
+        }
+        else
+        {
+            bytes = Hex(currency, CurrencyBytes, parameter);
+        }
+
+        if (IsNativeOrReserved(bytes))
+            throw new ArgumentException("The native currency XAH has no trust lines.", parameter);
+
+        return bytes;
+    }
+
+    // Twenty zero bytes are XAH itself. The node also reserves the code "XAH", in any case of its letters.
+    private static bool IsNativeOrReserved(byte[] currency)
+    {
+        if (currency.AsSpan().IndexOfAnyExcept((byte)0) < 0)
+            return true;
+
+        return currency.AsSpan(0, 12).IndexOfAnyExcept((byte)0) < 0
+            && currency.AsSpan(15).IndexOfAnyExcept((byte)0) < 0
+            && (currency[12] & 0xDF) == 'X'
+            && (currency[13] & 0xDF) == 'A'
+            && (currency[14] & 0xDF) == 'H';
+    }
 }
