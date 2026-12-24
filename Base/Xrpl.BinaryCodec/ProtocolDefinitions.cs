@@ -42,8 +42,13 @@ namespace Xrpl.BinaryCodec
         private readonly Table<LedgerEntryType> _ledgerEntryTypes;
         private readonly Table<EngineResult> _transactionResults;
 
+        private readonly Currency _sharedNative;
+        private readonly Field _flags;
+        private readonly Field _hash;
+        private readonly Field _index;
+
         // Filled as fields are met, because the static tables can still grow after the XRP Ledger set is made. A race
-        // writes the same codec twice.
+        // writes the same codec twice. Fields are equal only when they are the same object.
         private readonly ConcurrentDictionary<Field, FieldCodec> _codecs = new ConcurrentDictionary<Field, FieldCodec>();
 
         private ProtocolDefinitions(
@@ -52,9 +57,15 @@ namespace Xrpl.BinaryCodec
             Table<TransactionType> transactionTypes,
             Table<LedgerEntryType> ledgerEntryTypes,
             Table<EngineResult> transactionResults,
-            Currency native)
+            Currency sharedNative,
+            Field flags,
+            Field hash,
+            Field index)
         {
-            Native = native;
+            _sharedNative = sharedNative;
+            _flags = flags;
+            _hash = hash;
+            _index = index;
             Permissions = rules.NamedPermissions ? new PermissionNames(transactionTypes.Items) : null;
             _rules = rules;
             _fields = fields;
@@ -64,6 +75,10 @@ namespace Xrpl.BinaryCodec
         }
 
         /// <summary>The XRP Ledger tables built into this library. The objects are the public static ones, such as <see cref="Field.Flags"/>.</summary>
+        /// <remarks>
+        /// The first object, parser or value the codec makes for the XRP Ledger already uses this set. To take effect, a
+        /// replacement of a public <c>Values</c> member such as <see cref="EngineResult.Values"/> has to come before that.
+        /// </remarks>
         public static ProtocolDefinitions Xrpl
         {
             [XrplFacade]
@@ -108,15 +123,22 @@ namespace Xrpl.BinaryCodec
         /// <summary>The names of permissions, or <c>null</c> when <c>PermissionValue</c> is a plain number.</summary>
         internal PermissionNames Permissions { get; }
 
-        /// <summary>The native currency: twenty zero bytes that are written as <see cref="NativeCurrencyCode"/>.</summary>
-        internal Currency Native { get; }
+        /// <summary>
+        /// The native currency: twenty zero bytes that are written as <see cref="NativeCurrencyCode"/>. The XRP Ledger's
+        /// is always <see cref="Currency.Xrp"/>. A parsed set makes a new one each time, because its bytes can be changed.
+        /// </summary>
+        internal Currency Native => _sharedNative ?? new Currency(new byte[20], NativeCurrencyCode);
 
-        /// <summary>Finds a field this library itself needs.</summary>
-        /// <exception cref="KeyNotFoundException">The definitions have no field of this name.</exception>
-        internal Field GetField(string name)
-            => TryGetField(name, out Field field)
-                ? field
-                : throw new KeyNotFoundException($"The definitions have no field '{name}'.");
+        // The fields this library itself needs. They are held and not looked up, because a caller can register another
+        // field under one of these names.
+        internal Field FlagsField => _flags ?? throw NoField("Flags");
+
+        internal Field HashField => _hash ?? throw NoField("hash");
+
+        internal Field IndexField => _index ?? throw NoField("index");
+
+        private static KeyNotFoundException NoField(string name)
+            => new KeyNotFoundException($"The definitions have no field '{name}'.");
 
         /// <summary>
         /// The field of this set that has the name and the code of <paramref name="field"/>, which can come from
@@ -230,7 +252,10 @@ namespace Xrpl.BinaryCodec
                 new Table<TransactionType>(TransactionType.Values),
                 new Table<LedgerEntryType>(LedgerEntryType.Values),
                 new Table<EngineResult>(EngineResult.Values),
-                Currency.Xrp);
+                Currency.Xrp,
+                Field.Flags,
+                Field.hash,
+                Field.index);
         }
 
         /// <summary>One table by name and by code, over either a live static enumeration or private dictionaries.</summary>
@@ -403,9 +428,15 @@ namespace Xrpl.BinaryCodec
                         ReadCodes(sections, "TRANSACTION_TYPES", -1, ushort.MaxValue, TransactionType.CreateUnregistered),
                         ReadCodes(sections, "LEDGER_ENTRY_TYPES", -1, ushort.MaxValue, LedgerEntryType.CreateUnregistered),
                         ReadCodes(sections, "TRANSACTION_RESULTS", short.MinValue, byte.MaxValue, EngineResult.CreateUnregistered),
-                        new Currency(new byte[20], rules.NativeCurrencyCode));
+                        sharedNative: null,
+                        flags: Find(fields, "Flags"),
+                        hash: Find(fields, "hash"),
+                        index: Find(fields, "index"));
                 }
             }
+
+            private static Field Find(Table<Field> fields, string name)
+                => fields.TryGet(name, out Field field) ? field : null;
 
             private static Dictionary<string, JsonElement> Members(JsonElement element, string what)
             {

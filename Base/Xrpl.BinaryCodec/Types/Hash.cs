@@ -33,8 +33,13 @@ namespace Xrpl.BinaryCodec.Types
         /// <param name="sink"> Bytes Sink </param>
         public void ToBytes(IBytesSink sink)
         {
-            sink.Put(Buffer);
+            sink.Put(BytesForSink());
         }
+
+        /// <summary>
+        /// The bytes to hand to a sink, whose owner can change them. A value that many objects share gives a copy.
+        /// </summary>
+        internal virtual byte[] BytesForSink() => Buffer;
         /// <summary> hash to json string </summary>
         public JsonNode ToJson() => JsonValue.Create(ToString());
 

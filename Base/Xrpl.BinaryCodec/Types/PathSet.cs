@@ -269,7 +269,7 @@ namespace Xrpl.BinaryCodec.Types
                     buffer.Put(hop.Type);
                     if (hop.HasAccount())
                     {
-                        buffer.Put(hop.Account.Buffer);
+                        buffer.Put(hop.Account.BytesForSink());
                     }
                     if (hop.HasMpt())
                     {
@@ -277,11 +277,11 @@ namespace Xrpl.BinaryCodec.Types
                     }
                     if (hop.HasCurrency())
                     {
-                        buffer.Put(hop.Currency.Buffer);
+                        buffer.Put(hop.Currency.BytesForSink());
                     }
                     if (hop.HasIssuer())
                     {
-                        buffer.Put(hop.Issuer.Buffer);
+                        buffer.Put(hop.Issuer.BytesForSink());
                     }
                 }
             }

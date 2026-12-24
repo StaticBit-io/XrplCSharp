@@ -11,8 +11,16 @@ namespace Xrpl.BinaryCodec.ShaMapTree
         public readonly StObject Meta;
         public readonly uint LedgerIndex;
 
+        /// <exception cref="ProtocolMismatchException">The transaction and the metadata are of different networks.</exception>
         public TransactionResult(StObject tx, StObject meta, uint ledgerIndex=0)
         {
+            if (tx != null && meta != null && !ReferenceEquals(tx.Definitions, meta.Definitions))
+            {
+                throw new ProtocolMismatchException(
+                    $"The transaction was made with the {tx.Definitions.NativeCurrencyCode} definitions, "
+                    + $"and its metadata with other {meta.Definitions.NativeCurrencyCode} definitions.");
+            }
+
             Tx = tx;
             Meta = meta;
             LedgerIndex = ledgerIndex;
@@ -52,7 +60,7 @@ namespace Xrpl.BinaryCodec.ShaMapTree
 
         public Hash256 Hash()
         {
-            return (Hash256)Tx.Get("hash");
+            return (Hash256)Tx.Fields[Tx.Definitions.HashField];
         }
     }
 
@@ -63,7 +71,7 @@ namespace Xrpl.BinaryCodec.ShaMapTree
             var hash = reader.ReadHash256();
             var txn = reader.ReadVlStObject();
             var meta = reader.ReadVlStObject();
-            txn.Set("hash", hash);
+            txn.Fields[txn.Definitions.HashField] = hash;
             return new TransactionResult(txn, meta, ledgerIndex);
         }
     }

@@ -245,6 +245,8 @@ namespace Xrpl.BinaryCodec.Types
             JsonObject json = new JsonObject();
             foreach (KeyValuePair<Field, ISerializedType> pair in Fields)
             {
+                Definitions.Own(pair.Key);
+                RequireOwnValue(pair.Key, pair.Value);
                 if (pair.Value is Uint64 u64 && Definitions.IsDecimalUInt64(pair.Key))
                 {
                     json[(string)pair.Key] = JsonValue.Create(u64.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -271,32 +273,36 @@ namespace Xrpl.BinaryCodec.Types
         public void ToBytes(IBytesSink to, Func<Field, bool> p)
         {
             var serializer = new BinarySerializer(to);
-            foreach (var pair in Fields
-                         .OrderBy(pair => pair.Key.Ordinal)
-                         .Where(pair => pair.Key.IsSerialised && (p == null || p(pair.Key))))
+            foreach (KeyValuePair<Field, ISerializedType> pair in Fields.OrderBy(pair => pair.Key.Ordinal))
             {
-                RequireOwn(pair.Key, pair.Value);
-                serializer.Add(pair.Key, pair.Value);
+                // What is signed, and whether it is written at all, goes by the field of this network. The key can be
+                // another object with the same name and code and other flags.
+                Field field = Definitions.Own(pair.Key);
+                if (!field.IsSerialised || (p != null && !p(field)))
+                {
+                    continue;
+                }
+                RequireOwnValue(field, pair.Value);
+                serializer.Add(field, pair.Value);
             }
         }
 
         /// <summary>
-        /// Refuses a field, a type or a nested object of another network. <see cref="Fields"/> and the elements of an
-        /// array can be changed without passing by this class, so the last check is where the bytes are written.
+        /// Refuses a type code or a nested object of another network. <see cref="Fields"/> and the elements of an
+        /// array can be changed without passing by this class, so the last check is where the bytes or the JSON are written.
         /// </summary>
-        /// <exception cref="ProtocolMismatchException">The field or its value belongs to another network.</exception>
-        private void RequireOwn(Field field, ISerializedType value)
+        /// <exception cref="ProtocolMismatchException">The value belongs to another network.</exception>
+        private void RequireOwnValue(Field field, ISerializedType value)
         {
-            Definitions.Own(field);
             switch (value)
             {
                 case StObject nested:
-                    RequireOwn(field, nested);
+                    RequireOwnObject(field, nested);
                     break;
                 case StArray array:
                     foreach (StObject element in array)
                     {
-                        RequireOwn(field, element);
+                        RequireOwnObject(field, element);
                     }
                     break;
                 case TransactionType type:
@@ -311,7 +317,7 @@ namespace Xrpl.BinaryCodec.Types
             }
         }
 
-        private void RequireOwn(Field field, StObject nested)
+        private void RequireOwnObject(Field field, StObject nested)
         {
             if (!ReferenceEquals(nested.Definitions, Definitions))
             {
@@ -356,12 +362,6 @@ namespace Xrpl.BinaryCodec.Types
         /// </summary>
         private Field OwnKey(Field field)
             => Definitions.Own(field ?? throw new ArgumentNullException(nameof(field)));
-
-        /// <summary>Reads a field this library itself needs.</summary>
-        internal ISerializedType Get(string name) => Fields[Definitions.GetField(name)];
-
-        /// <summary>Writes a field this library itself needs.</summary>
-        internal void Set(string name, ISerializedType value) => Fields[Definitions.GetField(name)] = value;
         /// <summary>
         /// Signing this data
         /// </summary>
@@ -570,7 +570,7 @@ namespace Xrpl.BinaryCodec.Types
         /// <returns></returns>
         public StObject SetFlag(uint flags)
         {
-            Field field = Definitions.GetField("Flags");
+            Field field = Definitions.FlagsField;
             if (Fields.TryGetValue(field, out ISerializedType current))
             {
                 flags |= (Uint32)current;
@@ -587,9 +587,10 @@ namespace Xrpl.BinaryCodec.Types
             var filtered = new SortedDictionary<Field, ISerializedType>(FieldKeyComparer.Instance);
             foreach (var field in sto.Fields)
             {
-                if (field.Key.IsSigningField)
+                Field own = sto.Definitions.Own(field.Key);
+                if (own.IsSigningField)
                 {
-                    filtered.Add(field.Key, field.Value);
+                    filtered.Add(own, field.Value);
                 }
             }
             sto.Fields = filtered;

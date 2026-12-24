@@ -35,7 +35,7 @@ namespace Xrpl.BinaryCodec.ShaMapTree
 
         public Hash256 Index()
         {
-            return (Hash256)Entry.Get("index");
+            return (Hash256)Entry.Fields[Entry.Definitions.IndexField];
         }
     }
     public static class LedgerEntryReader
@@ -44,7 +44,7 @@ namespace Xrpl.BinaryCodec.ShaMapTree
         {
             var index = reader.ReadHash256();
             var obj = reader.ReadVlStObject();
-            obj.Set("index", index);
+            obj.Fields[obj.Definitions.IndexField] = index;
             return new LedgerEntry(obj);
         }
     }

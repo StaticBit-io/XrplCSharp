@@ -100,7 +100,7 @@ namespace Xrpl.BinaryCodec.Types
                 seqBytes[3] = mptIdBytes[0];
 
                 sink.Put(account);        // 20 bytes: AccountID from MPTID
-                sink.Put(NoAccountBytes);  // 20 bytes: noAccount() = uint160{1}
+                sink.Put((byte[])NoAccountBytes.Clone());  // 20 bytes: noAccount() = uint160{1}
                 sink.Put(seqBytes);        // 4 bytes: sequence (raw bytes from MPTID)
             }
             else

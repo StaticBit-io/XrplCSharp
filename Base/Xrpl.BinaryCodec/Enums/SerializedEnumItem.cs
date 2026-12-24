@@ -13,7 +13,15 @@ namespace Xrpl.BinaryCodec.Enums
         protected readonly byte[] Bytes; 
         public void ToBytes(IBytesSink sink)
         {
-            sink.Put(Bytes);
+            // A code below zero has no byte form. The XRP Ledger's entries have always been cut to their low bytes,
+            // which turns some results into others, and existing callers keep that.
+            if (IsParsed && (Ordinal < 0 || Ordinal >= 1 << (8 * Bytes.Length)))
+            {
+                throw new BinaryCodecException($"The code {Ordinal} of '{Name}' cannot be written in {Bytes.Length} byte(s).");
+            }
+
+            // A copy: every value with this code is this one object, and the sink's owner can change what it got.
+            sink.Put((byte[])Bytes?.Clone());
         }
 
         public JsonNode ToJson()

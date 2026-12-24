@@ -1,27 +1,34 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
-using System.Reflection.Metadata;
-using System.Reflection.Metadata.Ecma335;
-using System.Reflection.PortableExecutable;
+using System.Runtime.CompilerServices;
+
+using Xrpl.BinaryCodec;
+using Xrpl.BinaryCodec.Enums;
+using Xrpl.BinaryCodec.Types;
 
 namespace XrplTests.BinaryCodecLib
 {
     /// <summary>
-    /// Reads the IL of the codec and lists every place that uses something meaning the XRP Ledger: a member with
-    /// <c>[XrplFacade]</c>, a static entry of the XRPL tables, the static native currency or its code.
+    /// Reads the IL of the given types and lists every place that uses something meaning the XRP Ledger: a member with
+    /// <c>[XrplFacade]</c>, a static entry of the XRPL tables, the static native currency or its code, and a generic
+    /// activation that can run such a constructor.
     /// </summary>
-    internal sealed class XrplStaticUses : IDisposable
+    /// <remarks>
+    /// Tokens are resolved by the runtime, so calls into generic types and from another assembly are followed too.
+    /// Members are named with their parameter types: an exception for one overload is none for another.
+    /// </remarks>
+    internal sealed class XrplStaticUses
     {
-        private const string AttributeName = "XrplFacadeAttribute";
+        private const BindingFlags Declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static
+            | BindingFlags.Instance | BindingFlags.DeclaredOnly;
 
         /// <summary>Types whose static fields are the XRP Ledger's tables and their entries.</summary>
-        private static readonly HashSet<string> TableTypes = new HashSet<string>
+        private static readonly HashSet<Type> TableTypes = new HashSet<Type>
         {
-            "Field", "TransactionType", "LedgerEntryType", "EngineResult",
+            typeof(Field), typeof(TransactionType), typeof(LedgerEntryType), typeof(EngineResult),
         };
 
         private static readonly HashSet<string> OtherStatics = new HashSet<string>
@@ -34,54 +41,45 @@ namespace XrplTests.BinaryCodecLib
             .Select(field => (OpCode)field.GetValue(null)!)
             .ToDictionary(code => code.Value);
 
-        private readonly PEReader _file;
-        private readonly MetadataReader _metadata;
+        private readonly IReadOnlyList<MethodBase> _methods;
 
-        public XrplStaticUses(Assembly assembly)
+        public XrplStaticUses(IEnumerable<Type> types)
         {
-            _file = new PEReader(File.OpenRead(assembly.Location));
-            _metadata = _file.GetMetadataReader();
+            _methods = types
+                .SelectMany(type => type.GetMethods(Declared).Cast<MethodBase>().Concat(type.GetConstructors(Declared)))
+                .ToList();
         }
 
         /// <summary>One use: the method it is in, whether that method may, and what it uses.</summary>
         public sealed record Use(string Method, bool IsFacade, string Used);
 
-        public void Dispose() => _file.Dispose();
-
         public IEnumerable<Use> Read()
         {
-            foreach (MethodDefinitionHandle handle in _metadata.MethodDefinitions)
+            foreach (MethodBase method in _methods)
             {
-                MethodDefinition method = _metadata.GetMethodDefinition(handle);
-                if (method.RelativeVirtualAddress == 0)
-                    continue;
-
                 foreach (string used in UsesIn(method))
-                    yield return new Use(NameOf(handle), IsFacade(handle), used);
+                    yield return new Use(NameOf(method), IsFacade(method), used);
             }
         }
 
         /// <summary>The names of all members that carry the attribute, themselves or through their type.</summary>
-        public ISet<string> Facades()
-            => _metadata.MethodDefinitions.Where(IsFacade).Select(NameOf).ToHashSet();
+        public ISet<string> Facades() => _methods.Where(IsFacade).Select(NameOf).ToHashSet();
 
-        /// <summary>
-        /// Facades in generic types: a call of one is a reference this reader does not follow, so there may be none.
-        /// </summary>
-        public IEnumerable<string> FacadesInGenericTypes()
-            => _metadata.MethodDefinitions
-                .Where(handle => IsFacade(handle)
-                    && TypeOf(_metadata.GetMethodDefinition(handle)).GetGenericParameters().Count > 0)
-                .Select(NameOf);
-
-        private IEnumerable<string> UsesIn(MethodDefinition method)
+        private static List<string> UsesIn(MethodBase method)
         {
             var uses = new List<string>();
-            BlobReader il = _file.GetMethodBody(method.RelativeVirtualAddress).GetILReader();
-            while (il.RemainingBytes > 0)
+            byte[] il = method.GetMethodBody()?.GetILAsByteArray();
+            if (il == null)
+                return uses;
+
+            Type[] typeArguments = method.DeclaringType!.IsGenericType ? method.DeclaringType.GetGenericArguments() : null;
+            Type[] methodArguments = method.IsGenericMethod ? method.GetGenericArguments() : null;
+            int position = 0;
+            while (position < il.Length)
             {
-                byte first = il.ReadByte();
-                OpCode code = OpCodesByValue[first == 0xFE ? (short)(0xFE00 | il.ReadByte()) : first];
+                byte first = il[position++];
+                OpCode code = OpCodesByValue[first == 0xFE ? (short)(0xFE00 | il[position++]) : first];
+                int operand = position;
                 switch (code.OperandType)
                 {
                     case OperandType.InlineNone:
@@ -89,33 +87,33 @@ namespace XrplTests.BinaryCodecLib
                     case OperandType.ShortInlineBrTarget:
                     case OperandType.ShortInlineI:
                     case OperandType.ShortInlineVar:
-                        il.ReadByte();
+                        position += 1;
                         break;
                     case OperandType.InlineVar:
-                        il.ReadInt16();
+                        position += 2;
                         break;
                     case OperandType.InlineI8:
                     case OperandType.InlineR:
-                        il.ReadInt64();
+                        position += 8;
                         break;
                     case OperandType.InlineSwitch:
-                        int targets = il.ReadInt32();
-                        il.Offset += targets * sizeof(int);
+                        position += 4 + 4 * BitConverter.ToInt32(il, operand);
                         break;
                     case OperandType.InlineString:
-                        string text = _metadata.GetUserString(MetadataTokens.UserStringHandle(il.ReadInt32() & 0xFFFFFF));
-                        if (text == "XRP")
+                        position += 4;
+                        if (method.Module.ResolveString(BitConverter.ToInt32(il, operand)) == "XRP")
                             uses.Add("\"XRP\"");
                         break;
                     // InlineMethod covers calls, constructors and ldftn, which is how a delegate is made.
                     case OperandType.InlineMethod:
                     case OperandType.InlineField:
                     case OperandType.InlineTok:
-                        if (UsedBy(code, MetadataTokens.EntityHandle(il.ReadInt32())) is string used)
-                            uses.Add(used);
+                        position += 4;
+                        MemberInfo member = method.Module.ResolveMember(BitConverter.ToInt32(il, operand), typeArguments, methodArguments);
+                        uses.AddRange(UsedBy(code, member));
                         break;
                     default:
-                        il.ReadInt32();
+                        position += 4;
                         break;
                 }
             }
@@ -123,79 +121,89 @@ namespace XrplTests.BinaryCodecLib
             return uses;
         }
 
-        private string UsedBy(OpCode code, EntityHandle operand)
+        private static IEnumerable<string> UsedBy(OpCode code, MemberInfo member)
         {
-            if (operand.Kind == HandleKind.MethodSpecification)
-                operand = _metadata.GetMethodSpecification((MethodSpecificationHandle)operand).Method;
-
-            if (operand.Kind == HandleKind.MethodDefinition)
+            if (member is MethodBase method)
             {
-                var method = (MethodDefinitionHandle)operand;
-                return IsFacade(method) ? NameOf(method) : null;
+                if (IsFacade(method))
+                    yield return NameOf(method);
+
+                // This is also what "new T()" compiles to. Which type it makes is not known here, so none is allowed.
+                if (method.DeclaringType == typeof(Activator))
+                    yield return "Activator." + method.Name;
+
+                foreach (Type made in MadeByGenericCode(method))
+                    yield return $"{method.Name}<{made.Name}>";
             }
 
             // Storing is how the tables are filled; what matters is who reads them.
-            if (operand.Kind != HandleKind.FieldDefinition || code == OpCodes.Stsfld)
-                return null;
-
-            FieldDefinition field = _metadata.GetFieldDefinition((FieldDefinitionHandle)operand);
-            if ((field.Attributes & FieldAttributes.Static) == 0)
-                return null;
-
-            string type = _metadata.GetString(_metadata.GetTypeDefinition(field.GetDeclaringType()).Name);
-            string name = type + "." + _metadata.GetString(field.Name);
-            return TableTypes.Contains(type) || OtherStatics.Contains(name) ? name : null;
-        }
-
-        private TypeDefinition TypeOf(MethodDefinition method) => _metadata.GetTypeDefinition(method.GetDeclaringType());
-
-        private string NameOf(MethodDefinitionHandle handle)
-        {
-            MethodDefinition method = _metadata.GetMethodDefinition(handle);
-            return _metadata.GetString(TypeOf(method).Name) + "." + _metadata.GetString(method.Name);
-        }
-
-        private bool IsFacade(MethodDefinitionHandle handle)
-        {
-            MethodDefinition method = _metadata.GetMethodDefinition(handle);
-            return HasAttribute(method.GetCustomAttributes())
-                || IsFacadeType(method.GetDeclaringType())
-                || IsMadeFromFacade(method);
-        }
-
-        private bool IsFacadeType(TypeDefinitionHandle handle)
-        {
-            for (; !handle.IsNil; handle = _metadata.GetTypeDefinition(handle).GetDeclaringType())
+            if (member is FieldInfo { IsStatic: true } field && code != OpCodes.Stsfld)
             {
-                if (HasAttribute(_metadata.GetTypeDefinition(handle).GetCustomAttributes()))
+                string name = field.DeclaringType!.Name + "." + field.Name;
+                if (TableTypes.Contains(field.DeclaringType) || OtherStatics.Contains(name))
+                    yield return name;
+            }
+        }
+
+        /// <summary>
+        /// The type arguments that generic code asks to be able to construct and whose constructor is a facade.
+        /// </summary>
+        private static IEnumerable<Type> MadeByGenericCode(MethodBase method)
+        {
+            var arguments = new List<(Type Parameter, Type Argument)>();
+            if (method is MethodInfo { IsGenericMethod: true } generic)
+                arguments.AddRange(generic.GetGenericMethodDefinition().GetGenericArguments().Zip(generic.GetGenericArguments()));
+            if (method.DeclaringType is { IsGenericType: true } type)
+                arguments.AddRange(type.GetGenericTypeDefinition().GetGenericArguments().Zip(type.GetGenericArguments()));
+
+            return arguments
+                .Where(pair => pair.Parameter.GenericParameterAttributes.HasFlag(GenericParameterAttributes.DefaultConstructorConstraint)
+                    && !pair.Argument.IsGenericParameter
+                    && pair.Argument.GetConstructor(Type.EmptyTypes) is ConstructorInfo constructor
+                    && IsFacade(constructor))
+                .Select(pair => pair.Argument);
+        }
+
+        private static string NameOf(MethodBase method)
+            => $"{method.DeclaringType!.Name}.{method.Name}({string.Join(", ", method.GetParameters().Select(p => p.ParameterType.Name))})";
+
+        private static bool IsFacade(MethodBase method)
+        {
+            if (IsMarked(method) || IsMadeFromFacade(method))
+                return true;
+
+            for (Type type = method.DeclaringType; type != null; type = type.DeclaringType)
+            {
+                if (IsMarked(type))
                     return true;
             }
 
             return false;
         }
 
+        private static bool IsMarked(MemberInfo member) => member.IsDefined(typeof(XrplFacadeAttribute), inherit: false);
+
         /// <summary>
         /// Whether the compiler made this method, a lambda or a state machine, from a facade. Its name keeps only the
         /// name of the source method, so every overload of that name has to be a facade.
         /// </summary>
-        private bool IsMadeFromFacade(MethodDefinition method)
+        private static bool IsMadeFromFacade(MethodBase method)
         {
-            string source = SourceName(_metadata.GetString(method.Name));
-            TypeDefinition type = TypeOf(method);
-            while (_metadata.GetString(type.Name).StartsWith('<') && !type.GetDeclaringType().IsNil)
+            string source = SourceName(method.Name);
+            Type type = method.DeclaringType;
+            while (type!.Name.StartsWith('<') && type.DeclaringType != null)
             {
-                source ??= SourceName(_metadata.GetString(type.Name));
-                type = _metadata.GetTypeDefinition(type.GetDeclaringType());
+                source ??= SourceName(type.Name);
+                type = type.DeclaringType;
             }
 
             if (source == null)
                 return false;
 
-            List<MethodDefinition> overloads = type.GetMethods()
-                .Select(_metadata.GetMethodDefinition)
-                .Where(candidate => _metadata.GetString(candidate.Name) == source)
+            List<MethodBase> overloads = type.GetMethods(Declared).Cast<MethodBase>().Concat(type.GetConstructors(Declared))
+                .Where(candidate => candidate.Name == source)
                 .ToList();
-            return overloads.Count > 0 && overloads.All(candidate => HasAttribute(candidate.GetCustomAttributes()));
+            return overloads.Count > 0 && overloads.All(IsMarked);
         }
 
         // "<FromJson>b__0" and "<FromJson>d__1" come from FromJson; "<>c" says nothing.
@@ -204,13 +212,37 @@ namespace XrplTests.BinaryCodecLib
             int end = name.StartsWith('<') ? name.IndexOf('>') : -1;
             return end > 1 ? name.Substring(1, end - 1) : null;
         }
+    }
 
-        private bool HasAttribute(CustomAttributeHandleCollection attributes)
-            => attributes.Any(handle =>
-            {
-                EntityHandle constructor = _metadata.GetCustomAttribute(handle).Constructor;
-                return constructor.Kind == HandleKind.MethodDefinition
-                    && _metadata.GetString(TypeOf(_metadata.GetMethodDefinition((MethodDefinitionHandle)constructor)).Name) == AttributeName;
-            });
+    /// <summary>Uses that <see cref="XrplStaticUses"/> has to find. They are read and never run.</summary>
+    internal static class XrplStaticUseSamples
+    {
+        public static StObject Call() => StObject.FromHex("");
+
+        public static Func<string, StObject> MakeDelegate() => StObject.FromHex;
+
+        public static Func<StObject> Lambda() => () => new StObject();
+
+        public static object ReadTable() => TransactionType.Values;
+
+        public static Field ReadEntry() => Field.Flags;
+
+        public static Currency Convert(string code) => code;
+
+        public static StObject Activate() => Activator.CreateInstance<StObject>();
+
+        public static object ActivateByType(Type type) => Activator.CreateInstance(type);
+
+        public static T Make<T>() where T : new() => new T();
+
+        public static StObject MakeThroughMethod() => Make<StObject>();
+
+        public static object MakeThroughType() => new Factory<Issue>();
+
+        public static StObject Allowed(ProtocolDefinitions definitions) => StObject.FromHex("", definitions);
+
+        internal sealed class Factory<T> where T : new()
+        {
+        }
     }
 }

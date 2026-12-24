@@ -92,17 +92,18 @@ namespace Xrpl.BinaryCodec.Types
 
         /// <summary>
         /// The codec of a field. The fields with a table of names are recognized by name, because a parsed set has
-        /// no field objects of the special classes.
+        /// no field objects of the special classes, and by class, because a caller can give its own field of such a
+        /// class any name.
         /// </summary>
         /// <exception cref="InvalidOperationException">No value can have the type of the field.</exception>
         public static FieldCodec Bind(Field field, ProtocolDefinitions definitions)
         {
             FieldType type = field.Type;
-            if (type == FieldType.Uint16 && IsNamed(field, TransactionTypeFieldName))
+            if (field is TransactionTypeField || (type == FieldType.Uint16 && IsNamed(field, TransactionTypeFieldName)))
                 return TransactionTypeCodec;
-            if (type == FieldType.Uint16 && IsNamed(field, LedgerEntryTypeFieldName))
+            if (field is LedgerEntryTypeField || (type == FieldType.Uint16 && IsNamed(field, LedgerEntryTypeFieldName)))
                 return LedgerEntryTypeCodec;
-            if (type == FieldType.Uint8 && IsNamed(field, TransactionResultFieldName))
+            if (field is EngineResultField || (type == FieldType.Uint8 && IsNamed(field, TransactionResultFieldName)))
                 return TransactionResultCodec;
             if (type == FieldType.Uint32 && definitions.NamedPermissions && IsNamed(field, PermissionValueFieldName))
                 return NamedPermissionCodec;

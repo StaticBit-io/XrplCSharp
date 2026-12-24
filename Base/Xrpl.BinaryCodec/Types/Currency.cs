@@ -83,6 +83,9 @@ namespace Xrpl.BinaryCodec.Types
             return null;
         }
 
+        /// <inheritdoc />
+        internal override byte[] BytesForSink() => IsNative ? new byte[20] : Buffer;
+
         private static char CharFrom(byte[] bytes, int i)
         {
             return (char)bytes[i];

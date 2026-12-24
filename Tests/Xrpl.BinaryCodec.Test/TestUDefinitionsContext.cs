@@ -531,19 +531,18 @@ namespace XrplTests.BinaryCodecLib
         // The places that make the XRP Ledger's tables and therefore have to name them.
         private static readonly Dictionary<string, string> AllowedUses = new Dictionary<string, string>
         {
-            ["Field..ctor"] = "a field made with the public constructor registers itself in Field.Values",
-            ["TransactionType.Add"] = "fills TransactionType.Values",
-            ["LedgerEntryType.Add"] = "fills LedgerEntryType.Values",
-            ["EngineResult.Add"] = "fills EngineResult.Values",
-            ["ProtocolDefinitions.CreateXrpl"] = "wraps the static tables into the XRP Ledger set",
-            ["Currency..cctor"] = "makes Currency.Xrp",
+            ["Field..ctor(String, Int32, FieldType, Boolean, Boolean)"] = "a field made with the public constructor registers itself in Field.Values",
+            ["TransactionType.Add(String, Int32)"] = "fills TransactionType.Values",
+            ["LedgerEntryType.Add(String, Int32)"] = "fills LedgerEntryType.Values",
+            ["EngineResult.Add(String, Int32, String)"] = "fills EngineResult.Values",
+            ["ProtocolDefinitions.CreateXrpl()"] = "wraps the static tables into the XRP Ledger set",
+            ["Currency..cctor()"] = "makes Currency.Xrp",
         };
 
         [TestMethod]
         public void TestUNoInternalUseOfXrplStatics()
         {
-            using var reader = new XrplStaticUses(typeof(StObject).Assembly);
-            List<XrplStaticUses.Use> uses = reader.Read().ToList();
+            List<XrplStaticUses.Use> uses = new XrplStaticUses(typeof(StObject).Assembly.GetTypes()).Read().ToList();
 
             List<string> forbidden = uses
                 .Where(use => !use.IsFacade && !AllowedUses.ContainsKey(use.Method))
@@ -556,34 +555,53 @@ namespace XrplTests.BinaryCodecLib
             Assert.IsEmpty(stale, "Allowed and not needed: " + string.Join("; ", stale));
         }
 
-        // The test above passes when the reader sees nothing, so the reader is shown uses that are there.
+        // The test above passes when the reader sees nothing, so the reader is shown uses it has to report.
         [TestMethod]
-        public void TestUIlReader_SeesEachKindOfUse()
+        public void TestUIlReader_ReportsEachKindOfUse()
         {
-            using var reader = new XrplStaticUses(typeof(StObject).Assembly);
-            HashSet<(string Method, string Used)> uses = reader.Read().Select(use => (use.Method, use.Used)).ToHashSet();
-            ISet<string> facades = reader.Facades();
+            Type samples = typeof(XrplStaticUseSamples);
+            string[] found = new XrplStaticUses(samples.GetNestedTypes(System.Reflection.BindingFlags.NonPublic).Append(samples))
+                .Read()
+                .Select(use => $"{use.Method}: {use.Used}{(use.IsFacade ? " (facade)" : "")}")
+                .ToArray();
 
-            // A call, a constructor, a delegate, a property, a table, an entry of a table, and the code of the currency.
-            Assert.Contains(("XrplBinaryCodec.Decode", "StObject.FromHex"), uses);
-            Assert.Contains(("StReader.FromHex", "ProtocolDefinitions.get_Xrpl"), uses);
-            Assert.Contains(("Amount.op_Implicit", "Amount..ctor"), uses);
-            Assert.Contains(("XrplAdapter.FromJsonOf", "XrplAdapter.ReadJson"), uses);
-            Assert.Contains(("Field..ctor", "Field.get_Values"), uses);
-            Assert.Contains(("ProtocolDefinitions.CreateXrpl", "TransactionType.Values"), uses);
-            Assert.Contains(("LedgerEntryType.get_EnabledAmendments", "LedgerEntryType.Amendments"), uses);
-            Assert.Contains(("Currency..cctor", "\"XRP\""), uses);
+            CollectionAssert.AreEquivalent(
+                new[]
+                {
+                    "XrplStaticUseSamples.Call(): StObject.FromHex(String)",
+                    "XrplStaticUseSamples.MakeDelegate(): StObject.FromHex(String)",
+                    "<>c.<Lambda>b__2_0(): StObject..ctor()",
+                    "XrplStaticUseSamples.ReadTable(): TransactionType.Values",
+                    "XrplStaticUseSamples.ReadEntry(): Field.Flags",
+                    "XrplStaticUseSamples.Convert(String): Currency.op_Implicit(String)",
+                    "XrplStaticUseSamples.Activate(): Activator.CreateInstance",
+                    "XrplStaticUseSamples.ActivateByType(Type): Activator.CreateInstance",
+                    "XrplStaticUseSamples.Make(): Activator.CreateInstance",
+                    "XrplStaticUseSamples.MakeThroughMethod(): Make<StObject>",
+                    "XrplStaticUseSamples.MakeThroughType(): .ctor<Issue>",
+                },
+                found,
+                string.Join(Environment.NewLine, found));
+        }
+
+        [TestMethod]
+        public void TestUIlReader_KnowsTheFacades()
+        {
+            ISet<string> facades = new XrplStaticUses(typeof(StObject).Assembly.GetTypes()).Facades();
 
             foreach (string facade in new[]
             {
-                "Field.get_Values", "Field.op_Implicit", "ProtocolDefinitions.get_Xrpl", "StObject.op_Implicit",
-                "Currency.op_Implicit", "Amount.op_Implicit", "BinaryParser..ctor", "BufferParser..ctor", "StObject..ctor",
+                "Field.get_Values()", "Field.op_Implicit(String)", "ProtocolDefinitions.get_Xrpl()", "StObject.op_Implicit(JsonNode)",
+                "Currency.op_Implicit(String)", "Currency.op_Implicit(JsonNode)", "Amount.op_Implicit(String)",
+                "Amount.op_Implicit(UInt64)", "BinaryParser..ctor()", "BufferParser..ctor(Byte[])", "BufferParser..ctor(String)",
+                "StreamParser..ctor(Stream)", "StObject..ctor()", "StObject.FromJson(JsonNode)", "StObject.FromJson(JsonNode, Boolean)",
             })
             {
                 Assert.Contains(facade, facades);
             }
 
-            Assert.IsEmpty(reader.FacadesInGenericTypes().ToList());
+            Assert.DoesNotContain("StObject.FromJson(JsonNode, ProtocolDefinitions, Boolean)", facades);
+            Assert.DoesNotContain("BufferParser..ctor(Byte[], ProtocolDefinitions)", facades);
         }
     }
 }
