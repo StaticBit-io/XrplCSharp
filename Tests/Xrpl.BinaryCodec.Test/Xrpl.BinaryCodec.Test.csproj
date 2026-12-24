@@ -32,6 +32,10 @@
 		<None Include="..\..\Base\Xrpl.BinaryCodec\Enums\definitions.json" Link="Fixtures\XrplDefinitions.json" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 	<ItemGroup>
+		<Content Include="Fixtures\Recorded*.json" CopyToOutputDirectory="PreserveNewest" />
+		<Content Include="..\..\Base\Xrpl.BinaryCodec\Enums\definitions.json" Link="Fixtures\definitions.json" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+	<ItemGroup>
 		<ProjectReference Include="..\..\Base\Xrpl.BinaryCodec\Xrpl.BinaryCodec.csproj" />
 		<!-- Started by TestUDefinitionsFirstTouch, one process per case. -->
 		<ProjectReference Include="..\CodecFirstTouch\CodecFirstTouch.csproj" />
