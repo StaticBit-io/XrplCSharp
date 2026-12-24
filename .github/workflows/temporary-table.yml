@@ -44,7 +44,7 @@ jobs:
         run: dotnet run --no-build --project Tools/XahauProtocol -- table --check
       - name: RED runs (mutants)
         run: |
-          set -u
+          set +e -u
           mutant() {
             echo "=== MUTANT: $1"
             shift

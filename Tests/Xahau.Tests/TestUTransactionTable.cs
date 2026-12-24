@@ -123,7 +123,12 @@ namespace Xahau.Tests
                 foreach ((string member, _) in transaction)
                     Assert.IsTrue(known.Contains(member), $"{type.Name} {hash} has {member}.");
                 foreach (XahauField field in fields.Where(f => f.Presence == XahauPresence.Required))
-                    Assert.IsTrue(transaction.ContainsKey(field.Name), $"{type.Name} {hash} has no {field.Name}.");
+                {
+                    // API 2 gives the Amount of a Payment as DeliverMax only.
+                    bool present = transaction.ContainsKey(field.Name)
+                        || (type.Name == "Payment" && field.Name == "Amount" && transaction.ContainsKey("DeliverMax"));
+                    Assert.IsTrue(present, $"{type.Name} {hash} has no {field.Name}.");
+                }
             }
 
             Assert.IsTrue(seen.Count > 20, $"Only {seen.Count} types in the vectors.");
