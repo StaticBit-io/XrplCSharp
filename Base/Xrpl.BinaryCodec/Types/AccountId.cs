@@ -96,6 +96,10 @@ namespace Xrpl.BinaryCodec.Types
             return value.Length == 0 ? Empty : new AccountId(value);
         }
 
+        /// <inheritdoc />
+        internal override byte[] BytesForSink()
+            => ReferenceEquals(this, Zero) || ReferenceEquals(this, Neutral) ? (byte[])Buffer.Clone() : Buffer;
+
         public static readonly AccountId Zero = 0;
         public static readonly AccountId Neutral = 1;
 

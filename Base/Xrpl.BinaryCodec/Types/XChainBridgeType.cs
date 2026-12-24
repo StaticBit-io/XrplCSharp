@@ -48,7 +48,10 @@ namespace Xrpl.BinaryCodec.Types
             };
         }
 
-        public static XChainBridgeType FromJson(JsonNode token)
+        [XrplFacade]
+        public static XChainBridgeType FromJson(JsonNode token) => FromJson(token, ProtocolDefinitions.Xrpl);
+
+        internal static XChainBridgeType FromJson(JsonNode token, ProtocolDefinitions definitions)
         {
             if (token is not JsonObject obj)
                 throw new InvalidJsonException("XChainBridge must be a JSON object.");
@@ -72,9 +75,9 @@ namespace Xrpl.BinaryCodec.Types
             }
 
             AccountId lockingDoor = AccountId.FromJson(obj["LockingChainDoor"]);
-            Issue lockingIssue = Issue.FromJson(obj["LockingChainIssue"]);
+            Issue lockingIssue = Issue.FromJson(obj["LockingChainIssue"], definitions);
             AccountId issuingDoor = AccountId.FromJson(obj["IssuingChainDoor"]);
-            Issue issuingIssue = Issue.FromJson(obj["IssuingChainIssue"]);
+            Issue issuingIssue = Issue.FromJson(obj["IssuingChainIssue"], definitions);
 
             return new XChainBridgeType(lockingDoor, lockingIssue, issuingDoor, issuingIssue);
         }

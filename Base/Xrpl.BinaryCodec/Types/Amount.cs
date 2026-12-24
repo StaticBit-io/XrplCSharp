@@ -22,21 +22,38 @@ namespace Xrpl.BinaryCodec.Types
 
         public const int MaximumIouPrecision = 16;
 
-        public Amount(AmountValue value, Currency currency = null, AccountId issuer = null)
+        [XrplFacade]
+        public Amount(AmountValue value, Currency currency = null, AccountId issuer = null) :
+            this(ProtocolDefinitions.Xrpl, value, currency, issuer)
         {
-            Currency = currency ?? Currency.Xrp;
-            Issuer = issuer ?? (Currency.IsNative ? AccountId.Zero : AccountId.Neutral);
-            Value = value;
         }
 
+        [XrplFacade]
         public Amount(string v = "0", Currency c = null, AccountId i = null) :
                       this(AmountValue.FromString(v, c == null || c.IsNative), c, i)
         {
         }
 
+        [XrplFacade]
         public Amount(decimal value, Currency currency, AccountId issuer = null) :
             this(value.ToString(CultureInfo.InvariantCulture), currency, issuer)
         {
+        }
+
+        /// <param name="definitions">The network whose native currency a missing <paramref name="currency"/> means.</param>
+        /// <param name="value">The value.</param>
+        /// <param name="currency">The currency, or <c>null</c> for the native one.</param>
+        /// <param name="issuer">The issuer, or <c>null</c> for the default of the currency.</param>
+        internal Amount(ProtocolDefinitions definitions, AmountValue value, Currency currency = null, AccountId issuer = null) :
+            this(currency ?? definitions.Native, issuer, value)
+        {
+        }
+
+        private Amount(Currency currency, AccountId issuer, AmountValue value)
+        {
+            Currency = currency;
+            Issuer = issuer ?? (Currency.IsNative ? AccountId.Zero : AccountId.Neutral);
+            Value = value;
         }
 
         public virtual void ToBytes(IBytesSink sink)
@@ -63,7 +80,10 @@ namespace Xrpl.BinaryCodec.Types
             };
         }
 
-        public static Amount FromJson(JsonNode token)
+        [XrplFacade]
+        public static Amount FromJson(JsonNode token) => FromJson(token, ProtocolDefinitions.Xrpl);
+
+        internal static Amount FromJson(JsonNode token, ProtocolDefinitions definitions)
         {
             if (token == null)
                 throw new InvalidJsonException("Cannot create Amount from null JSON.");
@@ -71,18 +91,18 @@ namespace Xrpl.BinaryCodec.Types
             JsonValueKind kind = token.GetValueKind();
             if (kind == JsonValueKind.String)
             {
-                return new Amount(token.GetValue<string>());
+                return NativeFromString(token.GetValue<string>(), definitions);
             }
             else if (kind == JsonValueKind.Number)
             {
                 try
                 {
-                    return token.GetValue<ulong>();
+                    return NativeFromString(token.GetValue<ulong>().ToString("D", CultureInfo.InvariantCulture), definitions);
                 }
                 catch (Exception ex) when (ex is FormatException or OverflowException or InvalidOperationException)
                 {
                     throw new InvalidJsonException(
-                        $"Cannot convert numeric JSON value to a valid XRP drops amount: {ex.Message}", ex);
+                        $"Cannot convert numeric JSON value to a valid {definitions.NativeCurrencyCode} drops amount: {ex.Message}", ex);
                 }
             }
             else if (token is JsonObject)
@@ -99,21 +119,21 @@ namespace Xrpl.BinaryCodec.Types
                         throw new InvalidJsonException("MPT Amount property `value` must be a JSON string.");
                     if (token.AsObject().Count > 2)
                         throw new InvalidJsonException("MPT Amount object has too many properties.");
-                    return new MptAmount(valJv.GetValue<string>(), idJv.GetValue<string>());
+                    return new MptAmount(valJv.GetValue<string>(), idJv.GetValue<string>(), definitions);
                 }
 
-                JsonNode currencyNodeForXrp = token["currency"];
-                if (currencyNodeForXrp is JsonValue currencyJv
+                JsonNode currencyNodeForNative = token["currency"];
+                if (currencyNodeForNative is JsonValue currencyJv
                     && currencyJv.GetValueKind() == JsonValueKind.String
-                    && currencyJv.GetValue<string>() == "XRP")
+                    && string.Equals(currencyJv.GetValue<string>(), definitions.NativeCurrencyCode, StringComparison.Ordinal))
                 {
                     if (token.AsObject().Count != 2)
-                        throw new InvalidJsonException("XRP Amount object must contain only `currency` and `value`.");
+                        throw new InvalidJsonException($"{definitions.NativeCurrencyCode} Amount object must contain only `currency` and `value`.");
 
-                    JsonNode valueTokenForXrp = token["value"];
-                    if (valueTokenForXrp == null || valueTokenForXrp.GetValueKind() != JsonValueKind.String)
-                        throw new InvalidJsonException("XRP Amount object must contain string property `value`.");
-                    return new Amount(valueTokenForXrp.GetValue<string>());
+                    JsonNode valueTokenForNative = token["value"];
+                    if (valueTokenForNative == null || valueTokenForNative.GetValueKind() != JsonValueKind.String)
+                        throw new InvalidJsonException($"{definitions.NativeCurrencyCode} Amount object must contain string property `value`.");
+                    return NativeFromString(valueTokenForNative.GetValue<string>(), definitions);
                 }
                 JsonNode valueToken = token["value"];
                 JsonNode currencyToken = token["currency"];
@@ -140,7 +160,10 @@ namespace Xrpl.BinaryCodec.Types
                 if (issuerToken.GetValueKind() != JsonValueKind.String)
                     throw new InvalidJsonException("Property `issuer` must be string.");
 
-                return new Amount(valueToken.GetValue<string>(), currencyToken.GetValue<string>(), issuerToken.GetValue<string>());
+                string value = valueToken.GetValue<string>();
+                Currency currency = Currency.FromString(currencyToken.GetValue<string>(), definitions);
+                AccountId issuer = new AccountId(issuerToken.GetValue<string>());
+                return new Amount(definitions, AmountValue.FromString(value, currency.IsNative), currency, issuer);
             }
             else
             {
@@ -148,11 +171,16 @@ namespace Xrpl.BinaryCodec.Types
             }
         }
 
+        private static Amount NativeFromString(string value, ProtocolDefinitions definitions)
+            => new Amount(definitions, AmountValue.FromString(value, native: true));
+
+        [XrplFacade]
         public static implicit operator Amount(ulong a)
         {
             return new Amount(a.ToString("D"));
         }
 
+        [XrplFacade]
         public static implicit operator Amount(string v)
         {
             return new Amount(v);
@@ -169,29 +197,29 @@ namespace Xrpl.BinaryCodec.Types
                 
                 var valueBytes = new byte[8];
                 System.Array.Copy(bytes, 0, valueBytes, 0, 8);
-                var value = AmountValue.FromParser(new BufferParser(valueBytes));
+                var value = AmountValue.FromParser(new BufferParser(valueBytes, parser.Definitions));
                 
                 var currBytes = new byte[20];
                 System.Array.Copy(bytes, 8, currBytes, 0, 20);
-                var curr = Currency.FromParser(new BufferParser(currBytes));
+                var curr = Currency.FromParser(new BufferParser(currBytes, parser.Definitions));
                 
                 var issuerBytes = new byte[20];
                 System.Array.Copy(bytes, 28, issuerBytes, 0, 20);
-                var issuer = AccountId.FromParser(new BufferParser(issuerBytes));
+                var issuer = AccountId.FromParser(new BufferParser(issuerBytes, parser.Definitions));
                 
-                return new Amount(value, curr, issuer);
+                return new Amount(parser.Definitions, value, curr, issuer);
             }
             
             var isMpt = (firstByte & 0x20) != 0;
             if (isMpt)
             {
                 var bytes = parser.Read(33);
-                return MptAmount.FromBytes(bytes);
+                return MptAmount.FromBytes(bytes, parser.Definitions);
             }
 
             var bytes8 = parser.Read(8);
-            var xrpValue = AmountValue.FromParser(new BufferParser(bytes8));
-            return new Amount(xrpValue);
+            var nativeValue = AmountValue.FromParser(new BufferParser(bytes8, parser.Definitions));
+            return new Amount(parser.Definitions, nativeValue);
         }
 
         public decimal DecimalValue()
@@ -201,9 +229,7 @@ namespace Xrpl.BinaryCodec.Types
 
         public static Amount operator *(Amount a, decimal b)
         {
-            return new Amount(
-                (a.DecimalValue() * b).ToString(CultureInfo.InvariantCulture),
-                              a.Currency, a.Issuer);
+            return WithValue(a.DecimalValue() * b, a.Currency, a.Issuer);
         }
 
         public static bool operator <(decimal a, Amount b)
@@ -218,7 +244,13 @@ namespace Xrpl.BinaryCodec.Types
 
         public Amount NewValue(decimal @decimal)
         {
-            return new Amount(@decimal, Currency, Issuer);
+            return WithValue(@decimal, Currency, Issuer);
         }
+
+        private static Amount WithValue(decimal value, Currency currency, AccountId issuer)
+            => new Amount(
+                currency,
+                issuer,
+                AmountValue.FromString(value.ToString(CultureInfo.InvariantCulture), currency.IsNative));
     }
 }

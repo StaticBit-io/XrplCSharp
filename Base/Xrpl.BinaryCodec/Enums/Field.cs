@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Text.Json.Nodes;
+using Xrpl.BinaryCodec.Binary;
 using Xrpl.BinaryCodec.Types;
 
 namespace Xrpl.BinaryCodec.Enums
@@ -13,45 +15,83 @@ namespace Xrpl.BinaryCodec.Enums
         public readonly FieldType Type;
         public readonly byte[] Header;
 
-        private FromJson _fromJson;
-        private FromParser _fromParser;
+        // The delegates a caller assigned, and the adapters over the codec's own table that are handed out while
+        // nothing is assigned. A racing first read creates two adapters that do the same.
+        private FromJson _customFromJson;
+        private FromParser _customFromParser;
+        private FromJson _fromJsonAdapter;
+        private FromParser _fromParserAdapter;
 
-        // Set for the fields of a parsed definitions set. Their delegates are unavailable until the codec can bind
-        // them to that set: the ones StObject binds today mean XRPL.
-        private readonly bool _isParsed;
-
-        // Racy but idempotent: EnsureDispatch always sets the same delegates for a given field.
+        /// <summary>
+        /// Builds a value of this field from JSON with the XRP Ledger's definitions. A delegate assigned here replaces
+        /// the codec's own.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// The field belongs to a parsed definitions set, or no value can have its type.
+        /// </exception>
         public FromJson FromJson
         {
+            [XrplFacade]
             get
             {
                 ThrowIfParsed();
-                if (_fromJson == null)
-                    StObject.EnsureDispatch(this);
-                return _fromJson;
+                return _customFromJson ?? (_fromJsonAdapter ??= XrplAdapter.FromJsonOf(this));
             }
             set
             {
                 ThrowIfParsed();
-                _fromJson = value;
+                _customFromJson = value;
             }
         }
 
-        // Racy but idempotent: EnsureDispatch always sets the same delegates for a given field.
+        /// <summary>
+        /// Reads a value of this field from binary, with the definitions of the parser. A delegate assigned here
+        /// replaces the codec's own.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// The field belongs to a parsed definitions set, or no value can have its type.
+        /// </exception>
         public FromParser FromParser
         {
+            [XrplFacade]
             get
             {
                 ThrowIfParsed();
-                if (_fromParser == null)
-                    StObject.EnsureDispatch(this);
-                return _fromParser;
+                return _customFromParser ?? (_fromParserAdapter ??= XrplAdapter.FromParserOf(this));
             }
             set
             {
                 ThrowIfParsed();
-                _fromParser = value;
+                _customFromParser = value;
             }
+        }
+
+        /// <summary>The delegate assigned to <see cref="FromJson"/>, or <c>null</c>. Always <c>null</c> on a parsed field.</summary>
+        internal FromJson CustomFromJson => _customFromJson;
+
+        /// <summary>The delegate assigned to <see cref="FromParser"/>, or <c>null</c>. Always <c>null</c> on a parsed field.</summary>
+        internal FromParser CustomFromParser => _customFromParser;
+
+        /// <summary>The codec of a static field in the shape of the public delegates, which carry no definitions.</summary>
+        [XrplFacade]
+        private sealed class XrplAdapter
+        {
+            private readonly FieldCodec _codec;
+
+            private XrplAdapter(FieldCodec codec)
+            {
+                _codec = codec;
+            }
+
+            public static FromJson FromJsonOf(Field field)
+                => new XrplAdapter(ProtocolDefinitions.Xrpl.CodecOf(field)).ReadJson;
+
+            public static FromParser FromParserOf(Field field)
+                => new XrplAdapter(ProtocolDefinitions.Xrpl.CodecOf(field)).Read;
+
+            private ISerializedType ReadJson(JsonNode token) => _codec.FromJson(token, ProtocolDefinitions.Xrpl, false);
+
+            private ISerializedType Read(BinaryParser parser, int? hint) => _codec.FromParser(parser, hint);
         }
 
         #endregion
@@ -60,7 +100,11 @@ namespace Xrpl.BinaryCodec.Enums
         // Lazy<T> / static ctor cannot be used here because partial class field initializer ordering
         // across files (Field.cs vs Field.*.Generated.cs) is implementation-defined.
         private static Enumeration<Field> _values;
-        public static Enumeration<Field> Values => _values ??= new Enumeration<Field>();
+        public static Enumeration<Field> Values
+        {
+            [XrplFacade]
+            get => _values ??= new Enumeration<Field>();
+        }
 
         public Field(string name,
             int nthOfType,
@@ -82,7 +126,7 @@ namespace Xrpl.BinaryCodec.Enums
         }
 
         private Field(string name, FieldType type, int nthOfType, bool isSigningField, bool isSerialised) :
-                base(name, (type.Ordinal << 16 | nthOfType))
+                base(name, (type.Ordinal << 16 | nthOfType), isParsed: true)
         {
             Type = type;
             IsSigningField = isSigningField;
@@ -90,7 +134,6 @@ namespace Xrpl.BinaryCodec.Enums
             NthOfType = nthOfType;
             IsVlEncoded = IsVlEncodedType();
             Header = CalculateHeader(type.Ordinal, nthOfType);
-            _isParsed = true;
         }
 
         /// <summary>
@@ -105,13 +148,14 @@ namespace Xrpl.BinaryCodec.Enums
 
         private void ThrowIfParsed()
         {
-            if (_isParsed)
+            if (IsParsed)
             {
                 throw new InvalidOperationException(
                     $"Field '{Name}' belongs to a parsed definitions set: its FromJson and FromParser are not available.");
             }
         }
 
+        [XrplFacade]
         public static implicit operator Field(string s)
         {
             return Values[s];

@@ -9,8 +9,14 @@
         {
             _description = description;
         }
+
+        private EngineResult(string name, int ordinal, bool isParsed) : base(name, ordinal, isParsed)
+        {
+            _description = "";
+        }
+
         /// <summary>A result code of a parsed definitions set, absent from <see cref="Values"/>.</summary>
-        internal static EngineResult CreateUnregistered(string name, int ordinal) => new EngineResult(name, ordinal);
+        internal static EngineResult CreateUnregistered(string name, int ordinal) => new EngineResult(name, ordinal, isParsed: true);
 
         private static EngineResult Add(string name, int ordinal, string description = "")
         {

@@ -11,6 +11,7 @@ namespace Xrpl.BinaryCodec.Util
         /// <summary>
         /// For XRP, returns all-zero 20 bytes; for IOU, expects a 40-character hex string.
         /// </summary>
+        [XrplFacade]
         public static byte[] EncodeCurrency(string currency)
         {
             if (string.Equals(currency, "XRP", StringComparison.OrdinalIgnoreCase))

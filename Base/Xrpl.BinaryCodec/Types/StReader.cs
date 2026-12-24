@@ -20,19 +20,25 @@ namespace Xrpl.BinaryCodec.Types
         /// </summary>
         /// <param name="path">file path</param>
         /// <returns></returns>
-        public static StReader FromFile(string path)
+        [XrplFacade]
+        public static StReader FromFile(string path) => FromFile(path, ProtocolDefinitions.Xrpl);
+
+        internal static StReader FromFile(string path, ProtocolDefinitions definitions)
         {
             var stream = new FileStream(path, FileMode.Open, FileAccess.Read);
-            return new StReader(new StreamParser(stream));
+            return new StReader(new StreamParser(stream, definitions));
         }
         /// <summary>
         /// create StReader reader from hex string
         /// </summary>
         /// <param name="hex">hex string</param>
         /// <returns></returns>
-        public static StReader FromHex(string hex)
+        [XrplFacade]
+        public static StReader FromHex(string hex) => FromHex(hex, ProtocolDefinitions.Xrpl);
+
+        internal static StReader FromHex(string hex, ProtocolDefinitions definitions)
         {
-            return new StReader(new BufferParser(hex));
+            return new StReader(new BufferParser(hex, definitions));
         }
         /// <summary>
         /// check if this is end of parser

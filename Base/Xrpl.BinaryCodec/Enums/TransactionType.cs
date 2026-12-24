@@ -6,10 +6,10 @@ namespace Xrpl.BinaryCodec.Types
     {
         public class Enumeration : SerializedEnumeration<TransactionType, ushort> { }
         public static Enumeration Values = new Enumeration();
-        private TransactionType(string reference, int ordinal) : base(reference, ordinal) { }
+        private TransactionType(string reference, int ordinal, bool isParsed = false) : base(reference, ordinal, isParsed) { }
 
         /// <summary>A type of a parsed definitions set, absent from <see cref="Values"/>.</summary>
-        internal static TransactionType CreateUnregistered(string name, int ordinal) => new TransactionType(name, ordinal);
+        internal static TransactionType CreateUnregistered(string name, int ordinal) => new TransactionType(name, ordinal, isParsed: true);
 
         private static TransactionType Add(string name, int ordinal)
         {

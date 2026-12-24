@@ -41,6 +41,22 @@ namespace XrplTests.BinaryCodecLib
         public Task TestUFirstTouch_ParallelThreads()
             => AssertOutput("parallel", Enumerable.Repeat(XrplBytes, 8).Concat(Enumerable.Repeat(XahauBytes, 8)).ToArray());
 
+        [TestMethod]
+        public Task TestUCallerFields_KeepWorking() => AssertLines(
+            "caller",
+            "type: 10C80007 {\"CallerType\":\"OfferCreate\"} OfferCreate",
+            "entry: 10C90061 {\"CallerEntry\":\"AccountRoot\"} AccountRoot",
+            "result: 0010C864 {\"CallerResult\":\"tecCLAIM\"} tecCLAIM",
+            "both delegates: 20C800000005 {\"CallerBoth\":6}",
+            "only FromJson: 20C900000005 {\"CallerJson\":5}",
+            "only FromParser: 20CA00000005 {\"CallerParser\":6}",
+            "SetFlag: 2200000005",
+            $"hash: 2200000001 {Id} True",
+            $"index: 2200000001 {Id} True",
+            "one code: 0007 Uint16 TransactionType");
+
+        private const string Id = "00000000000000000000000000000000000000000000000000000000000000AB";
+
         private static string TableSizes()
         {
             // Looking a set up first completes the tables, as in the started process.
@@ -49,10 +65,11 @@ namespace XrplTests.BinaryCodecLib
                 + $"{LedgerEntryType.Values.Count()},{EngineResult.Values.Count()}";
         }
 
-        private static async Task AssertOutput(string mode, params string[] expected)
-        {
-            expected = expected.Append(TableSizes()).ToArray();
+        private static Task AssertOutput(string mode, params string[] expected)
+            => AssertLines(mode, expected.Append(TableSizes()).ToArray());
 
+        private static async Task AssertLines(string mode, params string[] expected)
+        {
             var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
             {
                 RedirectStandardOutput = true,

@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+* `Field.FromJson` and `Field.FromParser`: assigning only one of them keeps it. Reading the other one used to put the codec's own delegate back over it
+* Tests: `TestUDefinitionsFirstTouch.TestUCallerFields_KeepWorking`
+
 ## 11.32.1.0 22/12/2026
 
 * `AutofillSugar.CheckAccountDeleteBlockers` finds every object that blocks an `AccountDelete`. It relied on `deletion_blockers_only`, which leaves out `Loan`, `LoanBroker` and `AMM` before xrpld 3.6.0 (rippled #8869). It now reads all pages of `account_objects` from one validated ledger and checks the types itself, and the exception names the type it found
