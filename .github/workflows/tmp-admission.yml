@@ -17,6 +17,24 @@ jobs:
           11.0.x
     - run: dotnet build Tests/Xrpl.Tests/Xrpl.Tests.csproj -v q
     - run: dotnet test Tests/Xrpl.Tests/Xrpl.Tests.csproj --no-build --verbosity normal --filter "FullyQualifiedName~TestUSessionAdmission"
+  default-on-old-code:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: |
+          10.0.x
+          11.0.x
+    - name: The recorded order against the code before admission, with the final options
+      run: |
+        git checkout -q e168fed6
+        sed -i 's/ConnectionAcquisitionTimeout = Observed<string>.Limit,/ConnectionAcquisitionTimeout = Observed<string>.Limit * 3,/' Tests/Xrpl.Tests/Client/TestUSessionAdmission.cs
+        git diff --stat; git diff e96d3bfa --stat -- Xrpl Xrpl.Core
+        dotnet build Tests/Xrpl.Tests/Xrpl.Tests.csproj -v q
+        for i in 1 2 3 4 5; do dotnet test Tests/Xrpl.Tests/Xrpl.Tests.csproj --no-build --filter "FullyQualifiedName~TestUSessionAdmission.TestUDefault" | tail -1; done
   repeat:
     needs: once
     runs-on: ubuntu-latest
