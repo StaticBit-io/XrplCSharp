@@ -159,6 +159,8 @@ public class XahauClient : IXahauClient
     {
         ArgumentNullException.ThrowIfNull(request);
         JsonObject json = JsonSerializer.SerializeToNode(request, request.GetType(), XahauJsonOptions.Default)!.AsObject();
+        if (request is Xahau.Models.Methods.XahauApiRequest method)
+            method.Complete(json, Network);
         return await SendAsync<T>(json, cancellationToken).ConfigureAwait(false);
     }
 

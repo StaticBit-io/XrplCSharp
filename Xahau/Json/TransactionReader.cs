@@ -158,5 +158,5 @@ internal sealed class TransactionReader
                 writer.WriteString("hash", hash);
         });
 
-    private static bool IsHash(string text) => text.Length == 64 && text.All(char.IsAsciiHexDigit);
+    internal static bool IsHash(string text) => text.Length == 64 && text.All(char.IsAsciiHexDigit);
 }

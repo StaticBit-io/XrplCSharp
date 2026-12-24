@@ -26,6 +26,10 @@ internal sealed class TransactionConverter : JsonConverter<XahauTransactionRespo
     /// </summary>
     public void Walk(JsonElement element, string path, UnknownMemberWalker walker)
     {
+        // A list of a ledger that was not asked to expand has hashes: a known form, with nothing to report.
+        if (element.ValueKind == JsonValueKind.String && TransactionReader.IsHash(element.GetString()!))
+            return;
+
         XahauTransactionResponse transaction = _reader.Read(element, walker.Options);
         XahauTransactionUnknown? unknown = transaction as XahauTransactionUnknown;
         if (unknown?.DecodeError is string error)
