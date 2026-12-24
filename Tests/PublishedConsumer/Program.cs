@@ -20,6 +20,7 @@ using Xrpl.BinaryCodec.Enums;
 using Xrpl.Client;
 using Xrpl.Client.Exceptions;
 using Xrpl.Client.Json;
+using Xrpl.Models.Methods;
 using Xrpl.Models.Subscriptions;
 using Xrpl.Models.Transactions;
 using Xrpl.Wallet;
