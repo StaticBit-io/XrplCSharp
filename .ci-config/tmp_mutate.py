@@ -22,7 +22,7 @@ M=[
 ('faulted signal',[(C,'            _completion.TrySetResult(rejection);','            if (rejection is null) { _completion.TrySetResult(null); } else { _completion.TrySetException(rejection); }')]),
 ('answers nobody awaits',[(A,'                failed => failed.Exception,','                failed => 0,')]),
 ('credentials in the step',[(A,'credentials: null, cancellationToken','CoreGetAdminCredentials(options), cancellationToken')]),
-('credentials as parameters',[(A,'parameters is not null && (','parameters is null && (')]),
+('credentials as parameters',[(A,'parameters is not null && (','false && parameters is not null && (')]),
 ('Connected for any session',[(C,'announcingGeneration: openedSession.Generation,\n                onlyWhileLive: openedSession);','announcingGeneration: openedSession.Generation);')]),
 ('ping timer for any session',[(C,'            if (!IsLiveLocked(session))\n            {\n                return;\n            }\n\n            StopPingTimerSync();','            session = _activeSession;\n            StopPingTimerSync();'),(C,'currentSocket = IsLiveLocked(session) ? session.Socket : null;','currentSocket = ws;')]),
 ('close does not end the session',[(C,'            closingSession?.End();\n','')]),
@@ -31,6 +31,10 @@ M=[
 ('opened before the admission',[(S,'IsOpened => Volatile.Read(ref _opened) == 1','IsOpened => true')]),
 ('rejected before announced',[(A,'            SetConnectionState(\n                XrpConnectionState.Disconnected,\n                message: $"The session was refused','            CoreRequests.RejectSession(session.SessionId, error);\n            SetConnectionState(\n                XrpConnectionState.Disconnected,\n                message: $"The session was refused')]),
 ('any admitted session',[(A,'|| target.Session?.SessionId != sessionId','')]),
+('waiting requests released with the socket',[(A,'(session is not null && !IsLiveLocked(session))','false'),(C,'        if (!await AdmitAsync(','        WakeConnectionWaiters();\n        if (!await AdmitAsync(')]),
+('attempt held until the verdict',[(C,'            await capturedSocket.Connect();\n','            await capturedSocket.Connect();\n            await capturedSession.Settled;\n'),(C,'            session?.End();\n            if (retire','            if (retire')]),
+('loop does not look at a pending session',[(C,'                await WaitForVerdictAsync(ct);\n\n                // Retire','                // Retire')]),
+('change of the server not announced',[(C,'        await NotifySessionEndedAsync(takeover.Session, SessionEndReason.ServerChanged, sessionEnded);\n\n        // The handler','        // The handler')]),
 ('released after OnConnected',[(C,'            WakeConnectionWaiters();\n            if (OnConnected is not null)','            if (OnConnected is not null)')]),
 ]
 def run(*a): return subprocess.run(a,capture_output=True,text=True)
