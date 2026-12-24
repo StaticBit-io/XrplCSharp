@@ -1,7 +1,8 @@
 // Compiled against the published Xrpl package and run against this repository's assemblies
 // without a rebuild, so every member used here is a binary contract: a member that was renamed,
 // removed or changed its signature fails at JIT time with a Missing*/TypeLoad exception.
-// Each check is its own lambda, so one broken member does not hide the others.
+// Each check is its own lambda, so one broken member does not hide the others, and its result must
+// equal the one the published package gives: a member can keep its signature and change what it does.
 // No connection is opened.
 
 using System;
@@ -29,14 +30,27 @@ const string Url = "ws://localhost:6006";
 // The publicly documented genesis account of a standalone network.
 const string Seed = "snoPBrXtMeMyMHUVTgbuqAfg1SUTb";
 const string Destination = "rrrrrrrrrrrrrrrrrrrrBZbvji";
+// Taken from a run against the published package.
+const string SignedExpected = "@SIGNED@";
+const string EncodedExpected = "@ENCODED@";
+const string RequestExpected = "@REQUEST@";
 
 int failures = 0;
 
-void Check(string name, Func<string> check)
+void Check(string name, string expected, Func<string> check)
 {
     try
     {
-        Console.WriteLine($"ok   {name}: {check()}");
+        string actual = check();
+        if (string.Equals(actual, expected, StringComparison.Ordinal))
+        {
+            Console.WriteLine($"ok   {name}: {actual}");
+        }
+        else
+        {
+            failures++;
+            Console.WriteLine($"FAIL {name}: expected {expected}, got {actual}");
+        }
     }
     catch (Exception e)
     {
@@ -57,31 +71,31 @@ Dictionary<string, object> NewPayment(string account) => new Dictionary<string, 
     ["Sequence"] = 1u,
 };
 
-Check("XrplClient with ClientOptions", () => $"{NewClient().connection.GetType().Name}");
+Check("XrplClient with ClientOptions", "Connection", () => $"{NewClient().connection.GetType().Name}");
 
-Check("Connection.ConnectionOptions", () =>
+Check("Connection.ConnectionOptions", "RequestTimeout=5", () =>
 {
     Connection.ConnectionOptions options = new Connection.ConnectionOptions { RequestTimeout = TimeSpan.FromSeconds(5) };
     return $"RequestTimeout={options.RequestTimeout.TotalSeconds}";
 });
 
-Check("OnLedgerClosed handler", () =>
+Check("OnLedgerClosed handler", "attached", () =>
 {
     XrplClient client = NewClient();
     client.OnLedgerClosed += (LedgerStream ledger) => Task.CompletedTask;
     return "attached";
 });
 
-Check("XrplWallet.FromSeed and Sign", () =>
+Check("XrplWallet.FromSeed and Sign", SignedExpected, () =>
 {
     XrplWallet wallet = XrplWallet.FromSeed(Seed);
     SignatureResult signed = wallet.Sign(NewPayment(wallet.ClassicAddress));
-    return $"{wallet.ClassicAddress} hash={signed.Hash}";
+    return $"{wallet.ClassicAddress} hash={signed.Hash} blob={signed.TxBlob}";
 });
 
-Check("XrplBinaryCodec.Encode", () => XrplBinaryCodec.Encode((object)NewPayment(Destination)));
+Check("XrplBinaryCodec.Encode", EncodedExpected, () => XrplBinaryCodec.Encode((object)NewPayment(Destination)));
 
-Check("RippledException", () =>
+Check("RippledException", "caught expected, error=actNotFound", () =>
 {
     try
     {
@@ -93,9 +107,9 @@ Check("RippledException", () =>
     }
 });
 
-Check("Field.Account", () => Field.Account.Name);
+Check("Field.Account", "Account", () => Field.Account.Name);
 
-Check("connection.ChangeServer (compiled, not run)", () =>
+Check("connection.ChangeServer (compiled, not run)", "resolved", () =>
 {
     Connection connection = NewClient().connection;
     Connection.ConnectionOptions connectionOptions = new Connection.ConnectionOptions();
@@ -107,24 +121,25 @@ Check("connection.ChangeServer (compiled, not run)", () =>
     return "resolved";
 });
 
-Check("connection.requestManager.CreateRequest", () =>
+Check("connection.requestManager.CreateRequest", RequestExpected, () =>
 {
     Connection connection = NewClient().connection;
     RequestManager.XrplRequest request = connection.requestManager.CreateRequest(
-        new Dictionary<string, object> { ["command"] = "ping" },
+        // A fixed id keeps the message the same from run to run.
+        new Dictionary<string, object> { ["command"] = "ping", ["id"] = new Guid("00000000-0000-0000-0000-000000000001") },
         Timeout.InfiniteTimeSpan);
     return request.Message;
 });
 
-Check("connection.connectionManager", () =>
+Check("connection.connectionManager", "ConnectionManager", () =>
 {
     ConnectionManager manager = NewClient().connection.connectionManager;
     return manager.GetType().Name;
 });
 
-Check("connection.config", () => $"MaxRequestBytes={NewClient().connection.config.MaxRequestBytes}");
+Check("connection.config", "MaxRequestBytes=1000000", () => $"MaxRequestBytes={NewClient().connection.config.MaxRequestBytes}");
 
-Check("RawJson.Deserialize<Payment>", () =>
+Check("RawJson.Deserialize<Payment>", "1.5 USD of " + Destination, () =>
 {
     byte[] bytes = Encoding.UTF8.GetBytes(
         "{\"TransactionType\":\"Payment\",\"Destination\":\"" + Destination + "\"," +

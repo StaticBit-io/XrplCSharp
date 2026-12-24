@@ -76,20 +76,25 @@ jobs:
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: ${{ env.DOTNET_VERSION }}
+    # A key of its own: this job restores only part of the solution, and under the shared
+    # prefix it could save that partial cache first and have the other jobs restore it.
     - name: Cache NuGet packages
       uses: actions/cache@v4
       with:
         path: ~/.nuget/packages
-        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
-        restore-keys: nuget-${{ runner.os }}-
+        key: compatibility-nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: compatibility-nuget-${{ runner.os }}-
     - name: Build
       id: build
       run: dotnet build Xrpl/Xrpl.csproj -c Release
     - name: Validate the packages against the published ones
       run: |
-        dotnet pack Xrpl/Xrpl.csproj -c Release --no-build
-        dotnet pack Base/Xrpl.BinaryCodec/Xrpl.BinaryCodec.csproj -c Release --no-build
-        dotnet pack Base/Xrpl.Keypairs/Xrpl.Keypairs.csproj -c Release --no-build
+        # All three are packed even after a failure, so one run reports every break.
+        status=0
+        dotnet pack Xrpl/Xrpl.csproj -c Release --no-build || status=1
+        dotnet pack Base/Xrpl.BinaryCodec/Xrpl.BinaryCodec.csproj -c Release --no-build || status=1
+        dotnet pack Base/Xrpl.Keypairs/Xrpl.Keypairs.csproj -c Release --no-build || status=1
+        exit $status
     # Runs after a failed validation too: the two checks see different breaks.
     - name: Run the published consumer on these assemblies
       if: ${{ !cancelled() && steps.build.outcome == 'success' }}

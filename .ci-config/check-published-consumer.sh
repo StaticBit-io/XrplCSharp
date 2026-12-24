@@ -5,6 +5,9 @@
 # assembly it loaded is not the repository's.
 # Arguments are passed on to "dotnet publish" and "dotnet build" (e.g. -maxcpucount:4).
 # Needs jq.
+# Limits: only the top-level DLLs of the publish output are copied, not subfolders such as
+# runtimes/. The list of assemblies that must be loaded (at the end) has to be updated if one of
+# them turns into type forwarders only: the runtime then never loads it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
