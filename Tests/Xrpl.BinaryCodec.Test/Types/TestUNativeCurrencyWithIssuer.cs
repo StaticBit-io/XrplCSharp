@@ -64,6 +64,27 @@ public class TestUNativeCurrencyWithIssuer
     }
 
     [TestMethod]
+    public void Issue_NativeCurrencyWithIssuer_Throws()
+    {
+        AccountId issuer = new AccountId(Issuer);
+
+        Assert.ThrowsExactly<BinaryCodecException>(() => new Issue(Currency.Xrp, issuer));
+        Assert.ThrowsExactly<BinaryCodecException>(() => new Issue(null, issuer));
+        Assert.ThrowsExactly<BinaryCodecException>(() => new Issue(new Currency(new byte[20]), issuer));
+    }
+
+    [TestMethod]
+    public void Issue_NativeCurrencyWithoutIssuer_KeepsItsBytes()
+    {
+        foreach (Issue issue in new[] { new Issue(), new Issue(Currency.Xrp, null), new Issue(Currency.Xrp, AccountId.Zero) })
+        {
+            BytesList sink = new BytesList();
+            issue.ToBytes(sink);
+            Assert.AreEqual(ZeroCurrency, sink.BytesHex());
+        }
+    }
+
+    [TestMethod]
     public void FromParser_IssuedValueWithZeroCurrency_Throws()
     {
         BufferParser parser = new BufferParser(One + ZeroCurrency + IssuerHex);
