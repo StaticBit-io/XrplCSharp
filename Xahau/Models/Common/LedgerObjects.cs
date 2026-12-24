@@ -8,18 +8,16 @@ using Xahau.Json.Converters;
 namespace Xahau.Models.Common;
 
 /// <summary>
-/// One hook position of an account in its <c>Hook</c> object: what it sets apart from the hook's definition.
+/// One hook position of an account, in its <c>Hook</c> object and in <c>account_info</c>: what it sets apart from the
+/// hook's definition.
 /// </summary>
-[InnerObject("Hook")]
+[InnerObject("Hook", Without = new[] { "CreateCode" }, Because = "SetHook puts the code into the HookDefinition only.")]
 public sealed class InstalledHook
 {
     /// <summary>The hash of the code; <c>null</c> on an empty position.</summary>
     public string? HookHash { get; init; }
 
-    /// <summary>The web assembly code in hex. Only in a transaction that installs new code.</summary>
-    public string? CreateCode { get; init; }
-
-    /// <summary>Who else may change the state of this hook.</summary>
+    /// <summary>Which other hooks may change the state in the namespace of this hook on this account.</summary>
     [WrappedList("HookGrant")]
     public IReadOnlyList<HookGrant>? HookGrants { get; init; }
 
@@ -30,19 +28,28 @@ public sealed class InstalledHook
     [WrappedList("HookParameter")]
     public IReadOnlyList<HookParameter>? HookParameters { get; init; }
 
-    /// <summary>The transaction types the hook runs on: the raw 256-bit mask in hex.</summary>
+    /// <summary>
+    /// The transaction types the hook runs on: the raw 256-bit mask in hex, bit 0 the lowest, one bit for each type
+    /// number. A 0 bit means that it runs on the type, except for bit 22, <c>SetHook</c>, where a 1 bit means so.
+    /// </summary>
     public string? HookOn { get; init; }
 
-    /// <summary>The mask for transactions that reach the account, in hex.</summary>
+    /// <summary>The mask like <see cref="HookOn"/> for transactions that reach the account.</summary>
     public string? HookOnIncoming { get; init; }
 
-    /// <summary>The mask for transactions that the account sends, in hex.</summary>
+    /// <summary>The mask like <see cref="HookOn"/> for transactions that the account sends.</summary>
     public string? HookOnOutgoing { get; init; }
 
-    /// <summary>The transaction types the hook may emit, as a mask in hex.</summary>
+    /// <summary>
+    /// The transaction types the hook may emit, as a 256-bit mask in hex: a 0 bit means that it may emit the type, except
+    /// for bit 22, <c>SetHook</c>, where a 1 bit means so.
+    /// </summary>
     public string? HookCanEmit { get; init; }
 
-    /// <summary>The version of the interface between hook and node.</summary>
+    /// <summary>
+    /// The version of the interface between hook and node. The <c>Hook</c> object does not have it; <c>account_info</c>
+    /// takes it from the definition.
+    /// </summary>
     public ushort? HookApiVersion { get; init; }
 
     /// <summary>The name of the hook, in hex. Not in use on mainnet yet.</summary>
@@ -54,18 +61,20 @@ public sealed class InstalledHook
     /// <summary>Whether nothing is installed at this position: the object has no member.</summary>
     [JsonIgnore]
     public bool IsEmpty
-        => HookHash is null && CreateCode is null && HookGrants is null && HookNamespace is null && HookParameters is null
+        => HookHash is null && HookGrants is null && HookNamespace is null && HookParameters is null
             && HookOn is null && HookOnIncoming is null && HookOnOutgoing is null && HookCanEmit is null
             && HookApiVersion is null && HookName is null && Flags is null;
 }
 
-/// <summary>A permission for hooks with one code, or of one account, to change the state of a hook.</summary>
+/// <summary>
+/// A permission for hooks with one code to change the state of the hook that gives it, on any account or on one.
+/// </summary>
 public sealed class HookGrant
 {
     /// <summary>The hash of the permitted code.</summary>
     public string? HookHash { get; init; }
 
-    /// <summary>The permitted account; <c>null</c> for any.</summary>
+    /// <summary>The only account on which that code is permitted; <c>null</c> for any.</summary>
     public string? Authorize { get; init; }
 
     /// <summary>Flags; none are defined.</summary>
@@ -109,25 +118,39 @@ public sealed class SignerEntry
     /// <summary>How much its signature counts.</summary>
     public ushort? SignerWeight { get; init; }
 
-    /// <summary>Free 256 bits, in hex.</summary>
+    /// <summary>A 256-bit number in hex that the owner of the list may use as it likes.</summary>
     public string? WalletLocator { get; init; }
 }
 
 /// <summary>One price of an oracle.</summary>
 public sealed class PriceData
 {
-    /// <summary>The currency that is priced.</summary>
+    /// <summary>The currency code of the asset that is priced.</summary>
     public string? BaseAsset { get; init; }
 
-    /// <summary>The currency of the price.</summary>
+    /// <summary>The currency code that the price is in.</summary>
     public string? QuoteAsset { get; init; }
 
-    /// <summary>The price times ten to the power of <see cref="Scale"/>; <c>null</c> when there is no price now.</summary>
+    /// <summary>
+    /// The price times ten to the power of <see cref="Scale"/>. <c>null</c> in an <c>OracleSet</c> removes the pair from
+    /// the oracle; in the object it means that the last update gave no price for the pair.
+    /// </summary>
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? AssetPrice { get; init; }
 
-    /// <summary>The decimal places of <see cref="AssetPrice"/>.</summary>
+    /// <summary>How many decimal places <see cref="AssetPrice"/> has; absent means 0.</summary>
     public byte? Scale { get; init; }
+}
+
+/// <summary>A kind of credential, named by who issues it.</summary>
+[InnerObject("Credential")]
+public sealed class AcceptedCredential
+{
+    /// <summary>The account that issues the credential.</summary>
+    public string? Issuer { get; init; }
+
+    /// <summary>What the credential states, as bytes in hex.</summary>
+    public string? CredentialType { get; init; }
 }
 
 /// <summary>An amendment with a majority.</summary>

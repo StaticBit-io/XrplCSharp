@@ -57,7 +57,7 @@ public sealed class FeeSettingsEntry : XahauThreadedEntry
 /// <summary>Hashes of earlier ledgers, which every ledger keeps.</summary>
 public sealed class LedgerHashesEntry : XahauLedgerEntry
 {
-    /// <summary>The first ledger index of the list, when the object holds a fixed range.</summary>
+    /// <summary>The first ledger index of the list. The node of this release does not write it.</summary>
     public uint? FirstLedgerSequence { get; init; }
 
     /// <summary>The last ledger index of the list.</summary>
@@ -99,7 +99,10 @@ public sealed class RandomEntry : XahauThreadedEntry
     /// <summary>The ledger index the data is for.</summary>
     public uint? LedgerSequence { get; init; }
 
-    /// <summary>The 256-bit seed in hex. Metadata does not have it.</summary>
+    /// <summary>
+    /// 256 bits in hex that the secrets of validators were mixed into and that every draw of a hook changes. Metadata
+    /// does not have it.
+    /// </summary>
     public string? RandomData { get; init; }
 
     /// <summary>How many validators' secrets went into the seed.</summary>
@@ -126,7 +129,7 @@ public sealed class ImportVLSequenceEntry : XahauThreadedEntry
 /// <summary>The manifest of a validator or publisher key, which names the key it signs with.</summary>
 public sealed class ManifestEntry : XahauThreadedEntry
 {
-    /// <summary>The account of the object's copy.</summary>
+    /// <summary>The account that published the manifest: that of the master key, on both copies.</summary>
     public string? Account { get; init; }
 
     /// <summary>The master key in hex.</summary>
@@ -171,7 +174,7 @@ public sealed class CronEntry : XahauThreadedEntry
     /// <summary>The seconds between runs.</summary>
     public uint? DelaySeconds { get; init; }
 
-    /// <summary>How many further runs there are.</summary>
+    /// <summary>How many runs follow the next one.</summary>
     public uint? RepeatCount { get; init; }
 
     /// <summary>The page of the owner directory that lists the object.</summary>

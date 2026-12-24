@@ -27,10 +27,17 @@ namespace Xahau.Tests
     [TestClass]
     public class TestUInnerObjects
     {
-        /// <summary>
-        /// A memo has no format in <c>InnerObjectFormats.cpp</c>; <c>isMemoOkay</c> in <c>STTx.cpp</c> allows these three.
-        /// </summary>
-        private static readonly string[] MemoFields = { "MemoType", "MemoData", "MemoFormat" };
+        /// <summary>The nested classes of objects that <c>InnerObjectFormats.cpp</c> has no format for, and why.</summary>
+        private static readonly Dictionary<string, string[]> WithoutFormat = new()
+        {
+            // Any object is a memo to the codec; isMemoOkay in STTx.cpp allows these three.
+            ["Memo"] = new[] { "MemoType", "MemoData", "MemoFormat" },
+            // SetManifest carries the manifest as an object, whose template is in deserializeManifest of Manifest.cpp.
+            ["Manifest"] = new[]
+            {
+                "PublicKey", "MasterSignature", "Sequence", "Version", "Domain", "SigningPubKey", "Signature",
+            },
+        };
 
         private static ProtocolSources _sources = null!;
 
@@ -79,32 +86,40 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUNestedClasses_HaveTheFieldsOfTheirInnerObjects()
         {
-            Dictionary<string, string> types = FieldTypes();
+            Dictionary<string, string> types = MemberTypes.Defined();
+            List<string> wrong = new();
 
             foreach (Type model in Nested())
             {
+                InnerObjectAttribute? named = model.GetCustomAttribute<InnerObjectAttribute>();
+                string[] without = named?.Without ?? Array.Empty<string>();
+                Assert.AreEqual(
+                    without.Length > 0, !string.IsNullOrEmpty(named?.Because), $"{model.Name}: Without and Because go together.");
                 foreach (string name in NamesOf(model))
                 {
-                    List<string> expected = name == "Memo"
-                        ? MemoFields.ToList()
+                    List<string> fields = WithoutFormat.TryGetValue(name, out string[]? listed)
+                        ? listed.ToList()
                         : Table.ByName.TryGetValue(name, out XahauInnerObjectFormat? format)
                             ? format.Fields.Select(field => field.Name).ToList()
                             : throw new AssertFailedException(
                                 $"{model.Name} stands for no inner object '{name}'; name it with [InnerObject].");
 
+                    CollectionAssert.IsSubsetOf(without, fields, $"{model.Name} leaves out what {name} does not have.");
                     CollectionAssert.AreEquivalent(
-                        expected, Members(model).Select(member => member.Name).ToList(), $"{model.Name} as {name}");
+                        fields.Except(without).ToList(),
+                        Members(model).Select(member => member.Name).ToList(),
+                        $"{model.Name} as {name}");
                 }
-                foreach (JsonPropertyInfo member in Members(model))
-                    AssertType(model, member, types[member.Name]);
+                MemberTypes.Check(model, Members(model), types, wrong);
             }
+            Assert.AreEqual("", string.Join('\n', wrong));
         }
 
         /// <summary>A list is wrapped in the name of the inner object; a single object stands under its own name.</summary>
         [TestMethod]
         public void TestUNestedClasses_StandUnderTheNamesOfTheirInnerObjects()
         {
-            Dictionary<string, string> types = FieldTypes();
+            Dictionary<string, string> types = MemberTypes.Defined();
 
             foreach (Type owner in Roots().Concat(Nested()))
             {
@@ -140,10 +155,6 @@ namespace Xahau.Tests
                 CollectionAssert.Contains(nested, expected);
             }
         }
-
-        private static Dictionary<string, string> FieldTypes()
-            => Definitions()["FIELDS"]!.AsArray()
-                .ToDictionary(field => field![0]!.GetValue<string>(), field => field![1]!["type"]!.GetValue<string>());
 
         private static List<JsonPropertyInfo> Members(Type type)
             => XahauJsonOptions.Default.GetTypeInfo(type).Properties.Where(property => property.Set is not null).ToList();
@@ -203,29 +214,5 @@ namespace Xahau.Tests
 
         private static IReadOnlyList<string> NamesOf(Type model)
             => model.GetCustomAttribute<InnerObjectAttribute>()?.Names ?? new[] { model.Name };
-
-        private static void AssertType(Type model, JsonPropertyInfo member, string defined)
-        {
-            Type type = Nullable.GetUnderlyingType(member.PropertyType) ?? member.PropertyType;
-            Type number = type.IsEnum ? Enum.GetUnderlyingType(type) : type;
-            Type? element = ElementOf(type);
-            bool converted = member.CustomConverter is not null;
-            bool fits = defined switch
-            {
-                "UInt8" => number == typeof(byte),
-                "UInt16" => number == typeof(ushort),
-                "UInt32" => number == typeof(uint),
-                "UInt64" => (type == typeof(ulong) || type == typeof(long)) && converted,
-                "Hash128" or "Hash160" or "Hash192" or "Hash256" or "AccountID" or "Currency" => type == typeof(string),
-                "Blob" => type == typeof(string) || (type == typeof(byte[]) && converted),
-                "Amount" => type == typeof(XahauAmount),
-                "Issue" => type == typeof(XahauIssue),
-                "Vector256" => element == typeof(string),
-                "STArray" => element is { IsClass: true } || type == typeof(XahauRawJson),
-                "STObject" => IsNested(type) || type == typeof(XahauRawJson),
-                _ => false,
-            };
-            Assert.IsTrue(fits, $"{model.Name}.{member.Name} is {defined} but {type.Name}");
-        }
     }
 }

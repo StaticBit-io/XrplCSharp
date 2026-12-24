@@ -41,10 +41,10 @@ public enum RippleStateFlags : uint
     /// <summary>The line holds tokens of a pool.</summary>
     AmmNode = 0x01000000,
 
-    /// <summary>The low account froze the line deeply: the other side cannot receive either.</summary>
+    /// <summary>The low account froze the line deeply: the high account can neither send nor receive.</summary>
     LowDeepFreeze = 0x02000000,
 
-    /// <summary>The high account froze the line deeply.</summary>
+    /// <summary>The high account froze the line deeply: the low account can neither send nor receive.</summary>
     HighDeepFreeze = 0x04000000,
 }
 
@@ -107,7 +107,7 @@ public enum OfferFlags : uint
     /// <summary>No flag.</summary>
     None = 0,
 
-    /// <summary>The offer does not take others that it matches.</summary>
+    /// <summary>Placing the offer took only offers with a better price than its own, none at exactly its price.</summary>
     Passive = 0x00010000,
 
     /// <summary>The offer sells all of <c>TakerGets</c>, even for more than <c>TakerPays</c>.</summary>
@@ -191,7 +191,9 @@ public sealed class DirectoryNodeEntry : XahauThreadedEntry
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? ExchangeRate { get; init; }
 
-    /// <summary>For the root of a hook namespace: how many hooks use it.</summary>
+    /// <summary>
+    /// Meant for the root of a hook namespace; the node of this release writes it into hook definitions only.
+    /// </summary>
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? ReferenceCount { get; init; }
 
@@ -205,7 +207,7 @@ public sealed class DirectoryNodeEntry : XahauThreadedEntry
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? IndexNext { get; init; }
 
-    /// <summary>The number of the previous page.</summary>
+    /// <summary>The number of the previous page; on the first page, that of the last.</summary>
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? IndexPrevious { get; init; }
 

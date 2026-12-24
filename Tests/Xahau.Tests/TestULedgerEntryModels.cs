@@ -96,20 +96,17 @@ namespace Xahau.Tests
             }
         }
 
+        /// <summary>The types are checked by the rules of <see cref="MemberTypes"/>, which transactions use.</summary>
         [TestMethod]
         public void TestUEntryClasses_HaveMembersThatFitTheDefinitions()
         {
-            Dictionary<string, string> types = JsonNode.Parse(XahauProtocol.DefinitionsJson)!["FIELDS"]!.AsArray()
-                .ToDictionary(field => field![0]!.GetValue<string>(), field => field![1]!["type"]!.GetValue<string>());
+            Dictionary<string, string> types = MemberTypes.Defined();
             HashSet<string> added = AddedByRpc.Values.SelectMany(names => names).Append("index").ToHashSet();
             NullabilityInfoContext nullability = new();
-            Queue<Type> pending = new(LedgerEntryModels.All.Values);
-            HashSet<Type> seen = new();
+            List<string> wrong = new();
 
-            while (pending.TryDequeue(out Type? model))
+            foreach (Type model in LedgerEntryModels.All.Values)
             {
-                if (!seen.Add(model))
-                    continue;
                 foreach (JsonPropertyInfo member in Members(model))
                 {
                     string place = $"{model.Name}.{member.Name}";
@@ -121,34 +118,15 @@ namespace Xahau.Tests
                         continue;
                     Assert.IsTrue(
                         string.Equals(member.Name.Replace("ID", "Id"), property.Name, StringComparison.OrdinalIgnoreCase), place);
-
-                    Type type = Nullable.GetUnderlyingType(member.PropertyType) ?? member.PropertyType;
-                    Type? element = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>)
-                        ? type.GetGenericArguments()[0]
-                        : null;
-                    bool fits = types[member.Name] switch
-                    {
-                        "UInt8" => type == typeof(byte),
-                        "UInt16" => type == typeof(ushort),
-                        "UInt32" => type == typeof(uint),
-                        "UInt64" => type == typeof(ulong) && member.CustomConverter is not null,
-                        "Hash128" or "Hash160" or "Hash256" or "Blob" or "AccountID" or "Currency" => type == typeof(string),
-                        "Amount" => type == typeof(XahauAmount),
-                        "Vector256" => element == typeof(string),
-                        "STArray" => element is { IsClass: true } || type == typeof(XahauRawJson),
-                        "STObject" => type.IsClass && type != typeof(string),
-                        _ => false,
-                    };
-                    Assert.IsTrue(fits, $"{place} is {types[member.Name]} but {type.Name}");
-
-                    Type inner = element ?? type;
-                    if (inner.Namespace?.StartsWith("Xahau.Models", StringComparison.Ordinal) == true
-                        && inner != typeof(XahauAmount) && inner != typeof(XahauTransactionResponse))
-                    {
-                        pending.Enqueue(inner);
-                    }
                 }
+
+                MemberTypes.Check(
+                    model,
+                    Members(model).Where(member => !added.Contains(member.Name) && member.Name != "LedgerEntryType"),
+                    types,
+                    wrong);
             }
+            Assert.AreEqual("", string.Join('\n', wrong));
         }
 
         [TestMethod]

@@ -13,4 +13,12 @@ internal sealed class InnerObjectAttribute : Attribute
     internal InnerObjectAttribute(params string[] names) => Names = names;
 
     internal IReadOnlyList<string> Names { get; }
+
+    /// <summary>
+    /// Members of the inner object that the class does not have, because what it is read from never holds them.
+    /// </summary>
+    public string[]? Without { get; set; }
+
+    /// <summary>Why <see cref="Without"/> is left out.</summary>
+    public string? Because { get; set; }
 }
