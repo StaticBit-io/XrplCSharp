@@ -115,6 +115,14 @@ namespace Xahau.Tests
             Assert.AreEqual("", string.Join('\n', wrong));
         }
 
+        /// <summary>An exception that no class needs would hide the next class of that name.</summary>
+        [TestMethod]
+        public void TestUExceptions_EachIsNeededByANestedClass()
+            => CollectionAssert.IsSubsetOf(
+                WithoutFormat.Keys.ToList(),
+                Nested().SelectMany(NamesOf).ToList(),
+                "No class is found for one of: " + string.Join(", ", WithoutFormat.Keys));
+
         /// <summary>A list is wrapped in the name of the inner object; a single object stands under its own name.</summary>
         [TestMethod]
         public void TestUNestedClasses_StandUnderTheNamesOfTheirInnerObjects()
