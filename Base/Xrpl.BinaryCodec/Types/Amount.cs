@@ -25,7 +25,8 @@ namespace Xrpl.BinaryCodec.Types
 
         /// <exception cref="BinaryCodecException">
         /// The currency is XRP and the issuer is an account other than <see cref="AccountId.Zero"/>, the value
-        /// is not of the kind the currency calls for, or the issuer is empty.
+        /// is not of the kind the currency calls for, or the issuer of an issued currency is empty or
+        /// <see cref="AccountId.Zero"/>.
         /// </exception>
         public Amount(AmountValue value, Currency currency = null, AccountId issuer = null)
         {
@@ -39,6 +40,8 @@ namespace Xrpl.BinaryCodec.Types
                     ? "An issued amount cannot have the zero currency, which is XRP."
                     : "An amount in an issued currency must have an issued currency value.");
             AccountId.ThrowIfEmpty(issuer, "Amount issuer");
+            if (!Currency.IsNative && AccountId.Zero.Equals(issuer))
+                throw new BinaryCodecException("The issuer of an issued amount cannot be the zero account.");
             Issuer = issuer ?? (Currency.IsNative ? AccountId.Zero : AccountId.Neutral);
             Value = value;
         }
@@ -158,7 +161,11 @@ namespace Xrpl.BinaryCodec.Types
                 if (currency.IsNative)
                     throw new InvalidJsonException("Amount object with an issuer cannot have the zero currency, which is XRP.");
 
-                return new Amount(valueToken.GetValue<string>(), currency, issuerToken.GetValue<string>());
+                AccountId issuer = issuerToken.GetValue<string>();
+                if (issuer.Equals(AccountId.Zero))
+                    throw new InvalidJsonException("The issuer of an issued amount cannot be the zero account.");
+
+                return new Amount(valueToken.GetValue<string>(), currency, issuer);
             }
             else
             {
