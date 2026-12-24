@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Threading;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -24,6 +27,8 @@ namespace Xahau.Tests
         private const string IssuerHex = "B5F762798A53D543A014CAF8B297CFF8F2F937E8";
         private const string Other = "r9AD4Yzwwc5SnTV3FNfabXMJfC9eBqkqLf";
         private const string ZeroAccount = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
+        private const string AccountOne = "rrrrrrrrrrrrrrrrrrrrBZbvji";
+        private const string NoCurrency = "0000000000000000000000000000000000000001";
         private const string IsoXrp = "0000000000000000000000005852500000000000";
         private const string IsoXah = "0000000000000000000000005841480000000000";
         private static readonly string ZeroCurrency = new('0', 40);
@@ -111,8 +116,7 @@ namespace Xahau.Tests
         [DataRow("""{"currency":"US","issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh","value":"1"}""", "currency")]
         [DataRow("""{"currency":"","issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh","value":"1"}""", "currency")]
         [DataRow("""{"currency":"USD","issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh","value":1}""", "string")]
-        [DataRow("""{"currency":"USD","issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh","value":"1","extra":1}""", "extra")]
-        [DataRow("""{"mpt_issuance_id":"00000001B5F762798A53D543A014CAF8B297CFF8F2F937E8","value":"1"}""", "mpt_issuance_id")]
+        [DataRow("""{"mpt_issuance_id":"00000001B5F762798A53D543A014CAF8B297CFF8F2F937E8","value":"1"}""", "currency")]
         [DataRow("""{"currency":"USD","currency":"EUR","issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh","value":"1"}""", "currency")]
         [DataRow("1000000", "string")]
         [DataRow("\"1.0\"", "drops")]
@@ -120,7 +124,8 @@ namespace Xahau.Tests
         [DataRow("\"+1\"", "drops")]
         [DataRow("\"\"", "drops")]
         [DataRow("\"unavailable\"", "drops")]
-        [DataRow("\"100000000000000001\"", "drops")]
+        [DataRow("\"9223372036854775808\"", "drops")]
+        [DataRow("\"-9223372036854775809\"", "drops")]
         [DataRow("[]", "string")]
         public void TestUAmount_RefusesWhatItCannotMean(string json, string inMessage)
         {
@@ -189,7 +194,7 @@ namespace Xahau.Tests
         {
             Assert.IsTrue(XahauAmount.Issued("USD", Issuer, value).TryGetDecimal(out decimal number));
 
-            Assert.AreEqual(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), number);
+            Assert.AreEqual(decimal.Parse(expected, CultureInfo.InvariantCulture), number);
         }
 
         [TestMethod]
@@ -285,8 +290,7 @@ namespace Xahau.Tests
         [DataRow("""{"currency":"USD","issuer":"rrrrrrrrrrrrrrrrrrrrrhoLvTp"}""", "zero account")]
         [DataRow("""{"issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}""", "currency")]
         [DataRow("""{"currency":""}""", "currency")]
-        [DataRow("""{"currency":"XAH","value":"1"}""", "value")]
-        [DataRow("""{"mpt_issuance_id":"00000001B5F762798A53D543A014CAF8B297CFF8F2F937E8"}""", "mpt_issuance_id")]
+        [DataRow("""{"mpt_issuance_id":"00000001B5F762798A53D543A014CAF8B297CFF8F2F937E8"}""", "currency")]
         [DataRow("\"XAH\"", "object")]
         public void TestUIssue_RefusesWhatItCannotMean(string json, string inMessage)
         {
@@ -326,7 +330,7 @@ namespace Xahau.Tests
         {
             Assert.AreEqual(0x10, XahauPathStep.Create(null, "USD", null).Type);
             Assert.AreEqual(0x01, XahauPathStep.Create(Other, null, null).Type);
-            Assert.AreEqual(0x31, XahauPathStep.Create(Other, "USD", Issuer).Type);
+            Assert.AreEqual(0x31, Read<XahauPathStep>($$"""{"account":"{{Other}}","currency":"USD","issuer":"{{Issuer}}"}""").Type);
         }
 
         [TestMethod]
@@ -339,19 +343,16 @@ namespace Xahau.Tests
             Assert.AreEqual(built.GetHashCode(), read.GetHashCode());
             Assert.IsTrue(built == read);
             Assert.AreNotEqual(built, XahauPathStep.Create(null, "XRP", Other));
-            Assert.AreNotEqual(built, XahauPathStep.Create(Issuer, "XRP", null));
+            Assert.AreNotEqual(built, Read<XahauPathStep>($$"""{"account":"{{Issuer}}","currency":"XRP"}"""));
         }
 
         [TestMethod]
         [DataRow("""{}""", "at least one")]
         [DataRow("""{"type":0}""", "at least one")]
-        [DataRow("""{"currency":"XAH","issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}""", "XAH")]
         [DataRow("""{"currency":""}""", "currency")]
         [DataRow("""{"account":""}""", "address")]
-        [DataRow("""{"issuer":"rrrrrrrrrrrrrrrrrrrrrhoLvTp"}""", "zero account")]
         [DataRow("""{"currency":"XAH","type":48}""", "type")]
-        [DataRow("""{"currency":"XAH","type_hex":"0000000000000010"}""", "type_hex")]
-        [DataRow("""{"mpt_issuance_id":"00000001B5F762798A53D543A014CAF8B297CFF8F2F937E8"}""", "mpt_issuance_id")]
+        [DataRow("""{"mpt_issuance_id":"00000001B5F762798A53D543A014CAF8B297CFF8F2F937E8"}""", "at least one")]
         public void TestUPathStep_RefusesWhatItCannotMean(string json, string inMessage)
         {
             JsonException error = Assert.ThrowsExactly<JsonException>(() => Read<XahauPathStep>(json));
@@ -362,12 +363,323 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUCurrency_NativeCodeAtTheIsoPositionIsAToken()
         {
-            XahauAmount amount = XahauAmount.Issued(IsoXah, Issuer, "1");
+            XahauAmount amount = Read<XahauAmount>($$"""{"currency":"{{IsoXah}}","issuer":"{{Issuer}}","value":"1"}""");
 
             Assert.IsFalse(amount.IsNative);
             Assert.AreEqual(IsoXah, amount.Currency);
             StringAssert.EndsWith(ThroughCodec("Amount", amount), IsoXah + IssuerHex);
-            Assert.AreNotEqual(XahauIssue.Native, XahauIssue.Issued(IsoXah, Issuer));
+            Assert.AreNotEqual(XahauIssue.Native, Read<XahauIssue>($$"""{"currency":"{{IsoXah}}","issuer":"{{Issuer}}"}"""));
+        }
+
+        [TestMethod]
+        [DataRow("account currency", 0x11)]
+        [DataRow("account issuer", 0x21)]
+        [DataRow("xah issuer", 0x30)]
+        [DataRow("zero issuer", 0x20)]
+        [DataRow("zero account", 0x01)]
+        [DataRow("account one as account", 0x01)]
+        [DataRow("account one as issuer", 0x20)]
+        public void TestUPathStep_ReadsWhatALedgerCanHold(string shape, int type)
+        {
+            JsonObject step = shape switch
+            {
+                "account currency" => new() { ["account"] = Other, ["currency"] = "USD" },
+                "account issuer" => new() { ["account"] = Other, ["issuer"] = Issuer },
+                "xah issuer" => new() { ["currency"] = "XAH", ["issuer"] = Issuer },
+                "zero issuer" => new() { ["issuer"] = ZeroAccount },
+                "zero account" => new() { ["account"] = ZeroAccount },
+                "account one as account" => new() { ["account"] = AccountOne },
+                _ => new() { ["issuer"] = AccountOne },
+            };
+
+            XahauPathStep read = Read<XahauPathStep>(step.ToJsonString());
+
+            Assert.AreEqual(type, read.Type);
+            AssertSameJson(step.ToJsonString(), Json(read));
+            List<List<XahauPathStep>> paths = new() { new() { read } };
+            string blob = XahauProtocol.Codec.Encode(new JsonObject { ["Paths"] = JsonNode.Parse(Json(paths)) });
+            string decoded = XahauProtocol.Codec.Decode(blob)["Paths"]!.ToJsonString();
+            Assert.AreEqual(read, Read<List<List<XahauPathStep>>>(decoded)[0][0], blob);
+        }
+
+        [TestMethod]
+        [DataRow(Other, "USD", null)]
+        [DataRow(Other, null, Issuer)]
+        [DataRow(null, "XAH", Issuer)]
+        [DataRow(null, null, ZeroAccount)]
+        [DataRow(ZeroAccount, null, null)]
+        [DataRow(AccountOne, null, null)]
+        [DataRow(null, null, AccountOne)]
+        [DataRow(null, "xah", Issuer)]
+        public void TestUPathStep_CreateRefusesWhatAPaymentCannotRoute(string? account, string? currency, string? issuer)
+            => Assert.ThrowsExactly<ArgumentException>(() => XahauPathStep.Create(account, currency, issuer));
+
+        [TestMethod]
+        public void TestUCurrency_OneIsReadAndEqualsItsFortyDigits()
+        {
+            XahauAmount amount = Read<XahauAmount>($$"""{"currency":"1","issuer":"{{Issuer}}","value":"2"}""");
+            XahauIssue issue = Read<XahauIssue>($$"""{"currency":"1","issuer":"{{Issuer}}"}""");
+            XahauPathStep step = Read<XahauPathStep>("""{"currency":"1","type":16}""");
+
+            Assert.AreEqual("1", amount.Currency);
+            Assert.AreEqual("1", issue.Currency);
+            Assert.AreEqual("1", step.Currency);
+            AssertSameJson($$"""{"currency":"1","issuer":"{{Issuer}}","value":"2"}""", Json(amount));
+            AssertSameJson($$"""{"currency":"1","issuer":"{{Issuer}}"}""", Json(issue));
+            AssertSameJson("""{"currency":"1","type":16}""", Json(step));
+
+            // The codec, like the node, does not read "1": the 40 digits go in, and what comes back is equal.
+            XahauAmount digits = XahauAmount.Issued(NoCurrency, Issuer, "2");
+            Assert.AreEqual(amount, digits);
+            Assert.AreEqual(amount.GetHashCode(), digits.GetHashCode());
+            StringAssert.EndsWith(ThroughCodec("Amount", digits), NoCurrency + IssuerHex);
+            Assert.AreEqual(step, XahauPathStep.Create(null, NoCurrency, null));
+            Assert.AreEqual(
+                issue, Read<XahauIssue>($$"""{"currency":"{{NoCurrency}}","issuer":"{{Issuer}}"}"""));
+        }
+
+        [TestMethod]
+        [DataRow("1")]
+        [DataRow("xah")]
+        [DataRow("Xah")]
+        [DataRow(IsoXah)]
+        [DataRow("0000000000000000000000007861680000000000")]
+        [DataRow("U D")]
+        [DataRow("U.D")]
+        [DataRow("US\u00e9")]
+        [DataRow("\0\0\0")]
+        public void TestUCurrency_CreatingRefusesWhatTheNodeDoes(string currency)
+        {
+            Assert.ThrowsExactly<ArgumentException>(() => XahauAmount.Issued(currency, Issuer, "1"));
+            Assert.ThrowsExactly<ArgumentException>(() => XahauIssue.Issued(currency, Issuer));
+            Assert.ThrowsExactly<ArgumentException>(() => XahauPathStep.Create(null, currency, null));
+        }
+
+        [TestMethod]
+        public void TestUCurrency_NoCurrencyIsNoIssueToCreate()
+            => Assert.ThrowsExactly<ArgumentException>(() => XahauIssue.Issued(NoCurrency, Issuer));
+
+        [TestMethod]
+        public void TestUCurrency_EveryCharacterOfTheNodeCanBeCreated()
+        {
+            const string Characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<>(){}[]|?!@#$%^&*";
+
+            foreach (char character in Characters)
+                XahauIssue.Issued("A" + character + "B", Issuer);
+        }
+
+        [TestMethod]
+        [DataRow("xah")]
+        [DataRow(IsoXah)]
+        [DataRow("U D")]
+        [DataRow("US\u00e9")]
+        public void TestUCurrency_ReadingTakesWhatTheNodeWouldNotCreate(string currency)
+        {
+            JsonObject json = new() { ["currency"] = currency, ["issuer"] = Issuer };
+
+            Assert.AreEqual(currency, Read<XahauIssue>(json.ToJsonString()).Currency);
+            Assert.AreEqual(currency, Read<XahauPathStep>(json.ToJsonString()).Currency);
+            json["value"] = "1";
+            Assert.AreEqual(currency, Read<XahauAmount>(json.ToJsonString()).Currency);
+        }
+
+        [TestMethod]
+        public void TestUCurrency_ThreeZeroCharactersAreNotXah()
+        {
+            JsonObject json = new() { ["currency"] = "\0\0\0" };
+
+            Assert.ThrowsExactly<JsonException>(() => Read<XahauIssue>(json.ToJsonString()));
+            Assert.ThrowsExactly<JsonException>(() => Read<XahauPathStep>(json.ToJsonString()));
+        }
+
+        [TestMethod]
+        [DataRow("100000000000000001", 100_000_000_000_000_001L)]
+        [DataRow("9223372036854775807", long.MaxValue)]
+        [DataRow("-9223372036854775808", long.MinValue)]
+        public void TestUAmount_ReadsEveryWholeNumberOfDropsThatALongHolds(string text, long expected)
+        {
+            XahauAmount amount = Read<XahauAmount>("\"" + text + "\"");
+
+            Assert.IsTrue(amount.TryGetDrops(out long drops));
+            Assert.AreEqual(expected, drops);
+            Assert.IsTrue(amount.TryGetDecimal(out decimal number));
+            Assert.AreEqual(expected, number);
+            Assert.AreEqual("\"" + text + "\"", Json(amount));
+        }
+
+        [TestMethod]
+        public void TestUAmount_GivesADecimalWhateverTheCulture()
+        {
+            CultureInfo before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+                XahauAmount token = XahauAmount.Issued("USD", Issuer, "-1.5");
+
+                Assert.IsTrue(token.TryGetDecimal(out decimal number));
+                Assert.AreEqual(-1.5m, number);
+                Assert.AreEqual($"-1.5 USD/{Issuer}", token.ToString());
+                Assert.IsTrue(XahauAmount.Native(-1000).TryGetDecimal(out decimal drops));
+                Assert.AreEqual(-1000m, drops);
+                Assert.AreEqual("\"-1000\"", Json(XahauAmount.Native(-1000)));
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = before;
+            }
+        }
+
+        [TestMethod]
+        public void TestUValues_DefaultIgnoresAMemberThatALaterNodeMayAdd()
+        {
+            const string Added = "\"later\":{\"a\":[1]},\"type_hex\":\"10\"";
+
+            Assert.AreEqual(
+                XahauAmount.Issued("USD", Issuer, "1"),
+                Read<XahauAmount>($$"""{"currency":"USD",{{Added}},"issuer":"{{Issuer}}","value":"1"}"""));
+            Assert.AreEqual(XahauIssue.Native, Read<XahauIssue>("{" + Added + ",\"currency\":\"XAH\"}"));
+            Assert.AreEqual(
+                XahauPathStep.Create(null, "XAH", null), Read<XahauPathStep>("{\"currency\":\"XAH\"," + Added + "}"));
+            Assert.AreEqual(
+                XahauAmount.Issued("USD", Issuer, "1"),
+                Read<XahauDeliveredAmount>(
+                    "{\"currency\":\"USD\",\"issuer\":\"" + Issuer + "\",\"value\":\"1\"," + Added + "}").Amount);
+        }
+
+        [TestMethod]
+        public void TestUValues_AnUnknownMemberThatRepeatsIsIgnoredAndReportedEachTime()
+        {
+            string json = $$$"""{"Amount":{"currency":"USD","issuer":"{{{Issuer}}}","value":"1","x":1,"x":2}}""";
+            List<string> unknown = new();
+
+            Assert.AreEqual(XahauAmount.Issued("USD", Issuer, "1"), Read<Holder>(json).Amount);
+            JsonSerializer.Deserialize<Holder>(json, XahauJsonOptions.CreateStrict(unknown));
+
+            CollectionAssert.AreEqual(new[] { "Amount.x", "Amount.x" }, unknown);
+        }
+
+        private sealed class Fresh
+        {
+            public XahauAmount? Amount { get; set; }
+            public XahauIssue? Asset { get; set; }
+            public List<List<XahauPathStep>>? Paths { get; set; }
+        }
+
+        [TestMethod]
+        public void TestUOptions_DefaultCanBeUsedFirstBySeveralThreadsAtOnce()
+        {
+            // No other test reads Fresh, so its contract is built while all the threads want it.
+            const string Text = """{"Amount":"1","Asset":{"currency":"XAH"},"Paths":[[{"currency":"XAH"}]]}""";
+            using Barrier barrier = new(8);
+            List<Exception> failures = new();
+            Thread[] threads = Enumerable.Range(0, 8).Select(_ => new Thread(() =>
+            {
+                try
+                {
+                    barrier.SignalAndWait();
+                    AssertSameJson(Text, Json(Read<Fresh>(Text)));
+                }
+                catch (Exception e)
+                {
+                    lock (failures)
+                        failures.Add(e);
+                }
+            })).ToArray();
+
+            foreach (Thread thread in threads)
+                thread.Start();
+            foreach (Thread thread in threads)
+                thread.Join();
+
+            Assert.AreEqual(0, failures.Count, string.Join('\n', failures));
+        }
+
+        /// <summary>A converter that says nothing about the members of what it reads.</summary>
+        private sealed class SilentConverter<T> : JsonConverter<T>
+            where T : new()
+        {
+            public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            {
+                reader.Skip();
+                return new T();
+            }
+
+            public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+                => writer.WriteNullValue();
+        }
+
+        [JsonConverter(typeof(SilentConverter<OfItsOwn>))]
+        private sealed class OfItsOwn
+        {
+        }
+
+        private sealed class Plain
+        {
+            public int Number { get; set; }
+        }
+
+        private struct Value
+        {
+            public int Number { get; set; }
+        }
+
+        private sealed class WithSilentConverters
+        {
+            public OfItsOwn? Typed { get; set; }
+
+            [JsonConverter(typeof(SilentConverter<Plain>))]
+            public Plain? Property { get; set; }
+
+            [JsonConverter(typeof(SilentConverter<List<int>>))]
+            public List<int>? List { get; set; }
+
+            [JsonConverter(typeof(SilentConverter<Value>))]
+            public Value? Nullable { get; set; }
+
+            public List<OfItsOwn>? Items { get; set; }
+        }
+
+        [TestMethod]
+        [DataRow("""{"Typed":{"x":1}}""", "Typed")]
+        [DataRow("""{"Property":{"x":1}}""", "Property")]
+        [DataRow("""{"List":[1]}""", "List")]
+        [DataRow("""{"Nullable":{"x":1}}""", "Nullable")]
+        [DataRow("""{"Items":[{}]}""", "Items[0]")]
+        public void TestUOptions_StrictModeRefusesAConverterThatItCannotLookInto(string json, string path)
+        {
+            InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(
+                () => JsonSerializer.Deserialize<WithSilentConverters>(
+                    json, XahauJsonOptions.CreateStrict(new List<string>())));
+
+            StringAssert.Contains(error.Message, "SilentConverter");
+            StringAssert.Contains(error.Message, "'" + path + "'");
+        }
+
+        [TestMethod]
+        public void TestUOptions_StrictModeLeavesAScalarToItsConverter()
+            => Assert.IsNotNull(JsonSerializer.Deserialize<WithSilentConverters>(
+                """{"Typed":"a","Property":1,"Items":[]}""", XahauJsonOptions.CreateStrict(new List<string>()))!.Items);
+
+        [TestMethod]
+        public void TestURawJson_CopiesTheBytesAsTheyAre()
+        {
+            // 0xFF is not UTF-8; a way through UTF-16 would replace it.
+            byte[] value = { (byte)'"', 0xFF, (byte)'"' };
+
+            XahauRawJson raw = JsonSerializer.Deserialize<XahauRawJson>(value, XahauJsonOptions.Default);
+
+            CollectionAssert.AreEqual(value, raw.Utf8.ToArray());
+        }
+
+        [TestMethod]
+        public void TestURawJson_DoesNotChangeWithTheBufferItWasMadeFrom()
+        {
+            byte[] buffer = "[1]"u8.ToArray();
+            XahauRawJson raw = new(buffer);
+
+            buffer[1] = (byte)'2';
+
+            Assert.AreEqual("[1]", raw.ToString());
         }
 
         [TestMethod]
