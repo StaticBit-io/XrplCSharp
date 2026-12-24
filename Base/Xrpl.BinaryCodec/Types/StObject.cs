@@ -300,7 +300,7 @@ namespace Xrpl.BinaryCodec.Types
         /// UInt64 fields flagged kSmdBaseTen in rippled sfields.macro — their JSON
         /// representation is a base-ten decimal string, unlike the default hex.
         /// </summary>
-        private static readonly HashSet<string> BaseTenUint64Fields = new HashSet<string>(System.StringComparer.Ordinal)
+        internal static readonly HashSet<string> BaseTenUint64Fields = new HashSet<string>(System.StringComparer.Ordinal)
         {
             "MaximumAmount",
             "OutstandingAmount",
