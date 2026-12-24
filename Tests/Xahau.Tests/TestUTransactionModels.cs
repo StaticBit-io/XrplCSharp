@@ -28,9 +28,7 @@ namespace Xahau.Tests
         /// </summary>
         private const string ReadAsUnknown =
             """
-            SetHook URITokenMint URITokenBurn URITokenBuy URITokenCreateSellOffer URITokenCancelSellOffer
-            Entropy SetManifest Cron CronSet SetRemarks Remit GenesisMint Import ClaimReward Invoke EmitFailure
-            UNLReport NFTokenMint NFTokenBurn NFTokenCreateOffer NFTokenCancelOffer NFTokenAcceptOffer
+            NFTokenMint NFTokenBurn NFTokenCreateOffer NFTokenCancelOffer NFTokenAcceptOffer
             NFTokenModify AMMClawback AMMCreate AMMDeposit AMMWithdraw AMMVote AMMBid AMMDelete
             XChainCreateClaimID XChainCommit XChainClaim XChainAccountCreateCommit XChainAddClaimAttestation
             XChainAddAccountCreateAttestation XChainModifyBridge XChainCreateBridge DIDSet DIDDelete
@@ -65,6 +63,15 @@ namespace Xahau.Tests
                 "Neither with a class nor listed: " + string.Join(", ", Defined().Keys.Except(unknown).Except(withClass))
                     + "; both: " + string.Join(", ", unknown.Intersect(withClass)));
         }
+
+        [TestMethod]
+        public void TestUTypes_ReadAsUnknownAreThoseWhoseAmendmentIsNotEnabled()
+            => CollectionAssert.AreEquivalent(
+                XahauTransactionTable.Current.ByName.Values
+                    .Where(format => format.Category == XahauCategory.Unknown)
+                    .Select(format => format.Name)
+                    .ToList(),
+                ReadAsUnknown.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList());
 
         [TestMethod]
         public void TestUClasses_AreAllRegistered()
