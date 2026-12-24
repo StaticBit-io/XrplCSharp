@@ -59,10 +59,11 @@ namespace Xrpl.Tests
         }
 
         [TestMethod]
-        [DataRow(false, false, DisplayName = "handler throws synchronously")]
-        [DataRow(true, false, DisplayName = "handler returns a faulted task")]
-        [DataRow(true, true, DisplayName = "OnError handler throws as well")]
-        public async Task ServerClose_ThrowingHandler_SessionEndsAndClientReconnects(bool asynchronous, bool errorHandlerThrows)
+        [DataRow(false, "completes", DisplayName = "handler throws synchronously")]
+        [DataRow(true, "completes", DisplayName = "handler returns a faulted task")]
+        [DataRow(true, "throws", DisplayName = "OnError handler throws as well")]
+        [DataRow(true, "hangs", DisplayName = "OnError handler never completes")]
+        public async Task ServerClose_ThrowingHandler_SessionEndsAndClientReconnects(bool asynchronous, string errorHandler)
         {
             using ClosesWithCodeServer server = new ClosesWithCodeServer(closeCode: 1001);
             _client = CreateClient(server.Url);
@@ -98,9 +99,12 @@ namespace Xrpl.Tests
             _client.OnError += (_, errorMessage, message, data) =>
             {
                 Record($"error:{errorMessage}:{message}:{data?.GetType().Name}");
-                return errorHandlerThrows
-                    ? throw new InvalidOperationException("consumer OnError handler is broken")
-                    : Task.CompletedTask;
+                return errorHandler switch
+                {
+                    "throws" => throw new InvalidOperationException("consumer OnError handler is broken"),
+                    "hangs" => new TaskCompletionSource<bool>().Task,
+                    _ => Task.CompletedTask,
+                };
             };
             _client.OnDisconnect += (code, _) =>
             {
