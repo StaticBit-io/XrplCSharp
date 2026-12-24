@@ -614,14 +614,18 @@ public abstract partial class LedgerConnection
   and completes or rejects exactly the entry it checked, not whatever stands under the id a moment later.
 - The end of a session makes its socket refuse every message whose write has not begun, in the same critical section. Between the
   look at that mark and the write there are a few instructions without a lock, as before.
-- A close rejects the requests of its own session always, whoever owns the connection by then, and those bound to none only if its
-  session is the newest one at that moment. A close for good also ends the callers of `AwaitConnection`, with the exception other
-  waiters get.
+- The end of a session takes down which requests are bound to none at that moment. The sweep of the session, by its close, a failing
+  `OnConnected`, a `Retry` or a rejection, rejects its own requests and exactly those, whoever owns the connection by then.
+  Requests that are registered later are never touched by it.
+- The callers of `AwaitConnection` are ended together with the record that the client stops for good.
 - **Two visible changes for XRPL**, both in `CHANGES.md`. A request that passed the check on session A and is registered after a server
   switch has rejected what was pending fails with `DisconnectedException`; before, it was written to session B. A close for good ends a
   reconnect that is still running; before, the client announced `ClosedPermanently` and dialled again.
 
-**Smaller differences of the default client.** Each needs two things to happen within moments of each other.
+A caller of `AwaitConnection` is ended when the client stops for good (`ClosedPermanently`, `ReconnectExhausted`), with the exception
+other waiters get. Before, it could wait until the next `Connect()`, `ChangeServer` or `Disconnect()`.
+
+**Smaller differences of the default client.** Unlike the ones above, each of these needs two things to happen within moments of each other.
 
 1. An `OnConnected` handler that returns after its session was lost does not announce `Connected` and starts no ping timer. If it
    throws then, the callers of `AwaitConnection` are not rejected: they wait for the next session.

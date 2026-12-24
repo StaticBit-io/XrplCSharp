@@ -59,6 +59,10 @@ namespace Xrpl.Client
         private readonly TaskCompletionSource<bool> _settled =
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        private readonly Func<Action<Exception>> _captureUnbound;
+
+        private Action<Exception>? _rejectUnbound;
+
         private readonly TaskCompletionSource<bool> _opening =
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -148,6 +152,7 @@ namespace Xrpl.Client
 
             // The callers of what still waits behind an earlier write are told that it failed.
             Socket?.RefuseMessages();
+            _rejectUnbound = _captureUnbound();
             _ended.TrySetResult(true);
             if (settle)
             {
@@ -156,6 +161,13 @@ namespace Xrpl.Client
 
             return true;
         }
+
+        /// <summary>
+        /// Rejects the requests that belonged to no session when this one ended. An application has
+        /// registered them itself, and they went out on this socket if on any. Those registered later
+        /// are the next session's. Does something once.
+        /// </summary>
+        public void RejectUnbound(Exception error) => Interlocked.Exchange(ref _rejectUnbound, null)?.Invoke(error);
 
         /// <summary>Lets the reconnect loop go on.</summary>
         public void Settle() => _settled.TrySetResult(true);
@@ -193,10 +205,17 @@ namespace Xrpl.Client
         /// </summary>
         public Task Completion => _completionTcs.Task;
 
-        public ConnectionSession(WebSocketClient socket, long generation)
+        /// <param name="socket">The socket of the session.</param>
+        /// <param name="generation">The transition it is opened under.</param>
+        /// <param name="captureUnbound">
+        /// Called once, when the session ends and under the transition lock: takes down the requests
+        /// that are bound to no session and returns what rejects them.
+        /// </param>
+        public ConnectionSession(WebSocketClient socket, long generation, Func<Action<Exception>> captureUnbound)
         {
             SessionId = Interlocked.Increment(ref _sessionIdCounter);
             Generation = generation;
+            _captureUnbound = captureUnbound;
             Socket = socket;
             IsIntentionalDisconnect = false;
             IsRetiring = false;

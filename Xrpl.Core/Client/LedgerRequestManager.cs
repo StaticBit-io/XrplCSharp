@@ -180,21 +180,39 @@ namespace Xrpl.Core
         /// Rejects the requests bound to one session, for a path that ends a session while another one
         /// may be open already.
         /// </summary>
-        /// <param name="sessionId">The session.</param>
-        /// <param name="error">What its requests are rejected with.</param>
-        /// <param name="andUnbound">
-        /// Also those that no connection has prepared. Nobody knows which session they were written on,
-        /// so the newest one answers for them.
-        /// </param>
-        internal void RejectSession(long sessionId, Exception error, bool andUnbound = false)
+        internal void RejectSession(long sessionId, Exception error)
         {
             foreach (KeyValuePair<Guid, TaskInfo> pending in this.promisesAwaitingResponse)
             {
-                if (pending.Value.SessionId == sessionId || (andUnbound && pending.Value.SessionId is null))
+                if (pending.Value.SessionId == sessionId)
                 {
                     this.RejectOwned(pending.Key, pending.Value, error);
                 }
             }
+        }
+
+        /// <summary>
+        /// Takes down which requests no connection has prepared as of now, and returns what rejects exactly
+        /// those of them that are still pending when it is called.
+        /// </summary>
+        internal Action<Exception> CaptureUnbound()
+        {
+            List<KeyValuePair<Guid, TaskInfo>> unbound = new List<KeyValuePair<Guid, TaskInfo>>();
+            foreach (KeyValuePair<Guid, TaskInfo> pending in this.promisesAwaitingResponse)
+            {
+                if (pending.Value.SessionId is null)
+                {
+                    unbound.Add(pending);
+                }
+            }
+
+            return error =>
+            {
+                foreach (KeyValuePair<Guid, TaskInfo> pending in unbound)
+                {
+                    this.RejectOwned(pending.Key, pending.Value, error);
+                }
+            };
         }
 
         /// <summary>

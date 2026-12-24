@@ -182,20 +182,13 @@ public abstract partial class LedgerConnection
     }
 
     /// <summary>
-    /// Rejects the requests of a session that has ended, and those bound to none if no other session has
-    /// come after it. That is decided here and not when the session ended: the next one may have been
-    /// opened since, and such requests are its own by now.
+    /// Rejects the requests of a session that has ended, with those bound to none that were there when it
+    /// ended. The next session may be open already; what was registered since is left alone.
     /// </summary>
     private void RejectRequestsOf(ConnectionSession session, Exception error)
     {
-        LedgerRequestManager requests = CoreRequests;
-        lock (_transitionLock)
-        {
-            requests.RejectSession(
-                session.SessionId,
-                error,
-                andUnbound: Owns(session.Generation) && IsNewestLocked(session));
-        }
+        CoreRequests.RejectSession(session.SessionId, error);
+        session.RejectUnbound(error);
     }
 
     /// <summary>
@@ -367,7 +360,7 @@ public abstract partial class LedgerConnection
                 severity: ConnectionCloseSeverity.Warning,
                 reconnect: BuildReconnectInfo(),
                 announcingGeneration: session.Generation);
-            CoreRequests.RejectSession(session.SessionId, SweptBy(ConnectionTransitionKind.Reconnect, url));
+            RejectRequestsOf(session, SweptBy(ConnectionTransitionKind.Reconnect, url));
 
             await AwaitMessageProcessorExitAsync(processor.Task, processor.Cts).ConfigureAwait(false);
 
@@ -398,7 +391,7 @@ public abstract partial class LedgerConnection
                 severity: ConnectionCloseSeverity.Error,
                 stopReason: ConnectionStopReason.Rejected,
                 announcingGeneration: refused.Generation);
-            CoreRequests.RejectSession(session.SessionId, error);
+            RejectRequestsOf(session, error);
 
             await refused.ProcessorExit.ConfigureAwait(false);
         }

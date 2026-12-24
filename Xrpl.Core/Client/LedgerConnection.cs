@@ -1091,7 +1091,7 @@ public abstract partial class LedgerConnection
 
                     // No session comes after this one, and only a session releases these callers. The other
                     // endings reject them on their own way.
-                    if (stopReason == ConnectionStopReason.ClosedPermanently)
+                    if (stopReason is ConnectionStopReason.ClosedPermanently or ConnectionStopReason.ReconnectExhausted)
                     {
                         CoreWaiters.RejectAllAwaiting(StoppedBecauseLocked()!);
                     }
@@ -2024,7 +2024,7 @@ public abstract partial class LedgerConnection
                 ws = capturedSocket;
                 _lastActiveSocket = capturedSocket;
 
-                capturedSession = new ConnectionSession(capturedSocket, generation);
+                capturedSession = new ConnectionSession(capturedSocket, generation, () => CoreRequests.CaptureUnbound());
                 lock (_sessionLock)
                 {
                     _activeSession = capturedSession;
@@ -4049,7 +4049,7 @@ public abstract partial class LedgerConnection
                     if (oldSession != null)
                     {
                         // Retired, so its close callback leaves its requests to whoever retired it.
-                        CoreRequests.RejectSession(oldSession.SessionId, SweptBy(ConnectionTransitionKind.Reconnect, url));
+                        RejectRequestsOf(oldSession, SweptBy(ConnectionTransitionKind.Reconnect, url));
                     }
                 }
 
