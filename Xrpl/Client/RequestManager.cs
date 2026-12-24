@@ -24,13 +24,6 @@ using Timer = System.Timers.Timer;
 namespace Xrpl.Client
 {
     /// <summary>
-    /// rippled's <c>admin_user</c>/<c>admin_password</c> port-stanza credentials. They are carried
-    /// inside the JSON body of each request, which is the only mechanism rippled accepts for
-    /// admin commands over ws/wss.
-    /// </summary>
-    public sealed record AdminCredentials(string User, string Password);
-
-    /// <summary>
     /// Manage all the requests made to the websocket, and their async responses
     /// that come in from the WebSocket.Responses come in over the WS connection
     /// after-the-fact, so this manager will tie that response to resolve the
