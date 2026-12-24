@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 
 using Xahau.Json.Converters;
+using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
 
@@ -20,14 +21,4 @@ public sealed class DepositPreauthResponse : XahauTransactionResponse
     /// <summary>The set of credentials to stop allowing.</summary>
     [WrappedList("Credential")]
     public IReadOnlyList<AcceptedCredential>? UnauthorizeCredentials { get; init; }
-}
-
-/// <summary>A kind of credential, named by who issues it.</summary>
-public sealed class AcceptedCredential
-{
-    /// <summary>The account that issues the credential.</summary>
-    public string? Issuer { get; init; }
-
-    /// <summary>What the credential states, as bytes in hex.</summary>
-    public string? CredentialType { get; init; }
 }

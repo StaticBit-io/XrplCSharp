@@ -457,7 +457,7 @@ jobs:
             printf 'Automated by the release-watch workflow: xahaud %s -> %s.\n\n' "$OLD_RELEASE" "$NEW_RELEASE"
             printf -- '- `.ci-config/Dockerfile.xahaud`: release and SHA-256 of the binary\n'
             printf -- '- `Xahau/Protocol/definitions.json`, `source.json`: read by `XahauProtocol update` from the stand of the new binary\n'
-            printf -- '- `Xahau/Protocol/transactions.json` and `xahaud/`: the table of transaction fields and the sources it is made from\n'
+            printf -- '- `Xahau/Protocol/transactions.json`, `ledger-entries.json`, `inner-objects.json` and `xahaud/`: the tables of transaction fields, ledger entry types and inner objects, and the sources they are made from\n'
             printf -- '- `.ci-config/xahau-genesis.json`: regenerated from the new `source.json`\n\n'
             printf 'The amendment state and `ledgerIndex` in `source.json` come from the stand, which started from the last known mainnet amendments. definitions-watch reports how mainnet differs.\n\n'
             printf '## Verification\n\n'

@@ -12,17 +12,18 @@ namespace Xahau.Json.Converters;
 [AttributeUsage(AttributeTargets.Property)]
 internal sealed class WrappedListAttribute : JsonConverterAttribute
 {
-    private readonly string _name;
-
     /// <param name="name">The name of the member.</param>
-    internal WrappedListAttribute(string name) => _name = name;
+    internal WrappedListAttribute(string name) => Name = name;
+
+    /// <summary>The name of the member that wraps each element.</summary>
+    internal string Name { get; }
 
     public override JsonConverter CreateConverter(Type typeToConvert)
     {
         if (!typeToConvert.IsGenericType || typeToConvert.GetGenericTypeDefinition() != typeof(IReadOnlyList<>))
-            throw new InvalidOperationException($"A property with [WrappedList(\"{_name}\")] must be an IReadOnlyList.");
+            throw new InvalidOperationException($"A property with [WrappedList(\"{Name}\")] must be an IReadOnlyList.");
         return (JsonConverter)Activator.CreateInstance(
-            typeof(WrappedListConverter<>).MakeGenericType(typeToConvert.GetGenericArguments()), _name)!;
+            typeof(WrappedListConverter<>).MakeGenericType(typeToConvert.GetGenericArguments()), Name)!;
     }
 }
 

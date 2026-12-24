@@ -56,6 +56,12 @@ namespace Xahau.Tests
             Assert.AreEqual(
                 XahauProtocol.ReadResource("Xahau.Protocol.transactions.json"),
                 await File.ReadAllTextAsync(Path.Combine(_folder, "transactions.json")));
+            foreach (string table in new[] { "ledger-entries.json", "inner-objects.json" })
+            {
+                Assert.AreEqual(
+                    XahauProtocol.ReadResource("Xahau.Protocol." + table),
+                    await File.ReadAllTextAsync(Path.Combine(_folder, table)));
+            }
             Assert.IsTrue(File.Exists(Path.Combine(_folder, "xahaud", "transactions.macro")));
             Assert.IsTrue(File.Exists(Path.Combine(_folder, "xahaud", "LICENSE.md")));
         }

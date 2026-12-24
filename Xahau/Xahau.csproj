@@ -12,6 +12,8 @@
     <EmbeddedResource Include="Protocol\definitions.json" LogicalName="Xahau.Protocol.definitions.json" />
     <EmbeddedResource Include="Protocol\source.json" LogicalName="Xahau.Protocol.source.json" />
     <EmbeddedResource Include="Protocol\transactions.json" LogicalName="Xahau.Protocol.transactions.json" />
+    <EmbeddedResource Include="Protocol\ledger-entries.json" LogicalName="Xahau.Protocol.ledger-entries.json" />
+    <EmbeddedResource Include="Protocol\inner-objects.json" LogicalName="Xahau.Protocol.inner-objects.json" />
   </ItemGroup>
 
   <ItemGroup>
