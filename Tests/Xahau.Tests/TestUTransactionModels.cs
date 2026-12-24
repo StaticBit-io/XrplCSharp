@@ -11,7 +11,6 @@ using System.Text.Json.Serialization.Metadata;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Json;
-using Xahau.Json.Converters;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
 using Xahau.Protocol;
@@ -29,9 +28,7 @@ namespace Xahau.Tests
         /// </summary>
         private const string ReadAsUnknown =
             """
-            SetHook URITokenMint URITokenBurn URITokenBuy URITokenCreateSellOffer URITokenCancelSellOffer
-            Entropy SetManifest Cron CronSet SetRemarks Remit GenesisMint Import ClaimReward Invoke EmitFailure
-            UNLReport NFTokenMint NFTokenBurn NFTokenCreateOffer NFTokenCancelOffer NFTokenAcceptOffer
+            NFTokenMint NFTokenBurn NFTokenCreateOffer NFTokenCancelOffer NFTokenAcceptOffer
             NFTokenModify AMMClawback AMMCreate AMMDeposit AMMWithdraw AMMVote AMMBid AMMDelete
             XChainCreateClaimID XChainCommit XChainClaim XChainAccountCreateCommit XChainAddClaimAttestation
             XChainAddAccountCreateAttestation XChainModifyBridge XChainCreateBridge DIDSet DIDDelete
@@ -66,6 +63,15 @@ namespace Xahau.Tests
                 "Neither with a class nor listed: " + string.Join(", ", Defined().Keys.Except(unknown).Except(withClass))
                     + "; both: " + string.Join(", ", unknown.Intersect(withClass)));
         }
+
+        [TestMethod]
+        public void TestUTypes_ReadAsUnknownAreThoseWhoseAmendmentIsNotEnabled()
+            => CollectionAssert.AreEquivalent(
+                XahauTransactionTable.Current.ByName.Values
+                    .Where(format => format.Category == XahauCategory.Unknown)
+                    .Select(format => format.Name)
+                    .ToList(),
+                ReadAsUnknown.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList());
 
         [TestMethod]
         public void TestUClasses_AreAllRegistered()
@@ -156,85 +162,18 @@ namespace Xahau.Tests
             }
         }
 
-        /// <summary>
-        /// A round trip does not show a property that is too wide or too narrow for its field, because the samples have
-        /// small values. So the type of each property is compared with that of the field in the definitions, in the nested
-        /// objects too.
-        /// </summary>
+        /// <summary>The rules are in <see cref="MemberTypes"/>, which the ledger objects share.</summary>
         [TestMethod]
         public void TestUClasses_HaveTheTypesOfTheDefinitions()
         {
-            Dictionary<string, string> fields = JsonNode.Parse(XahauProtocol.DefinitionsJson)!["FIELDS"]!.AsArray()
-                .ToDictionary(field => field![0]!.GetValue<string>(), field => field![1]!["type"]!.GetValue<string>());
+            Dictionary<string, string> fields = MemberTypes.Defined();
             List<string> wrong = new();
 
             foreach (Type model in TransactionModels.All.Values)
-                CheckTypes(model, fields, wrong);
+                MemberTypes.Check(model, MemberTypes.Own(model), fields, wrong);
 
             Assert.AreEqual("", string.Join('\n', wrong));
         }
-
-        private static void CheckTypes(Type model, Dictionary<string, string> fields, List<string> wrong)
-        {
-            foreach (JsonPropertyInfo json in OwnProperties(model))
-            {
-                PropertyInfo property = (PropertyInfo)json.AttributeProvider!;
-                string where = $"{model.Name}.{property.Name}";
-                if (!fields.TryGetValue(json.Name, out string? field))
-                {
-                    wrong.Add($"{where}: the definitions have no field {json.Name}.");
-                    continue;
-                }
-
-                JsonConverterAttribute? attribute = property.GetCustomAttribute<JsonConverterAttribute>();
-                Type? value = Nullable.GetUnderlyingType(property.PropertyType);
-                bool nullable = value is not null
-                    || (!property.PropertyType.IsValueType
-                        && new NullabilityInfoContext().Create(property).ReadState == NullabilityState.Nullable);
-                Type type = value ?? property.PropertyType;
-                Type? item = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>)
-                    ? type.GetGenericArguments()[0]
-                    : null;
-
-                bool right = field switch
-                {
-                    "UInt8" => type == typeof(byte),
-                    "UInt16" => type == typeof(ushort),
-                    // The numbered settings of AccountSet are enumerations.
-                    "UInt32" => type == typeof(uint) || (type.IsEnum && Enum.GetUnderlyingType(type) == typeof(uint)),
-                    "UInt64" => type == typeof(ulong),
-                    "Hash128" or "Hash160" or "Hash256" or "Blob" or "AccountID" or "Currency" => type == typeof(string),
-                    "Amount" => type == typeof(XahauAmount),
-                    "Issue" => type == typeof(XahauIssue),
-                    "PathSet" => type == typeof(IReadOnlyList<IReadOnlyList<XahauPathStep>>),
-                    "Vector256" => type == typeof(IReadOnlyList<string>),
-                    "STArray" => item is not null && IsNestedObject(item),
-                    "STObject" => IsNestedObject(type),
-                    _ => false,
-                };
-                bool converted = field switch
-                {
-                    "UInt64" => attribute?.ConverterType == typeof(HexUInt64Converter),
-                    "STArray" => attribute is WrappedListAttribute,
-                    _ => attribute is null,
-                };
-
-                if (!right || !nullable || !converted)
-                {
-                    wrong.Add(
-                        $"{where}: a {field} field as {property.PropertyType}, "
-                            + $"{(nullable ? "nullable" : "not nullable")}, {attribute?.GetType().Name ?? "no"} converter.");
-                }
-                else if (field is "STArray" or "STObject")
-                {
-                    CheckTypes(item ?? type, fields, wrong);
-                }
-            }
-        }
-
-        /// <summary>A class of the library for what is inside a field of a transaction.</summary>
-        private static bool IsNestedObject(Type type)
-            => type.IsClass && type.IsSealed && type != typeof(string) && type.Assembly == typeof(XahauAmount).Assembly;
 
         [TestMethod]
         public void TestUClasses_HaveAVectorOrASample()
@@ -263,14 +202,7 @@ namespace Xahau.Tests
         }
 
         /// <summary>The members that a class adds to those of every transaction.</summary>
-        private static IEnumerable<string> OwnJsonNames(Type model) => OwnProperties(model).Select(property => property.Name);
-
-        private static IEnumerable<JsonPropertyInfo> OwnProperties(Type model)
-            => XahauJsonOptions.Default.GetTypeInfo(model).Properties
-                // The other names that a node has for a member belong to properties that are not public.
-                .Where(property => property.AttributeProvider is PropertyInfo { GetMethod.IsPublic: true } member
-                    && member.DeclaringType == model
-                    && member.GetCustomAttribute<JsonIgnoreAttribute>() is null);
+        private static IEnumerable<string> OwnJsonNames(Type model) => MemberTypes.Own(model).Select(property => property.Name);
 
         /// <summary>A class gets this test with its registration: it has no part for single types.</summary>
         [TestMethod]

@@ -41,13 +41,3 @@ public sealed class Signer
     /// <summary>The signature, in hex.</summary>
     public string? TxnSignature { get; init; }
 }
-
-/// <summary>A name and a value for a hook, both bytes in hex.</summary>
-public sealed class HookParameter
-{
-    /// <summary>The name, up to 32 bytes.</summary>
-    public string? HookParameterName { get; init; }
-
-    /// <summary>The value, up to 256 bytes; <c>null</c> when the parameter is to be removed.</summary>
-    public string? HookParameterValue { get; init; }
-}

@@ -22,9 +22,9 @@ internal static partial class TransactionTable
 
     /// <param name="sources">The files of the release.</param>
     /// <param name="definitions">The <c>server_definitions</c> of a node of the release.</param>
-    internal static XahauTransactionTable Generate(TransactionSources sources, JsonObject definitions)
+    internal static XahauTransactionTable Generate(ProtocolSources sources, JsonObject definitions)
     {
-        IReadOnlyList<XahauField> common = CommonFields(sources.TxFormats);
+        IReadOnlyList<XahauField> common = CommonFields(sources.TxFormats, Formats, Macro, MacroAddition());
         IReadOnlyList<Declared> declared = Declarations(sources.TransactionsMacro);
         TxFlagsFile flags = TxFlagsFile.Parse(sources.TxFlags, sources.LedgerFormats);
 
@@ -69,20 +69,20 @@ internal static partial class TransactionTable
         return Values(declarations.SelectMany(flags.Allowed).Distinct().Except(universal), flags);
     }
 
-    /// <summary>The fields of <c>commonFields</c>, which <c>TxFormats</c> gives to every type.</summary>
-    private static IReadOnlyList<XahauField> CommonFields(string source)
+    /// <summary>The fields of <c>commonFields</c>, which a file of formats gives to every type of its macro file.</summary>
+    internal static IReadOnlyList<XahauField> CommonFields(string source, string file, string macro, Regex macroAddition)
     {
         string text = CppReader.WithoutComments(source);
         MatchCollection blocks = CommonBlock().Matches(text);
         if (blocks.Count != 1)
-            throw new InvalidOperationException($"{Formats} has {blocks.Count} blocks of commonFields, not one.");
+            throw new InvalidOperationException($"{file} has {blocks.Count} blocks of commonFields, not one.");
         // Another way to add a type or a field would not be seen by reading the block and the macro file.
-        if (Addition().Matches(text).Count != 1 || !MacroAddition().IsMatch(text))
-            throw new InvalidOperationException($"{Formats} adds formats in another way than from {Macro}.");
+        if (Addition().Matches(text).Count != 1 || !macroAddition.IsMatch(text))
+            throw new InvalidOperationException($"{file} adds formats in another way than from {macro}.");
 
-        CppReader reader = CppReader.Open(Formats, blocks[0].Groups["body"].Value, out var directives);
+        CppReader reader = CppReader.Open(file, blocks[0].Groups["body"].Value, out var directives);
         if (directives.Count > 0)
-            throw new InvalidOperationException($"{Formats}: a preprocessor line inside commonFields is not understood.");
+            throw new InvalidOperationException($"{file}: a preprocessor line inside commonFields is not understood.");
 
         List<XahauField> fields = new List<XahauField>();
         while (!reader.AtEnd)
@@ -94,7 +94,7 @@ internal static partial class TransactionTable
         if (!reader.AtEnd)
             throw reader.Error($"',' expected, not '{reader.Peek()}'.");
         if (fields.Count == 0)
-            throw new InvalidOperationException($"{Formats} has no common fields.");
+            throw new InvalidOperationException($"{file} has no common fields.");
         return fields;
     }
 
@@ -173,7 +173,7 @@ internal static partial class TransactionTable
         throw reader.Error($"an amendment expected, not '{name}'.");
     }
 
-    private static XahauField Field(CppReader reader)
+    internal static XahauField Field(CppReader reader)
     {
         reader.Expect("{");
         string name = reader.Identifier("sf")["sf".Length..];

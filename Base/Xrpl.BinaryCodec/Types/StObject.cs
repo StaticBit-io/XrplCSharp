@@ -320,8 +320,8 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary>
         /// The value to write for a field. It refuses a type code, a nested object or a currency that means something else
         /// on this network, and gives this network's entry for a type code that means the same: the entry of another
-        /// one can follow other rules when written. An object of a parsed set also refuses a value whose parts contradict
-        /// each other; one of the XRP Ledger writes what it always did. <see cref="Fields"/> and the elements of an
+        /// one can follow other rules when written. An object of a parsed set also refuses an amount or an issue that its
+        /// constructor lets pass, see <see cref="ProtocolDefinitions.IsBuiltIn"/>. <see cref="Fields"/> and the elements of an
         /// array can be changed without passing by this class, so the last check is where the bytes or the JSON are
         /// written.
         /// </summary>
@@ -370,15 +370,11 @@ namespace Xrpl.BinaryCodec.Types
                             if (hop is null)
                                 continue;
                             RequireOwnCurrency(field, hop.Currency);
-                            RequireAccount(field, hop.Account);
-                            RequireAccount(field, hop.Issuer);
                         }
                     }
                     return paths;
                 case XChainBridgeType bridge:
-                    RequireAccount(field, bridge.LockingChainDoor);
                     RequireOwnIssue(field, bridge.LockingChainIssue);
-                    RequireAccount(field, bridge.IssuingChainDoor);
                     RequireOwnIssue(field, bridge.IssuingChainIssue);
                     return bridge;
                 default:
@@ -405,15 +401,7 @@ namespace Xrpl.BinaryCodec.Types
 
             RequireOwnCurrency(field, issue.Currency);
             Require(issue.Currency.IsNative == (issue.Issuer is null), field, "only the native currency has no issuer");
-            RequireAccount(field, issue.Issuer);
         }
-
-        /// <summary>
-        /// An account inside another value is twenty bytes without a length. The empty account, which a field of its own can
-        /// hold, would shift everything after it.
-        /// </summary>
-        private void RequireAccount(Field field, AccountId account)
-            => Require(account is null || !account.IsEmpty, field, "an account in it is empty");
 
         private void Require(bool condition, Field field, string problem)
         {

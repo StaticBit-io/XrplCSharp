@@ -24,11 +24,11 @@ namespace Xahau.Tests
             "metaData", "DeliverMax", "delivered_amount",
         };
 
-        private static TransactionSources _sources = null!;
+        private static ProtocolSources _sources = null!;
 
         [ClassInitialize]
         public static async Task ReadSources(TestContext context)
-            => _sources = await TransactionSources.ReadAsync(AppContext.BaseDirectory, CancellationToken.None);
+            => _sources = await ProtocolSources.ReadAsync(AppContext.BaseDirectory, CancellationToken.None);
 
         private static JsonObject Definitions() => JsonNode.Parse(XahauProtocol.DefinitionsJson)!.AsObject();
 
@@ -182,7 +182,7 @@ namespace Xahau.Tests
             return source.Replace(part, replacement);
         }
 
-        private static void Refuses(TransactionSources sources, string message)
+        private static void Refuses(ProtocolSources sources, string message)
         {
             InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(
                 () => TransactionTable.Generate(sources, Definitions()));

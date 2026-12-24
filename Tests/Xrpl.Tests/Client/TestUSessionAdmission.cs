@@ -264,6 +264,29 @@ namespace Xrpl.Tests.ClientLib
             CollectionAssert.DoesNotContain(log.Items.ToArray(), "RestoringConnection");
         }
 
+        /// <summary>The close of a refused session is announced after everything else about it is done.</summary>
+        [TestMethod]
+        public async Task TestURejected_DisconnectHandlerThrows()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            WrongNetworkException wrong = new WrongNetworkException();
+            AdmittingConnection connection = new AdmittingConnection(
+                node.Url,
+                (_, _) => new ValueTask<SessionAdmission>(SessionAdmission.Rejected(wrong)));
+            Observed<string> log = Record(connection);
+            Observed<string> errors = RecordErrors(connection);
+            connection.OnDisconnect += (_, _) => throw new InvalidOperationException("handler");
+
+            Assert.AreSame(wrong, await FailureOf(connection.Connect(CancellationToken.None)));
+            Assert.AreEqual("disconnectHandlerError:handler", await errors.WaitAsync(_ => true));
+            Assert.AreEqual(1, log.Items.Count(entry => entry == "Disconnected/Rejected"));
+
+            connection.Step = null;
+            await Within(connection.ChangeServer(node.Url));
+            await Within(connection.Request(Command("submit")));
+            await connection.Disconnect();
+        }
+
         /// <summary>
         /// The caller waited when the session was refused. What a status handler does about it is not
         /// an answer to him.
@@ -1202,6 +1225,7 @@ namespace Xrpl.Tests.ClientLib
             Observed<string> log = Record(connection);
             Observed<Exception> seen = new Observed<Exception>();
             Observed<string> atEntry = new Observed<string>();
+            Observed<string> errors = RecordErrors(connection);
             connection.OnDisconnect += async (_, _) =>
             {
                 atEntry.Add($"{judged!.IsEnded} {judged.Settled.IsCompleted} {connection.NewestSession == judged}");
@@ -1221,23 +1245,22 @@ namespace Xrpl.Tests.ClientLib
 
             Assert.IsInstanceOfType<DisconnectedException>(await seen.WaitAsync(_ => true));
             Assert.AreEqual("True True True", atEntry.Items[0], "ended, settled, and still the newest one");
-            if (handlerThrows)
-            {
-                // Without the fix of the handler in dev the client does not reconnect by itself here.
-                await Within(connection.Connect(CancellationToken.None));
-            }
-
             await Within(connect);
             await Within(connection.Request(Command("submit")));
             Assert.AreEqual(string.Empty, session.Commands);
             Assert.AreEqual("submit", (await node.SessionAsync(1)).Commands);
             CollectionAssert.DoesNotContain(log.Items.ToArray(), "ended:ConnectionLost");
+            CollectionAssert.AreEqual(
+                handlerThrows ? new[] { "disconnectHandlerError:handler" } : Array.Empty<string>(),
+                errors.Items.ToArray());
             await connection.Disconnect();
         }
 
         /// <summary>A code after which the client does not reconnect, while the reconnect loop waits for the verdict.</summary>
         [TestMethod]
-        public async Task TestUPermanentCloseDuringAdmission_EndsTheLoop()
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestUPermanentCloseDuringAdmission_EndsTheLoop(bool handlerThrows)
         {
             using ScriptedNode node = new ScriptedNode((session, request) =>
                 session.Index == 0 ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
@@ -1245,7 +1268,17 @@ namespace Xrpl.Tests.ClientLib
             Observed<string> log = Record(connection);
             TaskCompletionSource announced = NewGate();
             int closes = 0;
-            connection.OnDisconnect += (_, _) => Interlocked.Increment(ref closes) == 2 ? announced.Task : Task.CompletedTask;
+            connection.OnDisconnect += async (_, _) =>
+            {
+                if (Interlocked.Increment(ref closes) == 2)
+                {
+                    await announced.Task;
+                    if (handlerThrows)
+                    {
+                        throw new InvalidOperationException("handler");
+                    }
+                }
+            };
             await Within(connection.Connect(CancellationToken.None));
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession next = await node.SessionAsync(1);
@@ -1947,6 +1980,18 @@ namespace Xrpl.Tests.ClientLib
                 log.Add(entry + note?.Invoke());
                 return Task.CompletedTask;
             }
+        }
+
+        /// <summary>Notes the code and the message of everything that is reported through <c>OnError</c>.</summary>
+        private static Observed<string> RecordErrors(Connection connection)
+        {
+            Observed<string> errors = new Observed<string>();
+            connection.OnError += (_, errorMessage, message, _) =>
+            {
+                errors.Add($"{errorMessage}:{message}");
+                return Task.CompletedTask;
+            };
+            return errors;
         }
 
         /// <summary>The entries from <paramref name="from"/> on; the same one several times in a row counts once.</summary>
