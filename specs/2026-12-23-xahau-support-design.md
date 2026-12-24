@@ -240,7 +240,8 @@ Then come, as separate commits, preparing the boundary inside `Xrpl`, moving, an
 - `Xrpl` keeps `XrplJsonOptions.Default` and `RawJson` as they are. `Xahau` has `XahauJsonOptions.Default` and its own raw type.
 - `Xahau` has its own amount type. A value is native when it is a string of drops. An amount object always has an
   issuer, whatever its currency code. An issue or a path step may name the native currency without one. Contradictory
-  combinations are errors.
+  combinations are errors in amounts and issues always, and in path steps when they are created. Reading a path step
+  takes any combination of valid members, because a ledger can hold one that no payment can take.
 
 ### 5.4 Keys
 
