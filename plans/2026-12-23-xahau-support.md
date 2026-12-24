@@ -498,6 +498,10 @@ public abstract partial class LedgerConnection
 | `TestUStepThatThrowsOrHangs` | an exception, and a step that never completes and ignores its token, both count as `Retry` |
 | `TestUStepCompletesLate` | a given-up step that completes during the next one changes nothing, and its `session.SendAsync` throws |
 | `TestUAdmissionToken_CallbackBlocksOrThrows` | a callback on the token that calls `ChangeServer` from another thread and waits does not deadlock; one that throws is contained |
+| `TestUAdmissionToken_OutlivesAccepted` | after `Accepted` the token is not cancelled and can still be registered on; the end of the session cancels it |
+| `TestURejected_NobodyWaits` | a rejection that no caller awaits raises no `UnobservedTaskException` |
+| `TestULateFrame_BetweenCreateAndWrite` | a frame of the old socket with a reused id, arriving after `create` and before the write, does not complete the new request |
+| `TestURequest_RegisteredAfterServerSwitch` | a request checked on session A and registered after the switch fails with `DisconnectedException`, and server B receives nothing |
 | `TestUAdmissionRequests_CarryNoCredentials` | with `AdminUser` and `AdminPassword` set, the whole recorded `server_info` has neither, and nothing else arrives before the answer |
 | `TestUDelayedOnConnected_AcrossReconnect` | `OnConnected` of session A returns after an automatic reconnect opened B: no `Connected` status and no ping reach B before it is admitted, with a short `HealthCheckInterval` |
 | `TestUReusedId_OverTwoSockets` | the late answer of a retired socket does not complete a request of the new session with the same id |
@@ -507,8 +511,12 @@ public abstract partial class LedgerConnection
 | `TestUSessionNeverAdmitted_IsNotAnnounced` | neither `OnConnected` nor `OnSessionEnded` for it |
 | `TestUDefault_IsWhatItWas` | with the default method, order of events and release of requests are as recorded before |
 
-- [ ] **Step 2:** Section 6 of the types document is the contract: the places that take an open socket for a connection, the step, the verdict, the ping and the order of events. The state lives on `ConnectionSession`. It is read in `ShouldBeConnected`, `WaitForConnectionAsync` and `Connect`, and under `_transitionLock`, with the identity of the session, where a request is written. The public `IsConnected()` still speaks about the socket. The step runs after the message processor has started and before waiting callers are released; the reconnect loop waits for the verdict before it lets go of its counter.
-- [ ] **Step 3:** Run the tests of tasks 3.2 and 3.3 again. Expected: PASS. Commit `feat: admit a session before sending anything on it`.
+- [ ] **Step 2:** Section 6 of the types document is the contract: the places that take an open socket for a connection, the step, the verdict, the ping and the order of events. The state lives on `ConnectionSession`. It is read in `ShouldBeConnected`, `WaitForConnectionAsync` and `Connect`, and under `_transitionLock`, with the identity of the session, where a request is written. The public `IsConnected()` still speaks about the socket. The step runs after the message processor has started and before waiting callers are released; the reconnect loop waits for the verdict before it lets go of its counter. Three points that are easy to get wrong:
+  - The token of the step is cancelled only when the session ends or the step is given up, never by `Accepted`, and its source is disposed only after the step has returned.
+  - `CoreSendAsync` binds a request to its session right after `create`. `CoreHandleFrame` looks an id up once and completes or rejects exactly the entry it checked.
+  - The shared signal carries the exception as its result, or its fault is observed, so that a rejection nobody awaits raises no `UnobservedTaskException`.
+- [ ] **Step 3:** `CHANGES.md` names the one visible change for XRPL: a request that passed the check on session A and is registered after a server switch has rejected what was pending fails with `DisconnectedException`, instead of being written to session B.
+- [ ] **Step 4:** Run the tests of tasks 3.2 and 3.3 again. Expected: PASS. Commit `feat: admit a session before sending anything on it`.
 
 ---
 
@@ -678,7 +686,7 @@ internal static void SigningRules.Check(JsonObject transaction, XahauNetwork net
 
 **Interfaces:** Produces the public `ForeignNetworkException : XrplException`, whose message names the `Xahau` package; `internal readonly record struct NodeIdentity(uint? NetworkId, string? NativeCurrency)`, held on the session.
 
-- [ ] The identity is read with `ISessionRequests` started in `CoreAdmitSessionAsync`, which returns `Accepted` at once. `submit` and `submit_multisigned` go out with `CoreSendAsync(sessionId, create)` on the session whose identity was read. Test: the node changes between reading and writing, and the new one receives nothing.
+- [ ] The identity is read with `ISessionRequests` started in `CoreAdmitSessionAsync`, which returns `Accepted` at once. The reading does not use the token of the step; the end of the session rejects it. `submit` and `submit_multisigned` go out with `CoreSendAsync(sessionId, create)` on the session whose identity was read. Test: the node changes between reading and writing, and the new one receives nothing.
 - [ ] The identity of the node is read once per session, automatic reconnects included, and only `submit` and `submit_multisigned` wait for it. Everything else is sent as today. `networkID` is updated from it after a reconnect too.
 - [ ] The transaction is checked **as it was given**, before `Submit` replaces `NetworkID`.
 - [ ] Tests, with a server that records: every row about `Xrpl` in 6.3; `Submit` with a transaction and with a dictionary that say 21337; a signed blob through `SubmitRequest`; `SubmitMulti`; `GRequest`, `AnyRequest` and `Request` with a dictionary; a node with id 5000 that says `XAH`; a reconnect from an XRPL node to one that says `XAH`, with a `submit` waiting. Reading from such a node works and raises `OnWarning` once per session.

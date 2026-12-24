@@ -553,24 +553,32 @@ public abstract partial class LedgerConnection
 - It runs on the thread that opens the socket, with the semaphore of the connect attempt held and the receive loop not started,
   until its first `await`. It must not block; `CoreAdmissionTimeout` starts to count at that `await`.
 - An exception and a timeout count as `Retry`. A step that is given up may still run and overlap the next one: its `session` is
-  dead and its result ignored. Its token stays valid until it returns.
+  dead and its result ignored.
+- Its token is cancelled only when the session ends or the step is given up. `Accepted` does not cancel it: what the step has
+  started goes on. The source is disposed only after the step has returned, so the token stays usable until then.
 - Its requests never carry `admin_user` and `admin_password`: the node is not known to be ours yet. Nothing else is written
   before admission. The `Authorization` header and the other headers of the handshake go out before any admission, by nature.
 
 **The verdict**
 
 - It is applied under `_transitionLock`, after a second look: same generation, same session, same socket, not retiring. Under that
-  lock the admission is only settled and its cancellation source detached; `Cancel` and `Dispose` follow outside, as for the
-  source of the reconnect loop. What a callback throws is contained.
+  lock the admission is only settled. If the session ended or the step was given up, `Cancel` follows outside the lock, as for the
+  source of the reconnect loop, and what a callback throws is contained. `Dispose` waits until the step has returned.
 - Every path that ends a session settles its admission, before it raises `OnDisconnect` and before it releases anyone.
 - `Rejected`: note the cause, announce, reject, disconnect, as for a failing `OnConnected`. The signal that waiters sleep on gets
   the exception itself, in the step that records it. A status handler that calls `ChangeServer` at once therefore cannot turn the
   rejection into success for a caller who waited before. Every caller gets the same exception object. `Connect` and
-  `ChangeServer` clear it for later callers.
+  `ChangeServer` clear it for later callers. The signal is completed with the exception as its result, or a fault is observed
+  at once: a shared signal that is faulted and that nobody awaits raises `UnobservedTaskException` in the application.
 - `WaitForConnectionAsync`, `Connect`, `ChangeServer` and the check before a request throw it; `WaitForConnectionOutcomeAsync` has
   to catch it and return `Rejected`.
 - A request is written only on the session it was prepared for. Today another thread can change the server between registering
   and writing: the caller is told "failed", and a `submit` still goes out, to the new server.
+- A request of `CoreSendAsync` is bound to its session right after `create`, not only at the write: in between it would count as
+  bound to none, and a late frame of the old socket with the same id could complete it. `CoreHandleFrame` looks an id up once
+  and completes or rejects exactly the entry it checked, not whatever stands under the id a moment later.
+- **One visible change for XRPL.** A request that passed the check on session A and is registered after a server switch has
+  rejected what was pending fails with `DisconnectedException`. Today it is written to session B.
 
 **The end of `OnceOpen` and the ping.** An automatic reconnect keeps the generation (`StartReconnectLoop(closingGeneration)`,
 `connection.cs:3958`) and opens a new session. A slow `OnConnected` of session A that returns after B opened passes the check at
@@ -586,6 +594,7 @@ session. The announcement, the start of the timer and both kinds of ping check s
 | Ping timeout, dead socket | status `RestoringConnection`, pending requests rejected, `OnSessionEnded`, then the new connection. No `OnDisconnect` |
 | `Connect` over a socket that is no longer open | pending requests rejected, status `Connecting`, `OnSessionEnded`, then the new connection |
 | `Disconnect` | status `Disconnected`, `OnSessionEnded`. `OnDisconnect` comes from the close and has no fixed place |
+| `OnConnected` failed for the last time | status `Disconnected` with the reason `ConnectHandlerFailed`, pending requests rejected, then `OnSessionEnded` with `UserDisconnected`. `OnDisconnect` comes from the close and has no fixed place. From 3.5 `Rejected` goes the same way with its own reason, but raises no `OnSessionEnded`: that session was never admitted |
 | `OnConnected` failed, to be tried again | the loop and the close run side by side. `OnDisconnect` and `OnSessionEnded` come from the close; if the next session is there first, neither comes |
 
 - `OnSessionEnded` comes at most once per session, and only for one that had opened; from 3.5 only for one that was admitted.
@@ -594,7 +603,8 @@ session. The announcement, the start of the timer and both kinds of ping check s
 - An operation that another thread starts meanwhile does not wait for these handlers.
 
 Task 5.7 needs the identity of the node for `submit` only. `Connection` can start reading it in `CoreAdmitSessionAsync`, return
-`Accepted` at once and send the `submit` with `CoreSendAsync(sessionId, create)`.
+`Accepted` at once and send the `submit` with `CoreSendAsync(sessionId, create)`. That reading does not use the token of the step,
+which is over by then; the end of the session rejects it.
 
 ## 7. Corrections to the plan
 
