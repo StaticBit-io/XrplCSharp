@@ -1553,7 +1553,9 @@ public class Connection
         catch (Exception handlerError)
         {
             Debug.WriteLine($"{DateTime.Now}OnDisconnect handler threw: {handlerError.Message}");
-            await NotifyHandlerFailureAsync("disconnectHandlerError", handlerError);
+            // Not awaited: the reconnect starts after this method returns, so an OnError handler that
+            // waits for the connection would wait for itself. The method contains its own exceptions.
+            _ = NotifyHandlerFailureAsync("disconnectHandlerError", handlerError);
         }
     }
 
