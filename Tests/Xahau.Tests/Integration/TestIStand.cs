@@ -90,7 +90,7 @@ namespace Xahau.Tests.Integration
 
             // Less than the reserve does not create an account, but it costs the fee.
             JsonNode failed = await XahauStand.SubmitAsync(Payment(sender, unfunded.Address, "1"), sender.Secret);
-            Assert.AreEqual("tecNO_DST_INSUF_XRP", failed["engine_result"]!.GetValue<string>());
+            Assert.AreEqual("tecNO_DST_INSUF_NATIVE", failed["engine_result"]!.GetValue<string>());
             Assert.IsTrue(failed["validated"]!.GetValue<bool>());
 
             JsonNode refused = await XahauStand.SubmitAsync(Payment(sender, sender.Address, "1"), sender.Secret);
