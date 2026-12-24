@@ -1557,7 +1557,7 @@ namespace Xrpl.Tests.ClientLib
             NodeSession lost = await node.SessionAsync(1);
             await lost.ReceivedAsync("server_info");
             NodeRequest? question = null;
-            connection.OnNextUseOfRequestsIn("OnceClose", () =>
+            connection.OnNextUseOfRequestsIn("RejectRequestsOf", () =>
                 RunElsewhere(async () => question = await (await node.SessionAsync(2)).ReceivedAsync("server_info")));
 
             await lost.CloseAsync(1001);
@@ -1620,10 +1620,11 @@ namespace Xrpl.Tests.ClientLib
 
         /// <summary>
         /// The close waits for its message queue, and meanwhile the next session is in use. A request that
-        /// an application has registered itself is bound to no session; it is the next one's.
+        /// an application has registered itself is bound to no session. It belongs to the one that was there
+        /// when it was registered.
         /// </summary>
         [TestMethod]
-        public async Task TestULateClose_LeavesUnboundRequestsOfTheNextSession()
+        public async Task TestULateClose_KnowsItsUnboundRequests()
         {
             using ScriptedNode node = new ScriptedNode((session, request) =>
                 session.Index != 1 ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
@@ -1642,17 +1643,61 @@ namespace Xrpl.Tests.ClientLib
             await lost.ReceivedAsync("server_info");
             await lost.SendAsync("{\"type\":\"test\"}");
             await Within(busy.Task);
+            RequestManager.XrplRequest older = connection.requestManager.CreateRequest(Command("older"), Timeout.InfiniteTimeSpan);
 
             await lost.CloseAsync(1001);
             await Within(connection.WaitForConnectionAsync());
+            Assert.IsFalse(older.Promise.IsCompleted, "the close was to be held back");
             RequestManager.XrplRequest own = connection.requestManager.CreateRequest(Command("own"), Timeout.InfiniteTimeSpan);
             release.SetResult();
 
             // Raised after the close has rejected what it rejects.
             await log.WaitAsync(entry => entry == "disconnect", occurrence: 2);
+            Assert.IsInstanceOfType<DisconnectedException>(await FailureOf(older.Promise));
             connection.requestManager.HandleResponse(Answer(own.Id.ToString(), "{}"));
             await Within(own.Promise);
             await connection.Disconnect();
+        }
+
+        /// <summary>The same for a session that ends because its <c>OnConnected</c> handler failed.</summary>
+        [TestMethod]
+        public async Task TestUFailedHandler_KnowsItsUnboundRequests()
+        {
+            using ScriptedNode node = new ScriptedNode();
+            AdmittingConnection connection = new AdmittingConnection(node.Url);
+            TaskCompletionSource handler = NewGate();
+            int handled = 0;
+            connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? handler.Task : Task.CompletedTask;
+            await Within(connection.Connect(CancellationToken.None));
+            ConnectionSession failed = connection.NewestSession;
+            RequestManager.XrplRequest older = connection.requestManager.CreateRequest(Command("older"), Timeout.InfiniteTimeSpan);
+            RequestManager.XrplRequest? later = null;
+
+            // The session is over by then, and its requests are about to be rejected.
+            connection.OnNextUseOfRequestsIn(
+                "RejectRequestsOf",
+                () => later = connection.requestManager.CreateRequest(Command("later"), Timeout.InfiniteTimeSpan));
+            handler.SetException(new InvalidOperationException("handler"));
+
+            Assert.IsInstanceOfType<ConnectionSupersededException>(await FailureOf(older.Promise));
+            await Within(failed.Opening);
+            connection.requestManager.HandleResponse(Answer(later!.Id.ToString(), "{}"));
+            await Within(later.Promise);
+            await connection.Disconnect();
+        }
+
+        /// <summary>The attempts are used up, and no session comes any more.</summary>
+        [TestMethod]
+        public async Task TestUReconnectExhausted_EndsAwaitConnection()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) => session.FailAsync(request, "slowDown"));
+            Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = 1;
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask, options);
+            Task waiter = connection.connectionManager.AwaitConnection();
+
+            Assert.IsInstanceOfType<ReconnectExhaustedException>(await FailureOf(connection.Connect(CancellationToken.None)));
+            Assert.IsInstanceOfType<ReconnectExhaustedException>(await FailureOf(waiter));
         }
 
         /// <summary>
