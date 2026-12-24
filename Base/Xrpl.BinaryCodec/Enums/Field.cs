@@ -16,16 +16,25 @@ namespace Xrpl.BinaryCodec.Enums
         private FromJson _fromJson;
         private FromParser _fromParser;
 
+        // Set for the fields of a parsed definitions set. Their delegates are unavailable until the codec can bind
+        // them to that set: the ones StObject binds today mean XRPL.
+        private readonly bool _isParsed;
+
         // Racy but idempotent: EnsureDispatch always sets the same delegates for a given field.
         public FromJson FromJson
         {
             get
             {
+                ThrowIfParsed();
                 if (_fromJson == null)
                     StObject.EnsureDispatch(this);
                 return _fromJson;
             }
-            set => _fromJson = value;
+            set
+            {
+                ThrowIfParsed();
+                _fromJson = value;
+            }
         }
 
         // Racy but idempotent: EnsureDispatch always sets the same delegates for a given field.
@@ -33,11 +42,16 @@ namespace Xrpl.BinaryCodec.Enums
         {
             get
             {
+                ThrowIfParsed();
                 if (_fromParser == null)
                     StObject.EnsureDispatch(this);
                 return _fromParser;
             }
-            set => _fromParser = value;
+            set
+            {
+                ThrowIfParsed();
+                _fromParser = value;
+            }
         }
 
         #endregion
@@ -63,8 +77,39 @@ namespace Xrpl.BinaryCodec.Enums
             IsSerialised = valid && isSerialised;
             NthOfType = nthOfType;
             IsVlEncoded = IsVlEncodedType();
-            Header = CalculateHeader();
+            Header = CalculateHeader(type.Ordinal, nthOfType);
             Values.AddEnum(this);
+        }
+
+        private Field(string name, FieldType type, int nthOfType, bool isSigningField, bool isSerialised) :
+                base(name, (type.Ordinal << 16 | nthOfType))
+        {
+            Type = type;
+            IsSigningField = isSigningField;
+            IsSerialised = isSerialised;
+            NthOfType = nthOfType;
+            IsVlEncoded = IsVlEncodedType();
+            Header = CalculateHeader(type.Ordinal, nthOfType);
+            _isParsed = true;
+        }
+
+        /// <summary>
+        /// A field of a parsed definitions set: frozen, and absent from <see cref="Values"/>. The caller is
+        /// responsible for passing <paramref name="isSerialised"/> only with a type code and a number that fit a header.
+        /// </summary>
+        internal static Field CreateUnregistered(string name, int nthOfType, FieldType type,
+            bool isSigningField, bool isSerialised)
+        {
+            return new Field(name, type, nthOfType, isSigningField, isSerialised);
+        }
+
+        private void ThrowIfParsed()
+        {
+            if (_isParsed)
+            {
+                throw new InvalidOperationException(
+                    $"Field '{Name}' belongs to a parsed definitions set: its FromJson and FromParser are not available.");
+            }
         }
 
         public static implicit operator Field(string s)
@@ -72,11 +117,10 @@ namespace Xrpl.BinaryCodec.Enums
             return Values[s];
         }
 
-        private byte[] CalculateHeader()
+        // The serializer calls this with the parts of the code instead of reading the public Header array,
+        // which any caller can overwrite.
+        internal static byte[] CalculateHeader(int type, int nth)
         {
-            var nth = NthOfType;
-            var type = Type.Ordinal;
-
             if (type < 16)
             {
                 if (nth < 16) // common type, common name

@@ -93,7 +93,7 @@ namespace Xrpl.BinaryCodec.Binary
                 throw new InvalidOperationException(
                     $"Field {f} is a discardable field");
             }
-            var n = f.Header;
+            var n = Field.CalculateHeader(f.Ordinal >> 16, f.Ordinal & 0xFFFF);
             Put(n);
             return n.Length;
         }

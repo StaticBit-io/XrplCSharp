@@ -8,6 +8,9 @@ namespace Xrpl.BinaryCodec.Types
         public static Enumeration Values = new Enumeration();
         private TransactionType(string reference, int ordinal) : base(reference, ordinal) { }
 
+        /// <summary>A type of a parsed definitions set, absent from <see cref="Values"/>.</summary>
+        internal static TransactionType CreateUnregistered(string name, int ordinal) => new TransactionType(name, ordinal);
+
         private static TransactionType Add(string name, int ordinal)
         {
             return Values.AddEnum(new TransactionType(name, ordinal));

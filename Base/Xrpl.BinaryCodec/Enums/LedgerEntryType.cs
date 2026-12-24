@@ -8,6 +8,9 @@ namespace Xrpl.BinaryCodec.Enums
         public class Enumeration : SerializedEnumeration<LedgerEntryType, ushort>{}
         public static Enumeration Values = new Enumeration();
         private LedgerEntryType(string name, int ordinal) : base(name, ordinal){}
+        /// <summary>A type of a parsed definitions set, absent from <see cref="Values"/>.</summary>
+        internal static LedgerEntryType CreateUnregistered(string name, int ordinal) => new LedgerEntryType(name, ordinal);
+
         private static LedgerEntryType Add(string reference, int ordinal)
         {
             return Values.AddEnum(new LedgerEntryType(reference, ordinal));

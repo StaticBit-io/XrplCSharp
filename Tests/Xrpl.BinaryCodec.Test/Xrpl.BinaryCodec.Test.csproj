@@ -27,8 +27,13 @@
 	</ItemGroup>
 	<ItemGroup>
 		<EmbeddedResource Include="Fixtures\Number\vectors.txt.gz" LogicalName="XrplTests.Fixtures.Number.vectors.txt.gz" />
+
+		<None Include="Fixtures\XahauDefinitions.json" CopyToOutputDirectory="PreserveNewest" />
+		<None Include="..\..\Base\Xrpl.BinaryCodec\Enums\definitions.json" Link="Fixtures\XrplDefinitions.json" CopyToOutputDirectory="PreserveNewest" />
 	</ItemGroup>
 	<ItemGroup>
 		<ProjectReference Include="..\..\Base\Xrpl.BinaryCodec\Xrpl.BinaryCodec.csproj" />
+		<!-- Started by TestUDefinitionsFirstTouch, one process per case. -->
+		<ProjectReference Include="..\CodecFirstTouch\CodecFirstTouch.csproj" />
 	</ItemGroup>
 </Project>
