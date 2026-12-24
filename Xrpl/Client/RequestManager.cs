@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.ComponentModel;
 
 using Xrpl.Client.Exceptions;
 using Xrpl.Client.Json;
@@ -61,6 +62,7 @@ namespace Xrpl.Client
         /// are cut from those bounds. The array is the exact-sized one the receive loop already
         /// allocated, so keeping it costs nothing over what was allocated anyway.
         /// </remarks>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected override ResponseEnvelope CoreReadEnvelope(byte[] frame)
         {
             ErrorResponse response = JsonSerializer.Deserialize<ErrorResponse>(frame, serializerOptions);
@@ -103,6 +105,7 @@ namespace Xrpl.Client
         }
 
         /// <inheritdoc/>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected override object CoreCreateResult(ResponseEnvelope envelope, byte[] frame, Type resultType)
         {
             BaseResponse response = (BaseResponse)envelope.Document;
@@ -114,6 +117,7 @@ namespace Xrpl.Client
         /// The same exception with a status and without one, so Classify() and a
         /// catch of RippledException see the server's error either way.
         /// </remarks>
+        [EditorBrowsable(EditorBrowsableState.Never)]
         protected override Exception CoreCreateNodeError(ResponseEnvelope envelope, byte[] frame)
         {
             // The message was already deserialized into an ErrorResponse, so the error

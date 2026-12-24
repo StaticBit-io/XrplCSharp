@@ -53,7 +53,7 @@ status=0
 dotnet "$app/PublishedConsumer.dll" | tee "$work/run.log" || status=$?
 
 # The run proves something only if it loaded this repository's files.
-for name in Xrpl Xrpl.AddressCodec Xrpl.BinaryCodec Xrpl.Keypairs; do
+for name in Xrpl Xrpl.Core Xrpl.AddressCodec Xrpl.BinaryCodec Xrpl.Keypairs; do
     if ! grep -q "^assembly $name " "$work/run.log"; then
         echo "::error::the consumer did not load $name"
         status=1

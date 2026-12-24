@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.ComponentModel;
 
 using Xrpl.Client.Exceptions;
 using Xrpl.Client.Json;
@@ -85,17 +86,21 @@ public class Connection : LedgerConnection
     }
 
     /// <inheritdoc/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected override LedgerRequestManager CoreRequests => requestManager;
 
     /// <inheritdoc/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected override ConnectionManager CoreWaiters => connectionManager;
 
 #pragma warning disable CS0420 // The base class reads and writes the reference through Volatile.
     /// <inheritdoc/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected override ref WebSocketClient CoreSocket => ref ws;
 #pragma warning restore CS0420
 
     /// <inheritdoc/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected override ref Timer CoreAttemptTimer => ref timer;
 
     /// <summary>
@@ -160,6 +165,7 @@ public class Connection : LedgerConnection
             : new AdminCredentials(options.AdminUser, options.AdminPassword);
 
     /// <inheritdoc/>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected override string CoreDescribeError(Exception error) => XrplErrorClassifier.Classify(error).UserMessage;
 
     /// <inheritdoc/>
@@ -169,6 +175,7 @@ public class Connection : LedgerConnection
     /// UTF-16 copy for a callback nobody registered would put back, page after page,
     /// exactly the allocation the response path exists to avoid.
     /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected override async Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame)
     {
         BaseResponse response = (BaseResponse)envelope.Document;
@@ -200,6 +207,7 @@ public class Connection : LedgerConnection
     /// <see cref="OnWarning"/>/<see cref="OnServerWarning"/>/<see cref="OnError"/>, which predate
     /// this change and still take a string, and only when something is listening.
     /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     protected override async Task CoreDispatchStreamAsync(byte[] frame)
     {
         // Lazily materialized, and shared by every caller below: rippled can attach both warnings

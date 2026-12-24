@@ -67,7 +67,8 @@ jobs:
   compatibility:
     # The three published packages must stay compatible with their published versions: pack
     # validates the public API, and the script runs an application compiled against the published
-    # package on the assemblies built here.
+    # package on the assemblies built here. Xrpl.Core has no published version yet, so packing it
+    # only compares its target frameworks with each other.
     runs-on: ubuntu-latest
 
     steps:
@@ -89,9 +90,10 @@ jobs:
       run: dotnet build Xrpl/Xrpl.csproj -c Release
     - name: Validate the packages against the published ones
       run: |
-        # All three are packed even after a failure, so one run reports every break.
+        # All are packed even after a failure, so one run reports every break.
         status=0
         dotnet pack Xrpl/Xrpl.csproj -c Release --no-build || status=1
+        dotnet pack Xrpl.Core/Xrpl.Core.csproj -c Release --no-build || status=1
         dotnet pack Base/Xrpl.BinaryCodec/Xrpl.BinaryCodec.csproj -c Release --no-build || status=1
         dotnet pack Base/Xrpl.Keypairs/Xrpl.Keypairs.csproj -c Release --no-build || status=1
         exit $status
