@@ -25,7 +25,7 @@ namespace XrplTests.BinaryCodecLib
         private static ProtocolRules XahauRules => new ProtocolRules("XAH", new[] { "MaximumAmount" }, namedPermissions: false);
 
         private static string ReadFixture(string name)
-            => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
+            => File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
 
         private static ProtocolDefinitions ParseXahau()
             => ProtocolDefinitions.Parse(ReadFixture("XahauDefinitions.json"), XahauRules);
