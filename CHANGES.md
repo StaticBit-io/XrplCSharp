@@ -3,7 +3,9 @@
 ## Unreleased
 
 * `Field.FromJson` and `Field.FromParser`: assigning only one of them keeps it. Reading the other one used to put the codec's own delegate back over it
-* Tests: `TestUDefinitionsFirstTouch.TestUCallerFields_KeepWorking`
+* `Xrpl.BinaryCodec`: a currency whose bytes hold `XRP` in the ISO position (`0000000000000000000000005852500000000000`) decodes to its 40 hex digits, as rippled writes it (`UintTypes.cpp`, `to_string`). It decoded to `XRP`, and encoding that text again gave the native currency. This covers amounts, issues, path steps and currency fields, `Currency.ToString`, and `Currency.IsoCode` and `Currency.GetCurrencyCodeFromTlcBytes`, which are now `null` for it. The bytes such a value encodes to are the same
+* `ProtocolCodec` (new): `Decode`, `Encode`, `EncodeForSigning`, `EncodeForMultiSigning` and `EncodeForSigningClaim` for the network of a `ProtocolDefinitions`. `XrplBinaryCodec` calls the one for `ProtocolDefinitions.Xrpl`
+* Tests: `TestUDefinitionsFirstTouch.TestUCallerFields_KeepWorking`, `TestUNativeCurrency`, `TestUProtocolCodec`
 
 ## 11.32.1.0 22/12/2026
 

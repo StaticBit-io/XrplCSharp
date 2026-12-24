@@ -20,7 +20,7 @@ namespace Xrpl.BinaryCodec
     [XrplFacade]
     public class XrplBinaryCodec
     {
-        static uint PAYMENT_CHANNEL_CLAIM_PREFIX = 0x434C4D00u;
+        private static readonly ProtocolCodec Codec = new ProtocolCodec(ProtocolDefinitions.Xrpl);
 
         /// <summary>
         /// The two option sets <see cref="ObjectToJsonNode"/> needs, built once.
@@ -56,8 +56,7 @@ namespace Xrpl.BinaryCodec
         /// <returns>JsonNode</returns>
         public static JsonNode Decode(string binary)
         {
-            var stobject = StObject.FromHex(binary);
-            return stobject.ToJson();
+            return Codec.Read(binary);
         }
 
         /// <summary>
@@ -120,17 +119,11 @@ namespace Xrpl.BinaryCodec
         {
             JsonNode json = ObjectToJsonNode(obj);
 
-            byte[] prefix = Bits.GetBytes(PAYMENT_CHANNEL_CLAIM_PREFIX);
             JsonNode channelNode = json["channel"] ?? throw new ArgumentException("Missing 'channel' property");
             JsonNode amountNode = json["amount"] ?? throw new ArgumentException("Missing 'amount' property");
-            byte[] channel = Hash256.FromHex(channelNode.GetValue<string>()).Buffer;
-            Uint64 amountValue = ParseClaimDrops(amountNode);
-            byte[] amount = amountValue.ToBytes();
-            byte[] rv = new byte[prefix.Length + channel.Length + amount.Length];
-            System.Buffer.BlockCopy(prefix, 0, rv, 0, prefix.Length);
-            System.Buffer.BlockCopy(channel, 0, rv, prefix.Length, channel.Length);
-            System.Buffer.BlockCopy(amount, 0, rv, prefix.Length + channel.Length, amount.Length);
-            return rv.ToHex();
+            // The channel comes first: callers see its error when the amount is wrong as well.
+            Hash256 channel = Hash256.FromHex(channelNode.GetValue<string>());
+            return ProtocolCodec.ClaimBytes(channel, ParseClaimDrops(amountNode));
         }
 
         // Drops are a UInt64 on the wire; claims above int.MaxValue drops (~2147 XRP) are ordinary.
@@ -252,20 +245,7 @@ namespace Xrpl.BinaryCodec
         /// <returns>string</returns>
         public static string SerializeJson(JsonNode json, byte[]? prefix = null, byte[]? suffix = null, bool signingOnly = false)
         {
-            var list = new BytesList();
-            if (prefix != null)
-            {
-                list.Put(prefix);
-            }
-
-            StObject so = StObject.FromJson(json, signingOnly);
-            list.Put(so.ToBytes());
-
-            if (suffix != null)
-            {
-                list.Put(suffix);
-            }
-            return list.BytesHex();
+            return Codec.Serialize(json, prefix, suffix, signingOnly);
         }
     }
 }

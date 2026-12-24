@@ -129,6 +129,14 @@ namespace Xrpl.BinaryCodec
         /// </summary>
         internal Currency Native => _sharedNative ?? new Currency(new byte[20], NativeCurrencyCode);
 
+        /// <summary>
+        /// Whether this is <see cref="Xrpl"/>. The codec keeps some behavior for it that a node does not have, because
+        /// callers may depend on that: how it reads an empty currency, and what it writes for an amount, an issue, a path
+        /// step or a bridge whose parts contradict each other or have an empty account. A parsed set has no such callers,
+        /// and those are errors for it.
+        /// </summary>
+        internal bool IsBuiltIn => _sharedNative != null;
+
         // The fields this library itself needs. They are held and not looked up, because a caller can register another
         // field under one of these names.
         internal Field FlagsField => _flags ?? throw NoField("Flags");
