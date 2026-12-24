@@ -1108,7 +1108,7 @@ namespace Xrpl.Tests.ClientLib
             TaskCompletionSource closing = NewGate();
             if (way == "rejected")
             {
-                connection.Step = async (session, _) =>
+                connection.Step = async (session, token) =>
                 {
                     _ = session.SendAsync("hang", null, CancellationToken.None);
                     await verdict.Task;
