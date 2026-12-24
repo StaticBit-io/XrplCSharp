@@ -18,11 +18,11 @@ internal static class Program
     private const string Usage = """
         Usage:
           update <node-url> <release> [--timeout <sec>]   rewrite Xahau/Protocol/definitions.json, source.json,
-                                                          transactions.json and the sources in xahaud/
-                                                          from a node that runs <release>
+                                                          transactions.json, ledger-entries.json and the sources
+                                                          in xahaud/ from a node that runs <release>
           diff <node-url> [--timeout <sec>]               compare definitions.json and source.json with a node
-          table                                           rewrite transactions.json from the sources in xahaud/
-          table --check [--timeout <sec>]                 compare both with the sources of the pinned commit
+          table                                           rewrite the two tables from the sources in xahaud/
+          table --check [--timeout <sec>]                 compare them and the copies with the pinned commit
         The node URL is JSON-RPC over http or https. Exit codes: 0 done or no difference, 1 difference, 2 error.
         """;
 
@@ -95,7 +95,7 @@ internal static class Program
         string commit = await github.CommitAsync(release, cancellationToken);
         string binarySha256 = await github.BinarySha256Async(release, cancellationToken);
         string macro = await github.FeaturesMacroAsync(commit, cancellationToken);
-        TransactionSources sources = await TransactionSources.DownloadAsync(github, commit, cancellationToken);
+        ProtocolSources sources = await ProtocolSources.DownloadAsync(github, commit, cancellationToken);
 
         JsonObject answer = await node.DefinitionsAsync(cancellationToken);
         (IReadOnlyList<string> inLedger, uint ledgerIndex) = await node.AmendmentsAsync(cancellationToken);
@@ -106,6 +106,7 @@ internal static class Program
         // A file the library cannot read must not be written.
         ProtocolDefinitions.Parse(definitions, XahauProtocol.Rules);
         XahauTransactionTable table = TransactionTable.Generate(sources, sections);
+        XahauLedgerEntryTable entries = LedgerEntryTable.Generate(sources, sections);
 
         XahauSource source = new XahauSource(
             release,
@@ -125,10 +126,11 @@ internal static class Program
             ("definitions.json", definitions),
             ("source.json", source.ToJson()),
             ("transactions.json", table.ToJson()),
+            ("ledger-entries.json", entries.ToJson()),
         }.Concat(sources.Files()).ToArray();
         await ReplaceTogetherAsync(folder, cancellationToken, files);
         Console.WriteLine($"Written for {release} ({commit}), ledger {ledgerIndex}, {source.Amendments.Count} amendments, "
-            + $"{table.Types.Count} transaction types.");
+            + $"{table.Types.Count} transaction types, {entries.Types.Count} ledger entry types.");
         return 0;
     }
 
@@ -136,33 +138,40 @@ internal static class Program
     {
         JsonObject definitions = JsonNode.Parse(
             await File.ReadAllTextAsync(Path.Combine(folder, "definitions.json"), cancellationToken))!.AsObject();
-        TransactionSources copies = await TransactionSources.ReadAsync(folder, cancellationToken);
-        string table = TransactionTable.Generate(copies, definitions).ToJson();
+        ProtocolSources copies = await ProtocolSources.ReadAsync(folder, cancellationToken);
+        (string Name, string Text)[] tables =
+        {
+            ("transactions.json", TransactionTable.Generate(copies, definitions).ToJson()),
+            ("ledger-entries.json", LedgerEntryTable.Generate(copies, definitions).ToJson()),
+        };
 
         if (!check)
         {
-            await ReplaceTogetherAsync(folder, cancellationToken, ("transactions.json", table));
-            Console.WriteLine("transactions.json written.");
+            await ReplaceTogetherAsync(folder, cancellationToken, tables);
+            Console.WriteLine($"{string.Join(" and ", tables.Select(table => table.Name))} written.");
             return 0;
         }
 
         XahauSource source = XahauSource.FromJson(
             await File.ReadAllTextAsync(Path.Combine(folder, "source.json"), cancellationToken));
-        TransactionSources pinned =
-            await TransactionSources.DownloadAsync(new ReleaseClient(http), source.Commit, cancellationToken);
+        ProtocolSources pinned =
+            await ProtocolSources.DownloadAsync(new ReleaseClient(http), source.Commit, cancellationToken);
 
         List<string> differences = copies.Files().Zip(pinned.Files())
             .Where(pair => pair.First.Text != pair.Second.Text)
             .Select(pair => $"{pair.First.Name} is not the file of commit {source.Commit}.")
             .ToList();
-        string committed = await File.ReadAllTextAsync(Path.Combine(folder, "transactions.json"), cancellationToken);
-        if (committed.Replace("\r\n", "\n") != table)
-            differences.Add("transactions.json is not what the sources give.");
+        foreach ((string name, string text) in tables)
+        {
+            string committed = await File.ReadAllTextAsync(Path.Combine(folder, name), cancellationToken);
+            if (committed.Replace("\r\n", "\n") != text)
+                differences.Add($"{name} is not what the sources give.");
+        }
 
         foreach (string line in differences)
             Console.WriteLine(line);
         if (differences.Count == 0)
-            Console.WriteLine($"The table fits the sources of {source.Release}.");
+            Console.WriteLine($"The tables fit the sources of {source.Release}.");
         return differences.Count > 0 ? 1 : 0;
     }
 

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Xahau.Json;
+using Xahau.Models.Ledger;
 using Xahau.Models.Transactions;
 using Xahau.Protocol;
 
@@ -12,7 +13,7 @@ using Xrpl.BinaryCodec;
 
 namespace Xahau.Utils;
 
-/// <summary>The binary form of transactions.</summary>
+/// <summary>The binary form of transactions and ledger objects.</summary>
 /// <remarks>
 /// It is the only place in this library that writes through the codec. Values have to be brought into the form the codec
 /// takes first, and a call elsewhere would leave that out.
@@ -50,6 +51,21 @@ public static class XahauBinary
     {
         ArgumentNullException.ThrowIfNull(blob);
         return TransactionReader.Default.ReadBlob(blob, null, XahauJsonOptions.Default);
+    }
+
+    /// <summary>Reads the bytes of a ledger object.</summary>
+    /// <param name="blob">The bytes in hex, such as <c>data</c> in an answer of <c>ledger_data</c>.</param>
+    /// <param name="index">The id of the object, which its bytes do not hold.</param>
+    /// <returns>
+    /// The object. It is a <see cref="XahauLedgerEntryUnknown"/> with <see cref="XahauLedgerEntryUnknown.Blob"/> when
+    /// its type has no class, and with <see cref="XahauLedgerEntryUnknown.DecodeError"/> too when the text is empty or
+    /// not hex, the bytes are cut or have something after the object, or are not a ledger object.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="blob"/> is <c>null</c>.</exception>
+    public static XahauLedgerEntry ReadLedgerEntry(string blob, string? index = null)
+    {
+        ArgumentNullException.ThrowIfNull(blob);
+        return LedgerEntryReader.Default.ReadBlob(blob, index, XahauJsonOptions.Default);
     }
 
     /// <summary>The bytes of a transaction in hex.</summary>
