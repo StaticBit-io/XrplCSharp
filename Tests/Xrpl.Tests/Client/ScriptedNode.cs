@@ -47,8 +47,11 @@ namespace Xrpl.Tests
             changed.TrySetResult();
         }
 
-        /// <summary>Returns the <paramref name="occurrence"/>-th item that matches, counted from one.</summary>
-        public async Task<T> WaitAsync(Func<T, bool> matches, int occurrence = 1)
+        /// <summary>
+        /// Returns the <paramref name="occurrence"/>-th item that matches, counted from one and from the
+        /// item at <paramref name="from"/> on.
+        /// </summary>
+        public async Task<T> WaitAsync(Func<T, bool> matches, int occurrence = 1, int from = 0)
         {
             using CancellationTokenSource limit = new CancellationTokenSource(Limit);
             while (true)
@@ -56,7 +59,7 @@ namespace Xrpl.Tests
                 Task changed;
                 lock (_gate)
                 {
-                    T[] found = _items.Where(matches).Take(occurrence).ToArray();
+                    T[] found = _items.Skip(from).Where(matches).Take(occurrence).ToArray();
                     if (found.Length == occurrence)
                     {
                         return found[occurrence - 1];
