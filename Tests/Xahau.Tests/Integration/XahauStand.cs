@@ -42,10 +42,15 @@ namespace Xahau.Tests.Integration
 
         /// <summary>
         /// The admin JSON-RPC address, <c>http://localhost:5105</c> unless <c>XAHAU_TEST_NODE_URL</c> names another. It
-        /// has to be an HTTP address: the WebSocket port does not answer JSON-RPC requests.
+        /// has to be an HTTP address; for a WebSocket client there is <see cref="WebSocketUrl"/>.
         /// </summary>
-        internal static Uri Url { get; } = new Uri(
-            Environment.GetEnvironmentVariable("XAHAU_TEST_NODE_URL") is { Length: > 0 } url ? url : "http://localhost:5105");
+        internal static Uri Url { get; } = Address("XAHAU_TEST_NODE_URL", "http://localhost:5105");
+
+        /// <summary>
+        /// The admin WebSocket address of the same node, <c>ws://localhost:6106</c> unless <c>XAHAU_TEST_NODE_WS_URL</c>
+        /// names another.
+        /// </summary>
+        internal static Uri WebSocketUrl { get; } = Address("XAHAU_TEST_NODE_WS_URL", "ws://localhost:6106");
 
         /// <summary>Creates an account and waits until the ledger that funds it is validated.</summary>
         /// <remarks>Safe to call from test classes that run in parallel. Every call makes a new account.</remarks>
@@ -87,12 +92,25 @@ namespace Xahau.Tests.Integration
         }
 
         /// <summary>Has the node fill in, sign and submit a transaction, and waits for its ledger.</summary>
+        /// <remarks>
+        /// <para>
+        /// A refusal is not always final. The node keeps what it was given for five ledgers and tries it again in each, so
+        /// a transaction refused with a <c>ter</c>, <c>tef</c> or <c>tel</c> code can still be applied once its obstacle is
+        /// gone. A test that removes the obstacle must allow for that. A <c>tem</c> code is final. The <c>fail_hard</c>
+        /// option of the node would prevent the retry, but it also keeps every <c>tec</c> result out of the ledger and
+        /// turns queueing into a refusal, so it is not used.
+        /// </para>
+        /// <para>
+        /// Calls for the same sender must not run in parallel, unless each sets its own <c>Sequence</c>: the node would
+        /// give them the same one. Calls for different senders may.
+        /// </para>
+        /// </remarks>
         /// <param name="tx">The transaction. The node adds Sequence, Fee, NetworkID and Flags where they are missing.</param>
         /// <param name="secret">The secp256k1 seed to sign with.</param>
         /// <returns>
         /// The node's answer to <c>submit</c>. If the transaction got into a ledger, <c>validated</c> is true,
         /// <c>engine_result</c> is the final result and <c>meta</c> and <c>ledger_index</c> are added. Otherwise
-        /// <c>validated</c> is false and <c>engine_result</c> says why it was refused.
+        /// <c>validated</c> is false and <c>engine_result</c> says why it was refused; see the remarks.
         /// </returns>
         /// <exception cref="InvalidOperationException">The node refused the request itself, before any transaction.</exception>
         /// <exception cref="TimeoutException">The node took the transaction, but no ledger with it was validated.</exception>
@@ -182,9 +200,9 @@ namespace Xahau.Tests.Integration
                     if (info["info"]?["validated_ledger"]?["seq"]?.GetValue<uint>() >= FirstUsableLedger)
                         return;
                 }
-                catch (HttpRequestException exception)
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
                 {
-                    // The node may still be starting.
+                    // The node may still be starting. HttpClient reports its own timeout as a cancellation.
                     last = exception.Message;
                 }
                 await Task.Delay(PollInterval);
@@ -192,6 +210,9 @@ namespace Xahau.Tests.Integration
             throw new TimeoutException(
                 $"The stand at {Url} did not validate ledger {FirstUsableLedger} within {WaitLimit}. Last answer: {last}");
         }
+
+        private static Uri Address(string variable, string standard)
+            => new Uri(Environment.GetEnvironmentVariable(variable) is { Length: > 0 } url ? url : standard);
 
         private static JsonObject Succeeded(string method, JsonObject result)
             => result["status"]?.GetValue<string>() == "success"

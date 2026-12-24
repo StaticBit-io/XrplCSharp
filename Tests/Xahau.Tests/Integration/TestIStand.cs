@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -24,8 +27,32 @@ namespace Xahau.Tests.Integration
             JsonNode info = (await XahauStand.CallAsync("server_info", new JsonObject()))["info"]!;
 
             Assert.AreEqual(21337u, info["network_id"]!.GetValue<uint>());
-            // The release is pinned a second time in Dockerfile.xahaud.
             Assert.AreEqual(XahauSource.Current.Release, info["build_version"]!.GetValue<string>());
+        }
+
+        [TestMethod]
+        public async Task TestIWebSocketUrl_IsTheSameNode()
+        {
+            using CancellationTokenSource limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using ClientWebSocket socket = new ClientWebSocket();
+            await socket.ConnectAsync(XahauStand.WebSocketUrl, limit.Token);
+            await socket.SendAsync(
+                Encoding.UTF8.GetBytes("{\"command\":\"server_info\"}"), WebSocketMessageType.Text, true, limit.Token);
+
+            StringBuilder answer = new StringBuilder();
+            byte[] buffer = new byte[16384];
+            WebSocketReceiveResult received;
+            do
+            {
+                received = await socket.ReceiveAsync(buffer, limit.Token);
+                answer.Append(Encoding.UTF8.GetString(buffer, 0, received.Count));
+            }
+            while (!received.EndOfMessage);
+
+            JsonNode overHttp = await XahauStand.CallAsync("server_info", new JsonObject());
+            JsonNode overWebSocket = JsonNode.Parse(answer.ToString())!["result"]!;
+            Assert.AreEqual(
+                overHttp["info"]!["pubkey_node"]!.GetValue<string>(), overWebSocket["info"]!["pubkey_node"]!.GetValue<string>());
         }
 
         [TestMethod]
