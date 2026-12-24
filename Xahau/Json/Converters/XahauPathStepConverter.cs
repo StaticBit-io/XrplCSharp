@@ -7,16 +7,6 @@ namespace Xahau.Json.Converters;
 
 internal sealed class XahauPathStepConverter : ValueConverter<XahauPathStep>
 {
-    public XahauPathStepConverter()
-        : this(ignoreUnknown: false)
-    {
-    }
-
-    public XahauPathStepConverter(bool ignoreUnknown)
-        : base(ignoreUnknown)
-    {
-    }
-
     protected override string[] Members { get; } = { "account", "currency", "issuer", "type" };
 
     public override XahauPathStep Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -42,7 +32,7 @@ internal sealed class XahauPathStepConverter : ValueConverter<XahauPathStep>
                 throw new JsonException("The member 'type' must be one whole number.");
         }
 
-        return Make(() => XahauPathStep.Make(account, currency, issuer, type));
+        return Make(() => XahauPathStep.Read(account, currency, issuer, type));
     }
 
     public override void Write(Utf8JsonWriter writer, XahauPathStep value, JsonSerializerOptions options)

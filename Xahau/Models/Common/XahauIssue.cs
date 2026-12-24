@@ -35,14 +35,25 @@ public sealed class XahauIssue : IEquatable<XahauIssue>
     public string? Issuer { get; }
 
     /// <summary>A token.</summary>
-    /// <param name="currency">Three characters or 40 hex digits, and not XAH.</param>
+    /// <remarks>Refuses what the node refuses. Reading JSON takes more, everything that a ledger can hold.</remarks>
+    /// <param name="currency">
+    /// Three letters, digits or <c>&lt;&gt;(){}[]|?!@#$%^&amp;*</c>, or 40 hex digits; not XAH.
+    /// </param>
     /// <param name="issuer">The classic address of the issuer.</param>
     /// <exception cref="ArgumentException">
-    /// The currency is XAH or is not a currency code, or the issuer is not an account or is the zero account.
+    /// The currency is XAH, looks like it, is 0x00..01 or is not a currency code, or the issuer is not an account
+    /// or is the zero account.
     /// </exception>
     public static XahauIssue Issued(string currency, string issuer)
     {
-        string bytes = LedgerText.CurrencyBytes(currency);
+        string bytes = LedgerText.CreatedCurrencyBytes(currency);
+        if (LedgerText.IsNoCurrency(bytes))
+            throw new ArgumentException("The node takes no issue of the currency 0x00..01.", nameof(currency));
+        return Token(currency, bytes, issuer);
+    }
+
+    private static XahauIssue Token(string currency, string bytes, string issuer)
+    {
         if (LedgerText.IsNativeCurrency(bytes))
             throw new ArgumentException("XAH is the native currency and has no issuer.", nameof(currency));
         LedgerText.CheckIssuer(issuer);
@@ -52,10 +63,10 @@ public sealed class XahauIssue : IEquatable<XahauIssue>
     /// <summary>Reads the two members of the JSON form.</summary>
     internal static XahauIssue Read(string currency, string? issuer)
     {
-        if (issuer is not null)
-            return Issued(currency, issuer);
-
         string bytes = LedgerText.CurrencyBytes(currency);
+        if (issuer is not null)
+            return Token(currency, bytes, issuer);
+
         if (!LedgerText.IsNativeCurrency(bytes))
             throw new ArgumentException($"The token '{currency}' needs an issuer; only XAH has none.", nameof(issuer));
         // The text is kept when it is another spelling of XAH, such as the 40 zeros.

@@ -7,16 +7,6 @@ namespace Xahau.Json.Converters;
 
 internal sealed class XahauAmountConverter : ValueConverter<XahauAmount>
 {
-    public XahauAmountConverter()
-        : this(ignoreUnknown: false)
-    {
-    }
-
-    public XahauAmountConverter(bool ignoreUnknown)
-        : base(ignoreUnknown)
-    {
-    }
-
     protected override string[] Members { get; } = { "currency", "issuer", "value" };
 
     public override XahauAmount Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -50,7 +40,7 @@ internal sealed class XahauAmountConverter : ValueConverter<XahauAmount>
                 ? "An amount of XAH is a string of drops, not an object."
                 : "An amount object needs an issuer.");
         }
-        return Make(() => XahauAmount.Issued(currency, issuer, value));
+        return Make(() => XahauAmount.ReadToken(currency, issuer, value));
     }
 
     public override void Write(Utf8JsonWriter writer, XahauAmount value, JsonSerializerOptions options)

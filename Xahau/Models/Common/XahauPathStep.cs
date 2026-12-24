@@ -11,8 +11,15 @@ namespace Xahau.Models.Common;
 /// of steps, and <c>Paths</c> of a transaction a list of paths. Immutable.
 /// </summary>
 /// <remarks>
+/// <para>
+/// A ledger can hold steps that no payment can take, because the node looks at the shape of a path only when it
+/// routes a payment, and the transaction that fails there stays in the ledger. Reading JSON takes every step that
+/// has at least one valid member; <see cref="Create"/> makes only those that can be routed.
+/// </para>
+/// <para>
 /// Equality compares the account, the 20 bytes of the currency and the issuer. It does not depend on whether the JSON
 /// repeated <see cref="Type"/>.
+/// </para>
 /// </remarks>
 [JsonConverter(typeof(XahauPathStepConverter))]
 public sealed class XahauPathStep : IEquatable<XahauPathStep>
@@ -53,31 +60,48 @@ public sealed class XahauPathStep : IEquatable<XahauPathStep>
     /// <summary>Whether the JSON this step was read from had the <c>type</c> member, and so gets it again.</summary>
     internal bool WritesType { get; }
 
-    /// <summary>A step.</summary>
+    /// <summary>A step that a payment can take.</summary>
     /// <param name="account">The classic address of an account, or <c>null</c>.</param>
     /// <param name="currency">A currency code, or <c>null</c>.</param>
     /// <param name="issuer">The classic address of an issuer, or <c>null</c>.</param>
     /// <exception cref="ArgumentException">
-    /// All three are <c>null</c>, a text is not an address or a currency code, the issuer is the zero account, or XAH
-    /// has an issuer.
+    /// All three are <c>null</c>; an account stands with a currency or an issuer; a text is not an address or a
+    /// currency code that the node takes; the account or the issuer is the zero account or ACCOUNT_ONE; or XAH has an
+    /// issuer.
     /// </exception>
     public static XahauPathStep Create(string? account, string? currency, string? issuer)
-        => Make(account, currency, issuer, type: null);
+    {
+        if (account is not null)
+        {
+            if (currency is not null || issuer is not null)
+                throw new ArgumentException("A step through an account has neither a currency nor an issuer.");
+            LedgerText.CheckRoutable(account, nameof(account));
+        }
+        string? bytes = currency is null ? null : LedgerText.CreatedCurrencyBytes(currency);
+        if (issuer is not null)
+        {
+            LedgerText.CheckRoutable(issuer, nameof(issuer));
+            if (bytes is not null && LedgerText.IsNativeCurrency(bytes))
+                throw new ArgumentException("XAH is the native currency and has no issuer.", nameof(issuer));
+        }
+        return Make(account, currency, bytes, issuer, type: null);
+    }
 
-    /// <summary><see cref="Create"/> for a step whose JSON may say its type.</summary>
-    internal static XahauPathStep Make(string? account, string? currency, string? issuer, int? type)
+    /// <summary>Reads the members of the JSON form.</summary>
+    internal static XahauPathStep Read(string? account, string? currency, string? issuer, int? type)
+    {
+        if (account is not null)
+            LedgerText.CheckAccount(account, nameof(account));
+        if (issuer is not null)
+            LedgerText.CheckAccount(issuer, nameof(issuer));
+        string? bytes = currency is null ? null : LedgerText.CurrencyBytes(currency);
+        return Make(account, currency, bytes, issuer, type);
+    }
+
+    private static XahauPathStep Make(string? account, string? currency, string? bytes, string? issuer, int? type)
     {
         if (account is null && currency is null && issuer is null)
             throw new ArgumentException("A path step needs at least one of account, currency and issuer.");
-        if (account is not null)
-            LedgerText.CheckAccount(account, nameof(account));
-        string? bytes = currency is null ? null : LedgerText.CurrencyBytes(currency);
-        if (issuer is not null)
-        {
-            if (bytes is not null && LedgerText.IsNativeCurrency(bytes))
-                throw new ArgumentException("XAH is the native currency and has no issuer.", nameof(issuer));
-            LedgerText.CheckIssuer(issuer);
-        }
 
         XahauPathStep step = new(account, currency, bytes, issuer, type is not null);
         if (type is not null && type != step.Type)

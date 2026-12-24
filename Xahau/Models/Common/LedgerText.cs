@@ -24,7 +24,19 @@ internal static partial class LedgerText
 
     private const string ZeroAccount = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
 
+    /// <summary>ACCOUNT_ONE, which the ledger uses where an issuer stands for no account.</summary>
+    private const string NoAccount = "rrrrrrrrrrrrrrrrrrrrBZbvji";
+
+    /// <summary>What the node prints for the currency 0x00..01, its "no currency"; it does not read it back.</summary>
+    private const string NoCurrencyText = "1";
+
+    /// <summary>The characters that the node takes in a code of three (<c>UintTypes.h</c>).</summary>
+    private const string CodeCharacters =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<>(){}[]|?!@#$%^&*";
+
     private static readonly string ZeroCurrency = new('0', 40);
+
+    private static readonly string NoCurrency = new string('0', 39) + "1";
 
     [GeneratedRegex(@"\A-?[0-9]+\z")]
     private static partial Regex Drops();
@@ -36,11 +48,10 @@ internal static partial class LedgerText
     {
         ArgumentNullException.ThrowIfNull(value);
         if (!Drops().IsMatch(value)
-            || !long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long drops)
-            || drops is > MaxDrops or < -MaxDrops)
+            || !long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long drops))
         {
             throw new ArgumentException(
-                $"'{value}' is not a number of drops: whole, in digits, at most {MaxDrops} either way.", nameof(value));
+                $"'{value}' is not a number of drops: whole, in digits, and within a 64-bit integer.", nameof(value));
         }
         return drops;
     }
@@ -75,23 +86,70 @@ internal static partial class LedgerText
 
     /// <summary>
     /// The 20 bytes of a currency code in upper-case hex: the form in which the three characters and the hex of
-    /// one currency are the same text.
+    /// one currency are the same text. Takes every code that can be read from the network.
     /// </summary>
     internal static string CurrencyBytes(string currency)
     {
         ArgumentNullException.ThrowIfNull(currency);
         if (currency == NativeCode)
             return ZeroCurrency;
+        if (currency == NoCurrencyText)
+            return NoCurrency;
         if (currency.Length == 40 && IsHex(currency))
             return currency.ToUpperInvariant();
         // A character above 0xFF does not fit in its byte and would silently become another currency.
-        if (currency.Length == 3 && currency[0] <= 0xFF && currency[1] <= 0xFF && currency[2] <= 0xFF)
+        // Three zero characters would be the 20 zero bytes of XAH.
+        if (currency.Length == 3 && currency[0] <= 0xFF && currency[1] <= 0xFF && currency[2] <= 0xFF
+            && currency != "\0\0\0")
         {
             byte[] code = { (byte)currency[0], (byte)currency[1], (byte)currency[2] };
             return string.Concat(ZeroCurrency.AsSpan(0, 24), Convert.ToHexString(code), ZeroCurrency.AsSpan(0, 10));
         }
         throw new ArgumentException(
             $"'{currency}' is not a currency code: three characters or 40 hex digits.", nameof(currency));
+    }
+
+    /// <summary>
+    /// <see cref="CurrencyBytes"/> for a value that is being made: also refuses what the node does not take.
+    /// </summary>
+    internal static string CreatedCurrencyBytes(string currency)
+    {
+        ArgumentNullException.ThrowIfNull(currency);
+        if (currency == NoCurrencyText)
+        {
+            throw new ArgumentException(
+                $"The node does not read the currency '{currency}'; write it as {NoCurrency}.", nameof(currency));
+        }
+        if (currency.Length == 3 && currency != NativeCode && currency.AsSpan().IndexOfAnyExcept(CodeCharacters) >= 0)
+        {
+            throw new ArgumentException(
+                $"'{currency}' has a character that the node does not take in a currency code.", nameof(currency));
+        }
+
+        string bytes = CurrencyBytes(currency);
+        if (IsBadCurrency(bytes))
+        {
+            throw new ArgumentException(
+                $"'{currency}' looks like XAH and is not: the node refuses it. XAH itself is written \"XAH\".",
+                nameof(currency));
+        }
+        return bytes;
+    }
+
+    internal static bool IsNoCurrency(string currencyBytes) => currencyBytes == NoCurrency;
+
+    /// <summary>
+    /// The bytes of the three letters XAH in either case, where a three-letter code stands: <c>isBadCurrency</c>
+    /// of the node.
+    /// </summary>
+    private static bool IsBadCurrency(string currencyBytes)
+    {
+        ReadOnlySpan<char> bytes = currencyBytes;
+        if (bytes[..24].IndexOfAnyExcept('0') >= 0 || bytes[30..].IndexOfAnyExcept('0') >= 0)
+            return false;
+        byte[] code = Convert.FromHexString(bytes[24..30]);
+        // 0xDF folds a lower-case letter into its upper-case one.
+        return (code[0] & 0xDF) == 'X' && (code[1] & 0xDF) == 'A' && (code[2] & 0xDF) == 'H';
     }
 
     internal static bool IsNativeCurrency(string currencyBytes) => currencyBytes == ZeroCurrency;
@@ -108,6 +166,14 @@ internal static partial class LedgerText
         CheckAccount(issuer, nameof(issuer));
         if (issuer == ZeroAccount)
             throw new ArgumentException("The issuer cannot be the zero account.", nameof(issuer));
+    }
+
+    /// <summary>The rules of <c>toStrand</c> for an account or issuer named in a path.</summary>
+    internal static void CheckRoutable(string address, string parameter)
+    {
+        CheckAccount(address, parameter);
+        if (address is ZeroAccount or NoAccount)
+            throw new ArgumentException($"A payment cannot be routed through '{address}'.", parameter);
     }
 
     private static bool IsHex(string text)

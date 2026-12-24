@@ -19,11 +19,15 @@ namespace Xahau.Json;
 [JsonConverter(typeof(XahauRawJsonConverter))]
 public readonly struct XahauRawJson : IEquatable<XahauRawJson>
 {
-    /// <summary>Holds a window on a buffer without copying it; the buffer must not change afterwards.</summary>
+    /// <summary>Holds a copy of a JSON value.</summary>
     /// <param name="utf8">Exactly one JSON value, or nothing.</param>
-    /// <exception cref="JsonException">The bytes are not one well-formed JSON value.</exception>
+    /// <exception cref="JsonException">
+    /// The reader does not take the bytes as one JSON value. It checks the structure, not that the text of strings is
+    /// valid UTF-8.
+    /// </exception>
     public XahauRawJson(ReadOnlyMemory<byte> utf8)
     {
+        utf8 = utf8.ToArray();
         if (!utf8.IsEmpty)
         {
             Utf8JsonReader reader = new(utf8.Span);
@@ -34,6 +38,11 @@ public readonly struct XahauRawJson : IEquatable<XahauRawJson>
         }
         Utf8 = utf8;
     }
+
+    private XahauRawJson(byte[] utf8, bool _) => Utf8 = utf8;
+
+    /// <summary>Keeps an array that nothing else holds and that is known to be one JSON value.</summary>
+    internal static XahauRawJson Own(byte[] utf8) => new(utf8, true);
 
     /// <summary>The text.</summary>
     public ReadOnlyMemory<byte> Utf8 { get; }

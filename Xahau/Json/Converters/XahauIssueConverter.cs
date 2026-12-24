@@ -7,16 +7,6 @@ namespace Xahau.Json.Converters;
 
 internal sealed class XahauIssueConverter : ValueConverter<XahauIssue>
 {
-    public XahauIssueConverter()
-        : this(ignoreUnknown: false)
-    {
-    }
-
-    public XahauIssueConverter(bool ignoreUnknown)
-        : base(ignoreUnknown)
-    {
-    }
-
     protected override string[] Members { get; } = { "currency", "issuer" };
 
     public override XahauIssue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

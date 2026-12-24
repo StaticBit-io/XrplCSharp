@@ -8,14 +8,7 @@ namespace Xahau.Json.Converters;
 
 internal sealed class XahauDeliveredAmountConverter : JsonConverter<XahauDeliveredAmount>, IStrictShape
 {
-    private readonly XahauAmountConverter _amount;
-
-    public XahauDeliveredAmountConverter()
-        : this(ignoreUnknown: false)
-    {
-    }
-
-    public XahauDeliveredAmountConverter(bool ignoreUnknown) => _amount = new XahauAmountConverter(ignoreUnknown);
+    private readonly XahauAmountConverter _amount = new();
 
     public void Walk(JsonElement element, string path, UnknownMemberWalker walker) => _amount.Walk(element, path, walker);
 

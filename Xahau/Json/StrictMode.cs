@@ -41,18 +41,19 @@ internal sealed class UnknownMemberWalker
     internal void Walk(JsonElement element, Type type, string path)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
-        if (IsOpaque(type))
+        // A scalar has no members, whatever reads it, and the raw type keeps all it is given.
+        if (element.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array) || type == typeof(XahauRawJson))
             return;
-        Walk(element, _options.GetConverter(type), type, path);
-    }
 
-    private void Walk(JsonElement element, JsonConverter converter, Type type, string path)
-    {
+        JsonConverter converter = _options.GetConverter(type);
         if (converter is IStrictShape shape)
         {
             shape.Walk(element, path, this);
             return;
         }
+        // The serializer's own converters either follow the contract of the type or keep everything.
+        if (converter.GetType().Assembly != typeof(JsonSerializer).Assembly)
+            throw CannotLook(converter.GetType(), path);
 
         JsonTypeInfo info = _options.GetTypeInfo(type);
         if (info.Kind == JsonTypeInfoKind.Object && element.ValueKind == JsonValueKind.Object)
@@ -93,11 +94,32 @@ internal sealed class UnknownMemberWalker
 
     private void WalkProperty(JsonElement element, JsonPropertyInfo property, string path)
     {
-        if (property.CustomConverter is null)
+        JsonConverter? converter = property.CustomConverter;
+        if (converter is null)
+        {
             Walk(element, property.PropertyType, path);
-        else if (property.CustomConverter is IStrictShape shape)
+            return;
+        }
+        if (element.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
+            return;
+
+        if (converter is JsonConverterFactory factory)
+            converter = factory.CreateConverter(property.PropertyType, _options)!;
+        if (converter is IStrictShape shape)
+        {
             shape.Walk(element, path, this);
+            return;
+        }
+        // For a nullable value type the serializer wraps the converter that the attribute names.
+        object[]? named = property.AttributeProvider?.GetCustomAttributes(typeof(JsonConverterAttribute), inherit: false);
+        Type? declared = named is [JsonConverterAttribute attribute, ..] ? attribute.ConverterType : null;
+        throw CannotLook(declared ?? converter.GetType(), path);
     }
+
+    private static InvalidOperationException CannotLook(Type converter, string path)
+        => new(
+            $"Strict mode cannot look into what {converter.Name} reads at '{path}': a converter of an object or array "
+                + "must implement IStrictShape.");
 
     /// <summary>Types that keep whatever they are given.</summary>
     private static bool IsOpaque(Type type)

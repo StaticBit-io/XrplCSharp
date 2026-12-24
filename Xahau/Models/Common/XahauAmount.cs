@@ -66,18 +66,29 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
     }
 
     /// <summary>An amount of a token.</summary>
-    /// <param name="currency">Three characters or 40 hex digits, and not XAH.</param>
+    /// <remarks>
+    /// Refuses what the node refuses. Reading JSON takes more, everything that a ledger can hold.
+    /// </remarks>
+    /// <param name="currency">
+    /// Three letters, digits or <c>&lt;&gt;(){}[]|?!@#$%^&amp;*</c>, or 40 hex digits; not XAH.
+    /// </param>
     /// <param name="issuer">The classic address of the issuer.</param>
     /// <param name="value">
     /// The number, with at most 16 significant digits. Written with 16 digits its exponent is from -96 to 80.
     /// </param>
     /// <exception cref="ArgumentException">
-    /// The currency is XAH or is not a currency code, the issuer is not an account or is the zero account, or the
-    /// value is not a number that a token amount can hold.
+    /// The currency is XAH, looks like it or is not a currency code, the issuer is not an account or is the zero
+    /// account, or the value is not a number that a token amount can hold.
     /// </exception>
     public static XahauAmount Issued(string currency, string issuer, string value)
+        => Token(currency, LedgerText.CreatedCurrencyBytes(currency), issuer, value);
+
+    /// <summary>Reads the three members of the JSON object form.</summary>
+    internal static XahauAmount ReadToken(string currency, string issuer, string value)
+        => Token(currency, LedgerText.CurrencyBytes(currency), issuer, value);
+
+    private static XahauAmount Token(string currency, string bytes, string issuer, string value)
     {
-        string bytes = LedgerText.CurrencyBytes(currency);
         if (LedgerText.IsNativeCurrency(bytes))
         {
             throw new ArgumentException(
@@ -96,7 +107,8 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
 
     private static XahauAmount FromDrops(string text, long drops)
     {
-        ulong mantissa = (ulong)Math.Abs(drops);
+        // long.MinValue has no positive counterpart in a long.
+        ulong mantissa = drops < 0 ? unchecked((ulong)-drops) : (ulong)drops;
         int exponent = 0;
         while (mantissa != 0 && mantissa % 10 == 0)
         {
