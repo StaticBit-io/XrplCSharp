@@ -26,8 +26,8 @@ namespace Xahau.Client;
 /// </para>
 /// <para>
 /// The events have the names and the delegates they have in the client for the XRP Ledger. A handler must await what it
-/// calls on the client and not block on it: until it has returned, the answer may not be read. An
-/// <see cref="OnDisconnect"/> handler must not throw, or the client does not reconnect.
+/// calls on the client and not block on it: until it has returned, the answer may not be read. What an
+/// <see cref="OnDisconnect"/> handler throws goes to <see cref="OnError"/>, and the client reconnects all the same.
 /// </para>
 /// <para>Every type a member needs can be created in a test.</para>
 /// </remarks>
