@@ -18,8 +18,11 @@ namespace Xahau.Models.Metadata;
 /// </para>
 /// <para>
 /// Some fields are never here, whether they changed or not: <c>Indexes</c> of a directory, <c>RandomData</c> and
-/// <c>RandomDigests</c> of the <c>Random</c> object. <c>PreviousTxnID</c> and <c>PreviousTxnLgrSeq</c> stand on the node
-/// itself.
+/// <c>RandomDigests</c> of the <c>Random</c> object.
+/// </para>
+/// <para>
+/// <c>PreviousTxnID</c> and <c>PreviousTxnLgrSeq</c> stand on the node itself for a changed object, and in
+/// <c>FinalFields</c> for a deleted one.
 /// </para>
 /// </remarks>
 [JsonConverter(typeof(LedgerEntryFieldsConverter))]
