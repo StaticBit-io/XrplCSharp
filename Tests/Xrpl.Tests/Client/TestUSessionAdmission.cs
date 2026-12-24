@@ -444,34 +444,53 @@ namespace Xrpl.Tests.ClientLib
         /// loop. The session it has opened may still get its verdict, and the loop must not cut it.
         /// </summary>
         [TestMethod]
-        public async Task TestULoop_LeavesAPendingSessionAlone()
+        [DataRow(1)]
+        [DataRow(3)]
+        public async Task TestULoop_LeavesAPendingSessionAlone(int attempts)
         {
-            using ScriptedNode node = new ScriptedNode((session, request) => (session.Index, request.Command) switch
-            {
-                (0, "server_info") => session.AnswerAsync(request, RightNetwork),
-                (1, "ping") => session.AnswerAsync(request),
-                _ => Task.CompletedTask,
-            });
+            using ScriptedNode node = new ScriptedNode((session, request) =>
+                session.Index == 0 && request.Command == "server_info" ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
             Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = attempts;
             options.UseCustomPing = true;
-            options.HealthCheckInterval = TimeSpan.FromMilliseconds(50);
-            options.InactivityTimeout = TimeSpan.FromMilliseconds(500);
-            options.ConnectionAttemptTimeout = TimeSpan.FromSeconds(1);
-            options.ConnectionAcquisitionTimeout = TimeSpan.FromSeconds(1);
-            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask, options);
+            options.HealthCheckInterval = TimeSpan.FromMilliseconds(10);
+            AdmittingConnection connection = new AdmittingConnection(node.Url, step: null, options);
+            int steps = 0;
+            connection.Step = (session, token) =>
+            {
+                if (Interlocked.Increment(ref steps) == 2)
+                {
+                    options.InactivityTimeout = Observed<string>.Limit * 3;
+                }
+
+                return Ask(session, token);
+            };
             Observed<string> log = Record(connection);
             await Within(connection.Connect(CancellationToken.None));
+            await log.WaitAsync(entry => entry == "Connected");
+
+            // Only now: the health check finds the connection dead, and its wait for the next one is short.
+            options.ConnectionAttemptTimeout = TimeSpan.FromMilliseconds(50);
+            options.ConnectionAcquisitionTimeout = TimeSpan.FromMilliseconds(50);
+            options.InactivityTimeout = TimeSpan.FromMilliseconds(1);
             NodeSession next = await node.SessionAsync(1);
             NodeRequest question = await next.ReceivedAsync("server_info");
 
-            // The first one is from the health check, the others are from the end of its wait and the loop.
-            await log.WaitAsync(entry => entry == "RestoringConnection", occurrence: 3);
+            // One from the health check, one from the end of its wait. The loop is started by then, and
+            // it would dial again within 20 ms.
+            await log.WaitAsync(entry => entry == "RestoringConnection", occurrence: 2);
             await Task.Delay(100);
             Assert.AreEqual(2, node.Sessions.Items.Count, "the loop has cut a session that waited for its verdict");
+            CollectionAssert.DoesNotContain(log.Items.ToArray(), "Disconnected/ReconnectExhausted");
 
-            int from = log.Items.Count;
+            options.ConnectionAttemptTimeout = Observed<string>.Limit;
+            options.ConnectionAcquisitionTimeout = Observed<string>.Limit * 3;
             await next.AnswerAsync(question, RightNetwork);
-            await log.WaitAsync(entry => entry == "connected", from: from);
+            await log.WaitAsync(entry => entry == "Connected", occurrence: 2);
+
+            // The budget is whole again.
+            await next.CloseAsync(1001);
+            await (await node.SessionAsync(2)).ReceivedAsync("server_info");
             await connection.Disconnect();
         }
 
@@ -896,7 +915,9 @@ namespace Xrpl.Tests.ClientLib
         }
 
         [TestMethod]
-        public async Task TestULateFrame_BetweenCreateAndWrite()
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task TestULateFrame_BetweenCreateAndWrite(bool insideCreate)
         {
             using ScriptedNode node = new ScriptedNode();
             using ScriptedNode other = new ScriptedNode((session, request) => session.AnswerAsync(request, "{\"from\":\"new\"}"));
@@ -911,13 +932,23 @@ namespace Xrpl.Tests.ClientLib
                 PendingRequest registered = connection.requestManager.RegisterCore(
                     "submit", null, options.RequestTimeout, null, CancellationToken.None);
 
-                // The next look at the socket is the one before the write, under the lock.
-                connection.OnNextLookAtTheSocket(() =>
+                if (insideCreate)
+                {
+                    Inject();
+                }
+                else
+                {
+                    // The next look at the socket is the one before the write, under the lock.
+                    connection.OnNextLookAtTheSocket(Inject);
+                }
+
+                return registered;
+
+                void Inject()
                 {
                     injected = true;
                     _ = connection.IOnMessageFastPath(Answer(registered.Id.ToString(), "{\"from\":\"old\"}"), oldId);
-                });
-                return registered;
+                }
             });
 
             JsonElement answer = (JsonElement)await Within(request);
@@ -1370,6 +1401,200 @@ namespace Xrpl.Tests.ClientLib
             await connection.Disconnect();
         }
 
+        /// <summary>
+        /// A request that waits behind a long write has not left the client when its session ends. Its
+        /// caller is told that it failed, so it must not go out after all.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUQueuedRequest_IsNotWrittenAfterTheEnd()
+        {
+            TaskCompletionSource reading = NewGate();
+            using ScriptedNode node = new ScriptedNode { Reading = reading.Task };
+            AdmittingConnection connection = new AdmittingConnection(node.Url);
+            TaskCompletionSource handler = NewGate();
+            int handled = 0;
+            connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? handler.Task : Task.CompletedTask;
+            TaskCompletionSource busy = NewGate();
+            TaskCompletionSource release = NewGate();
+            connection.OnStream = () =>
+            {
+                busy.TrySetResult();
+                return release.Task;
+            };
+            await Within(connection.Connect(CancellationToken.None));
+            NodeSession session = await node.SessionAsync(0);
+
+            // The end of the session waits for this one before it closes the socket.
+            await session.SendAsync("{\"type\":\"test\"}");
+            await Within(busy.Task);
+
+            // More than the two ends of a connection buffer.
+            Dictionary<string, object> large = Command("large");
+            large["padding"] = new string('x', 990_000);
+            for (int i = 0; i < 60; i++)
+            {
+                large.Remove("id");
+                _ = connection.Request(large).ContinueWith(task => task.Exception, TaskScheduler.Default);
+            }
+
+            Task submit = connection.Request(Command("submit"));
+            Task probe = connection.ws.SendMessageAsync(Encoding.UTF8.GetBytes("{\"command\":\"probe\",\"id\":\"p\"}"));
+            Assert.IsFalse(probe.IsCompleted, "the writes have to queue up");
+            handler.SetException(new InvalidOperationException("handler"));
+            Assert.IsInstanceOfType<ConnectionSupersededException>(await FailureOf(submit));
+
+            reading.SetResult();
+            await Within(Task.WhenAny(probe));
+            release.SetResult();
+            await Within(session.Left.Task);
+            Assert.IsFalse(session.Requests.Items.Any(request => request.Command == "submit"), "written after its caller was told that it failed");
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// The close of a session has decided to reject the requests, and before it does the next session
+        /// asks its node.
+        /// </summary>
+        [TestMethod]
+        public async Task TestULateClose_LeavesTheNextSessionAlone()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) =>
+                session.Index == 0 ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
+            await Within(connection.Connect(CancellationToken.None));
+            await (await node.SessionAsync(0)).CloseAsync(1001);
+            NodeSession lost = await node.SessionAsync(1);
+            await lost.ReceivedAsync("server_info");
+            NodeRequest? question = null;
+            connection.OnNextUseOfRequestsIn("OnceClose", () =>
+                RunElsewhere(async () => question = await (await node.SessionAsync(2)).ReceivedAsync("server_info")));
+
+            await lost.CloseAsync(1001);
+
+            NodeSession next = await node.SessionAsync(2);
+            await next.ReceivedAsync("server_info");
+            await TestUReplacedSocket.WaitUntilAsync(() => question is not null);
+            await next.AnswerAsync(question!, RightNetwork);
+            await Within(connection.WaitForConnectionAsync());
+            Assert.AreEqual(3, node.Sessions.Items.Count);
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// The close is still busy when the next session is refused, which moves the connection on. The
+        /// request has no timeout, so nobody else would ever complete it.
+        /// </summary>
+        [TestMethod]
+        public async Task TestULateClose_CompletesItsOwnRequests()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) => (session.Index, request.Command) switch
+            {
+                (0, _) => session.AnswerAsync(request, RightNetwork),
+                (2, "server_info") => session.AnswerAsync(request, WrongNetwork),
+                _ => Task.CompletedTask,
+            });
+            Connection.ConnectionOptions options = Options();
+            options.RequestTimeout = Timeout.InfiniteTimeSpan;
+            AdmittingConnection connection = new AdmittingConnection(node.Url, step: null, options);
+            List<Task> left = new List<Task>();
+            connection.Step = (session, token) =>
+            {
+                left.Add(session.SendAsync("left behind", null, CancellationToken.None));
+                return Ask(session, token);
+            };
+            TaskCompletionSource busy = NewGate();
+            TaskCompletionSource release = NewGate();
+            connection.OnStream = () =>
+            {
+                busy.TrySetResult();
+                return release.Task;
+            };
+            Observed<string> log = Record(connection);
+            await Within(connection.Connect(CancellationToken.None));
+            await (await node.SessionAsync(0)).CloseAsync(1001);
+            NodeSession lost = await node.SessionAsync(1);
+            await lost.ReceivedAsync("server_info");
+            await lost.SendAsync("{\"type\":\"test\"}");
+            await Within(busy.Task);
+
+            await lost.CloseAsync(1001);
+            await log.WaitAsync(entry => entry == "Disconnected/Rejected");
+            release.SetResult();
+
+            Assert.IsInstanceOfType<DisconnectedException>(await FailureOf(left[1]));
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// A change of the server right after the request has looked at a refused connection. The two
+        /// threads really race here, so it is done many times; what the request has seen does not
+        /// depend on who wins.
+        /// </summary>
+        [TestMethod]
+        public async Task TestURejected_RequestThatLooksBeforeTheChange()
+        {
+            WrongNetworkException wrong = new WrongNetworkException();
+            using ScriptedNode node = new ScriptedNode(AnswerAllBut());
+            bool refuse = true;
+            AdmittingConnection connection = new AdmittingConnection(node.Url, (_, _) => new ValueTask<SessionAdmission>(
+                Volatile.Read(ref refuse) ? SessionAdmission.Rejected(wrong) : SessionAdmission.Accepted));
+
+            for (int i = 0; i < 200; i++)
+            {
+                Volatile.Write(ref refuse, true);
+                Assert.AreSame(wrong, await FailureOf(connection.Connect(CancellationToken.None)));
+                Volatile.Write(ref refuse, false);
+
+                bool looking = false;
+                Task change = Task.Factory.StartNew(
+                    () =>
+                    {
+                        SpinWait.SpinUntil(() => Volatile.Read(ref looking));
+                        return connection.ChangeServer(node.Url);
+                    },
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default).Unwrap();
+                connection.OnNextLookAtTheSocket(() =>
+                {
+                    // Under the lock: the other thread is waiting for it when this one goes on.
+                    Volatile.Write(ref looking, true);
+                    Thread.SpinWait(500 + (i * 50));
+                });
+                Task request = connection.Request(Command("submit"));
+
+                Assert.AreSame(wrong, await FailureOf(request), $"round {i}");
+                await Within(change);
+            }
+
+            await connection.Disconnect();
+        }
+
+        /// <summary>The handler of a session that was lost fails while the next one waits for its verdict.</summary>
+        [TestMethod]
+        public async Task TestULateHandlerFailure_LeavesTheNextWaitersAlone()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) =>
+                session.Index == 0 ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
+
+            // Its continuations run inside SetException, so all that follows the failure is done after it.
+            TaskCompletionSource handler = new TaskCompletionSource();
+            int handled = 0;
+            connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? handler.Task : Task.CompletedTask;
+            await Within(connection.Connect(CancellationToken.None));
+            await (await node.SessionAsync(0)).CloseAsync(1001);
+            NodeSession next = await node.SessionAsync(1);
+            NodeRequest question = await next.ReceivedAsync("server_info");
+            Task waiter = connection.connectionManager.AwaitConnection();
+
+            handler.SetException(new InvalidOperationException("handler"));
+
+            await next.AnswerAsync(question, RightNetwork);
+            await Within(waiter);
+            await connection.Disconnect();
+        }
+
         /// <summary>What a library needs that has read something about the node and sends because of it.</summary>
         [TestMethod]
         public async Task TestUSendOnOneSession()
@@ -1538,6 +1763,8 @@ namespace Xrpl.Tests.ClientLib
         {
             private Action? _onLook;
             private int _lookingThread;
+            private Action? _onUse;
+            private string? _usedIn;
 
             public AdmittingConnection(string server, AdmissionStep? step = null, ConnectionOptions? options = null)
                 : base(server, options ?? Options())
@@ -1579,6 +1806,33 @@ namespace Xrpl.Tests.ClientLib
             {
                 _lookingThread = Environment.CurrentManagedThreadId;
                 _onLook = action;
+            }
+
+            /// <summary>Handles the frames of the stream instead of the connection.</summary>
+            public Func<Task>? OnStream { get; set; }
+
+            protected override Task CoreDispatchStreamAsync(byte[] frame) =>
+                OnStream is Func<Task> handle ? handle() : base.CoreDispatchStreamAsync(frame);
+
+            /// <summary>The base class asks for the table outside its lock, right before it uses it.</summary>
+            protected override LedgerRequestManager CoreRequests
+            {
+                get
+                {
+                    if (_onUse is not null && Environment.StackTrace.Contains(_usedIn!, StringComparison.Ordinal))
+                    {
+                        Interlocked.Exchange(ref _onUse, null)?.Invoke();
+                    }
+
+                    return base.CoreRequests;
+                }
+            }
+
+            /// <summary>Runs <paramref name="action"/> when <paramref name="method"/> asks for the table next.</summary>
+            public void OnNextUseOfRequestsIn(string method, Action action)
+            {
+                _usedIn = method;
+                _onUse = action;
             }
 
             public Task<object> SendAsync(Func<TransportOptions, PendingRequest> create) =>
