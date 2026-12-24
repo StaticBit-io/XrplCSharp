@@ -17,6 +17,24 @@ jobs:
           11.0.x
     - run: dotnet build Tests/Xrpl.Tests/Xrpl.Tests.csproj -v q
     - run: dotnet test Tests/Xrpl.Tests/Xrpl.Tests.csproj --no-build --verbosity normal --filter "FullyQualifiedName~TestUSessionAdmission"
+  f5-on-the-reviewed-code:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: |
+          10.0.x
+          11.0.x
+    - run: |
+        git checkout -q 6f1a9339
+        git diff ce1f1bea --stat -- Xrpl Xrpl.Core
+        sed -i 's/Assert.AreSame(wrong, await FailureOf(connection.Connect(CancellationToken.None)));/Assert.AreSame(wrong, await FailureOf(connection.ChangeServer(node.Url)));/' Tests/Xrpl.Tests/Client/TestUSessionAdmission.cs
+        git diff
+        dotnet build Tests/Xrpl.Tests/Xrpl.Tests.csproj -v q
+        for i in 1 2 3; do dotnet test Tests/Xrpl.Tests/Xrpl.Tests.csproj --no-build --filter "FullyQualifiedName~RequestThatLooksBeforeTheChange" | grep -vi warning || true; done
   repeat:
     needs: once
     runs-on: ubuntu-latest
