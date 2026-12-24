@@ -80,7 +80,7 @@ internal static partial class TransactionTable
         if (Addition().Matches(text).Count != 1 || !macroAddition.IsMatch(text))
             throw new InvalidOperationException($"{file} adds formats in another way than from {macro}.");
 
-        CppReader reader = CppReader.Open(Formats, blocks[0].Groups["body"].Value, out var directives);
+        CppReader reader = CppReader.Open(file, blocks[0].Groups["body"].Value, out var directives);
         if (directives.Count > 0)
             throw new InvalidOperationException($"{file}: a preprocessor line inside commonFields is not understood.");
 

@@ -17,7 +17,10 @@ namespace Xahau.Models.Ledger;
 /// <para>
 /// Every field can be <c>null</c>: metadata leaves out fields with their default value in <c>NewFields</c>, and has only
 /// the fields that changed in <c>PreviousFields</c>. There <c>null</c> means that the field is unchanged, or that the
-/// object did not have it before the transaction, not that it was empty.
+/// object did not have it before the transaction, not that it was empty; the two cannot be told apart. A field that the
+/// transaction removed is in <c>PreviousFields</c> and <c>null</c> in <c>FinalFields</c>. Metadata never has
+/// <c>Indexes</c>, <c>RandomData</c> and <c>RandomDigests</c>, and has <c>PreviousTxnID</c> and
+/// <c>PreviousTxnLgrSeq</c> on the node, not among its fields.
 /// </para>
 /// <para>
 /// Read it as <see cref="XahauLedgerEntry"/> and not as one of its classes where the type is not certain: only then does
@@ -97,6 +100,10 @@ public abstract class XahauThreadedEntry : XahauLedgerEntry
 /// <remarks>
 /// <see cref="DecodeError"/> is <c>null</c> when only the class is missing, as for the types of amendments that are not
 /// enabled; <see cref="XahauLedgerEntry.Raw"/> then has all fields. Otherwise it says what could not be read.
+/// <para>
+/// Serialized by this type, as a value declared as <see cref="XahauLedgerEntryUnknown"/>, it loses every member that has
+/// no property. Serialize it as <see cref="XahauLedgerEntry"/>, or write <see cref="XahauLedgerEntry.Raw"/>.
+/// </para>
 /// </remarks>
 public sealed class XahauLedgerEntryUnknown : XahauLedgerEntry
 {

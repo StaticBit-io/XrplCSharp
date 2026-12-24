@@ -2,12 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
+using Xahau.Json;
 using Xahau.Json.Converters;
-using Xahau.Models.Transactions;
 
 namespace Xahau.Models.Common;
 
-/// <summary>One hook position of an account: what it sets apart from the hook's definition.</summary>
+/// <summary>
+/// One hook position of an account in its <c>Hook</c> object: what it sets apart from the hook's definition.
+/// </summary>
+[InnerObject("Hook")]
 public sealed class InstalledHook
 {
     /// <summary>The hash of the code; <c>null</c> on an empty position.</summary>
@@ -48,9 +51,12 @@ public sealed class InstalledHook
     /// <summary>The flags of the installation, as set by <c>SetHook</c>.</summary>
     public uint? Flags { get; init; }
 
-    /// <summary>Whether no hook is installed at this position.</summary>
+    /// <summary>Whether nothing is installed at this position: the object has no member.</summary>
     [JsonIgnore]
-    public bool IsEmpty => HookHash is null && CreateCode is null;
+    public bool IsEmpty
+        => HookHash is null && CreateCode is null && HookGrants is null && HookNamespace is null && HookParameters is null
+            && HookOn is null && HookOnIncoming is null && HookOnOutgoing is null && HookCanEmit is null
+            && HookApiVersion is null && HookName is null && Flags is null;
 }
 
 /// <summary>A permission for hooks with one code, or of one account, to change the state of a hook.</summary>
@@ -178,6 +184,7 @@ public sealed class RandomDigestEntry
 }
 
 /// <summary>The reward accounting of one side of a trust line.</summary>
+[InnerObject("HighReward", "LowReward")]
 public sealed class TrustLineReward
 {
     /// <summary>The ledger index at which the reward period began.</summary>
@@ -191,4 +198,14 @@ public sealed class TrustLineReward
 
     /// <summary>The sum of the balance over ledgers since the last claim, as an amount of the token.</summary>
     public XahauAmount? TrustLineRewardAccumulator { get; init; }
+}
+
+/// <summary>A name and a value for a hook, both bytes in hex.</summary>
+public sealed class HookParameter
+{
+    /// <summary>The name, up to 32 bytes.</summary>
+    public string? HookParameterName { get; init; }
+
+    /// <summary>The value, up to 256 bytes; <c>null</c> when the parameter is to be removed.</summary>
+    public string? HookParameterValue { get; init; }
 }

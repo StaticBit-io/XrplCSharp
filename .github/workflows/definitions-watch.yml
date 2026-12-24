@@ -5,8 +5,8 @@ name: Definitions Watch
 #
 # `xahau` compares Xahau/Protocol with https://xahau.network and with the stand of the
 # pinned release: every section of server_definitions, and the amendments by id. It also
-# compares the table of transaction fields and its copies of the sources with the pinned
-# commit. A
+# compares the tables of transaction fields, ledger entry types and inner objects and their
+# copies of the sources with the pinned commit. A
 # difference makes the job red and opens or comments the issue labelled xahau-definitions.
 # The testnet is not watched: it runs another build.
 #
@@ -211,7 +211,7 @@ jobs:
           done
           code=0
           out=$(dotnet run --no-build --project Tools/XahauProtocol -- table --check 2>&1) || code=$?
-          printf '== table of transaction fields (exit %s)\n%s\n' "$code" "$out" | tee -a "$report"
+          printf '== tables of transactions, ledger entries and inner objects (exit %s)\n%s\n' "$code" "$out" | tee -a "$report"
           if [ "$code" -gt "$status" ]; then status=$code; fi
           exit "$status"
 

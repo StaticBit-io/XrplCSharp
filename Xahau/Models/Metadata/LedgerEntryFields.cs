@@ -9,9 +9,19 @@ namespace Xahau.Models.Metadata;
 
 /// <summary>
 /// Fields of a ledger object in metadata. They are rarely all of its fields: metadata leaves out defaults, and of the
-/// earlier values it has only those that changed. A field that is missing in <c>PreviousFields</c> was not changed, or was
-/// not there before.
+/// earlier values it has only those that changed.
 /// </summary>
+/// <remarks>
+/// <para>
+/// A field that is missing in <c>PreviousFields</c> was not changed, or was not there before: the two cannot be told
+/// apart. A field that the transaction removed is in <c>PreviousFields</c> and missing in <c>FinalFields</c>.
+/// </para>
+/// <para>
+/// Some fields are never here, whether they changed or not: <c>Indexes</c> of a directory, <c>RandomData</c> and
+/// <c>RandomDigests</c> of the <c>Random</c> object. <c>PreviousTxnID</c> and <c>PreviousTxnLgrSeq</c> stand on the node
+/// itself.
+/// </para>
+/// </remarks>
 [JsonConverter(typeof(LedgerEntryFieldsConverter))]
 public sealed class LedgerEntryFields
 {
