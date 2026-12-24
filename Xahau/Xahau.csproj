@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Not released yet: no workflow may pack or push it until the whole feature is done. -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Protocol\definitions.json" LogicalName="Xahau.Protocol.definitions.json" />
+    <EmbeddedResource Include="Protocol\source.json" LogicalName="Xahau.Protocol.source.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Xahau.Tests" />
+    <!-- Tools/XahauProtocol writes the two embedded files with the types that read them. -->
+    <InternalsVisibleTo Include="XahauProtocol" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Base\Xrpl.BinaryCodec\Xrpl.BinaryCodec.csproj" />
+  </ItemGroup>
+
+</Project>

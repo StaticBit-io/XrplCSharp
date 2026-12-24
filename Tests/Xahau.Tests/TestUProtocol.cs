@@ -1,0 +1,119 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json.Nodes;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Xahau.Protocol;
+
+using Xrpl.BinaryCodec;
+using Xrpl.BinaryCodec.Enums;
+
+namespace Xahau.Tests
+{
+    [TestClass]
+    public class TestUProtocol
+    {
+        [TestMethod]
+        public void TestUDefinitionsHash_IsTheOneSourceJsonRecords()
+            => Assert.AreEqual(XahauSource.Current.DefinitionsSha256, XahauSource.HashDefinitions(XahauProtocol.DefinitionsJson));
+
+        [TestMethod]
+        public void TestUDefinitionsHash_IgnoresTheOrderOfKeysAndTheLayout()
+        {
+            Assert.AreEqual(
+                XahauSource.HashDefinitions("{\"b\":{\"d\":1,\"c\":[2,1]},\"a\":\"x\"}"),
+                XahauSource.HashDefinitions("{\n  \"a\": \"x\",\n  \"b\": { \"c\": [2, 1], \"d\": 1 }\n}"));
+            Assert.AreNotEqual(
+                XahauSource.HashDefinitions("{\"c\":[1,2]}"),
+                XahauSource.HashDefinitions("{\"c\":[2,1]}"));
+        }
+
+        [TestMethod]
+        public void TestUDefinitions_HoldNothingThatDependsOnTheNodeThatAnswers()
+        {
+            JsonObject file = JsonNode.Parse(XahauProtocol.DefinitionsJson)!.AsObject();
+
+            Assert.IsFalse(file.ContainsKey("features"));
+            Assert.IsFalse(file.ContainsKey("hash"));
+        }
+
+        [TestMethod]
+        public void TestUDefinitions_AreOfXahau()
+        {
+            ProtocolDefinitions definitions = XahauProtocol.Definitions;
+
+            Assert.AreEqual("XAH", definitions.NativeCurrencyCode);
+            Assert.IsTrue(definitions.TryGetTransactionType("URITokenMint", out int code));
+            Assert.AreEqual(45, code);
+            Assert.AreSame(definitions, XahauProtocol.Codec.Definitions);
+        }
+
+        [TestMethod]
+        public void TestUCodec_WritesAmountsOfTokensInBaseTen()
+        {
+            foreach (string name in new[] { "MaximumAmount", "OutstandingAmount", "MPTAmount" })
+            {
+                string hex = XahauProtocol.Codec.Encode(new JsonObject { [name] = "16" });
+
+                Assert.IsTrue(hex.EndsWith("0000000000000010", StringComparison.Ordinal), name);
+                Assert.AreEqual("16", XahauProtocol.Codec.Decode(hex)[name]!.GetValue<string>(), name);
+            }
+        }
+
+        [TestMethod]
+        public void TestUXahauAndXrpl_DoNotReferenceEachOther()
+        {
+            Assembly xahau = typeof(XahauProtocol).Assembly;
+            Assembly xrpl = typeof(global::Xrpl.Client.XrplClient).Assembly;
+            Assert.AreEqual("Xahau", xahau.GetName().Name);
+            Assert.AreEqual("Xrpl", xrpl.GetName().Name);
+
+            CollectionAssert.DoesNotContain(ReferencedByNameAndThroughOthers(xahau).ToList(), "Xrpl");
+            CollectionAssert.DoesNotContain(ReferencedByNameAndThroughOthers(xrpl).ToList(), "Xahau");
+        }
+
+        [TestMethod]
+        public void TestUSource_NamesEveryAmendmentOnce()
+        {
+            IReadOnlyList<XahauAmendment> amendments = XahauSource.Current.Amendments;
+
+            Assert.AreEqual(amendments.Count, amendments.Select(a => a.Id).Distinct().Count());
+            Assert.AreEqual(amendments.Count, amendments.Select(a => a.Name).Distinct().Count());
+            Assert.IsTrue(amendments.Any(a => a.Enabled));
+        }
+
+        [TestMethod]
+        public void TestUCoverage_HasOneEntryForEachEnabledAmendment()
+        {
+            JsonArray coverage = JsonNode.Parse(
+                File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "coverage.json")))!.AsArray();
+
+            CollectionAssert.AreEquivalent(
+                XahauSource.Current.Amendments.Where(a => a.Enabled).Select(a => a.Name).ToList(),
+                coverage.Select(entry => entry!["amendment"]!.GetValue<string>()).ToList());
+        }
+
+        private static HashSet<string> ReferencedByNameAndThroughOthers(Assembly assembly)
+        {
+            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+            Queue<Assembly> queue = new Queue<Assembly>();
+            queue.Enqueue(assembly);
+            while (queue.Count > 0)
+            {
+                foreach (AssemblyName reference in queue.Dequeue().GetReferencedAssemblies())
+                {
+                    // Only this repository's assemblies can lead back to one of the two.
+                    bool ours = reference.Name!.StartsWith("Xrpl", StringComparison.Ordinal)
+                        || reference.Name.StartsWith("Xahau", StringComparison.Ordinal);
+                    if (names.Add(reference.Name) && ours)
+                        queue.Enqueue(Assembly.Load(reference));
+                }
+            }
+            return names;
+        }
+    }
+}
