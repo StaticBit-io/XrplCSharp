@@ -4,7 +4,6 @@ using System.Text.Json;
 
 using Xahau.Json;
 
-using Xrpl.Client.Exceptions;
 using Xrpl.Core;
 
 namespace Xahau.Client;
@@ -16,12 +15,12 @@ namespace Xahau.Client;
 /// </remarks>
 internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
 {
-    /// <exception cref="XrplException">There is no result, or it is not a <typeparamref name="T"/>.</exception>
+    /// <exception cref="UnreadableResultException">There is no result, or it is not a <typeparamref name="T"/>.</exception>
     internal XahauResponse<T> Read<T>(string command)
     {
         ReadOnlySpan<byte> result = Frame.AsSpan(Envelope.ResultOffset, Envelope.ResultLength);
         if (result.IsEmpty || result.SequenceEqual("null"u8))
-            throw new XrplException($"The answer to '{command}' has no result.");
+            throw new UnreadableResultException(command, typeof(T), default);
 
         XahauRawJson raw = XahauRawJson.Own(result.ToArray());
         T? typed;
@@ -29,10 +28,10 @@ internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
         {
             typed = raw.Deserialize<T>();
         }
-        catch (Exception error) when (error is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+        catch (Exception error) when (error is not OutOfMemoryException)
         {
-            throw new XrplException(
-                $"The result of '{command}' cannot be read as {typeof(T).Name}: {error.Message} The request itself succeeded.", error);
+            // Whatever a converter throws: the request has been carried out, and the caller must not lose its result.
+            throw new UnreadableResultException(command, typeof(T), raw, error);
         }
 
         (bool? validated, uint? ledgerIndex) = ReadLedger(raw.Utf8.Span);

@@ -8,8 +8,8 @@ namespace Xahau.Client;
 /// <summary>What is checked of every request, whoever made it, before it is sent.</summary>
 internal static class OutgoingRequest
 {
-    // The client gives the id. The credentials come from the options, which belong to one server. The node takes
-    // "method" for the command too, and a check that looks at the command would not see it.
+    // The client gives the id. The credentials come from the options, which belong to one server. "method" is
+    // another name for the command. Beside it, the node takes only the same text (ServerHandler.cpp:1719).
     private static readonly string[] Reserved = ["id", "method", "admin_user", "admin_password"];
 
     /// <summary>Checks a request.</summary>
