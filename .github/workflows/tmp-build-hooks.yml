@@ -1,0 +1,17 @@
+name: tmp-build-hooks
+on:
+  push:
+    branches: [ claude/xahau-2-4-hooks-xpop ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - run: |
+        docker run --rm -v "$PWD/Tests/Xahau.Tests/Fixtures/Hooks:/hooks" -w /hooks ubuntu:24.04 sh -ec '
+          apt-get update -qq && apt-get install -qq -y wabt >/dev/null
+          dpkg-query -W wabt
+          for hook in reject state; do wat2wasm $hook.wat -o $hook.wasm; done'
+        cd Tests/Xahau.Tests/Fixtures/Hooks
+        sha256sum *.wasm
+        for f in reject state; do echo "B64 $f $(base64 -w0 $f.wasm)"; done

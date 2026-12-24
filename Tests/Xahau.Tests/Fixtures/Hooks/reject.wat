@@ -25,7 +25,8 @@
   (import "env" "_g" (func $_g (param i32 i32) (result i32)))
   (import "env" "rollback" (func $rollback (param i32 i32 i64) (result i64)))
   (memory 1)
-  (data (i32.const 0) "refused by test hook")
+  ;; Not at 0: the node takes a text at address 0 for no text.
+  (data (i32.const 32) "refused by test hook")
   (func (export "hook") (param $reserved i32) (result i64)
     (drop (call $_g (i32.const 1) (i32.const 1)))
-    (call $rollback (i32.const 0) (i32.const 20) (i64.const 0))))
+    (call $rollback (i32.const 32) (i32.const 20) (i64.const 0))))
