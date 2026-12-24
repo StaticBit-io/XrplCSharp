@@ -1,0 +1,214 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Xahau.Protocol;
+
+using Xrpl.BinaryCodec;
+
+namespace Xahau.Tests
+{
+    /// <summary>The codec against what the network itself says about its bytes.</summary>
+    [TestClass]
+    public class TestUVectors
+    {
+        private sealed record Vector(string Kind, string Type, string Network, uint Ledger, string Hash, string Blob, JsonObject Json)
+        {
+            public override string ToString() => $"{Kind} {Type} {Network} {Ledger} {Hash}";
+        }
+
+        private static readonly Lazy<IReadOnlyList<Vector>> Vectors = new(() => new[] { "tx", "meta", "entry" }
+            .SelectMany(kind => Read(kind + ".json"))
+            .ToList());
+
+        [TestMethod]
+        public void TestUNormalize_RemovesWhatTheNodeAdds()
+        {
+            JsonNode json = JsonNode.Parse(
+                """
+                {"Fee":"10","hash":"AA","date":1,"ledger_index":2,"ledger_hash":"BB","close_time_iso":"t","inLedger":3,
+                 "validated":true,"ctid":"C","meta":{},"metaData":{},"delivered_amount":"1"}
+                """)!;
+
+            AssertNormalizesTo("""{"Fee":"10"}""", json);
+        }
+
+        [TestMethod]
+        public void TestUNormalize_PutsAmountBackWhereThereIsOnlyDeliverMax()
+            => AssertNormalizesTo("""{"Amount":"1"}""", JsonNode.Parse("""{"DeliverMax":"1"}""")!);
+
+        [TestMethod]
+        public void TestUNormalize_KeepsTheAmountThatIsThere()
+            => AssertNormalizesTo("""{"Amount":"2"}""", JsonNode.Parse("""{"Amount":"2","DeliverMax":"1"}""")!);
+
+        [TestMethod]
+        public void TestUNormalize_ReadsUInt64AsHexAtEveryDepth()
+            => AssertNormalizesTo(
+                """{"OwnerNode":6332852,"AffectedNodes":[{"ModifiedNode":{"FinalFields":{"IndexNext":31}}}]}""",
+                JsonNode.Parse(
+                    """{"OwnerNode":"60a1b4","AffectedNodes":[{"ModifiedNode":{"FinalFields":{"IndexNext":"000000000000001F"}}}]}""")!);
+
+        [TestMethod]
+        public void TestUNormalize_LeavesBaseTenUInt64AndOtherStrings()
+        {
+            const string Json = """{"MaximumAmount":"10","MPTAmount":"10","OutstandingAmount":"10","Domain":"10"}""";
+
+            AssertNormalizesTo(Json, JsonNode.Parse(Json)!);
+        }
+
+        [TestMethod]
+        public void TestUVectors_DecodeGivesTheNodeJson()
+            => AssertEveryVector(vector =>
+            {
+                JsonObject node = (JsonObject)vector.Json.DeepClone();
+                if (vector.Kind == "entry")
+                {
+                    // The index is the key of a ledger object, not a part of it: the node adds it to the answer.
+                    string? index = node["index"]?.GetValue<string>();
+                    if (index != vector.Hash)
+                        return $"index: the node says {index}";
+                    node.Remove("index");
+                }
+
+                ProtocolDefinitions definitions = XahauProtocol.Definitions;
+                return Difference(
+                    NodeJson.Normalize(node, definitions),
+                    NodeJson.Normalize(XahauProtocol.Codec.Decode(vector.Blob), definitions),
+                    "");
+            });
+
+        [TestMethod]
+        public void TestUVectors_EncodeGivesTheBytesBack()
+            => AssertEveryVector(vector =>
+            {
+                string blob = XahauProtocol.Codec.Encode(XahauProtocol.Codec.Decode(vector.Blob));
+                return blob == vector.Blob ? null : $"blob: {vector.Blob} was written as {blob}";
+            });
+
+        [TestMethod]
+        public void TestUVectors_TransactionBytesHashToTheId()
+            => AssertEveryVector(vector =>
+            {
+                if (vector.Kind != "tx")
+                    return null;
+                // The prefix "TXN" and a zero byte.
+                byte[] digest = SHA512.HashData(Convert.FromHexString("54584E00" + vector.Blob));
+                string hash = Convert.ToHexString(digest, 0, 32);
+                return hash == vector.Hash ? null : $"hash: the bytes give {hash}";
+            });
+
+        [TestMethod]
+        public void TestUVectors_AreOfTheTypeAndKindTheySay()
+            => AssertEveryVector(vector =>
+            {
+                if (vector.Network is not ("mainnet" or "testnet"))
+                    return "network: unknown";
+                string? type = vector.Kind switch
+                {
+                    "tx" => vector.Json["TransactionType"]?.GetValue<string>(),
+                    "entry" => vector.Json["LedgerEntryType"]?.GetValue<string>(),
+                    _ => vector.Type,
+                };
+                return type == vector.Type ? null : $"type: the JSON says {type}";
+            });
+
+        [TestMethod]
+        public void TestUVectors_AndMissingListCoverEveryReadableType()
+        {
+            JsonObject file = JsonNode.Parse(XahauProtocol.DefinitionsJson)!.AsObject();
+            HashSet<string> types = Names(file, "TRANSACTION_TYPES", "tx")
+                .Concat(Names(file, "LEDGER_ENTRY_TYPES", "entry"))
+                .ToHashSet();
+
+            HashSet<string> transactions = Vectors.Value.Where(v => v.Kind == "tx").Select(v => "tx " + v.Type).ToHashSet();
+            HashSet<string> metadata = Vectors.Value.Where(v => v.Kind == "meta").Select(v => "tx " + v.Type).ToHashSet();
+            HashSet<string> covered = Vectors.Value.Where(v => v.Kind == "entry").Select(v => "entry " + v.Type).ToHashSet();
+            CollectionAssert.AreEquivalent(transactions.ToList(), metadata.ToList(), "Transactions and metadata differ.");
+            covered.UnionWith(transactions);
+
+            // A line: kind, type, the task of the plan that supplies the vector, and why there is none yet.
+            List<string[]> missing = File.ReadAllLines(PathOf("missing.txt"))
+                .Where(line => line.Length > 0 && line[0] != '#')
+                .Select(line => line.Split(' ', 4))
+                .ToList();
+            foreach (string[] line in missing)
+                Assert.IsTrue(line.Length == 4 && line[2].StartsWith("task-", StringComparison.Ordinal), string.Join(' ', line));
+
+            CollectionAssert.AreEquivalent(
+                types.Except(covered).Order(StringComparer.Ordinal).ToList(),
+                missing.Select(line => line[0] + " " + line[1]).Order(StringComparer.Ordinal).ToList(),
+                "Without a vector and not in missing.txt, or the other way round: "
+                    + string.Join(", ", types.Except(covered).Order(StringComparer.Ordinal)));
+        }
+
+        private static IEnumerable<string> Names(JsonObject definitions, string section, string kind)
+            => definitions[section]!.AsObject()
+                .Select(type => type.Key)
+                .Where(name => name != "Invalid")
+                .Select(name => kind + " " + name);
+
+        private static string PathOf(string name) => Path.Combine(AppContext.BaseDirectory, "Vectors", name);
+
+        private static IEnumerable<Vector> Read(string name)
+            => JsonNode.Parse(File.ReadAllText(PathOf(name)))!.AsArray().Select(line => new Vector(
+                line!["kind"]!.GetValue<string>(),
+                line["type"]!.GetValue<string>(),
+                line["network"]!.GetValue<string>(),
+                line["ledger"]!.GetValue<uint>(),
+                line["hash"]!.GetValue<string>(),
+                line["blob"]!.GetValue<string>(),
+                line["json"]!.AsObject()));
+
+        /// <summary>Runs a check over all vectors and reports every one that fails it, not the first only.</summary>
+        private static void AssertEveryVector(Func<Vector, string?> check)
+        {
+            Assert.IsTrue(Vectors.Value.Count > 0, "No vectors.");
+            List<string> failures = new List<string>();
+            foreach (Vector vector in Vectors.Value)
+            {
+                try
+                {
+                    if (check(vector) is string failure)
+                        failures.Add($"{vector}: {failure}");
+                }
+                catch (Exception e)
+                {
+                    failures.Add($"{vector}: {e.GetType().Name}: {e.Message}");
+                }
+            }
+            Assert.AreEqual(0, failures.Count, $"{failures.Count} of {Vectors.Value.Count}:\n{string.Join('\n', failures.Take(50))}");
+        }
+
+        /// <returns>The first member that differs, with both values, or <c>null</c>.</returns>
+        private static string? Difference(JsonNode? node, JsonNode? codec, string path)
+        {
+            if (JsonNode.DeepEquals(node, codec))
+                return null;
+            if (node is JsonObject left && codec is JsonObject right)
+            {
+                return left.Select(m => m.Key).Union(right.Select(m => m.Key))
+                    .Select(key => Difference(left[key], right[key], path + "." + key))
+                    .FirstOrDefault(difference => difference != null);
+            }
+            if (node is JsonArray first && codec is JsonArray second && first.Count == second.Count)
+            {
+                return Enumerable.Range(0, first.Count)
+                    .Select(i => Difference(first[i], second[i], $"{path}[{i}]"))
+                    .FirstOrDefault(difference => difference != null);
+            }
+            return $"{path.TrimStart('.')}: node {node?.ToJsonString() ?? "nothing"}, codec {codec?.ToJsonString() ?? "nothing"}";
+        }
+
+        private static void AssertNormalizesTo(string expected, JsonNode json)
+        {
+            JsonNode actual = NodeJson.Normalize(json, XahauProtocol.Definitions);
+
+            Assert.IsNull(Difference(JsonNode.Parse(expected), actual, ""));
+        }
+    }
+}
