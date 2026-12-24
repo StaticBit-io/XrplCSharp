@@ -54,7 +54,8 @@ namespace Xrpl.Tests.ClientLib
             // A reconnect of its own: a request waits for it, and goes on before the handler ends.
             NodeSession before = await first.SessionAsync(0);
             await before.CloseAsync(1001);
-            await log.WaitAsync(entry => entry == "RestoringConnection");
+            // Twice: from the close and from the loop, which run side by side.
+            await log.WaitAsync(entry => entry == "RestoringConnection", occurrence: 2);
             Task request = connection.Request(Command("b"));
             Task<ConnectionWaitOutcome> outcome = connection.WaitForConnectionOutcomeAsync();
             Assert.IsFalse(request.IsCompleted);
@@ -83,11 +84,15 @@ namespace Xrpl.Tests.ClientLib
             handlers[2].SetResult();
             await log.WaitAsync(entry => entry == "Connected", occurrence: 3);
 
-            // OnDisconnect comes from the close of the socket and has no fixed place.
+            // OnDisconnect comes from the close of the socket and has no fixed place. The close would
+            // announce the end of the session too, so it is held until the call has done it.
             from = log.Items.Count;
+            TaskCompletionSource close = NewGate();
+            connection.OnDisconnect += (_, _) => close.Task;
             await Within(connection.Disconnect());
-            await log.WaitAsync(entry => entry == "disconnect", occurrence: 2);
             await log.WaitAsync(entry => entry == "ended:UserDisconnected");
+            close.SetResult();
+            await log.WaitAsync(entry => entry == "disconnect", occurrence: 2);
             CollectionAssert.AreEqual(
                 new[] { "Disconnected/UserDisconnected", "ended:UserDisconnected" },
                 Order(log, from).Where(entry => entry != "disconnect").ToArray());
