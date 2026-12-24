@@ -11,9 +11,6 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary>A type of a parsed definitions set, absent from <see cref="Values"/>.</summary>
         internal static TransactionType CreateUnregistered(string name, int ordinal) => new TransactionType(name, ordinal, isParsed: true);
 
-        /// <summary>A type of a parsed definitions set, absent from <see cref="Values"/>.</summary>
-        internal static TransactionType CreateUnregistered(string name, int ordinal) => new TransactionType(name, ordinal);
-
         private static TransactionType Add(string name, int ordinal)
         {
             return Values.AddEnum(new TransactionType(name, ordinal));
