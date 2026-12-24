@@ -5,6 +5,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.WebSockets;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -624,6 +626,7 @@ namespace Xrpl.Tests.ClientLib
             using ScriptedNode good = new ScriptedNode(AnswerAllBut());
             AdmittingConnection connection = new AdmittingConnection(node.Url);
             Observed<bool> switched = new Observed<bool>();
+            TaskCompletionSource started = NewGate();
             int steps = 0;
             connection.Step = (_, token) =>
             {
@@ -634,6 +637,7 @@ namespace Xrpl.Tests.ClientLib
                     return new ValueTask<SessionAdmission>(SessionAdmission.Accepted);
                 }
 
+                started.SetResult();
                 token.Register(() =>
                 {
                     Task change = Task.Run(() => connection.ChangeServer(good.Url));
@@ -654,6 +658,7 @@ namespace Xrpl.Tests.ClientLib
             };
             Task connect = connection.Connect(CancellationToken.None);
             NodeSession session = await node.SessionAsync(0);
+            await Within(started.Task);
             if (end == "close")
             {
                 await session.CloseAsync(1001);
@@ -1168,7 +1173,9 @@ namespace Xrpl.Tests.ClientLib
                     manager.Armed = true;
                     await first.SendAsync("{\"id\":\"x\",\"status\":\"success\"}");
                     await Within(manager.Reached.Task);
-                    connection.ws.Dispose();
+                    ((ClientWebSocket)typeof(WebSocketClient)
+                        .GetField("_ws", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .GetValue(connection.ws)!).Abort();
                     await Within(connection.Connect(CancellationToken.None));
                     break;
                 case "disconnect":
@@ -1211,14 +1218,21 @@ namespace Xrpl.Tests.ClientLib
             AdmittingConnection connection = new AdmittingConnection(node.Url);
             TaskCompletionSource<SessionAdmission> verdict = new TaskCompletionSource<SessionAdmission>();
             int steps = 0;
-            connection.Step = (_, _) => Interlocked.Increment(ref steps) == 1
-                ? new ValueTask<SessionAdmission>(verdict.Task)
-                : new ValueTask<SessionAdmission>(SessionAdmission.Accepted);
+            TaskCompletionSource started = NewGate();
+            connection.Step = (_, _) =>
+            {
+                started.TrySetResult();
+                return Interlocked.Increment(ref steps) == 1
+                    ? new ValueTask<SessionAdmission>(verdict.Task)
+                    : new ValueTask<SessionAdmission>(SessionAdmission.Accepted);
+            };
             Observed<string> log = Record(connection);
             Task connect = connection.Connect(CancellationToken.None);
             _ = connect.ContinueWith(task => task.Exception, TaskScheduler.Default);
             NodeSession first = await node.SessionAsync(0);
 
+            // The node is done with the handshake before the client is.
+            await Within(started.Task);
             switch (way)
             {
                 case "retry":
