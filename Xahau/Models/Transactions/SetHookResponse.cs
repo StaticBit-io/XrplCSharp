@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
+using Xahau.Json;
 using Xahau.Json.Converters;
 using Xahau.Models.Common;
 using Xahau.Utils;
@@ -20,6 +21,7 @@ public sealed class SetHookResponse : XahauTransactionResponse
 }
 
 /// <summary>What a <c>SetHook</c> does with one hook position.</summary>
+[InnerObject("Hook")]
 public sealed class SetHookEntry
 {
     /// <summary>The hash of code that is already on the ledger, to install it.</summary>
