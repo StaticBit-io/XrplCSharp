@@ -65,7 +65,7 @@ public static class XahauJsonOptions
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         AllowDuplicateProperties = false,
-        // A property that is not nullable is a field that the network requires: null there is an error, like its absence.
+        // Refuses null in a property that is not nullable. That the member is absent is an error only with [JsonRequired].
         RespectNullableAnnotations = true,
         TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
     };

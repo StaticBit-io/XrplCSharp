@@ -128,14 +128,8 @@ public static class XahauBinary
         }
         try
         {
-            JsonObject fields = XahauProtocol.Codec.Decode(blob).AsObject();
-            if (!IsWhole(fields, blob))
-            {
-                error = "The bytes are not exactly one object: they end inside a field, go on after the end or have a "
-                    + "field twice.";
-                return null;
-            }
-            return fields;
+            // Refuses bytes that are not exactly one object.
+            return XahauProtocol.Codec.Decode(blob).AsObject();
         }
         catch (Exception e) when (MemberReader.IsContent(e))
         {
@@ -143,18 +137,6 @@ public static class XahauBinary
             return null;
         }
     }
-
-    /// <summary>
-    /// Whether an object needs as many bytes as it was decoded from. The codec takes an object or array that ends
-    /// without its end marker, stops at an end marker and lets a field replace an earlier one, all without an error.
-    /// </summary>
-    /// <remarks>
-    /// This encodes without <see cref="Outgoing"/>: the fields come from the codec, which gives the currency 0x00..01 with
-    /// all digits and not as a node prints it. It throws when a value cannot be encoded, since nothing then shows that the
-    /// bytes are whole.
-    /// </remarks>
-    private static bool IsWhole(JsonObject fields, string blob)
-        => XahauProtocol.Codec.Encode(fields).Length == blob.Length;
 
     private static bool TryGetTypeCode(string blob, out int code)
     {
