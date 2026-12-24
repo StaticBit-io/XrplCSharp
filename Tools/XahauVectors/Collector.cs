@@ -55,6 +55,9 @@ internal sealed class Collector
     internal IReadOnlyList<Vector> Metadata() => Pick("meta", _metadata);
 
     /// <summary>Picks the ledger objects and reads only those, as JSON and as bytes.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The node does not have a chosen object. Leaving it out would give other vectors from the same ledger list.
+    /// </exception>
     internal async Task<IReadOnlyList<Vector>> EntriesAsync(CancellationToken cancellationToken)
     {
         List<Vector> vectors = new List<Vector>();
@@ -71,12 +74,10 @@ internal sealed class Collector
                     continue;
 
                 NodeClient node = _nodes[candidate.Network];
-                JsonObject? json = await node.CallAsync("ledger_entry", Entry(candidate, binary: false), cancellationToken);
-                if (json == null)
-                    continue;
-                JsonObject? bytes = await node.CallAsync("ledger_entry", Entry(candidate, binary: true), cancellationToken);
-                if (bytes == null)
-                    continue;
+                JsonObject json = await node.CallAsync("ledger_entry", Entry(candidate, binary: false), cancellationToken)
+                    ?? throw Missing(candidate);
+                JsonObject bytes = await node.CallAsync("ledger_entry", Entry(candidate, binary: true), cancellationToken)
+                    ?? throw Missing(candidate);
 
                 taken.Add((candidate.Network, candidate.Hash));
                 vectors.Add(new Vector(
@@ -86,6 +87,10 @@ internal sealed class Collector
         }
         return Ordered(vectors);
     }
+
+    private static InvalidOperationException Missing(Candidate candidate)
+        => new InvalidOperationException(
+            $"The {candidate.Type} {candidate.Hash} is not in ledger {candidate.Ledger} of {candidate.Network}.");
 
     private static JsonObject Entry(Candidate candidate, bool binary)
         => new JsonObject { ["index"] = candidate.Hash, ["ledger_index"] = candidate.Ledger, ["binary"] = binary };

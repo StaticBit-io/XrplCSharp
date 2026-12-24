@@ -5,4 +5,7 @@
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Xahau.Tests" />
+  </ItemGroup>
 </Project>

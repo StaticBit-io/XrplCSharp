@@ -52,10 +52,7 @@ internal static class Program
                 await collector.ReadLedgerAsync(network, ledger, CancellationToken.None);
 
             string folder = Path.Combine(root, "Tests", "Xahau.Tests", "Vectors");
-            Directory.CreateDirectory(folder);
-            await WriteAsync(folder, "tx.json", collector.Transactions());
-            await WriteAsync(folder, "meta.json", collector.Metadata());
-            await WriteAsync(folder, "entry.json", await collector.EntriesAsync(CancellationToken.None));
+            await VectorFiles.WriteAsync(collector, folder, CancellationToken.None);
             return 0;
         }
         catch (Exception e)
@@ -77,12 +74,6 @@ internal static class Program
             .Where(words => words.Length > 0)
             .Select(words => (words[0], uint.Parse(words[1], CultureInfo.InvariantCulture)))
             .ToList();
-
-    private static async Task WriteAsync(string folder, string name, IReadOnlyList<Vector> vectors)
-    {
-        await File.WriteAllTextAsync(Path.Combine(folder, name), Vector.ToFile(vectors));
-        Console.WriteLine($"{name}: {vectors.Count} vectors of {vectors.Select(v => v.Type).Distinct().Count()} types.");
-    }
 
     private static string RepositoryRoot()
     {

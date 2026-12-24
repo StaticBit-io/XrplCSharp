@@ -24,6 +24,10 @@ namespace Xahau.Tests
             public override string ToString() => $"{Kind} {Type} {Network} {Ledger} {Hash}";
         }
 
+        /// <summary>How many vectors the files hold, so that a test cannot pass over a part of them.</summary>
+        private static readonly IReadOnlyDictionary<string, int> VectorsOfKind =
+            new Dictionary<string, int> { ["tx"] = 280, ["meta"] = 280, ["entry"] = 182 };
+
         private static readonly Lazy<IReadOnlyList<Vector>> Vectors = new(() => new[] { "tx", "meta", "entry" }
             .SelectMany(kind => Read(kind + ".json"))
             .ToList());
@@ -45,8 +49,37 @@ namespace Xahau.Tests
             => AssertNormalizesTo("""{"Amount":"1"}""", JsonNode.Parse("""{"DeliverMax":"1"}""")!);
 
         [TestMethod]
-        public void TestUNormalize_KeepsTheAmountThatIsThere()
-            => AssertNormalizesTo("""{"Amount":"2"}""", JsonNode.Parse("""{"Amount":"2","DeliverMax":"1"}""")!);
+        public void TestUNormalize_KeepsTheAmountThatDeliverMaxRepeats()
+            => AssertNormalizesTo("""{"Amount":"2"}""", JsonNode.Parse("""{"Amount":"2","DeliverMax":"2"}""")!);
+
+        [TestMethod]
+        public void TestUNormalize_RefusesAnAmountThatDiffersFromDeliverMax()
+        {
+            InvalidOperationException error = Assert.ThrowsExactly<InvalidOperationException>(() => NodeJson.Normalize(
+                JsonNode.Parse("""{"Amount":"2","DeliverMax":"1"}""")!, XahauProtocol.Definitions));
+
+            StringAssert.Contains(error.Message, "\"2\"");
+            StringAssert.Contains(error.Message, "\"1\"");
+        }
+
+        [TestMethod]
+        public void TestUNormalize_KnowsTheBaseTenFieldsOfTheLibrary()
+        {
+            JsonArray fields = JsonNode.Parse(XahauProtocol.DefinitionsJson)!["FIELDS"]!.AsArray();
+            List<string> baseTen = new List<string>();
+            foreach (JsonNode? field in fields)
+            {
+                string name = field![0]!.GetValue<string>();
+                if (field[1]!["type"]!.GetValue<string>() != "UInt64")
+                    continue;
+                string read = XahauProtocol.Codec.Decode(XahauProtocol.Codec.Encode(new JsonObject { [name] = 16 }))[name]!
+                    .GetValue<string>();
+                if (read == "16")
+                    baseTen.Add(name);
+            }
+
+            CollectionAssert.AreEquivalent(NodeJson.BaseTen, baseTen);
+        }
 
         [TestMethod]
         public void TestUNormalize_ReadsUInt64AsHexAtEveryDepth()
@@ -128,10 +161,8 @@ namespace Xahau.Tests
 
         [TestMethod]
         public void TestUVectors_TransactionBytesHashToTheId()
-            => AssertEveryVector(vector =>
+            => AssertEveryVector(new[] { "tx" }, vector =>
             {
-                if (vector.Kind != "tx")
-                    return null;
                 // The prefix "TXN" and a zero byte.
                 byte[] digest = SHA512.HashData(Convert.FromHexString("54584E00" + vector.Blob));
                 string hash = Convert.ToHexString(digest, 0, 32);
@@ -216,13 +247,17 @@ namespace Xahau.Tests
                 line["blob"]!.GetValue<string>(),
                 line["json"]!.AsObject()));
 
-        /// <summary>Runs a check over all vectors and reports every one that fails it, not the first only.</summary>
         private static void AssertEveryVector(Func<Vector, string?> check)
+            => AssertEveryVector(VectorsOfKind.Keys.ToArray(), check);
+
+        /// <summary>Runs a check over all vectors of some kinds and reports every one that fails it, not the first only.</summary>
+        private static void AssertEveryVector(IReadOnlyCollection<string> kinds, Func<Vector, string?> check)
         {
-            Assert.IsTrue(Vectors.Value.Count > 0, "No vectors.");
+            Dictionary<string, int> checkedOfKind = kinds.ToDictionary(kind => kind, _ => 0);
             List<string> failures = new List<string>();
-            foreach (Vector vector in Vectors.Value)
+            foreach (Vector vector in Vectors.Value.Where(v => kinds.Contains(v.Kind)))
             {
+                checkedOfKind[vector.Kind]++;
                 try
                 {
                     if (check(vector) is string failure)
@@ -233,7 +268,9 @@ namespace Xahau.Tests
                     failures.Add($"{vector}: {e.GetType().Name}: {e.Message}");
                 }
             }
-            Assert.AreEqual(0, failures.Count, $"{failures.Count} of {Vectors.Value.Count}:\n{string.Join('\n', failures.Take(50))}");
+            Assert.AreEqual(0, failures.Count, $"{failures.Count} fail:\n{string.Join('\n', failures.Take(50))}");
+            foreach (string kind in kinds)
+                Assert.AreEqual(VectorsOfKind[kind], checkedOfKind[kind], $"Vectors of kind {kind} checked.");
         }
 
         /// <returns>The first member that differs, with both values, or <c>null</c>.</returns>
