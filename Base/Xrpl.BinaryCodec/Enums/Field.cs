@@ -13,6 +13,10 @@ namespace Xrpl.BinaryCodec.Enums
         public readonly bool IsVlEncoded;
         public readonly int NthOfType;
         public readonly FieldType Type;
+        /// <summary>
+        /// The bytes that stand before a value of this field, for information. The array can be changed and the codec never
+        /// reads it: a header is always computed from the code of the field.
+        /// </summary>
         public readonly byte[] Header;
 
         // The delegates a caller assigned, and the adapters over the codec's own table that are handed out while

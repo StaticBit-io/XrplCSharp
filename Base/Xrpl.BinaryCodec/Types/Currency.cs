@@ -49,13 +49,30 @@ namespace Xrpl.BinaryCodec.Types
         internal string NativeCode { get; }
 
         /// <summary>
-        /// Whether these bytes are the same currency on a network with another native code. The zero currency is not,
-        /// and neither is the native code of one of the two in the ISO position: one network writes it as text and
-        /// the other as hex. Every other code reads alike everywhere.
+        /// Whether an object of <paramref name="definitions"/> can hold this currency without a change of meaning. The zero
+        /// currency of another network cannot be taken, and neither can the native code of one of the two in the ISO
+        /// position: one network writes it as text and the other as hex. Every other code reads alike everywhere.
         /// </summary>
-        internal bool MeansTheSameWith(string nativeCode)
-            => string.Equals(NativeCode, nativeCode, StringComparison.Ordinal)
-               || string.Equals(IsoCode, GetCurrencyCodeFromTlcBytes(Buffer, nativeCode, out _), StringComparison.Ordinal);
+        /// <remarks>
+        /// The public <see cref="Hash.Buffer"/> can be changed after the text was read from it, so the bytes are read again.
+        /// Only a currency of the XRP Ledger in one of its own objects is taken as it is, as it always was.
+        /// </remarks>
+        internal bool MeansTheSameIn(ProtocolDefinitions definitions)
+        {
+            bool sameNetwork = string.Equals(NativeCode, definitions.NativeCurrencyCode, StringComparison.Ordinal);
+            if (sameNetwork && definitions.IsBuiltIn)
+                return true;
+
+            string code = GetCurrencyCodeFromTlcBytes(Buffer, NativeCode, out bool isNative);
+            if (isNative != IsNative || !string.Equals(code, IsoCode, StringComparison.Ordinal))
+                return false;
+
+            return sameNetwork
+                   || string.Equals(
+                       code,
+                       GetCurrencyCodeFromTlcBytes(Buffer, definitions.NativeCurrencyCode, out _),
+                       StringComparison.Ordinal);
+        }
 
         /// <summary>
         /// get currency code from bytes: <c>XRP</c> for the zero currency, the three characters of a

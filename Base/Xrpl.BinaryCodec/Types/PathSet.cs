@@ -106,10 +106,18 @@ namespace Xrpl.BinaryCodec.Types
                 throw new InvalidJsonException("Path step property `mpt_issuance_id` must be a JSON string.");
             }
 
+            JsonNode currency = json["currency"];
+            // A node leaves an empty member out of a step. Elsewhere an empty currency is the native one, so taking it
+            // here would sign another path than the node reads.
+            if (!definitions.IsBuiltIn && currency != null && currency.GetValue<string>().Length == 0)
+            {
+                throw new InvalidJsonException("Path step property `currency` must not be empty.");
+            }
+
             return new PathHop(
                 json["account"],
                 json["issuer"],
-                Currency.FromJson(json["currency"], definitions),
+                Currency.FromJson(currency, definitions),
                 mptIssuanceId == null ? null : Hash192.FromJson(mptIssuanceId));
         }
         /// <summary> check that hop has issuer AccountID </summary>

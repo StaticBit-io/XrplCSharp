@@ -56,7 +56,7 @@ namespace Xrpl.BinaryCodec
         /// <returns>JsonNode</returns>
         public static JsonNode Decode(string binary)
         {
-            return Codec.Decode(binary);
+            return Codec.Read(binary);
         }
 
         /// <summary>
@@ -121,7 +121,9 @@ namespace Xrpl.BinaryCodec
 
             JsonNode channelNode = json["channel"] ?? throw new ArgumentException("Missing 'channel' property");
             JsonNode amountNode = json["amount"] ?? throw new ArgumentException("Missing 'amount' property");
-            return Codec.EncodeForSigningClaim(channelNode.GetValue<string>(), ParseClaimDrops(amountNode));
+            // The channel comes first: callers see its error when the amount is wrong as well.
+            Hash256 channel = Hash256.FromHex(channelNode.GetValue<string>());
+            return ProtocolCodec.ClaimBytes(channel, ParseClaimDrops(amountNode));
         }
 
         // Drops are a UInt64 on the wire; claims above int.MaxValue drops (~2147 XRP) are ordinary.

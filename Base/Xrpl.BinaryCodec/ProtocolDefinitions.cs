@@ -130,8 +130,10 @@ namespace Xrpl.BinaryCodec
         internal Currency Native => _sharedNative ?? new Currency(new byte[20], NativeCurrencyCode);
 
         /// <summary>
-        /// Whether this is <see cref="Xrpl"/>. The codec keeps taking some input for it that a node refuses, because
-        /// callers may depend on that. A parsed set has no such callers and follows the node.
+        /// Whether this is <see cref="Xrpl"/>. The codec keeps some behavior for it that a node does not have, because
+        /// callers may depend on that: how it reads an empty currency, and what it writes for an amount, an issue, a path
+        /// step or a bridge whose parts contradict each other or have an empty account. A parsed set has no such callers,
+        /// and those are errors for it.
         /// </summary>
         internal bool IsBuiltIn => _sharedNative != null;
 

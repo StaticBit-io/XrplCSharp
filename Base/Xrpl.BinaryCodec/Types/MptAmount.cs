@@ -34,7 +34,8 @@ namespace Xrpl.BinaryCodec.Types
         }
 
         internal MptAmount(bool isPositive, ulong mptValue, Hash192 mptIssuanceId, ProtocolDefinitions definitions)
-            : base(definitions, AmountValue.FromMpt(mptValue.ToString()))
+            // The value of the XRP Ledger's amounts has never had the sign, and DecimalValue shows that.
+            : base(definitions, AmountValue.FromMpt((isPositive || definitions.IsBuiltIn ? "" : "-") + mptValue.ToString()))
         {
             IsPositive = isPositive;
             MptValue = mptValue;
