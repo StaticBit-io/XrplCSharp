@@ -95,6 +95,34 @@ namespace XrplTests.BinaryCodecLib
             Assert.ThrowsExactly<BinaryCodecException>(() => StObject.FromHex("61" + One + Zero + AccountHex, Xahau));
         }
 
+        [TestMethod]
+        public void TestUAmount_NativeGivenAsAnObject()
+        {
+            foreach (string currency in new[] { "XAH", "", Zero })
+            {
+                JsonObject json = new JsonObject { ["currency"] = currency, ["value"] = "1" };
+                Assert.ThrowsExactly<InvalidJsonException>(() => Amount.FromJson(json, Xahau));
+            }
+
+            // The XRP Ledger's side has always read this form.
+            Assert.AreEqual("4000000000000001", Amount.FromJson(JsonNode.Parse("{\"currency\":\"XRP\",\"value\":\"1\"}")).ToHex());
+        }
+
+        [TestMethod]
+        public void TestUAmount_ZeroIssuer()
+        {
+            const string Bytes = "61" + One + UsdIso + Zero;
+            Assert.ThrowsExactly<BinaryCodecException>(() => StObject.FromHex(Bytes, Xahau));
+            JsonObject json = new JsonObject
+            {
+                ["Amount"] = new JsonObject { ["value"] = "1", ["currency"] = "USD", ["issuer"] = "rrrrrrrrrrrrrrrrrrrrrhoLvTp" },
+            };
+            Assert.ThrowsExactly<BinaryCodecException>(() => StObject.FromJson(json, Xahau, strict: true).ToBytes());
+
+            Assert.AreEqual(json.ToJsonString(), XrplBinaryCodec.Decode(Bytes).ToJsonString());
+            Assert.AreEqual(Bytes, XrplBinaryCodec.Encode(json));
+        }
+
         /// <summary>
         /// rippled refuses both inputs (STAmount.cpp, "invalid native currency" and "invalid issuer"). This codec never
         /// did, and changing that is a decision of its own.
@@ -183,6 +211,12 @@ namespace XrplTests.BinaryCodecLib
             AssertBothWays(One + iso + AccountHex, "{\"value\":\"1\"," + members + "}", Amount.FromParser, Amount.FromJson);
             AssertBothWays(iso + AccountHex, "{" + members + "}", Issue.FromParser, Issue.FromJson);
             AssertBothWays("30" + iso + AccountHex + "00", "[[{\"type\":48," + members + "}]]", PathSet.FromParser, PathSet.FromJson);
+            AssertBothWays(
+                "14" + AccountHex + iso + AccountHex + "14" + AccountHex + Zero,
+                "{\"LockingChainDoor\":\"" + Account + "\",\"LockingChainIssue\":{" + members + "},"
+                    + "\"IssuingChainDoor\":\"" + Account + "\",\"IssuingChainIssue\":{\"currency\":\"" + native + "\"}}",
+                XChainBridgeType.FromParser,
+                XChainBridgeType.FromJson);
 
             void AssertBothWays(
                 string hex,
@@ -324,17 +358,215 @@ namespace XrplTests.BinaryCodecLib
             }
         }
 
+        /// <summary>
+        /// The kind of the value, the currency and the issuer of an amount have to agree: the bytes of a native amount
+        /// have no place for an issuer, so it would be lost.
+        /// </summary>
+        [TestMethod]
+        public void TestUContradictoryValues_AreNotWrittenOnXahau()
+        {
+            AccountId account = Account;
+            Currency xah = Currency.FromString("XAH", Xahau);
+            Currency usd = Currency.FromString("USD", Xahau);
+            AmountValue drops = AmountValue.FromString("1", native: true);
+            AmountValue issued = AmountValue.FromString("1", native: false);
+            ISerializedType[] refused =
+            {
+                new Amount("1", xah, account),
+                new Amount(drops, xah, AccountId.FromValue(Zero)),
+                new Amount(issued, xah, account),
+                new Amount(issued, xah),
+                new Amount(drops, usd, account),
+                new Amount(drops, usd),
+                new Amount("1", usd),
+                new Amount("1", usd, AccountId.FromJson("")),
+                new Amount("1", usd, AccountId.FromValue(Zero)),
+                new Amount(AmountValue.FromMpt("1"), xah),
+                new Issue(xah, account),
+                new Issue(usd, null),
+                new Issue(usd, AccountId.FromJson("")),
+                new XChainBridgeType(account, new Issue(xah, account), account, new Issue(usd, account)),
+                new XChainBridgeType(account, new Issue(usd, account), account, new Issue(xah, account)),
+            };
+
+            for (int i = 0; i < refused.Length; i++)
+            {
+                var obj = new StObject(Xahau);
+                Assert.IsTrue(Xahau.TryGetField(refused[i] is Amount ? "Amount" : refused[i] is Issue ? "Asset" : "XChainBridge", out Field field));
+                obj.Fields[field] = refused[i];
+                Assert.ThrowsExactly<BinaryCodecException>(() => obj.ToBytes(), $"bytes of case {i}");
+                Assert.ThrowsExactly<BinaryCodecException>(() => obj.ToJson(), $"JSON of case {i}");
+            }
+
+            // An amount made from another one stays what it was.
+            Amount native = Amount.FromJson(JsonValue.Create("5"), Xahau);
+            Amount token = Amount.FromJson(IssuedAmount("XRP"), Xahau);
+            foreach ((Amount amount, string bytes) in new[]
+            {
+                (native * 2m, "61400000000000000A"),
+                (native.NewValue(1m), "614000000000000001"),
+                (token.NewValue(1m), "61" + One + XrpIso + AccountHex),
+            })
+            {
+                var obj = new StObject(Xahau);
+                obj[Field.Amount] = amount;
+                Assert.AreEqual(bytes, obj.ToHex());
+            }
+        }
+
+        /// <summary>The bytes of a currency can be changed by whoever holds it, and its text was read before that.</summary>
+        [TestMethod]
+        public void TestUChangedCurrencyBytes_AreRefusedOnXahau()
+        {
+            (Func<Currency> Create, string Bytes)[] changes =
+            {
+                (() => Currency.FromString("XAH"), Zero),
+                (() => Currency.FromString("USD"), Zero),
+                (() => Currency.FromString("USD"), XahIso),
+                (() => new Currency(new byte[20]), UsdIso),
+                (() => Currency.FromString("USD", Xahau), Zero),
+                (() => Currency.FromString("XRP", Xahau), XahIso),
+                (() => Currency.FromString("XAH", Xahau), XrpIso),
+                (() => Currency.FromString(Nonstandard, Xahau), UsdIso),
+            };
+            for (int i = 0; i < changes.Length; i++)
+            {
+                Currency currency = changes[i].Create();
+                Convert.FromHexString(changes[i].Bytes).CopyTo(currency.Buffer, 0);
+                ForEachPlace(currency, Xahau, obj =>
+                {
+                    Assert.ThrowsExactly<ProtocolMismatchException>(() => obj.ToBytes(), $"bytes of case {i}");
+                    Assert.ThrowsExactly<ProtocolMismatchException>(() => obj.ToJson(), $"JSON of case {i}");
+                });
+            }
+
+            // The other direction: a currency of Xahau in an object of the XRP Ledger.
+            Currency foreign = Currency.FromString("XRP", Xahau);
+            Array.Clear(foreign.Buffer);
+            ForEachPlace(foreign, ProtocolDefinitions.Xrpl,
+                obj => Assert.ThrowsExactly<ProtocolMismatchException>(() => obj.ToBytes()));
+        }
+
+        [TestMethod]
+        public void TestUMptAmount_OfXahauStaysOne()
+        {
+            foreach (Amount amount in new Amount[]
+            {
+                new MptAmount("5", MptId, Xahau),
+                Amount.FromJson(new JsonObject { ["mpt_issuance_id"] = MptId, ["value"] = "5" }, Xahau),
+                Amount.FromParser(new BufferParser("600000000000000005" + MptId, Xahau)),
+            })
+            {
+                Assert.IsFalse(amount.IsNative());
+                Assert.AreEqual("60000000000000000A" + MptId, (amount * 2m).ToHex());
+                Assert.AreEqual("60000000000000000A" + MptId, amount.NewValue(10.0m).ToHex());
+                Assert.IsFalse((amount * 2m).IsNative());
+                Assert.ThrowsExactly<BinaryCodecException>(() => amount * 1.5m * 1m);
+            }
+
+            Amount negative = Amount.FromParser(new BufferParser("200000000000000005" + MptId, Xahau));
+            Assert.AreEqual("20000000000000000A" + MptId, (negative * 2m).ToHex());
+        }
+
+        /// <summary>
+        /// The XRP Ledger's side has always turned an MPT amount into drops here and lost the issuance id. Changing that is
+        /// a decision of its own.
+        /// </summary>
+        [TestMethod]
+        public void TestUMptAmount_OfXrplStillBecomesDrops()
+        {
+            Amount amount = new MptAmount("5", MptId);
+            Assert.IsTrue(amount.IsNative());
+            Assert.AreEqual("400000000000000A", (amount * 2m).ToHex());
+            Assert.AreEqual("400000000000000A", amount.NewValue(10m).ToHex());
+            BinaryCodecException error = Assert.ThrowsExactly<BinaryCodecException>(() => amount.NewValue(1.5m));
+            Assert.AreEqual("Native (XRP) amounts must be integer drops, got: 1.5", error.Message);
+        }
+
+        [TestMethod]
+        [DataRow("[[{\"issuer\":\"\"}]]", "2000")]
+        [DataRow("[[{\"account\":\"\"}]]", "0100")]
+        [DataRow("[[{\"currency\":\"USD\",\"issuer\":\"\"}]]", "30" + UsdIso + "00")]
+        public void TestUEmptyAccount_InAPath(string paths, string xrpl)
+        {
+            JsonNode json = JsonNode.Parse("{\"Paths\":" + paths + "}");
+            StObject obj = StObject.FromJson(json, Xahau, strict: true);
+            Assert.ThrowsExactly<BinaryCodecException>(() => obj.ToBytes());
+            Assert.ThrowsExactly<BinaryCodecException>(() => obj.ToJson());
+
+            // What the XRP Ledger's side writes cannot be read back. Changing that is a decision of its own.
+            Assert.AreEqual("0112" + xrpl, XrplBinaryCodec.Encode(json));
+        }
+
+        [TestMethod]
+        public void TestUEmptyAccount_AsTheDoorOfABridge()
+        {
+            foreach (string empty in new[] { "LockingChainDoor", "IssuingChainDoor" })
+            {
+                JsonObject Bridge(string native)
+                {
+                    var bridge = new JsonObject
+                    {
+                        ["LockingChainDoor"] = Account,
+                        ["LockingChainIssue"] = new JsonObject { ["currency"] = native },
+                        ["IssuingChainDoor"] = Account,
+                        ["IssuingChainIssue"] = new JsonObject { ["currency"] = native },
+                    };
+                    bridge[empty] = "";
+                    return new JsonObject { ["XChainBridge"] = bridge };
+                }
+
+                StObject obj = StObject.FromJson(Bridge("XAH"), Xahau, strict: true);
+                Assert.ThrowsExactly<BinaryCodecException>(() => obj.ToBytes());
+                Assert.ThrowsExactly<BinaryCodecException>(() => obj.ToJson());
+
+                string first = empty == "LockingChainDoor" ? "" : AccountHex;
+                string second = empty == "LockingChainDoor" ? AccountHex : "";
+                Assert.AreEqual("011914" + first + Zero + "14" + second + Zero, XrplBinaryCodec.Encode(Bridge("XRP")));
+            }
+        }
+
+        /// <summary>
+        /// xahaud leaves an empty currency out of a path step (STParsedJSON.cpp), while a Currency field reads it as the
+        /// native one. Writing the native currency would sign another path than the node reads.
+        /// </summary>
+        [TestMethod]
+        public void TestUPathStep_EmptyCurrencyIsRefusedOnXahau()
+        {
+            Assert.ThrowsExactly<InvalidJsonException>(
+                () => PathSet.FromJson(JsonNode.Parse("[[{\"currency\":\"\",\"issuer\":\"" + Account + "\"}]]"), Xahau));
+        }
+
+        [TestMethod]
+        public void TestUNativeAmount_ErrorsNameTheCurrencyOfTheNetwork()
+        {
+            foreach (ProtocolDefinitions definitions in BothSets)
+            {
+                string code = definitions.NativeCurrencyCode;
+                BinaryCodecException error = Assert.ThrowsExactly<BinaryCodecException>(
+                    () => Amount.FromJson(JsonValue.Create("1.5"), definitions));
+                Assert.AreEqual($"Native ({code}) amounts must be integer drops, got: 1.5", error.Message);
+                error = Assert.ThrowsExactly<BinaryCodecException>(
+                    () => Amount.FromJson(JsonValue.Create("100000000000000001"), definitions));
+                Assert.AreEqual($"Native ({code}) amount 100000000000000001 exceeds maximum (100000000000000000 drops).", error.Message);
+
+                Amount one = Amount.FromJson(JsonValue.Create("1"), definitions);
+                error = Assert.ThrowsExactly<BinaryCodecException>(() => one.NewValue(1.5m));
+                Assert.AreEqual($"Native ({code}) amounts must be integer drops, got: 1.5", error.Message);
+            }
+        }
+
         /// <summary>Puts the currency into an object of <paramref name="target"/>, one place at a time.</summary>
         private static void ForEachPlace(Currency currency, ProtocolDefinitions target, Action<StObject> check)
         {
             AccountId account = Account;
-            var issue = new Issue(currency, account);
+            var issue = new Issue(currency, currency.IsNative ? null : account);
             var usd = new Issue("USD", account);
             var steps = new PaymentPath { new PathHop(null, account, "USD"), new PathHop(null, account, currency) };
             (string Field, ISerializedType Value)[] places =
             {
                 ("BaseAsset", currency),
-                ("Amount", new Amount("1", currency, account)),
+                ("Amount", new Amount("1", currency, currency.IsNative ? null : account)),
                 ("Asset", issue),
                 ("Paths", new PathSet(new[] { steps })),
                 ("XChainBridge", new XChainBridgeType(account, usd, account, issue)),

@@ -416,7 +416,7 @@ namespace XrplTests.BinaryCodecLib
             Assert.AreEqual(96, amountHex.Length);
             Assert.AreEqual(XrpIso + AccountHex, amountHex.Substring(16));
             Assert.AreEqual(amount.ToJsonString(), Amount.FromParser(new BufferParser(amountHex, Xahau)).ToJson().ToJsonString());
-            Amount native = Amount.FromJson(JsonNode.Parse("{\"currency\":\"XAH\",\"value\":\"7\"}"), Xahau);
+            Amount native = Amount.FromJson(JsonValue.Create("7"), Xahau);
             Assert.AreEqual("4000000000000007", native.ToHex());
             Assert.AreEqual("XAH", native.Currency.ToString());
             Assert.AreEqual("XAH", (native * 2m).Currency.ToString());
