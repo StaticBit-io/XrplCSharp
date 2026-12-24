@@ -607,11 +607,33 @@ public abstract partial class LedgerConnection
   to catch it and return `Rejected`.
 - A request is written only on the session it was prepared for. Today another thread can change the server between registering
   and writing: the caller is told "failed", and a `submit` still goes out, to the new server.
-- A request of `CoreSendAsync` is bound to its session right after `create`, not only at the write: in between it would count as
-  bound to none, and a late frame of the old socket with the same id could complete it. `CoreHandleFrame` looks an id up once
+- A request of `CoreSendAsync` stands in the table with its session from the first moment, not only after `create` or at the write:
+  until then it would count as bound to none, and a late frame of the old socket with the same id could complete it. The core tells
+  the manager for which session `create` runs on this thread. A request registered through public `CreateRequest` stays bound to none. `CoreHandleFrame` looks an id up once
   and completes or rejects exactly the entry it checked, not whatever stands under the id a moment later.
-- **One visible change for XRPL.** A request that passed the check on session A and is registered after a server switch has
-  rejected what was pending fails with `DisconnectedException`. Today it is written to session B.
+- The end of a session makes its socket refuse every message whose write has not begun, in the same critical section. Between the
+  look at that mark and the write there are a few instructions without a lock, as before.
+- A close rejects the requests of its own session always, whoever owns the connection by then, and those bound to none only if its
+  session was the newest one.
+- **Two visible changes for XRPL**, both in `CHANGES.md`. A request that passed the check on session A and is registered after a server
+  switch has rejected what was pending fails with `DisconnectedException`; before, it was written to session B. A close for good ends a
+  reconnect that is still running; before, the client announced `ClosedPermanently` and dialled again.
+
+**Smaller differences of the default client.** Each needs two things to happen within moments of each other.
+
+1. An `OnConnected` handler that returns after its session was lost does not announce `Connected` and starts no ping timer. If it
+   throws then, the callers of `AwaitConnection` are not rejected: they wait for the next session.
+2. `OnConnected` is not raised for a session that has ended since it was admitted. The check stands right before the event, outside the
+   lock, so an end in between still lets `OnConnected` come after `OnSessionEnded` of the same session. Whatever the handler sends then
+   goes to the next session or fails; it is not written on the lost one.
+3. A handshake that completes after the attempt timer has given it up is ignored. Before, `OnConnected` was raised for the cancelled socket.
+4. A late close does not touch the requests, the ping timer, the message queue or the state of the next session.
+5. A second `Connect()` between the handshake and the admission starts a new connection, as one during the handshake does. Before, it
+   found the open socket and returned.
+6. The requests of a session that an attempt timer or the reconnect loop has retired are rejected at once. Before, they waited for
+   their timeout.
+7. A message that waits behind an earlier write when its session ends is not written any more, and the health check leaves a socket
+   alone that a user has put into `ws`.
 
 **The end of `OnceOpen` and the ping.** An automatic reconnect keeps the generation (`StartReconnectLoop(closingGeneration)`,
 `connection.cs:3958`) and opens a new session. A slow `OnConnected` of session A that returns after B opened passes the check at

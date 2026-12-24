@@ -73,7 +73,9 @@ public interface ISessionRequests
     /// <param name="command">The name of the command.</param>
     /// <param name="parameters">Its other fields, copied into the request; may be null.</param>
     /// <param name="cancellationToken">Gives the request up.</param>
-    /// <exception cref="ArgumentException"><paramref name="parameters"/> holds admin credentials.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="parameters"/> holds admin credentials, <c>id</c> or <c>command</c>.
+    /// </exception>
     /// <exception cref="DisconnectedException">The session has ended.</exception>
     Task<JsonElement> SendAsync(string command, JsonObject? parameters, CancellationToken cancellationToken);
 }

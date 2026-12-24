@@ -133,6 +133,9 @@ namespace Xrpl.Client
             }
 
             _admission = AdmissionState.Ended;
+
+            // The callers of what still waits behind an earlier write are told that it failed.
+            Socket?.RefuseMessages();
             _ended.TrySetResult(true);
             if (settle)
             {

@@ -270,6 +270,29 @@ namespace Xrpl.Core
             CancellationToken cancellationToken) =>
             Register(id, message, command, resultType, isCoreRequest: false, timeout, cancellationToken);
 
+        // The session the transport prepares a request for, while the library's code for that runs. It is
+        // synchronous, so the thread says which one it is. An entry has to be in the table with its
+        // session from the first moment: a late frame of a retired socket can carry a reused id.
+        [ThreadStatic]
+        private static long? _preparedFor;
+
+        /// <summary>
+        /// Runs <paramref name="create"/>; what it registers is bound to <paramref name="sessionId"/>.
+        /// </summary>
+        internal static PendingRequest PrepareFor(long? sessionId, Func<PendingRequest> create)
+        {
+            long? before = _preparedFor;
+            _preparedFor = sessionId;
+            try
+            {
+                return create();
+            }
+            finally
+            {
+                _preparedFor = before;
+            }
+        }
+
         /// <summary>
         /// Registers a request the transport makes on its own behalf. Its promise completes with a
         /// <see cref="JsonElement"/> that is an object, and the library does not see its result.
@@ -330,6 +353,7 @@ namespace Xrpl.Core
             taskInfo.RemoveUponCompletion = true;
             taskInfo.Type = resultType;
             taskInfo.IsCoreRequest = isCoreRequest;
+            taskInfo.SessionId = _preparedFor;
 
             if (!promisesAwaitingResponse.TryAdd(id, taskInfo))
             {

@@ -180,11 +180,17 @@ namespace Xrpl.Core
         /// Rejects the requests bound to one session, for a path that ends a session while another one
         /// may be open already.
         /// </summary>
-        internal void RejectSession(long sessionId, Exception error)
+        /// <param name="sessionId">The session.</param>
+        /// <param name="error">What its requests are rejected with.</param>
+        /// <param name="andUnbound">
+        /// Also those that no connection has prepared. Nobody knows which session they were written on,
+        /// so the newest one answers for them.
+        /// </param>
+        internal void RejectSession(long sessionId, Exception error, bool andUnbound = false)
         {
             foreach (KeyValuePair<Guid, TaskInfo> pending in this.promisesAwaitingResponse)
             {
-                if (pending.Value.SessionId == sessionId)
+                if (pending.Value.SessionId == sessionId || (andUnbound && pending.Value.SessionId is null))
                 {
                     this.RejectOwned(pending.Key, pending.Value, error);
                 }

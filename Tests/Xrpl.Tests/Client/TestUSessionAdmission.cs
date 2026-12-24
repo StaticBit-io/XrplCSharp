@@ -225,13 +225,15 @@ namespace Xrpl.Tests.ClientLib
         }
 
         [TestMethod]
-        public async Task TestURejected_EndsEverything()
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestURejected_EndsEverything(bool changeServer)
         {
             WrongNetworkException wrong = new WrongNetworkException();
             using ScriptedNode node = new ScriptedNode();
             AdmittingConnection connection = new AdmittingConnection(node.Url, (session, token) => AskAsync(session, token, wrong));
             Observed<string> log = Record(connection);
-            Task connect = connection.Connect(CancellationToken.None);
+            Task connect = changeServer ? connection.ChangeServer(node.Url) : connection.Connect(CancellationToken.None);
             NodeSession session = await node.SessionAsync(0);
             NodeRequest question = await session.ReceivedAsync("server_info");
             Task waiting = connection.Request(Command("submit"));
@@ -985,7 +987,9 @@ namespace Xrpl.Tests.ClientLib
         [TestMethod]
         [DataRow("admin_user")]
         [DataRow("admin_password")]
-        public async Task TestUAdmissionRequests_RefuseCredentials(string field)
+        [DataRow("id")]
+        [DataRow("command")]
+        public async Task TestUAdmissionRequests_RefuseReservedFields(string field)
         {
             using ScriptedNode node = new ScriptedNode();
             AdmittingConnection connection = new AdmittingConnection(node.Url);
@@ -1015,7 +1019,9 @@ namespace Xrpl.Tests.ClientLib
             options.HealthCheckInterval = TimeSpan.FromMilliseconds(10);
             AdmittingConnection connection = new AdmittingConnection(node.Url, AskWithFence, options);
             Observed<string> log = Record(connection);
-            TaskCompletionSource slow = NewGate();
+
+            // Its continuations run inside SetResult, so the client is done with the handler after it.
+            TaskCompletionSource slow = new TaskCompletionSource();
             int handled = 0;
             connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? slow.Task : Task.CompletedTask;
             Task connect = connection.Connect(CancellationToken.None);
@@ -1027,8 +1033,6 @@ namespace Xrpl.Tests.ClientLib
 
             slow.SetResult();
 
-            // Twenty health checks long: a timer that started now would have pinged by then.
-            await Task.Delay(200);
             Assert.IsFalse(connection.IsPingTimerRunning);
             await next.AnswerAsync(question, RightNetwork);
             NodeRequest fence = await next.ReceivedAsync("fence");
@@ -1083,30 +1087,26 @@ namespace Xrpl.Tests.ClientLib
             options.MaxRequestBytes = 0;
             AdmittingConnection connection = new AdmittingConnection(node.Url, step: null, options);
             await Within(connection.Connect(CancellationToken.None));
-            WebSocketClient oldSocket = connection.ws;
 
             // Larger than what the two ends of a connection buffer, and the node does not read.
             Dictionary<string, object> command = Command("submit");
             command["padding"] = new string('x', 64 * 1024 * 1024);
             using CancellationTokenSource givenUp = new CancellationTokenSource();
-            Task first = connection.Request(command, cancellationToken: givenUp.Token);
+            PendingRequest? sent = null;
+            Task first = connection.SendAsync(options =>
+                sent = connection.requestManager.Prepare(command, options.RequestTimeout, givenUp.Token, null));
             givenUp.Cancel();
             Assert.IsInstanceOfType<OperationCanceledException>(await FailureOf(first));
 
-            // Queued behind the write that hangs, so it ends after it.
-            Task probe = oldSocket.SendMessageAsync(new byte[] { 1 });
             await Within(connection.ChangeServer(other.Url));
             command.Remove("padding");
             Task second = connection.Request(command);
             NodeSession next = await other.SessionAsync(0);
             NodeRequest again = await next.ReceivedAsync("submit");
 
-            Assert.IsFalse(probe.IsCompleted, "the write of the first request has to hang");
+            Assert.IsFalse(sent!.Written!.IsCompleted, "the write of the first request has to hang");
             (await node.SessionAsync(0)).Drop();
-            await FailureOf(probe);
-
-            // The failure is reported on a thread of its own.
-            await Task.Delay(50);
+            await Within(sent.Written);
             Assert.IsFalse(second.IsCompleted, "rejected by the write of another request");
             await next.AnswerAsync(again);
             await Within(second);
@@ -1127,6 +1127,7 @@ namespace Xrpl.Tests.ClientLib
             TaskCompletionSource<SessionAdmission> verdict = new TaskCompletionSource<SessionAdmission>();
             TaskCompletionSource over = NewGate();
             ISessionRequests? requests = null;
+            ConnectionSession? judged = null;
             connection.Step = (session, token) =>
             {
                 if (requests is not null)
@@ -1135,13 +1136,17 @@ namespace Xrpl.Tests.ClientLib
                 }
 
                 requests = session;
+                judged = connection.NewestSession;
                 token.Register(() => over.TrySetResult());
                 return new ValueTask<SessionAdmission>(verdict.Task);
             };
             Observed<string> log = Record(connection);
             Observed<Exception> seen = new Observed<Exception>();
+            Observed<string> atEntry = new Observed<string>();
             connection.OnDisconnect += async (_, _) =>
             {
+                atEntry.Add($"{judged!.IsEnded} {judged.Settled.IsCompleted} {connection.NewestSession == judged}");
+
                 // The close waits for this handler, so nothing that comes after it can end the session.
                 await Within(over.Task);
                 verdict.TrySetResult(SessionAdmission.Accepted);
@@ -1156,6 +1161,7 @@ namespace Xrpl.Tests.ClientLib
             await session.CloseAsync(1001);
 
             Assert.IsInstanceOfType<DisconnectedException>(await seen.WaitAsync(_ => true));
+            Assert.AreEqual("True True True", atEntry.Items[0], "ended, settled, and still the newest one");
             if (handlerThrows)
             {
                 // Without the fix of the handler in dev the client does not reconnect by itself here.
@@ -1205,35 +1211,42 @@ namespace Xrpl.Tests.ClientLib
             await connection.Disconnect();
         }
 
-        /// <summary>The number in brackets is how many requests were pending when the event came.</summary>
+        /// <summary>
+        /// Everything that is announced from the event on, with the final <c>Disconnect()</c>. The number in
+        /// brackets is how many requests were pending when it came. <c>disconnect</c> is counted and has
+        /// no place, except after a close, where it is the first.
+        /// </summary>
         [TestMethod]
-        [DataRow("close", "disconnect[0] ended:ConnectionLost[0] RestoringConnection[0]")]
-        [DataRow("change server", "Connecting[1] ended:ServerChanged[0] connected[0] Connected[0]")]
-        [DataRow("ping timeout", "RestoringConnection[1] ended:ConnectionLost[0] connected[0] Connected[0]")]
-        [DataRow("connect over a dead socket", "Connecting[0] ended:ConnectionLost[0] connected[0] Connected[0]")]
-        [DataRow("disconnect", "Disconnected/UserDisconnected[0] ended:UserDisconnected[0]")]
-        [DataRow("handler failed for the last time", "Disconnected/ConnectHandlerFailed[1] ended:UserDisconnected[0]")]
-        [DataRow("rejected", "Disconnected/Rejected[1]")]
-        public async Task TestUSessionEvents_Order(string way, string expected)
+        [DataRow("close", "ended:ConnectionLost[0] RestoringConnection[0] RestoringConnection[0] connected[0] Connected[0] Disconnected/UserDisconnected[0] ended:UserDisconnected[0]", 2)]
+        [DataRow("change server", "Connecting[1] ended:ServerChanged[0] connected[0] Connected[0] Disconnected/UserDisconnected[0] ended:UserDisconnected[0]", 1)]
+        [DataRow("ping timeout", "RestoringConnection[1] ended:ConnectionLost[0] connected[0] Connected[0] Disconnected/UserDisconnected[0] ended:UserDisconnected[0]", 1)]
+        [DataRow("connect over a dead socket", "Connecting[0] ended:ConnectionLost[0] connected[0] Connected[0] Disconnected/UserDisconnected[0] ended:UserDisconnected[0]", 1)]
+        [DataRow("disconnect", "Disconnected/UserDisconnected[0] ended:UserDisconnected[0]", 1)]
+        [DataRow("handler failed for the last time", "Disconnected/ConnectHandlerFailed[1] ended:UserDisconnected[0] Disconnected/UserDisconnected[0]", 1)]
+        [DataRow("rejected", "Disconnected/Rejected[1] Disconnected/UserDisconnected[0]", 1)]
+        public async Task TestUSessionEvents_Order(string way, string expected, int disconnects)
         {
             using ScriptedNode node = new ScriptedNode((session, request) =>
                 request.Command == "hang" || (session.Index == 0 && request.Command == "ping")
                     ? Task.CompletedTask
                     : session.AnswerAsync(request));
+            TaskCompletionSource handshake = NewGate();
+            node.Handshake = number => number == 0 || way != "close" ? Task.CompletedTask : handshake.Task;
             Connection.ConnectionOptions options = Options();
             options.MaxReconnectAttempts = 1;
             if (way == "ping timeout")
             {
                 options.UseCustomPing = true;
-                options.HealthCheckInterval = TimeSpan.FromMilliseconds(100);
-                options.InactivityTimeout = TimeSpan.FromMilliseconds(1500);
+                options.HealthCheckInterval = TimeSpan.FromMilliseconds(10);
             }
 
             BusyManager manager = new BusyManager();
             AdmittingConnection connection = new AdmittingConnection(node.Url, step: null, options) { requestManager = manager };
             TaskCompletionSource verdict = NewGate();
             TaskCompletionSource handler = NewGate();
-            TaskCompletionSource closing = NewGate();
+
+            // The rest of the close runs inside SetResult.
+            TaskCompletionSource closing = new TaskCompletionSource();
             if (way == "rejected")
             {
                 connection.Step = async (session, token) =>
@@ -1250,12 +1263,10 @@ namespace Xrpl.Tests.ClientLib
                 connection.OnConnected += () => handler.Task;
             }
 
-            if (way is "disconnect" or "handler failed for the last time" or "rejected")
-            {
-                // OnDisconnect comes from the close and has no fixed place in these; it is held back,
-                // because the close would announce the end of the session as well.
-                connection.OnDisconnect += (_, _) => closing.Task;
-            }
+            // OnDisconnect comes from the close, which would announce the end of the session as well: the
+            // last one is held back until the call that ended the session has announced it.
+            int closes = 0;
+            connection.OnDisconnect += (_, _) => Interlocked.Increment(ref closes) == disconnects ? closing.Task : Task.CompletedTask;
 
             Task connect = connection.Connect(CancellationToken.None);
             _ = connect.ContinueWith(task => task.Exception, TaskScheduler.Default);
@@ -1279,14 +1290,24 @@ namespace Xrpl.Tests.ClientLib
                 await log.WaitAsync(entry => entry.StartsWith("connected", StringComparison.Ordinal));
             }
 
-            // With a ping that times out, the order may have begun by now.
-            int from = way == "ping timeout"
-                ? log.Items.ToList().FindIndex(entry => entry.StartsWith("Connected", StringComparison.Ordinal)) + 1
-                : log.Items.Count;
+            int from = log.Items.Count;
             switch (way)
             {
                 case "close":
                     await first.CloseAsync(1001);
+
+                    // From the close and from the loop, side by side; the next session comes after both.
+                    await log.WaitAsync(entry => entry.StartsWith("Restoring", StringComparison.Ordinal), occurrence: 2, from: from);
+                    handshake.SetResult();
+                    break;
+                case "ping timeout":
+                    // The next session starts its health checks after its admission.
+                    connection.Step = (_, _) =>
+                    {
+                        options.InactivityTimeout = Observed<string>.Limit * 3;
+                        return new ValueTask<SessionAdmission>(SessionAdmission.Accepted);
+                    };
+                    options.InactivityTimeout = TimeSpan.FromMilliseconds(1);
                     break;
                 case "change server":
                     await Within(connection.ChangeServer(node.Url));
@@ -1313,22 +1334,23 @@ namespace Xrpl.Tests.ClientLib
             }
 
             string[] events = expected.Split(' ');
+            string before = way == "disconnect" ? events[^1] : events[^(events[^1].StartsWith("ended", StringComparison.Ordinal) ? 3 : 2)];
+            await log.WaitAsync(entry => entry == before, from: from);
+            await Within(connection.Disconnect());
             await log.WaitAsync(entry => entry == events[^1], from: from);
-
-            string[] order = Order(log, from).Where(entry => !entry.StartsWith("disconnect", StringComparison.Ordinal) || way == "close").ToArray();
-            CollectionAssert.AreEqual(events, order.Take(events.Length).ToArray(), string.Join(" ", order));
-            if (way is "change server" or "ping timeout")
-            {
-                Assert.IsFalse(log.Items.Any(entry => entry.StartsWith("disconnect", StringComparison.Ordinal)));
-            }
-
+            await log.WaitAsync(IsDisconnect, occurrence: disconnects, from: from);
             closing.SetResult();
             manager.Release.TrySetResult();
-            await connection.Disconnect();
-            Assert.IsTrue(
-                log.Items.Count(entry => entry.StartsWith("ended", StringComparison.Ordinal)) <=
-                log.Items.Count(entry => entry.StartsWith("connected", StringComparison.Ordinal)),
-                string.Join(" ", log.Items));
+
+            string[] order = log.Items.Skip(from).ToArray();
+            CollectionAssert.AreEqual(events, order.Where(entry => !IsDisconnect(entry)).ToArray(), string.Join(" ", order));
+            Assert.AreEqual(disconnects, order.Count(IsDisconnect), string.Join(" ", order));
+            if (way == "close")
+            {
+                Assert.IsTrue(IsDisconnect(order[0]), string.Join(" ", order));
+            }
+
+            static bool IsDisconnect(string entry) => entry.StartsWith("disconnect", StringComparison.Ordinal);
         }
 
         [TestMethod]
@@ -1570,6 +1592,25 @@ namespace Xrpl.Tests.ClientLib
             await connection.Disconnect();
         }
 
+        /// <summary>
+        /// The session ends after its admission and before the event. A subscription that a handler
+        /// made then would be lost without a word: the end has been announced already.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUEndRightAfterAdmission_RaisesNoOnConnected()
+        {
+            using ScriptedNode node = new ScriptedNode(AnswerAllBut());
+            AdmittingConnection connection = new AdmittingConnection(node.Url);
+            Observed<string> log = Record(connection);
+            connection.OnNextUseOfWaitersIn("OnceOpen", () => RunElsewhere(() => connection.Disconnect()));
+
+            await FailureOf(connection.Connect(CancellationToken.None));
+
+            await log.WaitAsync(entry => entry == "disconnect");
+            CollectionAssert.DoesNotContain(log.Items.ToArray(), "connected");
+            CollectionAssert.Contains(log.Items.ToArray(), "ended:UserDisconnected");
+        }
+
         /// <summary>The handler of a session that was lost fails while the next one waits for its verdict.</summary>
         [TestMethod]
         public async Task TestULateHandlerFailure_LeavesTheNextWaitersAlone()
@@ -1763,8 +1804,8 @@ namespace Xrpl.Tests.ClientLib
         {
             private Action? _onLook;
             private int _lookingThread;
-            private Action? _onUse;
-            private string? _usedIn;
+            private (string Method, Action Action)? _onRequests;
+            private (string Method, Action Action)? _onWaiters;
 
             public AdmittingConnection(string server, AdmissionStep? step = null, ConnectionOptions? options = null)
                 : base(server, options ?? Options())
@@ -1814,25 +1855,39 @@ namespace Xrpl.Tests.ClientLib
             protected override Task CoreDispatchStreamAsync(byte[] frame) =>
                 OnStream is Func<Task> handle ? handle() : base.CoreDispatchStreamAsync(frame);
 
-            /// <summary>The base class asks for the table outside its lock, right before it uses it.</summary>
+            // The base class asks for both every time, and in the methods named by the tests outside its
+            // lock and right before it uses them.
             protected override LedgerRequestManager CoreRequests
             {
                 get
                 {
-                    if (_onUse is not null && Environment.StackTrace.Contains(_usedIn!, StringComparison.Ordinal))
-                    {
-                        Interlocked.Exchange(ref _onUse, null)?.Invoke();
-                    }
-
+                    RunOnce(ref _onRequests);
                     return base.CoreRequests;
                 }
             }
 
-            /// <summary>Runs <paramref name="action"/> when <paramref name="method"/> asks for the table next.</summary>
-            public void OnNextUseOfRequestsIn(string method, Action action)
+            protected override ConnectionManager CoreWaiters
             {
-                _usedIn = method;
-                _onUse = action;
+                get
+                {
+                    RunOnce(ref _onWaiters);
+                    return base.CoreWaiters;
+                }
+            }
+
+            /// <summary>Runs <paramref name="action"/> when <paramref name="method"/> asks for the table next.</summary>
+            public void OnNextUseOfRequestsIn(string method, Action action) => _onRequests = (method, action);
+
+            /// <summary>The same for the callers that wait.</summary>
+            public void OnNextUseOfWaitersIn(string method, Action action) => _onWaiters = (method, action);
+
+            private static void RunOnce(ref (string Method, Action Action)? armed)
+            {
+                if (armed is { } hook && Environment.StackTrace.Contains(hook.Method, StringComparison.Ordinal))
+                {
+                    armed = null;
+                    hook.Action();
+                }
             }
 
             public Task<object> SendAsync(Func<TransportOptions, PendingRequest> create) =>

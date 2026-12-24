@@ -149,6 +149,14 @@ public abstract partial class LedgerConnection
                (target.ForAdmission ? IsCurrentLocked(session) : IsLiveLocked(session));
     }
 
+    private bool IsLive(ConnectionSession session)
+    {
+        lock (_transitionLock)
+        {
+            return IsLiveLocked(session);
+        }
+    }
+
     private bool IsClosedForGood(long generation)
     {
         lock (_transitionLock)
@@ -167,11 +175,7 @@ public abstract partial class LedgerConnection
 
     private async Task<object> SendPreparedAsync(Func<TransportOptions, PendingRequest> create, RequestTarget target)
     {
-        PendingRequest request = create(target.Options);
-
-        // Right here and not at the write: in between, a late frame of another socket that answers
-        // an earlier request with the same id would be taken for the answer to this one.
-        request.BindTo(target.Session?.SessionId);
+        PendingRequest request = LedgerRequestManager.PrepareFor(target.Session?.SessionId, () => create(target.Options));
         SendOrReject(request, target);
 
         return await request.Promise;
@@ -388,6 +392,9 @@ public abstract partial class LedgerConnection
         }
     }
 
+    // The credentials are not for a node that is not admitted; the others are the transport's own.
+    private static readonly string[] ReservedFields = { "admin_user", "admin_password", "id", "command" };
+
     private async Task<JsonElement> SendOnSessionAsync(
         ConnectionSession session,
         string command,
@@ -395,9 +402,12 @@ public abstract partial class LedgerConnection
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
-        if (parameters is not null && (parameters.ContainsKey("admin_user") || parameters.ContainsKey("admin_password")))
+        foreach (string reserved in ReservedFields)
         {
-            throw new ArgumentException("Admin credentials are not sent to a node before it is admitted.", nameof(parameters));
+            if (parameters?.ContainsKey(reserved) == true)
+            {
+                throw new ArgumentException($"'{reserved}' cannot be a parameter of a request on a session.", nameof(parameters));
+            }
         }
 
         RequestTarget target;
