@@ -24,6 +24,31 @@ internal static class TransactionModels
     internal static IReadOnlyDictionary<XahauTransactionType, Type> All { get; } =
         new Dictionary<XahauTransactionType, Type>
         {
-            // In the order of XahauTransactionType: { XahauTransactionType.Payment, typeof(PaymentResponse) },
+            // In the order of XahauTransactionType.
+            { XahauTransactionType.Payment, typeof(PaymentResponse) },
+            { XahauTransactionType.EscrowCreate, typeof(EscrowCreateResponse) },
+            { XahauTransactionType.EscrowFinish, typeof(EscrowFinishResponse) },
+            { XahauTransactionType.AccountSet, typeof(AccountSetResponse) },
+            { XahauTransactionType.EscrowCancel, typeof(EscrowCancelResponse) },
+            { XahauTransactionType.SetRegularKey, typeof(SetRegularKeyResponse) },
+            { XahauTransactionType.OfferCreate, typeof(OfferCreateResponse) },
+            { XahauTransactionType.OfferCancel, typeof(OfferCancelResponse) },
+            { XahauTransactionType.TicketCreate, typeof(TicketCreateResponse) },
+            { XahauTransactionType.SignerListSet, typeof(SignerListSetResponse) },
+            { XahauTransactionType.PaymentChannelCreate, typeof(PaymentChannelCreateResponse) },
+            { XahauTransactionType.PaymentChannelFund, typeof(PaymentChannelFundResponse) },
+            { XahauTransactionType.PaymentChannelClaim, typeof(PaymentChannelClaimResponse) },
+            { XahauTransactionType.CheckCreate, typeof(CheckCreateResponse) },
+            { XahauTransactionType.CheckCash, typeof(CheckCashResponse) },
+            { XahauTransactionType.CheckCancel, typeof(CheckCancelResponse) },
+            { XahauTransactionType.DepositPreauth, typeof(DepositPreauthResponse) },
+            { XahauTransactionType.TrustSet, typeof(TrustSetResponse) },
+            { XahauTransactionType.AccountDelete, typeof(AccountDeleteResponse) },
+            { XahauTransactionType.Clawback, typeof(ClawbackResponse) },
+            { XahauTransactionType.OracleSet, typeof(OracleSetResponse) },
+            { XahauTransactionType.OracleDelete, typeof(OracleDeleteResponse) },
+            { XahauTransactionType.EnableAmendment, typeof(EnableAmendmentResponse) },
+            { XahauTransactionType.SetFee, typeof(SetFeeResponse) },
+            { XahauTransactionType.UNLModify, typeof(UNLModifyResponse) },
         };
 }
