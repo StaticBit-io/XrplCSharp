@@ -66,6 +66,9 @@ internal static partial class ProtocolSnapshot
             .ToHashSet(StringComparer.Ordinal);
         if (supported.Count == 0 || retired.Count == 0)
             throw new InvalidOperationException("features.macro has no amendments in the expected form.");
+        // Writing such an answer would record that the network has none.
+        if (features.Count == 0)
+            throw new InvalidOperationException("The node lists no amendments.");
 
         HashSet<string> listed = ledger.ToHashSet(StringComparer.Ordinal);
         List<XahauAmendment> result = new List<XahauAmendment>();

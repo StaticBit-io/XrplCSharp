@@ -87,6 +87,31 @@ namespace Xahau.Tests
             AssertRefused(code, errors, "amendment");
         }
 
+        [TestMethod]
+        public async Task TestUUpdate_LeavesBothFilesWhenOneCannotBeWritten()
+        {
+            // A folder where the second file is to be written first.
+            Directory.CreateDirectory(SourceFile + ".tmp");
+
+            (int code, string errors) = await UpdateAsync(new FakeServers());
+
+            AssertRefused(code, errors, "source.json.tmp");
+            Assert.IsFalse(File.Exists(DefinitionsFile + ".tmp"));
+            // The warnings are those of the answer, not of the writing, and are not lost with it.
+            StringAssert.Contains(errors, "warning: retired");
+        }
+
+        [TestMethod]
+        [Timeout(60_000)]
+        public async Task TestUDownload_EndsWhenTheBinaryStopsArriving()
+        {
+            using HttpClient http = new HttpClient(new FakeServers { Stalls = true });
+            ReleaseClient github = new ReleaseClient(http, TimeSpan.FromMilliseconds(200));
+
+            await Assert.ThrowsExactlyAsync<TimeoutException>(
+                () => github.BinarySha256Async(Release, CancellationToken.None));
+        }
+
         private void AssertRefused(int code, string errors, string reason)
         {
             Assert.AreEqual(2, code, errors);
@@ -112,6 +137,22 @@ namespace Xahau.Tests
             }
         }
 
+        private sealed class EndlessContent : HttpContent
+        {
+            protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+                => SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+            protected override Task SerializeToStreamAsync(
+                Stream stream, TransportContext? context, CancellationToken cancellationToken)
+                => Task.Delay(Timeout.Infinite, cancellationToken);
+
+            protected override bool TryComputeLength(out long length)
+            {
+                length = 0;
+                return false;
+            }
+        }
+
         private sealed class FakeServers : HttpMessageHandler
         {
             private const string Binary = "the binary";
@@ -126,6 +167,9 @@ namespace Xahau.Tests
             internal string Downloaded { get; init; } = Binary;
 
             internal string? DefinitionsError { get; init; }
+
+            /// <summary>The binary starts to arrive and never ends.</summary>
+            internal bool Stalls { get; init; }
 
             internal JsonObject Features { get; init; } = new JsonObject
             {
@@ -148,7 +192,8 @@ namespace Xahau.Tests
                     "node.test" => NodeAnswer(await request.Content!.ReadAsStringAsync(cancellationToken)),
                     _ => throw new InvalidOperationException($"Nothing answers at {url}."),
                 };
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+                HttpContent content = Stalls && url.Host == "download.test" ? new EndlessContent() : new StringContent(body);
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
             }
 
             private static string TagAnswer()
