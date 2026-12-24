@@ -179,6 +179,9 @@ namespace XrplTests.BinaryCodecLib
             StringAssert.Contains(error.Message, named);
         }
 
+        private static JsonObject FieldProperties(JsonObject file, string name)
+            => file["FIELDS"]!.AsArray().Single(f => f![0]!.GetValue<string>() == name)![1]!.AsObject();
+
         [TestMethod]
         public void TestUParse_Rejects()
         {
@@ -193,6 +196,8 @@ namespace XrplTests.BinaryCodecLib
             // A type that exists but belongs to the service entries only.
             AssertRefused(f => f["FIELDS"]!.AsArray().Add((JsonNode)FieldEntry("Odd", "Transaction", 1)), "'Odd'");
             AssertRefused(f => f["FIELDS"]!.AsArray().Add((JsonNode)FieldEntry("Odd", "UInt32", 256)), "'Odd'");
+            // An ordinary field marked as not serialized would be left out of the transaction without an error.
+            AssertRefused(f => FieldProperties(f, "DestinationTag")["isSerialized"] = false, "'DestinationTag'");
             AssertRefused(f => f["TYPES"]!["UInt16"] = 2, "'UInt16'");
             AssertRefused(f => f["TRANSACTION_TYPES"]!["Odd"] = 65536, "'Odd'");
             AssertRefused(f => f["TRANSACTION_RESULTS"]!["Odd"] = 256, "'Odd'");
