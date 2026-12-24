@@ -2,10 +2,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
-using System.Reflection;
-
-using Xrpl.Core;
+using System.Text.Json;
 
 namespace Xrpl.Tests.ClientLib
 {
@@ -16,22 +15,31 @@ namespace Xrpl.Tests.ClientLib
     [TestClass]
     public class TestUCoreAssembly
     {
+        /// <summary>
+        /// Reads the dependency manifest, not the assembly: the compiler drops a reference nothing
+        /// uses, while the package would still depend on it.
+        /// </summary>
         [TestMethod]
         public void TestUCore_ReferencesNeitherTheCodecNorXrpl()
         {
-            Assembly core = typeof(LedgerConnection).Assembly;
-            Assert.AreEqual("Xrpl.Core", core.GetName().Name);
+            string manifest = Path.Combine(AppContext.BaseDirectory, "Xrpl.Tests.deps.json");
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(manifest));
+            Dictionary<string, JsonElement> libraries = document.RootElement.GetProperty("targets")
+                .EnumerateObject().First().Value.EnumerateObject()
+                .ToDictionary(library => library.Name.Split('/')[0], library => library.Value, StringComparer.Ordinal);
 
             HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
-            Queue<Assembly> queue = new Queue<Assembly>();
-            queue.Enqueue(core);
+            Queue<string> queue = new Queue<string>();
+            queue.Enqueue("Xrpl.Core");
             while (queue.Count > 0)
             {
-                foreach (AssemblyName reference in queue.Dequeue().GetReferencedAssemblies())
+                if (!libraries[queue.Dequeue()].TryGetProperty("dependencies", out JsonElement dependencies))
+                    continue;
+
+                foreach (JsonProperty dependency in dependencies.EnumerateObject())
                 {
-                    // Only this repository's assemblies can lead back to one of the two.
-                    if (names.Add(reference.Name) && reference.Name.StartsWith("Xrpl", StringComparison.Ordinal))
-                        queue.Enqueue(Assembly.Load(reference));
+                    if (names.Add(dependency.Name))
+                        queue.Enqueue(dependency.Name);
                 }
             }
 
