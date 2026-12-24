@@ -1,0 +1,49 @@
+# transport
+Xrpl.Client.WebSocketClient
+Xrpl.Client.SocketFailureReason
+Xrpl.Client.ConnectionManager
+Xrpl.Client.ConnectionSession
+Xrpl.Client.TaskInfo
+Xrpl.Client.AdminCredentials
+Xrpl.Client.ConnectionCloseSeverity
+Xrpl.Client.RequestFailurePolicy
+Xrpl.Client.XrpConnectionState
+Xrpl.Client.ConnectionTransitionKind
+Xrpl.Client.ReconnectInfo
+Xrpl.Client.ConnectionStopReason
+Xrpl.Client.ConnectionWaitOutcome
+Xrpl.Client.ConnectionStatusInfo
+Xrpl.Client.SessionEndReason
+# delegates that carry no model
+Xrpl.Client.OnError
+Xrpl.Client.OnWarning
+Xrpl.Client.OnConnected
+Xrpl.Client.OnDisconnect
+Xrpl.Client.OnPing
+Xrpl.Client.OnSessionEnded
+# exceptions
+Xrpl.Client.Exceptions.XrplException
+Xrpl.Client.Exceptions.RequestTooLargeException
+Xrpl.Client.Exceptions.ConnectionException
+Xrpl.Client.Exceptions.NotConnectedException
+Xrpl.Client.Exceptions.ClientDisconnectedException
+Xrpl.Client.Exceptions.ReconnectExhaustedException
+Xrpl.Client.Exceptions.ConnectionClosedPermanentlyException
+Xrpl.Client.Exceptions.RequestRefusedException
+Xrpl.Client.Exceptions.ConnectHandlerFailedException
+Xrpl.Client.Exceptions.NotConnectingException
+Xrpl.Client.Exceptions.ConnectionSupersededException
+Xrpl.Client.Exceptions.DisconnectedException
+Xrpl.Client.Exceptions.TimeoutException
+Xrpl.Client.Exceptions.ResponseFormatException
+Xrpl.Client.Exceptions.ValidationException
+# keys and helpers
+RFC1751
+Xrpl.Wallet.XummExtension
+Xrpl.Wallet.TextWalletKdf
+Xrpl.Utils.StringConversion
+Xrpl.Utils.DateTimeUtils
+Xrpl.Models.Utils.HexStringHelper
+# split: everything moves to a base class but the members after '!'
+Xrpl.Client.Connection !ws !timer !connectionManager !ConnectionOptions !config !requestManager !.ctor !ChangeServer !Request !GRequest !Base64Encode !Base64Decode !OnServerWarning !OnLedgerClosed !OnTransaction !OnValidationReceived !OnManifestReceived !OnPeerStatusChange !OnConsensusPhase !OnPathFind !OnBookChanges !OnServerStatus !ProcessStreamMessageAsync
+Xrpl.Client.RequestManager !XrplRequest !XrplGRequest !.ctor !Resolve !HandleResponse !DeserializeResult !TryParseIdAsGuid !CreateRequest !CreateGRequest !TimeoutMessage !EmptyResult !serializerOptions

@@ -210,9 +210,11 @@ XRPL too, and the one place where its decoded text changes. The bytes do not.
 neither. Public types therefore stay in `Xrpl` unless the transport itself needs them. The boundary:
 
 - `TransportOptions` in the core holds the settings. `Connection.ConnectionOptions` stays nested, derives from it and
-  keeps its members. The public `ChangeServer` with `ConnectionOptions` stays on `Connection`.
-- `LedgerConnection` in the core is the transport. It owns the connection manager and the events that carry no model. What
-  it cannot know it asks for through overridable members: the request table, the dispatch of a stream frame, the text of an
+  declares nothing itself; its properties are inherited. The public `ChangeServer` with `ConnectionOptions` stays on `Connection`.
+- `LedgerConnection` in the core is the transport. It owns the sessions, the reconnection and the events that carry
+  no model. The public fields of `Connection`, the socket and the connection manager among them, stay declared there, because a
+  compiled application does not find a field in a base class. What the transport cannot know it asks for through overridable
+  members: those fields, the request table, the dispatch of a stream frame, the text of an
   error, and the exception for an error the node returned.
 - `LedgerRequestManager` in the core matches requests and responses on a neutral `ResponseEnvelope`: id, type, status, error,
   warnings and the position of the result in the frame.
