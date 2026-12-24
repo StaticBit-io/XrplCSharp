@@ -148,9 +148,11 @@ namespace Xahau.Tests
             foreach (int whole in new[] { 3, 10 })
             {
                 Assert.IsNull(Unknown(read[whole]).DecodeError);
-                Assert.AreEqual(good.Hash, read[whole].Hash);
+                Assert.AreEqual(XahauTransactionType.Invoke, read[whole].TransactionType);
                 Assert.IsNotNull(read[whole].Account);
             }
+            // The JSON of the vectors has no hash; bytes give theirs.
+            Assert.AreEqual(good.Hash, read[3].Hash);
         }
 
         [TestMethod]

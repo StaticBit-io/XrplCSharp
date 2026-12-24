@@ -48,7 +48,7 @@ namespace Xahau.Tests
         [TestMethod]
         [DataRow("FFFE", null)]
         [DataRow("", "")]
-        [DataRow("7462206362616B00", "tb cback")]
+        [DataRow("7462206362616B00", "tb cbak")]
         [DataRow("D0B4D0B0", "да")]
         [DataRow("610062", "a\0b")]
         public void TestUReturnData_IsTextOnlyWhenItIsValid(string hex, string? text)
