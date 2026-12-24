@@ -1585,7 +1585,7 @@ public class Connection
     /// announced through <see cref="OnSessionEnded"/> before the new connection is opened.
     /// </para>
     /// </remarks>
-    public async Task ChangeServerRenamed(
+    public async Task ChangeServer(
         string server,
         ConnectionOptions? options = null,
         CancellationToken cancellationToken = default)
@@ -3418,7 +3418,7 @@ public class Connection
     {
         await EnsureConnectionForRequest(policyOverride, cancellationToken);
 
-        var _request = requestManager.CreateRequestRenamed(request, timeout: timeout ?? config.RequestTimeout, adminCredentials: GetAdminCredentials(), cancellationToken: cancellationToken);
+        var _request = requestManager.CreateRequest(request, timeout: timeout ?? config.RequestTimeout, adminCredentials: GetAdminCredentials(), cancellationToken: cancellationToken);
         SendOrReject(_request.Id, _request.Message);
 
         object resolved = await _request.Promise;

@@ -428,7 +428,7 @@ namespace Xrpl.Client
 
         /// <summary>
         /// </summary>
-        public XrplRequest CreateRequestRenamed(
+        public XrplRequest CreateRequest(
             Dictionary<string, object> request,
             TimeSpan timeout,
             CancellationToken cancellationToken = default,
