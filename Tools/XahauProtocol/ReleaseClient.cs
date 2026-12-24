@@ -91,9 +91,11 @@ internal sealed class ReleaseClient
 
     /// <summary>The list of amendments in the source at a commit.</summary>
     internal Task<string> FeaturesMacroAsync(string commit, CancellationToken cancellationToken)
-        => _http.GetStringAsync(
-            $"https://raw.githubusercontent.com/{Repository}/{commit}/include/xrpl/protocol/detail/features.macro",
-            cancellationToken);
+        => SourceAsync(commit, "include/xrpl/protocol/detail/features.macro", cancellationToken);
+
+    /// <summary>A file of the source at a commit.</summary>
+    internal Task<string> SourceAsync(string commit, string path, CancellationToken cancellationToken)
+        => _http.GetStringAsync($"https://raw.githubusercontent.com/{Repository}/{commit}/{path}", cancellationToken);
 
     private async Task<JsonNode> ApiAsync(string path, CancellationToken cancellationToken)
     {

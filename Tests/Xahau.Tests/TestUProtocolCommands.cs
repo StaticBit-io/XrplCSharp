@@ -44,7 +44,7 @@ namespace Xahau.Tests
         private string SourceFile => Path.Combine(_folder, "source.json");
 
         [TestMethod]
-        public async Task TestUUpdate_WritesBothFiles()
+        public async Task TestUUpdate_WritesAllFiles()
         {
             (int code, string errors) = await UpdateAsync(new FakeServers());
 
@@ -53,6 +53,37 @@ namespace Xahau.Tests
             Assert.AreEqual(Release, source.Release);
             Assert.AreEqual(
                 source.DefinitionsSha256, XahauSource.HashDefinitions(await File.ReadAllTextAsync(DefinitionsFile)));
+            Assert.AreEqual(
+                XahauProtocol.ReadResource("Xahau.Protocol.transactions.json"),
+                await File.ReadAllTextAsync(Path.Combine(_folder, "transactions.json")));
+            Assert.IsTrue(File.Exists(Path.Combine(_folder, "xahaud", "transactions.macro")));
+            Assert.IsTrue(File.Exists(Path.Combine(_folder, "xahaud", "LICENSE.md")));
+        }
+
+        [TestMethod]
+        public async Task TestUUpdate_WritesNothingForASourceItDoesNotUnderstand()
+        {
+            (int code, string errors) = await UpdateAsync(new FakeServers { BrokenSource = "transactions.macro" });
+
+            AssertRefused(code, errors, "transactions.macro:");
+            Assert.IsFalse(Directory.Exists(Path.Combine(_folder, "xahaud")));
+        }
+
+        [TestMethod]
+        public async Task TestUTable_IsRewrittenFromTheCopiesAndCheckedAgainstThePinnedSources()
+        {
+            Assert.AreEqual(0, (await UpdateAsync(new FakeServers())).Code);
+            string table = Path.Combine(_folder, "transactions.json");
+            string written = await File.ReadAllTextAsync(table);
+            await File.WriteAllTextAsync(table, Old);
+
+            Assert.AreEqual(1, await Program.RunAsync(new[] { "table", "--check" }, new FakeServers(), _folder));
+            Assert.AreEqual(0, await Program.RunAsync(new[] { "table" }, new FakeServers(), _folder));
+            Assert.AreEqual(written, await File.ReadAllTextAsync(table));
+            Assert.AreEqual(0, await Program.RunAsync(new[] { "table", "--check" }, new FakeServers(), _folder));
+
+            await File.AppendAllTextAsync(Path.Combine(_folder, "xahaud", "TxFlags.h"), "// edited\n");
+            Assert.AreEqual(1, await Program.RunAsync(new[] { "table", "--check" }, new FakeServers(), _folder));
         }
 
         [TestMethod]
@@ -176,6 +207,9 @@ namespace Xahau.Tests
 
             internal string? DefinitionsError { get; init; }
 
+            /// <summary>A source file that has a line more than the generator understands.</summary>
+            internal string? BrokenSource { get; init; }
+
             /// <summary>The binary starts to arrive and never ends.</summary>
             internal bool Stalls { get; init; }
 
@@ -195,13 +229,21 @@ namespace Xahau.Tests
                 string body = url.Host switch
                 {
                     "api.github.com" => url.AbsolutePath.Contains("/releases/") ? ReleaseAnswer() : TagAnswer(),
-                    "raw.githubusercontent.com" => Macro,
+                    "raw.githubusercontent.com" => Source(url.Segments[^1]),
                     "download.test" => Downloaded,
                     "node.test" => NodeAnswer(await request.Content!.ReadAsStringAsync(cancellationToken)),
                     _ => throw new InvalidOperationException($"Nothing answers at {url}."),
                 };
                 HttpContent content = Stalls && url.Host == "download.test" ? new EndlessContent() : new StringContent(body);
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+            }
+
+            private string Source(string file)
+            {
+                if (file == "features.macro")
+                    return Macro;
+                string text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "xahaud", file));
+                return file == BrokenSource ? text + "\nsomething new;\n" : text;
             }
 
             private static string TagAnswer()
