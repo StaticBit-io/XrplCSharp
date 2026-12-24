@@ -22,6 +22,7 @@ For a stand on other ports, set both variables. They must point to the same node
 ## Write a test
 
 - Start the class name with `TestI`. The CI job selects tests by it, and `TestU` would put the class into the unit tests.
+- Connect a `XahauClient` with `XahauStand.WebSocketUrl` and `XahauNetwork.Mainnet`: the stand has the id of mainnet.
 - Create accounts with `XahauStand.FundAsync`. Every call makes a new one, and calls from classes that run in parallel are safe. Do not send transactions from the genesis account yourself: they would compete with the funding for its `Sequence`.
 - Send transactions with `XahauStand.SubmitAsync`. The node fills in the missing fields and signs, and the call returns after the ledger is validated.
 - Do not call `SubmitAsync` for one sender in parallel: the node would give the transactions the same `Sequence`. Calls for different senders are safe.
