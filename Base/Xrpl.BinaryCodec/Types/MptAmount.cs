@@ -8,6 +8,8 @@ namespace Xrpl.BinaryCodec.Types
 {
     public class MptAmount : Amount
     {
+        private readonly ProtocolDefinitions _definitions;
+
         public readonly Hash192 MptIssuanceId;
         public readonly bool IsPositive;
         public readonly ulong MptValue;
@@ -21,6 +23,7 @@ namespace Xrpl.BinaryCodec.Types
         internal MptAmount(string value, string mptIssuanceId, ProtocolDefinitions definitions)
             : base(definitions, AmountValue.FromMpt(value))
         {
+            _definitions = definitions;
             var parsed = decimal.Parse(value, NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
             IsPositive = parsed >= 0;
             MptValue = (ulong)Math.Abs(parsed);
@@ -34,12 +37,22 @@ namespace Xrpl.BinaryCodec.Types
         }
 
         internal MptAmount(bool isPositive, ulong mptValue, Hash192 mptIssuanceId, ProtocolDefinitions definitions)
-            // The value of the XRP Ledger's amounts has never had the sign, and DecimalValue shows that.
-            : base(definitions, AmountValue.FromMpt((isPositive || definitions.IsBuiltIn ? "" : "-") + mptValue.ToString()))
+            : base(definitions, AmountValue.FromMpt((isPositive ? "" : "-") + mptValue.ToString(CultureInfo.InvariantCulture)))
         {
+            _definitions = definitions;
             IsPositive = isPositive;
             MptValue = mptValue;
             MptIssuanceId = mptIssuanceId;
+        }
+
+        /// <inheritdoc />
+        public override bool IsNative() => false;
+
+        /// <summary> An amount of the same issuance with another value </summary>
+        /// <exception cref="BinaryCodecException">the value is not a whole number or exceeds the MPT maximum</exception>
+        public override Amount NewValue(decimal @decimal)
+        {
+            return new MptAmount(@decimal.ToString(CultureInfo.InvariantCulture), MptIssuanceId.ToString(), _definitions);
         }
 
         public override void ToBytes(IBytesSink sink)
