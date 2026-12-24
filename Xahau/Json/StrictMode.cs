@@ -15,7 +15,7 @@ internal interface IStrictShape
 {
     /// <summary>
     /// Reports the members of <paramref name="element"/> that the converter does not know. A converter that picks
-    /// a model for the element passes it to <see cref="UnknownMemberWalker.Walk"/> with that type.
+    /// a model for the element passes it to <c>UnknownMemberWalker.Walk</c> with that type.
     /// </summary>
     void Walk(JsonElement element, string path, UnknownMemberWalker walker);
 }
