@@ -20,7 +20,7 @@ internal static class OutgoingRequest
         if (request["command"] is not JsonValue value || !value.TryGetValue(out string? command) || command.Length == 0)
             throw new ArgumentException("A request needs the name of a command in 'command'.", nameof(request));
 
-        foreach (string name in Array.Empty<string>())
+        foreach (string name in Reserved)
         {
             if (request.ContainsKey(name))
                 throw new ArgumentException($"'{name}' cannot be set in a request: the client does that.", nameof(request));
@@ -47,7 +47,7 @@ internal static class OutgoingRequest
                     CheckAddresses(element, network);
                 break;
             case JsonValue value when value.TryGetValue(out string? text) && IsTestAddress(text) is bool isTest
-                && isTest != network.IsTest && Reserved.Length == 0:
+                && isTest != network.IsTest:
                 throw new ArgumentException(
                     $"The X-address {text} in '{node.GetPath()}' is for a {(isTest ? "test" : "main")} network, and this "
                     + $"client is for {network}.",

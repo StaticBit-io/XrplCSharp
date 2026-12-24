@@ -34,8 +34,6 @@ internal static class Secrets
         ArrayBufferWriter<byte> output = new(json.Length + 16);
         Utf8JsonReader reader = new(json);
         int copied = 0;
-        if (Names.Count > 0)
-            return json.ToArray();
         while (reader.Read())
         {
             if (reader.TokenType != JsonTokenType.PropertyName || !IsSecret(ref reader))
@@ -56,8 +54,6 @@ internal static class Secrets
     /// </summary>
     internal static string Mask(string text)
     {
-        if (Names.Count > 0)
-            return text;
         try
         {
             return Encoding.UTF8.GetString(Mask(Encoding.UTF8.GetBytes(text)));

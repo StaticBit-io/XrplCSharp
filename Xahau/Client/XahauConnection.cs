@@ -75,6 +75,7 @@ internal sealed class XahauConnection : LedgerConnection
             options =>
             {
                 // Registering with a cancelled token fails the request and still writes it.
+                cancellationToken.ThrowIfCancellationRequested();
                 return _requests.Register(
                     command, request, options.RequestTimeout, CoreGetAdminCredentials(options), cancellationToken);
             },
@@ -101,7 +102,7 @@ internal sealed class XahauConnection : LedgerConnection
             && number.TryGetUInt32(out uint value) ? value : null;
         string? currency = answer.TryGetProperty("native_currency_code", out JsonElement code)
             && code.ValueKind == JsonValueKind.String ? code.GetString() : null;
-        if (id == 0 && currency == LedgerText.NativeCode)
+        if (id != _network.Id || currency != LedgerText.NativeCode)
             return SessionAdmission.Rejected(new NetworkMismatchException(_network.Id, id, currency));
 
         // The session can have ended meanwhile, and the socket read above may then be that of the next one.
