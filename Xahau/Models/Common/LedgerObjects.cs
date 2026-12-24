@@ -1,0 +1,194 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json.Serialization;
+
+using Xahau.Json.Converters;
+using Xahau.Models.Transactions;
+
+namespace Xahau.Models.Common;
+
+/// <summary>One hook position of an account: what it sets apart from the hook's definition.</summary>
+public sealed class InstalledHook
+{
+    /// <summary>The hash of the code; <c>null</c> on an empty position.</summary>
+    public string? HookHash { get; init; }
+
+    /// <summary>The web assembly code in hex. Only in a transaction that installs new code.</summary>
+    public string? CreateCode { get; init; }
+
+    /// <summary>Who else may change the state of this hook.</summary>
+    [WrappedList("HookGrant")]
+    public IReadOnlyList<HookGrant>? HookGrants { get; init; }
+
+    /// <summary>The namespace of the state, 256 bits in hex.</summary>
+    public string? HookNamespace { get; init; }
+
+    /// <summary>The parameters set for this account.</summary>
+    [WrappedList("HookParameter")]
+    public IReadOnlyList<HookParameter>? HookParameters { get; init; }
+
+    /// <summary>The transaction types the hook runs on: the raw 256-bit mask in hex.</summary>
+    public string? HookOn { get; init; }
+
+    /// <summary>The mask for transactions that reach the account, in hex.</summary>
+    public string? HookOnIncoming { get; init; }
+
+    /// <summary>The mask for transactions that the account sends, in hex.</summary>
+    public string? HookOnOutgoing { get; init; }
+
+    /// <summary>The transaction types the hook may emit, as a mask in hex.</summary>
+    public string? HookCanEmit { get; init; }
+
+    /// <summary>The version of the interface between hook and node.</summary>
+    public ushort? HookApiVersion { get; init; }
+
+    /// <summary>The name of the hook, in hex. Not in use on mainnet yet.</summary>
+    public string? HookName { get; init; }
+
+    /// <summary>The flags of the installation, as set by <c>SetHook</c>.</summary>
+    public uint? Flags { get; init; }
+
+    /// <summary>Whether no hook is installed at this position.</summary>
+    [JsonIgnore]
+    public bool IsEmpty => HookHash is null && CreateCode is null;
+}
+
+/// <summary>A permission for hooks with one code, or of one account, to change the state of a hook.</summary>
+public sealed class HookGrant
+{
+    /// <summary>The hash of the permitted code.</summary>
+    public string? HookHash { get; init; }
+
+    /// <summary>The permitted account; <c>null</c> for any.</summary>
+    public string? Authorize { get; init; }
+
+    /// <summary>Flags; none are defined.</summary>
+    public uint? Flags { get; init; }
+}
+
+/// <summary>The flags of a remark.</summary>
+[Flags]
+public enum RemarkFlags : uint
+{
+    /// <summary>No flag: the remark can be changed.</summary>
+    None = 0,
+
+    /// <summary>The remark can never be changed or removed.</summary>
+    Immutable = 1,
+}
+
+/// <summary>A named note on a ledger object.</summary>
+public sealed class Remark
+{
+    /// <summary>The name, as hex of its bytes.</summary>
+    public string? RemarkName { get; init; }
+
+    /// <summary>The value, as hex of its bytes; <c>null</c> when a transaction removes the remark.</summary>
+    public string? RemarkValue { get; init; }
+
+    /// <summary>The flags as a number.</summary>
+    public uint? Flags { get; init; }
+
+    /// <summary><see cref="Flags"/> by name.</summary>
+    [JsonIgnore]
+    public RemarkFlags? EntryFlags => (RemarkFlags?)Flags;
+}
+
+/// <summary>One key of a signer list.</summary>
+public sealed class SignerEntry
+{
+    /// <summary>The address of the signer.</summary>
+    public string? Account { get; init; }
+
+    /// <summary>How much its signature counts.</summary>
+    public ushort? SignerWeight { get; init; }
+
+    /// <summary>Free 256 bits, in hex.</summary>
+    public string? WalletLocator { get; init; }
+}
+
+/// <summary>One price of an oracle.</summary>
+public sealed class PriceData
+{
+    /// <summary>The currency that is priced.</summary>
+    public string? BaseAsset { get; init; }
+
+    /// <summary>The currency of the price.</summary>
+    public string? QuoteAsset { get; init; }
+
+    /// <summary>The price times ten to the power of <see cref="Scale"/>; <c>null</c> when there is no price now.</summary>
+    [JsonConverter(typeof(HexUInt64Converter))]
+    public ulong? AssetPrice { get; init; }
+
+    /// <summary>The decimal places of <see cref="AssetPrice"/>.</summary>
+    public byte? Scale { get; init; }
+}
+
+/// <summary>An amendment with a majority.</summary>
+public sealed class Majority
+{
+    /// <summary>The id of the amendment.</summary>
+    public string? Amendment { get; init; }
+
+    /// <summary>Since when it has the majority, in seconds since 2000-01-01T00:00:00Z.</summary>
+    public uint? CloseTime { get; init; }
+}
+
+/// <summary>A validator that is not counted.</summary>
+public sealed class DisabledValidator
+{
+    /// <summary>Its master key in hex.</summary>
+    public string? PublicKey { get; init; }
+
+    /// <summary>The ledger index from which it is not counted.</summary>
+    public uint? FirstLedgerSequence { get; init; }
+}
+
+/// <summary>A validator that was active lately.</summary>
+public sealed class ActiveValidator
+{
+    /// <summary>Its master key in hex.</summary>
+    public string? PublicKey { get; init; }
+
+    /// <summary>The account of that key.</summary>
+    public string? Account { get; init; }
+}
+
+/// <summary>A publisher of validator lists that imports trust.</summary>
+public sealed class ImportVLKey
+{
+    /// <summary>Its key in hex.</summary>
+    public string? PublicKey { get; init; }
+
+    /// <summary>The account of that key.</summary>
+    public string? Account { get; init; }
+}
+
+/// <summary>What a validator committed to for the random numbers of a ledger.</summary>
+public sealed class RandomDigestEntry
+{
+    /// <summary>The validator's key in hex.</summary>
+    public string? PublicKey { get; init; }
+
+    /// <summary>The hash of the secret it will reveal next, in hex.</summary>
+    public string? NextRandomDigest { get; init; }
+
+    /// <summary>The ledger index of the commitment.</summary>
+    public uint? LedgerSequence { get; init; }
+}
+
+/// <summary>The reward accounting of one side of a trust line.</summary>
+public sealed class TrustLineReward
+{
+    /// <summary>The ledger index at which the reward period began.</summary>
+    public uint? RewardLgrFirst { get; init; }
+
+    /// <summary>The ledger index up to which the reward has been counted.</summary>
+    public uint? RewardLgrLast { get; init; }
+
+    /// <summary>When the period began, in seconds since 2000-01-01T00:00:00Z.</summary>
+    public uint? RewardTime { get; init; }
+
+    /// <summary>The sum of the balance over ledgers since the last claim, as an amount of the token.</summary>
+    public XahauAmount? TrustLineRewardAccumulator { get; init; }
+}

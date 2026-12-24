@@ -1,0 +1,1730 @@
+{
+  "commonFields": [
+    {
+      "name": "LedgerIndex",
+      "presence": "optional"
+    },
+    {
+      "name": "LedgerEntryType",
+      "presence": "required"
+    },
+    {
+      "name": "Flags",
+      "presence": "required"
+    },
+    {
+      "name": "Remarks",
+      "presence": "optional"
+    }
+  ],
+  "remarkFlags": {
+    "lsfImmutable": 1
+  },
+  "types": [
+    {
+      "name": "NFTokenOffer",
+      "code": 55,
+      "rpcName": "nft_offer",
+      "amendment": "NonFungibleTokensV1",
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "required"
+        },
+        {
+          "name": "NFTokenID",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "NFTokenOfferNode",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {
+        "lsfSellNFToken": 1
+      }
+    },
+    {
+      "name": "Cron",
+      "code": 65,
+      "rpcName": "cron",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "required"
+        },
+        {
+          "name": "StartTime",
+          "presence": "required"
+        },
+        {
+          "name": "DelaySeconds",
+          "presence": "required"
+        },
+        {
+          "name": "RepeatCount",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "Check",
+      "code": 67,
+      "rpcName": "check",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "SendMax",
+          "presence": "required"
+        },
+        {
+          "name": "Sequence",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "DestinationNode",
+          "presence": "required"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        },
+        {
+          "name": "InvoiceID",
+          "presence": "optional"
+        },
+        {
+          "name": "SourceTag",
+          "presence": "optional"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "HookDefinition",
+      "code": 68,
+      "rpcName": "hook_definition",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "HookHash",
+          "presence": "required"
+        },
+        {
+          "name": "HookOn",
+          "presence": "optional"
+        },
+        {
+          "name": "HookOnIncoming",
+          "presence": "optional"
+        },
+        {
+          "name": "HookOnOutgoing",
+          "presence": "optional"
+        },
+        {
+          "name": "HookCanEmit",
+          "presence": "optional"
+        },
+        {
+          "name": "HookNamespace",
+          "presence": "required"
+        },
+        {
+          "name": "HookParameters",
+          "presence": "required"
+        },
+        {
+          "name": "HookApiVersion",
+          "presence": "required"
+        },
+        {
+          "name": "CreateCode",
+          "presence": "required"
+        },
+        {
+          "name": "HookSetTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "ReferenceCount",
+          "presence": "required"
+        },
+        {
+          "name": "Fee",
+          "presence": "required"
+        },
+        {
+          "name": "HookCallbackFee",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "optional"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "EmittedTxn",
+      "code": 69,
+      "rpcName": "emitted_txn",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "EmittedTxn",
+          "presence": "optional"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "Hook",
+      "code": 72,
+      "rpcName": "hook",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "optional"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        },
+        {
+          "name": "Hooks",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "ImportVLSequence",
+      "code": 73,
+      "rpcName": "import_vlseq",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "ImportSequence",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "optional"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "AppLoader",
+      "code": 76,
+      "rpcName": "app_loader",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "required"
+        },
+        {
+          "name": "AppLoader",
+          "presence": "required"
+        },
+        {
+          "name": "AppLoaderSequence",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "Manifest",
+      "code": 77,
+      "rpcName": "manifest_entry",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "SigningPubKey",
+          "presence": "optional"
+        },
+        {
+          "name": "Sequence",
+          "presence": "required"
+        },
+        {
+          "name": "Version",
+          "presence": "optional"
+        },
+        {
+          "name": "Domain",
+          "presence": "optional"
+        },
+        {
+          "name": "MasterSignature",
+          "presence": "required"
+        },
+        {
+          "name": "Signature",
+          "presence": "optional"
+        },
+        {
+          "name": "ManifestID",
+          "presence": "optional"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "NegativeUNL",
+      "code": 78,
+      "rpcName": "nunl",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "DisabledValidators",
+          "presence": "optional"
+        },
+        {
+          "name": "ValidatorToDisable",
+          "presence": "optional"
+        },
+        {
+          "name": "ValidatorToReEnable",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "optional"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "NFTokenPage",
+      "code": 80,
+      "rpcName": "nft_page",
+      "amendment": "NonFungibleTokensV1",
+      "fields": [
+        {
+          "name": "PreviousPageMin",
+          "presence": "optional"
+        },
+        {
+          "name": "NextPageMin",
+          "presence": "optional"
+        },
+        {
+          "name": "NFTokens",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "UNLReport",
+      "code": 82,
+      "rpcName": "unl_report",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "ImportVLKeys",
+          "presence": "optional"
+        },
+        {
+          "name": "ActiveValidators",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "SignerList",
+      "code": 83,
+      "rpcName": "signer_list",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "SignerQuorum",
+          "presence": "required"
+        },
+        {
+          "name": "SignerEntries",
+          "presence": "required"
+        },
+        {
+          "name": "SignerListID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {
+        "lsfOneOwnerCount": 65536
+      }
+    },
+    {
+      "name": "Ticket",
+      "code": 84,
+      "rpcName": "ticket",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "TicketSequence",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "URIToken",
+      "code": 85,
+      "rpcName": "uri_token",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "Issuer",
+          "presence": "required"
+        },
+        {
+          "name": "URI",
+          "presence": "required"
+        },
+        {
+          "name": "Digest",
+          "presence": "optional"
+        },
+        {
+          "name": "Amount",
+          "presence": "optional"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {
+        "lsfBurnable": 1
+      }
+    },
+    {
+      "name": "AccountRoot",
+      "code": 97,
+      "rpcName": "account",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "Sequence",
+          "presence": "required"
+        },
+        {
+          "name": "Balance",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerCount",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        },
+        {
+          "name": "AccountTxnID",
+          "presence": "optional"
+        },
+        {
+          "name": "RegularKey",
+          "presence": "optional"
+        },
+        {
+          "name": "EmailHash",
+          "presence": "optional"
+        },
+        {
+          "name": "WalletLocator",
+          "presence": "optional"
+        },
+        {
+          "name": "WalletSize",
+          "presence": "optional"
+        },
+        {
+          "name": "MessageKey",
+          "presence": "optional"
+        },
+        {
+          "name": "TransferRate",
+          "presence": "optional"
+        },
+        {
+          "name": "Domain",
+          "presence": "optional"
+        },
+        {
+          "name": "TickSize",
+          "presence": "optional"
+        },
+        {
+          "name": "TicketCount",
+          "presence": "optional"
+        },
+        {
+          "name": "NFTokenMinter",
+          "presence": "optional"
+        },
+        {
+          "name": "MintedNFTokens",
+          "presence": "default"
+        },
+        {
+          "name": "BurnedNFTokens",
+          "presence": "default"
+        },
+        {
+          "name": "HookStateCount",
+          "presence": "optional"
+        },
+        {
+          "name": "HookNamespaces",
+          "presence": "optional"
+        },
+        {
+          "name": "RewardLgrFirst",
+          "presence": "optional"
+        },
+        {
+          "name": "RewardLgrLast",
+          "presence": "optional"
+        },
+        {
+          "name": "RewardTime",
+          "presence": "optional"
+        },
+        {
+          "name": "RewardAccumulator",
+          "presence": "optional"
+        },
+        {
+          "name": "FirstNFTokenSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "ImportSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "GovernanceFlags",
+          "presence": "optional"
+        },
+        {
+          "name": "GovernanceMarks",
+          "presence": "optional"
+        },
+        {
+          "name": "AccountIndex",
+          "presence": "optional"
+        },
+        {
+          "name": "TouchCount",
+          "presence": "optional"
+        },
+        {
+          "name": "HookStateScale",
+          "presence": "optional"
+        },
+        {
+          "name": "Cron",
+          "presence": "optional"
+        },
+        {
+          "name": "AMMID",
+          "presence": "optional"
+        },
+        {
+          "name": "AppLoaderSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "ManifestID",
+          "presence": "optional"
+        },
+        {
+          "name": "LastTxnTime",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "lsfAllowTrustLineClawback": 4096,
+        "lsfPasswordSpent": 65536,
+        "lsfRequireDestTag": 131072,
+        "lsfRequireAuth": 262144,
+        "lsfDisallowXRP": 524288,
+        "lsfDisableMaster": 1048576,
+        "lsfNoFreeze": 2097152,
+        "lsfGlobalFreeze": 4194304,
+        "lsfDefaultRipple": 8388608,
+        "lsfDepositAuth": 16777216,
+        "lsfTshCollect": 33554432,
+        "lsfDisallowIncomingNFTokenOffer": 67108864,
+        "lsfDisallowIncomingCheck": 134217728,
+        "lsfDisallowIncomingPayChan": 268435456,
+        "lsfDisallowIncomingTrustline": 536870912,
+        "lsfURITokenIssuer": 1073741824,
+        "lsfDisallowIncomingRemit": 2147483648
+      }
+    },
+    {
+      "name": "DirectoryNode",
+      "code": 100,
+      "rpcName": "directory",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "optional"
+        },
+        {
+          "name": "TakerPaysCurrency",
+          "presence": "optional"
+        },
+        {
+          "name": "TakerPaysIssuer",
+          "presence": "optional"
+        },
+        {
+          "name": "TakerGetsCurrency",
+          "presence": "optional"
+        },
+        {
+          "name": "TakerGetsIssuer",
+          "presence": "optional"
+        },
+        {
+          "name": "ExchangeRate",
+          "presence": "optional"
+        },
+        {
+          "name": "ReferenceCount",
+          "presence": "optional"
+        },
+        {
+          "name": "Indexes",
+          "presence": "required"
+        },
+        {
+          "name": "RootIndex",
+          "presence": "required"
+        },
+        {
+          "name": "IndexNext",
+          "presence": "optional"
+        },
+        {
+          "name": "IndexPrevious",
+          "presence": "optional"
+        },
+        {
+          "name": "NFTokenID",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "lsfNFTokenBuyOffers": 1,
+        "lsfNFTokenSellOffers": 2,
+        "lsfEmittedDir": 4
+      }
+    },
+    {
+      "name": "Amendments",
+      "code": 102,
+      "rpcName": "amendments",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Amendments",
+          "presence": "optional"
+        },
+        {
+          "name": "Majorities",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "optional"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "LedgerHashes",
+      "code": 104,
+      "rpcName": "hashes",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "FirstLedgerSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "LastLedgerSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "Hashes",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "Bridge",
+      "code": 105,
+      "rpcName": "bridge",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "SignatureReward",
+          "presence": "required"
+        },
+        {
+          "name": "MinAccountCreateAmount",
+          "presence": "optional"
+        },
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "XChainClaimID",
+          "presence": "required"
+        },
+        {
+          "name": "XChainAccountCreateCount",
+          "presence": "required"
+        },
+        {
+          "name": "XChainAccountClaimCount",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "Offer",
+      "code": 111,
+      "rpcName": "offer",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "Sequence",
+          "presence": "required"
+        },
+        {
+          "name": "TakerPays",
+          "presence": "required"
+        },
+        {
+          "name": "TakerGets",
+          "presence": "required"
+        },
+        {
+          "name": "BookDirectory",
+          "presence": "required"
+        },
+        {
+          "name": "BookNode",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "lsfPassive": 65536,
+        "lsfSell": 131072
+      }
+    },
+    {
+      "name": "DepositPreauth",
+      "code": 112,
+      "rpcName": "deposit_preauth",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "Authorize",
+          "presence": "optional"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        },
+        {
+          "name": "AuthorizeCredentials",
+          "presence": "optional"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "XChainOwnedClaimID",
+      "code": 113,
+      "rpcName": "xchain_owned_claim_id",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "XChainClaimID",
+          "presence": "required"
+        },
+        {
+          "name": "OtherChainSource",
+          "presence": "required"
+        },
+        {
+          "name": "XChainClaimAttestations",
+          "presence": "required"
+        },
+        {
+          "name": "SignatureReward",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "RippleState",
+      "code": 114,
+      "rpcName": "state",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Balance",
+          "presence": "required"
+        },
+        {
+          "name": "LowLimit",
+          "presence": "required"
+        },
+        {
+          "name": "HighLimit",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        },
+        {
+          "name": "LowNode",
+          "presence": "optional"
+        },
+        {
+          "name": "LowQualityIn",
+          "presence": "optional"
+        },
+        {
+          "name": "LowQualityOut",
+          "presence": "optional"
+        },
+        {
+          "name": "HighNode",
+          "presence": "optional"
+        },
+        {
+          "name": "HighQualityIn",
+          "presence": "optional"
+        },
+        {
+          "name": "HighQualityOut",
+          "presence": "optional"
+        },
+        {
+          "name": "LockedBalance",
+          "presence": "optional"
+        },
+        {
+          "name": "LockCount",
+          "presence": "optional"
+        },
+        {
+          "name": "HighReward",
+          "presence": "optional"
+        },
+        {
+          "name": "LowReward",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "lsfLowReserve": 65536,
+        "lsfHighReserve": 131072,
+        "lsfLowAuth": 262144,
+        "lsfHighAuth": 524288,
+        "lsfLowNoRipple": 1048576,
+        "lsfHighNoRipple": 2097152,
+        "lsfLowFreeze": 4194304,
+        "lsfHighFreeze": 8388608,
+        "lsfAMMNode": 16777216,
+        "lsfLowDeepFreeze": 33554432,
+        "lsfHighDeepFreeze": 67108864
+      }
+    },
+    {
+      "name": "FeeSettings",
+      "code": 115,
+      "rpcName": "fee",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "BaseFee",
+          "presence": "optional"
+        },
+        {
+          "name": "ReferenceFeeUnits",
+          "presence": "optional"
+        },
+        {
+          "name": "ReserveBase",
+          "presence": "optional"
+        },
+        {
+          "name": "ReserveIncrement",
+          "presence": "optional"
+        },
+        {
+          "name": "BaseFeeDrops",
+          "presence": "optional"
+        },
+        {
+          "name": "ReserveBaseDrops",
+          "presence": "optional"
+        },
+        {
+          "name": "ReserveIncrementDrops",
+          "presence": "optional"
+        },
+        {
+          "name": "XahauActivationLgrSeq",
+          "presence": "optional"
+        },
+        {
+          "name": "AccountCount",
+          "presence": "optional"
+        },
+        {
+          "name": "NetworkID",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "optional"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "XChainOwnedCreateAccountClaimID",
+      "code": 116,
+      "rpcName": "xchain_owned_create_account_claim_id",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "XChainAccountCreateCount",
+          "presence": "required"
+        },
+        {
+          "name": "XChainCreateAccountAttestations",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "Escrow",
+      "code": 117,
+      "rpcName": "escrow",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "TransferRate",
+          "presence": "optional"
+        },
+        {
+          "name": "Condition",
+          "presence": "optional"
+        },
+        {
+          "name": "CancelAfter",
+          "presence": "optional"
+        },
+        {
+          "name": "FinishAfter",
+          "presence": "optional"
+        },
+        {
+          "name": "SourceTag",
+          "presence": "optional"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        },
+        {
+          "name": "DestinationNode",
+          "presence": "optional"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "HookState",
+      "code": 118,
+      "rpcName": "hook_state",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "HookStateKey",
+          "presence": "required"
+        },
+        {
+          "name": "HookStateData",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "optional"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "PayChannel",
+      "code": 120,
+      "rpcName": "payment_channel",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "Balance",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "SettleDelay",
+          "presence": "required"
+        },
+        {
+          "name": "TransferRate",
+          "presence": "optional"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        },
+        {
+          "name": "CancelAfter",
+          "presence": "optional"
+        },
+        {
+          "name": "SourceTag",
+          "presence": "optional"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        },
+        {
+          "name": "DestinationNode",
+          "presence": "optional"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "AMM",
+      "code": 121,
+      "rpcName": "amm",
+      "amendment": "AMM",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "TradingFee",
+          "presence": "default"
+        },
+        {
+          "name": "VoteSlots",
+          "presence": "optional"
+        },
+        {
+          "name": "AuctionSlot",
+          "presence": "optional"
+        },
+        {
+          "name": "LPTokenBalance",
+          "presence": "required"
+        },
+        {
+          "name": "Asset",
+          "presence": "required"
+        },
+        {
+          "name": "Asset2",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "MPTokenIssuance",
+      "code": 126,
+      "rpcName": "mpt_issuance",
+      "amendment": "MPTokensV1",
+      "fields": [
+        {
+          "name": "Issuer",
+          "presence": "required"
+        },
+        {
+          "name": "Sequence",
+          "presence": "required"
+        },
+        {
+          "name": "TransferFee",
+          "presence": "default"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "AssetScale",
+          "presence": "default"
+        },
+        {
+          "name": "MaximumAmount",
+          "presence": "optional"
+        },
+        {
+          "name": "OutstandingAmount",
+          "presence": "required"
+        },
+        {
+          "name": "MPTokenMetadata",
+          "presence": "optional"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {
+        "lsfMPTLocked": 1,
+        "lsfMPTCanLock": 2,
+        "lsfMPTRequireAuth": 4,
+        "lsfMPTCanEscrow": 8,
+        "lsfMPTCanTrade": 16,
+        "lsfMPTCanTransfer": 32,
+        "lsfMPTCanClawback": 64
+      }
+    },
+    {
+      "name": "MPToken",
+      "code": 127,
+      "rpcName": "mptoken",
+      "amendment": "MPTokensV1",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "MPTokenIssuanceID",
+          "presence": "required"
+        },
+        {
+          "name": "MPTAmount",
+          "presence": "default"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {
+        "lsfMPTLocked": 1,
+        "lsfMPTAuthorized": 2
+      }
+    },
+    {
+      "name": "Oracle",
+      "code": 128,
+      "rpcName": "oracle",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "required"
+        },
+        {
+          "name": "Provider",
+          "presence": "required"
+        },
+        {
+          "name": "PriceDataSeries",
+          "presence": "required"
+        },
+        {
+          "name": "AssetClass",
+          "presence": "required"
+        },
+        {
+          "name": "LastUpdateTime",
+          "presence": "required"
+        },
+        {
+          "name": "URI",
+          "presence": "optional"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "Credential",
+      "code": 129,
+      "rpcName": "credential",
+      "amendment": "Credentials",
+      "fields": [
+        {
+          "name": "Subject",
+          "presence": "required"
+        },
+        {
+          "name": "Issuer",
+          "presence": "required"
+        },
+        {
+          "name": "CredentialType",
+          "presence": "required"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        },
+        {
+          "name": "URI",
+          "presence": "optional"
+        },
+        {
+          "name": "IssuerNode",
+          "presence": "required"
+        },
+        {
+          "name": "SubjectNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {
+        "lsfAccepted": 65536
+      }
+    },
+    {
+      "name": "PermissionedDomain",
+      "code": 130,
+      "rpcName": "permissioned_domain",
+      "amendment": "PermissionedDomains",
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "required"
+        },
+        {
+          "name": "Sequence",
+          "presence": "required"
+        },
+        {
+          "name": "AcceptedCredentials",
+          "presence": "required"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "DID",
+      "code": 141,
+      "rpcName": "did",
+      "amendment": "DID",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "DIDDocument",
+          "presence": "optional"
+        },
+        {
+          "name": "URI",
+          "presence": "optional"
+        },
+        {
+          "name": "Data",
+          "presence": "optional"
+        },
+        {
+          "name": "OwnerNode",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    },
+    {
+      "name": "Random",
+      "code": 21102,
+      "rpcName": "random",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "LedgerSequence",
+          "presence": "required"
+        },
+        {
+          "name": "RandomData",
+          "presence": "required"
+        },
+        {
+          "name": "EntropyCount",
+          "presence": "required"
+        },
+        {
+          "name": "EntropyDenominator",
+          "presence": "required"
+        },
+        {
+          "name": "RandomDigests",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "PreviousTxnLgrSeq",
+          "presence": "required"
+        }
+      ],
+      "flags": {}
+    }
+  ]
+}

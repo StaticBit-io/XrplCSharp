@@ -9,8 +9,8 @@ namespace Xahau.Json.Converters;
 internal sealed class LedgerEntryFieldsConverter : JsonConverter<LedgerEntryFields>, IStrictShape
 {
     /// <summary>
-    /// Everything is kept, so nothing is unknown yet. The models of ledger objects will be able to tell, by the
-    /// <c>LedgerEntryType</c> next to the fields.
+    /// Nothing here: which class the fields are of is said beside them, so <see cref="AffectedNodesConverter"/> looks
+    /// into them.
     /// </summary>
     public void Walk(JsonElement element, string path, UnknownMemberWalker walker)
     {

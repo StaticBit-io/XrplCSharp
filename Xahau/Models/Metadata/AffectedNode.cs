@@ -76,7 +76,7 @@ public sealed class AffectedNode
 }
 
 /// <summary>What is inside <c>CreatedNode</c>, <c>ModifiedNode</c> and <c>DeletedNode</c>.</summary>
-internal sealed class AffectedNodeBody
+internal sealed class AffectedNodeBody : IJsonOnDeserialized
 {
     [JsonConverter(typeof(NameOrNumberConverter))]
     public string? LedgerEntryType { get; init; }
@@ -93,4 +93,20 @@ internal sealed class AffectedNodeBody
     public string? PreviousTxnId { get; init; }
 
     public uint? PreviousTxnLgrSeq { get; init; }
+
+    public void OnDeserialized()
+    {
+        // The fields alone do not say what they are fields of.
+        Describe(NewFields);
+        Describe(FinalFields);
+        Describe(PreviousFields);
+    }
+
+    private void Describe(LedgerEntryFields? fields)
+    {
+        if (fields is null)
+            return;
+        fields.EntryTypeName = LedgerEntryType;
+        fields.EntryIndex = LedgerIndex;
+    }
 }
