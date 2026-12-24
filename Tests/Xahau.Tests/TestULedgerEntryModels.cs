@@ -387,6 +387,16 @@ namespace Xahau.Tests
             Assert.AreEqual(blob[..^2], ((XahauLedgerEntryUnknown)Entry(Write(entry))).Blob);
         }
 
+        /// <summary>A position is empty only when nothing at all is said about it.</summary>
+        [TestMethod]
+        [DataRow("{}", true)]
+        [DataRow("""{"HookOn":"00"}""", false)]
+        [DataRow("""{"HookNamespace":"00"}""", false)]
+        [DataRow("""{"Flags":1}""", false)]
+        [DataRow("""{"HookParameters":[]}""", false)]
+        public void TestUHookPosition_IsEmptyOnlyWithoutAnyMember(string json, bool empty)
+            => Assert.AreEqual(empty, NetworkVectors.Read<InstalledHook>(json).IsEmpty);
+
         [TestMethod]
         public void TestUHook_HasEmptyPositions()
         {
