@@ -4,7 +4,9 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -176,7 +178,7 @@ namespace Xrpl.Tests.Wallet.Tests
                 AssertNoSecret(wallet, Newtonsoft.Json.JsonConvert.SerializeObject(value));
             }
 
-            Assert.AreEqual($"{{\"PublicKey\":\"{key.PublicKey}\",\"DerivedAddress\":\"{key.DerivedAddress}\"}}", JsonSerializer.Serialize(key));
+            Assert.AreEqual($"{{\"PublicKey\":\"{key.PublicKey}\",\"DerivedAddress\":\"{key.DerivedAddress}\",\"Algorithm\":\"{key.Algorithm}\"}}", JsonSerializer.Serialize(key));
             Assert.AreEqual(JsonSerializer.Serialize(key), Newtonsoft.Json.JsonConvert.SerializeObject(key));
         }
 
@@ -214,7 +216,7 @@ namespace Xrpl.Tests.Wallet.Tests
             }
 
             string[] texts = typeof(LedgerKey).GetFields(instance).Where(f => f.FieldType == typeof(string)).Select(f => f.Name).ToArray();
-            CollectionAssert.AreEquivalent(new[] { "<PublicKey>k__BackingField", "<DerivedAddress>k__BackingField" }, texts);
+            CollectionAssert.AreEquivalent(new[] { "<PublicKey>k__BackingField", "<DerivedAddress>k__BackingField", "<Algorithm>k__BackingField" }, texts);
         }
 
         [TestMethod]
@@ -247,7 +249,7 @@ namespace Xrpl.Tests.Wallet.Tests
             AssertRefused<ValidationException>(Bip39 + " quote", s => LedgerKey.FromMnemonic(s));
             AssertRefused<ArgumentNullException>(null, s => LedgerKey.FromMnemonic(s));
             AssertRefused<ArgumentException>(Rfc1751.Replace("STUB", "NOTAWORD", StringComparison.Ordinal), s => LedgerKey.FromMnemonic(s, encoding: "rfc1751"));
-            AssertRefused<Exception>(Rfc1751.Replace("SIGN", "SILK", StringComparison.Ordinal), s => LedgerKey.FromMnemonic(s, encoding: "rfc1751"));
+            AssertRefused<FormatException>(Bip39, s => LedgerKey.FromMnemonic(s, "m/foo"));
             AssertRefused<ArgumentException>(Rfc1751, s => LedgerKey.FromMnemonic(s, encoding: "rfc1751", algorithm: "foo"));
 
             AssertRefused<ArgumentException>(Numbers.Replace("556863", "556862", StringComparison.Ordinal), s => LedgerKey.FromSecretString(s));
@@ -261,6 +263,53 @@ namespace Xrpl.Tests.Wallet.Tests
             Assert.ThrowsExactly<ArgumentNullException>(() => LedgerKey.FromEntropy(null));
             Assert.ThrowsExactly<ArgumentException>(() => LedgerKey.FromEntropy(new byte[15]));
             Assert.ThrowsExactly<ArgumentException>(() => LedgerKey.FromEntropy(Entropy, "foo"));
+        }
+
+        [TestMethod]
+        public void Rfc1751_ParityError_IsAnArgumentException()
+        {
+            string phrase = Rfc1751.Replace("SIGN", "SILK", StringComparison.Ordinal);
+            ArgumentException exception = Assert.ThrowsExactly<ArgumentException>(() => LedgerKey.FromMnemonic(phrase, encoding: "rfc1751"));
+            Assert.AreEqual("mnemonic", exception.ParamName);
+            Assert.AreEqual(typeof(Exception), exception.InnerException?.GetType());
+            Assert.AreEqual("Parity error in words 1-6.", exception.InnerException.Message);
+            AssertNamesNoWord(phrase, exception);
+        }
+
+        [TestMethod]
+        [DataRow(0)]
+        [DataRow(6)]
+        [DataRow(7)]
+        [DataRow(8)]
+        [DataRow(9)]
+        [DataRow(10)]
+        [DataRow(11)]
+        [DataRow(13)]
+        [DataRow(18)]
+        public void Rfc1751_AnotherWordCount_IsRefused(int count)
+        {
+            string[] words = Rfc1751.Split(' ');
+            string phrase = string.Join(' ', words.Concat(words).Take(count));
+            ArgumentException exception = Assert.ThrowsExactly<ArgumentException>(() => LedgerKey.FromMnemonic(phrase, encoding: "rfc1751"));
+            Assert.IsTrue(exception.Message.StartsWith($"An RFC 1751 phrase has 12 words, not {count}.", StringComparison.Ordinal), exception.Message);
+            AssertNamesNoWord(phrase, exception);
+        }
+
+        [TestMethod]
+        public void Rfc1751_Whitespace_DoesNotCount()
+        {
+            XrplWallet wallet = XrplWallet.FromMnemonic(Rfc1751, encoding: "rfc1751");
+            foreach (string phrase in new[]
+            {
+                Rfc1751.Replace(" ", "  ", StringComparison.Ordinal),
+                "\r\n " + Rfc1751 + " \n",
+                Rfc1751.Replace(" GILD", "\r\nGILD", StringComparison.Ordinal),
+                Rfc1751.Replace(' ', '\t'),
+            })
+            {
+                using LedgerKey key = LedgerKey.FromMnemonic(phrase, encoding: "rfc1751");
+                AssertSameKey(wallet, key);
+            }
         }
 
         [TestMethod]
@@ -359,6 +408,24 @@ namespace Xrpl.Tests.Wallet.Tests
         }
 
         [TestMethod]
+        public void ExternalSigner_GetsACopyOfTheMessage()
+        {
+            byte[] message = (byte[])Message.Clone();
+            byte[] received = null;
+            using LedgerKey key = LedgerKey.FromExternalSigner(XrplWallet.FromSeed(Seed).PublicKey, m =>
+            {
+                CollectionAssert.AreEqual(Message, m);
+                received = m;
+                Array.Clear(m);
+                return m;
+            });
+
+            key.Sign(message);
+            Assert.AreNotSame(message, received);
+            CollectionAssert.AreEqual(Message, message);
+        }
+
+        [TestMethod]
         public async Task ExternalSigner_IsCalledWithoutALock()
         {
             using ManualResetEventSlim entered = new ManualResetEventSlim();
@@ -411,6 +478,34 @@ namespace Xrpl.Tests.Wallet.Tests
             Assert.IsFalse(LedgerKey.Verify(key.PublicKey, Message, Array.Empty<byte>()));
             Assert.ThrowsExactly<ArgumentNullException>(() => LedgerKey.Verify(key.PublicKey, Message, null));
             Assert.ThrowsExactly<ArgumentException>(() => LedgerKey.Verify("00", Message, signature));
+        }
+
+        [TestMethod]
+        public void Verify_WithAKeyThatIsNoPoint()
+        {
+            // No point of secp256k1 has the x coordinate 5; y = 2 is on no point of edwards25519.
+            string secp256k1 = "02" + new string('0', 63) + "5";
+            string ed25519 = "ED02" + new string('0', 62);
+            byte[] signature = new byte[64];
+            Assert.ThrowsExactly<ArgumentException>(() => LedgerKey.Verify(secp256k1, Message, signature));
+            Assert.IsFalse(LedgerKey.Verify(ed25519, Message, signature));
+        }
+
+        [TestMethod]
+        public void Verify_Secp256k1_TakesAHighS()
+        {
+            using LedgerKey key = LedgerKey.FromEntropy(Entropy, "secp256k1");
+            byte[] low = key.Sign(Message);
+
+            // DER: 30 len 02 lenR R 02 lenS S
+            int sOffset = 4 + low[3] + 2;
+            BigInteger order = BigInteger.Parse("0FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            byte[] s = (order - new BigInteger(low.AsSpan(sOffset), isBigEndian: true)).ToByteArray(isBigEndian: true);
+            byte[] high = low[..(sOffset - 1)].Append((byte)s.Length).Concat(s).ToArray();
+            high[1] = (byte)(high.Length - 2);
+
+            CollectionAssert.AreNotEqual(low, high);
+            Assert.IsTrue(LedgerKey.Verify(key.PublicKey, Message, high));
         }
 
         [TestMethod]
@@ -480,6 +575,7 @@ namespace Xrpl.Tests.Wallet.Tests
         {
             Assert.AreEqual(wallet.PublicKey, key.PublicKey);
             Assert.AreEqual(wallet.ClassicAddress, key.DerivedAddress);
+            Assert.AreEqual(wallet.PublicKey.StartsWith("ED", StringComparison.Ordinal) ? "ed25519" : "secp256k1", key.Algorithm);
             byte[] signature = key.Sign(Message);
             Assert.AreEqual(XrplKeypairs.Sign(Message, wallet.PrivateKey), signature.ToHex());
             Assert.IsTrue(LedgerKey.Verify(key.PublicKey, Message, signature));
@@ -494,6 +590,13 @@ namespace Xrpl.Tests.Wallet.Tests
             {
                 Assert.IsFalse(text.Contains(wallet.Seed, StringComparison.Ordinal), text);
             }
+        }
+
+        private static void AssertNamesNoWord(string phrase, Exception exception)
+        {
+            // Case matters: "any" is also an English word, the phrase is in upper case.
+            string[] said = exception.Message.Split([' ', '.', ',', '(', ')', '\''], StringSplitOptions.RemoveEmptyEntries);
+            CollectionAssert.AreEqual(Array.Empty<string>(), said.Intersect(phrase.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToArray());
         }
 
         private static void AssertRefused<TException>(string secret, Action<string> use) where TException : Exception

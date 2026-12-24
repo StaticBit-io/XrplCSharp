@@ -26,16 +26,19 @@ namespace Xrpl.Core
     /// <b>What <see cref="Dispose"/> erases.</b> The private key of this object: 33 bytes in a pinned
     /// array, which the garbage collector never moves and so never leaves a copy of behind. The
     /// arrays this class decodes a seed, secret numbers or a private key into are cleared before the
-    /// factory returns, and the expanded key or scalar of a signature before <see cref="Sign"/>
-    /// returns. No factory writes the private key to a string.
+    /// factory returns. No factory writes the private key to a string.
     /// </para>
     /// <para>
     /// <b>What cannot be erased.</b> The arguments of the factories: a seed, a mnemonic, secret
     /// numbers, a text or a private key given as a <see cref="string"/> stays in memory until the
     /// garbage collector reuses it, and entropy given as an array belongs to the caller, who can
-    /// clear it. Neither can the temporary strings and buffers inside the decoders and key derivation
-    /// functions, the state of the hash functions, the BIP-32 nodes between a mnemonic and its key,
-    /// nor pages the operating system has written to disk. A key that is not disposed is not erased:
+    /// clear it. An Ed25519 signature leaves the SHA-512 of the key and its nonce, either of which is
+    /// enough to forge signatures, in arrays the Ed25519 library does not clear; for secp256k1 the scalar and the
+    /// nonce are cleared. The short-lived arrays of the factories and of <see cref="Sign"/> are not
+    /// pinned: the garbage collector may have copied one before it was cleared. Out of reach are also
+    /// the temporary strings and buffers inside the decoders and key derivation functions, the state of
+    /// the hash functions, the BIP-32 nodes between a mnemonic and its key, and pages the operating
+    /// system has written to disk. A key that is not disposed is not erased:
     /// there is no finalizer.
     /// </para>
     /// <para>
@@ -51,6 +54,7 @@ namespace Xrpl.Core
         private const int KeyLength = 33;
         private const int Ed25519SignatureLength = 64;
         private const byte Ed25519Prefix = 0xED;
+        private const int Rfc1751WordCount = 12;
 
         private readonly Lock _gate = new Lock();
 
@@ -63,18 +67,24 @@ namespace Xrpl.Core
 
         private bool _disposed;
 
-        private LedgerKey(string publicKey, ReadOnlySpan<byte> privateKey)
+        private LedgerKey(string publicKey)
         {
+            byte[] keyBytes = DecodePublicKey(publicKey);
             PublicKey = publicKey;
-            DerivedAddress = DeriveAddress(publicKey);
+            DerivedAddress = XrplKeypairs.DeriveAddressFromBytes(keyBytes);
+            Algorithm = keyBytes[0] == Ed25519Prefix ? KeyDerivation.Ed25519 : KeyDerivation.Secp256k1;
+        }
+
+        private LedgerKey(string publicKey, ReadOnlySpan<byte> privateKey)
+            : this(publicKey)
+        {
             _privateKey = GC.AllocateUninitializedArray<byte>(privateKey.Length, pinned: true);
             privateKey.CopyTo(_privateKey);
         }
 
         private LedgerKey(string publicKey, Func<byte[], byte[]> sign)
+            : this(publicKey)
         {
-            PublicKey = publicKey;
-            DerivedAddress = DeriveAddress(publicKey);
             _externalSign = sign;
         }
 
@@ -86,6 +96,9 @@ namespace Xrpl.Core
         /// this key signs for, see the remarks of the class.
         /// </summary>
         public string DerivedAddress { get; }
+
+        /// <summary>The algorithm of <see cref="PublicKey"/>: <c>ed25519</c> or <c>secp256k1</c>.</summary>
+        public string Algorithm { get; }
 
         /// <summary>The key of a seed.</summary>
         /// <param name="seed">The base58 seed.</param>
@@ -166,7 +179,7 @@ namespace Xrpl.Core
         }
 
         /// <summary>The key of a mnemonic, BIP-39 or RFC 1751.</summary>
-        /// <param name="mnemonic">The words, separated by spaces.</param>
+        /// <param name="mnemonic">The words, separated by spaces; with RFC 1751 twelve, separated by any whitespace.</param>
         /// <param name="derivationPath">The BIP-32 path; <c>m/44'/144'/0'/0/0</c> when null. Not used with RFC 1751.</param>
         /// <param name="encoding"><c>rfc1751</c>, or anything else for BIP-39.</param>
         /// <param name="algorithm">
@@ -176,7 +189,11 @@ namespace Xrpl.Core
         /// <param name="passphrase">The BIP-39 passphrase. Not used with RFC 1751.</param>
         /// <exception cref="ArgumentNullException"><paramref name="mnemonic"/> is null.</exception>
         /// <exception cref="Xrpl.Client.Exceptions.ValidationException">The words are not a BIP-39 mnemonic.</exception>
-        /// <exception cref="ArgumentException">A word is not an RFC 1751 word, or the algorithm is unknown.</exception>
+        /// <exception cref="FormatException">The derivation path is malformed.</exception>
+        /// <exception cref="ArgumentException">
+        /// An RFC 1751 phrase does not have twelve words, has an unknown word or fails its parity check,
+        /// or the algorithm is unknown.
+        /// </exception>
         public static LedgerKey FromMnemonic(
             string mnemonic,
             string? derivationPath = null,
@@ -187,7 +204,7 @@ namespace Xrpl.Core
             ArgumentNullException.ThrowIfNull(mnemonic);
             if (KeyDerivation.IsRfc1751(encoding))
             {
-                return FromOwnEntropy(RFC1751.RFC1751MnemonicToKey(mnemonic), algorithm ?? KeyDerivation.Secp256k1);
+                return FromOwnEntropy(DecodeRfc1751(mnemonic), algorithm ?? KeyDerivation.Secp256k1);
             }
 
             (byte[] privateKey, string publicKey) = KeyDerivation.DeriveBip39(mnemonic, derivationPath, passphrase);
@@ -239,7 +256,7 @@ namespace Xrpl.Core
         /// <summary>A key whose private part is elsewhere, in a hardware module or another process.</summary>
         /// <param name="publicKey">The public key, hex: 33 bytes.</param>
         /// <param name="sign">
-        /// Signs a message. It gets the bytes given to <see cref="Sign"/>, not a hash of them: for
+        /// Signs a message. It gets a copy of the bytes given to <see cref="Sign"/>, not a hash of them: for
         /// secp256k1 it signs their SHA-512Half and returns DER with a low S, for Ed25519 it signs the
         /// bytes themselves and returns 64 bytes. The result is not checked.
         /// </param>
@@ -276,17 +293,25 @@ namespace Xrpl.Core
             }
 
             // Outside the lock: foreign code may take long, or come back to this object from another thread.
-            return externalSign(message) ?? throw new InvalidOperationException("The external signer returned no signature.");
+            // It gets a copy, so it can neither change the caller's array nor see it change.
+            return externalSign((byte[])message.Clone()) ?? throw new InvalidOperationException("The external signer returned no signature.");
         }
 
         /// <summary>Verifies a signature.</summary>
+        /// <remarks>
+        /// A secp256k1 signature with a high S verifies as well, although a ledger may refuse it.
+        /// <see cref="Sign"/> makes a low S.
+        /// </remarks>
         /// <param name="publicKey">The public key, hex: 33 bytes.</param>
         /// <param name="message">The bytes that were signed.</param>
         /// <param name="signature">The signature: 64 bytes for Ed25519, DER for secp256k1. Anything else does not verify.</param>
         /// <returns>Whether the signature was made for this message with the private key of <paramref name="publicKey"/>.</returns>
         /// <exception cref="ArgumentNullException">An argument is null.</exception>
         /// <exception cref="FormatException">The public key is not hex.</exception>
-        /// <exception cref="ArgumentException">The public key does not have the form of one, or is not a point of the curve.</exception>
+        /// <exception cref="ArgumentException">
+        /// The public key does not have the form of one, or is a secp256k1 key that is not a point of the
+        /// curve. With such an Ed25519 key the result is false.
+        /// </exception>
         public static bool Verify(string publicKey, byte[] message, byte[] signature)
         {
             ArgumentNullException.ThrowIfNull(publicKey);
@@ -339,8 +364,26 @@ namespace Xrpl.Core
             }
         }
 
-        private static string DeriveAddress(string publicKey) =>
-            XrplKeypairs.DeriveAddressFromBytes(DecodePublicKey(publicKey));
+        // The decoder itself takes some phrases with a word missing and gives another key for them. The
+        // published wallet has to keep that; here such a phrase is refused.
+        private static byte[] DecodeRfc1751(string mnemonic)
+        {
+            string[] words = mnemonic.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length != Rfc1751WordCount)
+            {
+                throw new ArgumentException($"An RFC 1751 phrase has {Rfc1751WordCount} words, not {words.Length}.", nameof(mnemonic));
+            }
+
+            try
+            {
+                return RFC1751.RFC1751MnemonicToKey(string.Join(' ', words));
+            }
+            catch (Exception e) when (e.GetType() == typeof(Exception))
+            {
+                // The decoder reports a parity error with the base class; its message names positions, not words.
+                throw new ArgumentException(e.Message, nameof(mnemonic), e);
+            }
+        }
 
         private static byte[] DecodePublicKey(string publicKey)
         {
