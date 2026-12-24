@@ -81,6 +81,11 @@ namespace Xahau.Tests
                 () => ProtocolSnapshot.Amendments(Features(), Array.Empty<string>(), "moved elsewhere", new List<string>()));
 
         [TestMethod]
+        public void TestUAmendments_RefuseANodeThatListsNone()
+            => Assert.ThrowsExactly<InvalidOperationException>(
+                () => ProtocolSnapshot.Amendments(new JsonObject(), Array.Empty<string>(), Macro, new List<string>()));
+
+        [TestMethod]
         public void TestUStaticSections_LeaveOutWhatDependsOnTheNode()
         {
             JsonObject answer = StaticAnswer();

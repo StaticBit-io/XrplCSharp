@@ -86,14 +86,15 @@ namespace Xahau.Tests
             Assert.IsTrue(amendments.Any(a => a.Enabled));
         }
 
+        /// <summary>A retired amendment is always on in the code, whatever a node says about it.</summary>
         [TestMethod]
-        public void TestUCoverage_HasOneEntryForEachEnabledAmendment()
+        public void TestUCoverage_HasOneEntryForEachEnabledOrRetiredAmendment()
         {
             JsonArray coverage = JsonNode.Parse(
                 File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "coverage.json")))!.AsArray();
 
             CollectionAssert.AreEquivalent(
-                XahauSource.Current.Amendments.Where(a => a.Enabled).Select(a => a.Name).ToList(),
+                XahauSource.Current.Amendments.Where(a => a.Enabled || a.Retired).Select(a => a.Name).ToList(),
                 coverage.Select(entry => entry!["amendment"]!.GetValue<string>()).ToList());
         }
 

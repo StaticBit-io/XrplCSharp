@@ -16,8 +16,17 @@ internal sealed class ReleaseClient
     private const string Repository = "Xahau/xahaud";
 
     private readonly HttpClient _http;
+    private readonly TimeSpan _downloadLimit;
 
-    internal ReleaseClient(HttpClient http) => _http = http;
+    /// <param name="http">Its <see cref="HttpClient.Timeout"/> limits every call but the download of the binary.</param>
+    /// <param name="downloadLimit">
+    /// Limit of the download. The binary is large, so by default it is ten times that of a call.
+    /// </param>
+    internal ReleaseClient(HttpClient http, TimeSpan? downloadLimit = null)
+    {
+        _http = http;
+        _downloadLimit = downloadLimit ?? http.Timeout * 10;
+    }
 
     /// <summary>The commit a release tag points at.</summary>
     internal async Task<string> CommitAsync(string release, CancellationToken cancellationToken)
@@ -47,20 +56,32 @@ internal sealed class ReleaseClient
             throw new InvalidOperationException($"GitHub states no SHA-256 for the asset of {release}.");
         string stated = digest[prefix.Length..];
 
+        string actual = await HashOfDownloadAsync(asset["browser_download_url"]!.GetValue<string>(), cancellationToken);
+        if (actual != stated)
+            throw new InvalidOperationException($"The binary hashes to {actual}, GitHub states {stated}.");
+        return actual;
+    }
+
+    private async Task<string> HashOfDownloadAsync(string url, CancellationToken cancellationToken)
+    {
+        // HttpClient.Timeout ends with the headers here, so the body would be waited for without end.
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(_downloadLimit);
+
         string file = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         try
         {
-            using HttpResponseMessage response = await _http.GetAsync(
-                asset["browser_download_url"]!.GetValue<string>(), HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using HttpResponseMessage response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, limit.Token);
             response.EnsureSuccessStatusCode();
 
             await using FileStream stream = new FileStream(file, FileMode.CreateNew, FileAccess.ReadWrite);
-            await response.Content.CopyToAsync(stream, cancellationToken);
+            await response.Content.CopyToAsync(stream, limit.Token);
             stream.Position = 0;
-            string actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancellationToken));
-            if (actual != stated)
-                throw new InvalidOperationException($"The binary hashes to {actual}, GitHub states {stated}.");
-            return actual;
+            return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, limit.Token));
+        }
+        catch (OperationCanceledException e) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"The download of {url} took longer than {_downloadLimit}.", e);
         }
         finally
         {
