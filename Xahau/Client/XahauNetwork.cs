@@ -33,11 +33,20 @@ public sealed record XahauNetwork
     /// <summary>Whether X-addresses for the network carry the flag "test".</summary>
     public bool IsTest { get; }
 
+    // These two ids are registered to Xahau. Any other one a private network of the XRP Ledger can have too.
+    internal bool IdProvesXahau => Id is MainnetId or TestnetId;
+
     /// <summary>Another network with the native currency XAH, such as a private one.</summary>
     /// <remarks>
+    /// <para>
     /// The ids of <see cref="Mainnet"/> and <see cref="Testnet"/> are refused, whatever <paramref name="isTest"/> says.
     /// An application that works with one of them has to name it, so that nobody takes mainnet for a network of his own.
     /// A standalone node that runs with the id of mainnet cannot be told from it: use <see cref="Mainnet"/> there.
+    /// </para>
+    /// <para>
+    /// The node has to name XAH as its <c>native_currency_code</c>, because the id alone does not say that it is one of
+    /// Xahau. Behind a gateway that drops this member a custom network cannot be used.
+    /// </para>
     /// </remarks>
     /// <param name="id">Its id, above 1024.</param>
     /// <param name="isTest">Whether its X-addresses carry the flag "test".</param>

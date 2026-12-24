@@ -15,9 +15,11 @@ namespace Xahau.Client;
 /// <remarks>
 /// <para>
 /// Each time a connection opens, automatic reconnects included, the client asks the node with <c>server_info</c> for its
-/// <c>network_id</c> and its native currency. Until the node has given the id of <see cref="Network"/> and <c>XAH</c>,
-/// nothing else is sent: requests wait, and <see cref="Connect"/> does not return. Another answer is final. An error, or
-/// no answer within 10 seconds, is a failed attempt, and the client tries again.
+/// <c>network_id</c> and its native currency. Until the node has given the id of <see cref="Network"/>, nothing else is
+/// sent: requests wait, and <see cref="Connect"/> does not return. Another id, none, or a currency other than
+/// <c>XAH</c> is final. A node that names no currency is accepted for <see cref="XahauNetwork.Mainnet"/> and
+/// <see cref="XahauNetwork.Testnet"/> only. An error, or no answer within 10 seconds, is a failed attempt, and the client
+/// tries again.
 /// </para>
 /// <para>
 /// <b>Credentials.</b> <see cref="TransportOptions.AdminUser"/> and <see cref="TransportOptions.AdminPassword"/> go only
@@ -29,7 +31,11 @@ namespace Xahau.Client;
 /// </remarks>
 public class XahauClient : IXahauClient
 {
+    // How long DisposeAsync waits for the close to be answered; a node that is gone answers nothing.
+    private static readonly TimeSpan CloseLimit = TimeSpan.FromSeconds(5);
+
     private readonly XahauConnection _connection;
+    private int _disposed;
 
     /// <summary>Creates a client. It connects when <see cref="Connect"/> is called.</summary>
     /// <param name="server">The address of the server, <c>ws://</c> or <c>wss://</c>.</param>
@@ -125,7 +131,8 @@ public class XahauClient : IXahauClient
     public bool IsConnected() => _connection.IsUsable;
 
     /// <inheritdoc/>
-    public Task Connect(CancellationToken cancellationToken = default) => _connection.Connect(cancellationToken);
+    public Task Connect(CancellationToken cancellationToken = default) =>
+        OpenAsync(() => _connection.Connect(cancellationToken));
 
     /// <inheritdoc/>
     public Task Disconnect() => _connection.Disconnect();
@@ -138,7 +145,7 @@ public class XahauClient : IXahauClient
     public async Task ChangeServer(string server, CancellationToken cancellationToken = default)
     {
         CheckServer(server);
-        await _connection.ChangeServerAsync(server, options: null, cancellationToken).ConfigureAwait(false);
+        await OpenAsync(() => _connection.ChangeServerAsync(server, options: null, cancellationToken)).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -146,7 +153,7 @@ public class XahauClient : IXahauClient
     {
         CheckServer(server);
         ArgumentNullException.ThrowIfNull(options);
-        await _connection.ChangeServerAsync(server, options, cancellationToken).ConfigureAwait(false);
+        await OpenAsync(() => _connection.ChangeServerAsync(server, options, cancellationToken)).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -179,10 +186,35 @@ public class XahauClient : IXahauClient
     }
 
     /// <summary>Starts to close the connection and does not wait for it.</summary>
-    public void Dispose() => _ = _connection.Disconnect();
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            _ = _connection.Disconnect();
+    }
+
+    /// <summary>Closes the connection and waits until the socket is closed, for 5 seconds at most.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            await _connection.DisconnectAndWaitAsync(CloseLimit).ConfigureAwait(false);
+    }
+
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    private async Task OpenAsync(Func<Task> open)
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        Task opening = open();
+
+        // Disposed between the look above and the start: that disconnect came too early to stop this.
+        if (IsDisposed)
+            await _connection.Disconnect().ConfigureAwait(false);
+        await opening.ConfigureAwait(false);
+    }
 
     private async Task<XahauResponse<T>> SendAsync<T>(JsonObject request, CancellationToken cancellationToken)
     {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         (string command, XahauAnswer answer) = await _connection.SendAsync(request, cancellationToken).ConfigureAwait(false);
         return answer.Read<T>(command);
     }

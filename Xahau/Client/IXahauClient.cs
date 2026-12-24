@@ -16,13 +16,22 @@ namespace Xahau.Client;
 /// sent. If it serves another one, the client stops, and every call throws <see cref="NetworkMismatchException"/>.
 /// </para>
 /// <para>
+/// That proves the network of the node that answered, and of no other. Behind an address that several nodes share,
+/// a gateway can pass a later request to a node of another network. Reading cannot be protected against that; a
+/// transaction is, by the <c>NetworkID</c> that is signed with it.
+/// </para>
+/// <para>
+/// After <c>Dispose</c> or <c>DisposeAsync</c>, connecting, changing the server and requests throw
+/// <see cref="ObjectDisposedException"/>.
+/// </para>
+/// <para>
 /// The events have the names and the delegates they have in the client for the XRP Ledger. A handler must await what it
 /// calls on the client and not block on it: until it has returned, the answer may not be read. An
 /// <see cref="OnDisconnect"/> handler must not throw, or the client does not reconnect.
 /// </para>
 /// <para>Every type a member needs can be created in a test.</para>
 /// </remarks>
-public interface IXahauClient : IDisposable
+public interface IXahauClient : IDisposable, IAsyncDisposable
 {
     /// <summary>The network the client is for. It never changes.</summary>
     XahauNetwork Network { get; }
@@ -49,7 +58,7 @@ public interface IXahauClient : IDisposable
     long FallbackDispatchedStreamMessages { get; }
 
     /// <summary>
-    /// An error that belongs to no request. The text of a message from the node has its secrets masked.
+    /// An error that belongs to no request, from the node or from a gateway in front of it. The text of a message from the node has its secrets masked.
     /// </summary>
     event OnError? OnError;
 
@@ -157,9 +166,10 @@ public interface IXahauClient : IDisposable
     /// <exception cref="NotConnectedException">There is no connection, and the client is not making one.</exception>
     /// <exception cref="DisconnectedException">The connection ended before the answer came.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">No answer within <see cref="TransportOptions.RequestTimeout"/>.</exception>
-    /// <exception cref="XrplException">
-    /// The base of the five above; also thrown when the result cannot be read as a <typeparamref name="T"/>.
+    /// <exception cref="UnreadableResultException">
+    /// The request was carried out, and its result is not a <typeparamref name="T"/>.
     /// </exception>
+    /// <exception cref="ObjectDisposedException">The client has been disposed.</exception>
     Task<XahauResponse<T>> Request<T>(XahauRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>Sends a command that has no model, and reads its result.</summary>

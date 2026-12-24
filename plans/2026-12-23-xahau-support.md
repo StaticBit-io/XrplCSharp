@@ -590,7 +590,7 @@ public class XahauClient : IXahauClient
 ```
 
 - [ ] `XahauConnection` is `internal sealed`: the public `WebsocketSendAsync` of its base class would be a way around every check. In `create` it takes the credentials and the default timeout from the options it is given, never from `CoreOptions`, and it hands only its own options type to `CoreChangeServerAsync`.
-- [ ] `network_id` is in `result.info`, `native_currency_code` in `result` itself. Same id and `XAH`: accepted. Another value, or an answer without an id: rejected. An error such as `slowDown`, or no answer in 10 seconds: retry. The step uses `session.SendAsync` only. `Custom` throws for ids of 1024 and less.
+- [ ] `network_id` is in `result.info`, `native_currency_code` in `result` itself. Same id and `XAH`: accepted. Another id or none, or a currency that is there and is not the text `XAH`: rejected. No currency at all: accepted for `Mainnet` and `Testnet`, rejected for `Custom` (the public gateway of the main network leaves it out). An answer without `info`, an error such as `slowDown`, or no answer in 10 seconds: retry. The step uses `session.SendAsync` only. `Custom` throws for ids of 1024 and less.
 - [ ] Tests: a client for `Testnet` and a server that says 21337 throws and has sent nothing but `server_info`, recorded whole and without `admin_user` and `admin_password`; the same with the right id and `XRP`; an address in X-format whose test flag contradicts `IsTest` is refused.
 - [ ] Commit `feat(xahau): client bound to a network`.
 

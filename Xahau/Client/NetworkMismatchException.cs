@@ -16,7 +16,14 @@ public sealed class NetworkMismatchException : SessionRejectedException
     /// <param name="actual">The <c>network_id</c> of the node; null when it gave none.</param>
     /// <param name="actualNativeCurrency">The <c>native_currency_code</c> of the node; null when it gave none.</param>
     public NetworkMismatchException(uint expected, uint? actual, string? actualNativeCurrency)
-        : base(Describe(expected, actual, actualNativeCurrency))
+        : this(expected, actual, actualNativeCurrency, currencyIsNotText: false)
+    {
+    }
+
+    internal NetworkMismatchException(uint expected, uint? actual, string? actualNativeCurrency, bool currencyIsNotText)
+        : base(Describe(expected, actual, currencyIsNotText ? "it gives its native currency as something that is not a text"
+            : actualNativeCurrency is null ? "it does not name its native currency"
+            : $"its native currency is {actualNativeCurrency}"))
     {
         Expected = expected;
         Actual = actual;
@@ -29,10 +36,16 @@ public sealed class NetworkMismatchException : SessionRejectedException
     /// <summary>The id the node gave; null when it gave none, as many nodes of the XRP Ledger do.</summary>
     public uint? Actual { get; }
 
-    /// <summary>The native currency the node gave; null when it gave none.</summary>
+    /// <summary>
+    /// The native currency the node gave; null when it gave none, or something that is not a text. The message says which.
+    /// </summary>
+    /// <remarks>
+    /// Without one a node is still accepted for <see cref="XahauNetwork.Mainnet"/> and <see cref="XahauNetwork.Testnet"/>:
+    /// a gateway in front of it may drop the member, as the public one of the main network does.
+    /// </remarks>
     public string? ActualNativeCurrency { get; }
 
-    private static string Describe(uint expected, uint? actual, string? currency) =>
-        $"This client is for network {expected} with the native currency {LedgerText.NativeCode}. The node says: network "
-        + $"{actual?.ToString() ?? "not given"}, native currency {currency ?? "not given"}.";
+    private static string Describe(uint expected, uint? actual, string currency) =>
+        $"This client is for network {expected} with the native currency {LedgerText.NativeCode}. The node "
+        + $"{(actual is uint id ? $"is of network {id}" : "does not say of which network it is")}, and {currency}.";
 }
