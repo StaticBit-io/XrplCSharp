@@ -14,16 +14,20 @@ namespace Xahau.Utils;
 /// case, with no prefix and of exactly the stated length. A null argument throws
 /// <see cref="ArgumentNullException"/>, any other wrong argument throws <see cref="ArgumentException"/>; both name
 /// the parameter.</para>
-/// <para>An offer, an escrow and a payment channel are numbered by the <c>Sequence</c> (or ticket sequence) of the
-/// transaction that created them, except when a hook emitted that transaction or it is time-sequenced: such a
-/// transaction has no sequence of its own, and the object is numbered by the id of the transaction. The object then
-/// has <c>Sequence</c> 0, where it has the field at all.</para>
+/// <para>An offer, a check, an escrow and a payment channel are numbered by the <c>Sequence</c> (or ticket sequence)
+/// of the transaction that created them, except when a hook emitted that transaction: it has no sequence of its own,
+/// and the object is numbered by the id of the transaction. The object then has <c>Sequence</c> 0, where it has the
+/// field at all. The methods for such objects end in <c>OfEmitted</c>; the id of any other transaction gives them an
+/// id that no object has. <c>xahaud</c> numbers the objects of a time-sequenced transaction in the same way, but the
+/// amendment that brings such transactions (<c>JsonTx</c>) is not supported by the release this library was made
+/// for, so no ledger has one.</para>
 /// </remarks>
 public static class LedgerIds
 {
     private const int HashBytes = 32;
     private const int CurrencyBytes = 20;
     private const int PublicKeyBytes = 33;
+    private const int MaxUriBytes = 256;
 
     // The characters xahaud allows in a three-character currency code.
     private const string CurrencyCodeCharacters =
@@ -33,6 +37,16 @@ public static class LedgerIds
     private enum Space : ushort
     {
         Account = 'a',
+        Amendments = 'f',
+        Check = 'C',
+        DepositPreauth = 'p',
+        DirectoryPage = 'd',
+        FeeSettings = 'e',
+        LedgerHashes = 's',
+        NegativeUnl = 'N',
+        Oracle = 0x0152,
+        OwnerDirectory = 'O',
+        Ticket = 'T',
         RippleState = 'r',
         Offer = 'o',
         Escrow = 'u',
@@ -71,11 +85,46 @@ public static class LedgerIds
     public static string Offer(string account, uint sequence)
         => Hash(Space.Offer, AccountId(account, nameof(account)), Number(sequence));
 
-    /// <summary>The id of an <c>Offer</c> made by an emitted or time-sequenced transaction.</summary>
+    /// <summary>The id of an <c>Offer</c> made by a transaction that a hook emitted.</summary>
     /// <param name="account">The account that placed the offer.</param>
     /// <param name="transactionId">The id of the transaction that placed it.</param>
-    public static string Offer(string account, string transactionId)
+    public static string OfferOfEmitted(string account, string transactionId)
         => Hash(Space.Offer, AccountId(account, nameof(account)), Hash256(transactionId, nameof(transactionId)));
+
+    /// <summary>The id of a <c>Check</c> made by a transaction with a sequence or a ticket.</summary>
+    /// <param name="account">The account that wrote the check.</param>
+    /// <param name="sequence">The sequence, or ticket sequence, of the transaction that created it.</param>
+    public static string Check(string account, uint sequence)
+        => Hash(Space.Check, AccountId(account, nameof(account)), Number(sequence));
+
+    /// <summary>The id of a <c>Check</c> made by a transaction that a hook emitted.</summary>
+    /// <param name="account">The account that wrote the check.</param>
+    /// <param name="transactionId">The id of the transaction that created it.</param>
+    public static string CheckOfEmitted(string account, string transactionId)
+        => Hash(Space.Check, AccountId(account, nameof(account)), Hash256(transactionId, nameof(transactionId)));
+
+    /// <summary>The id of a <c>Ticket</c>.</summary>
+    /// <param name="account">The account that the ticket belongs to.</param>
+    /// <param name="ticketSequence">The <c>TicketSequence</c> of the ticket.</param>
+    public static string Ticket(string account, uint ticketSequence)
+        => Hash(Space.Ticket, AccountId(account, nameof(account)), Number(ticketSequence));
+
+    /// <summary>The id of the <c>DepositPreauth</c> by which an account authorizes another.</summary>
+    /// <param name="account">The account that gives the authorization.</param>
+    /// <param name="authorized">The account that is authorized; the order of the two matters.</param>
+    public static string DepositPreauth(string account, string authorized)
+        => Hash(
+            Space.DepositPreauth,
+            AccountId(account, nameof(account)),
+            AccountId(authorized, nameof(authorized)));
+
+    /// <summary>The id of an <c>Oracle</c>.</summary>
+    /// <param name="account">The <c>Owner</c> of the oracle.</param>
+    /// <param name="oracleDocumentId">
+    /// The <c>OracleDocumentID</c> of the transaction that set it; the object does not repeat it.
+    /// </param>
+    public static string Oracle(string account, uint oracleDocumentId)
+        => Hash(Space.Oracle, AccountId(account, nameof(account)), Number(oracleDocumentId));
 
     /// <summary>The id of the <c>RippleState</c> (trust line) of two accounts in a currency.</summary>
     /// <param name="account1">One side of the line.</param>
@@ -100,10 +149,10 @@ public static class LedgerIds
     public static string Escrow(string account, uint sequence)
         => Hash(Space.Escrow, AccountId(account, nameof(account)), Number(sequence));
 
-    /// <summary>The id of an <c>Escrow</c> made by an emitted or time-sequenced transaction.</summary>
+    /// <summary>The id of an <c>Escrow</c> made by a transaction that a hook emitted.</summary>
     /// <param name="account">The account that created the escrow.</param>
     /// <param name="transactionId">The id of the transaction that created it.</param>
-    public static string Escrow(string account, string transactionId)
+    public static string EscrowOfEmitted(string account, string transactionId)
         => Hash(Space.Escrow, AccountId(account, nameof(account)), Hash256(transactionId, nameof(transactionId)));
 
     /// <summary>The id of a <c>PayChannel</c> made by a transaction with a sequence or a ticket.</summary>
@@ -117,11 +166,11 @@ public static class LedgerIds
             AccountId(destination, nameof(destination)),
             Number(sequence));
 
-    /// <summary>The id of a <c>PayChannel</c> made by an emitted or time-sequenced transaction.</summary>
+    /// <summary>The id of a <c>PayChannel</c> made by a transaction that a hook emitted.</summary>
     /// <param name="account">The account that pays through the channel.</param>
     /// <param name="destination">The account that is paid.</param>
     /// <param name="transactionId">The id of the transaction that created it.</param>
-    public static string PayChannel(string account, string destination, string transactionId)
+    public static string PayChannelOfEmitted(string account, string destination, string transactionId)
         => Hash(
             Space.PayChannel,
             AccountId(account, nameof(account)),
@@ -152,27 +201,44 @@ public static class LedgerIds
             Hash256(key, nameof(key)),
             Hash256(ns, nameof(ns)));
 
-    /// <summary>The id of the first page of the <c>DirectoryNode</c> that lists an account's state in a namespace.</summary>
+    /// <summary>The id of a page of the <c>DirectoryNode</c> that lists what an account owns.</summary>
+    /// <param name="account">The owner.</param>
+    /// <param name="page">
+    /// The number of the page, as <c>IndexNext</c> and <c>IndexPrevious</c> give it; 0 is the first page, whose id
+    /// is the <c>RootIndex</c> of all of them.
+    /// </param>
+    public static string OwnerDirectory(string account, ulong page = 0)
+        => Page(Digest(Space.OwnerDirectory, AccountId(account, nameof(account))), page);
+
+    /// <summary>The id of a page of the <c>DirectoryNode</c> that lists an account's state in a namespace.</summary>
     /// <param name="account">The account that holds the state.</param>
     /// <param name="ns">The namespace, 32 bytes in hex.</param>
-    public static string HookStateDirectory(string account, string ns)
-        => Hash(Space.HookStateDirectory, AccountId(account, nameof(account)), Hash256(ns, nameof(ns)));
+    /// <param name="page">The number of the page; 0 is the first.</param>
+    public static string HookStateDirectory(string account, string ns, ulong page = 0)
+        => Page(
+            Digest(Space.HookStateDirectory, AccountId(account, nameof(account)), Hash256(ns, nameof(ns))),
+            page);
 
     /// <summary>The id of the <c>EmittedTxn</c> object that holds a transaction a hook emitted.</summary>
     /// <param name="id">The id of the emitted transaction, 32 bytes in hex.</param>
     public static string EmittedTransaction(string id)
         => Hash(Space.EmittedTransaction, Hash256(id, nameof(id)));
 
-    /// <summary>The id of the first page of the <c>DirectoryNode</c> that lists the emitted transactions.</summary>
-    public static string EmittedDirectory()
-        => Hash(Space.EmittedDirectory);
+    /// <summary>The id of a page of the <c>DirectoryNode</c> that lists the emitted transactions.</summary>
+    /// <param name="page">The number of the page; 0 is the first.</param>
+    public static string EmittedDirectory(ulong page = 0)
+        => Page(Digest(Space.EmittedDirectory), page);
 
     /// <summary>The id of a <c>URIToken</c>.</summary>
     /// <param name="issuer">The account that minted the token.</param>
-    /// <param name="uri">The bytes of the token's <c>URI</c>.</param>
+    /// <param name="uri">The bytes of the token's <c>URI</c>, 1 to 256 of them.</param>
     public static string UriToken(string issuer, byte[] uri)
     {
         ArgumentNullException.ThrowIfNull(uri);
+        // The node mints no token outside these lengths.
+        if (uri.Length is < 1 or > MaxUriBytes)
+            throw new ArgumentException($"A URI has 1 to {MaxUriBytes} bytes.", nameof(uri));
+
         return Hash(Space.UriToken, AccountId(issuer, nameof(issuer)), uri);
     }
 
@@ -222,9 +288,45 @@ public static class LedgerIds
     public static string Manifest(string publicKey)
         => Hash(Space.Manifest, PublicKey(publicKey, nameof(publicKey)));
 
-    /// <summary>The id of the first page of the <c>DirectoryNode</c> that lists the on-ledger manifests.</summary>
-    public static string ManifestDirectory()
-        => Hash(Space.ManifestDirectory);
+    /// <summary>The id of a page of the <c>DirectoryNode</c> that lists the on-ledger manifests.</summary>
+    /// <param name="page">The number of the page; 0 is the first.</param>
+    public static string ManifestDirectory(ulong page = 0)
+        => Page(Digest(Space.ManifestDirectory), page);
+
+    /// <summary>The id of the <c>Amendments</c> object, of which a ledger has one.</summary>
+    public static string Amendments()
+        => Hash(Space.Amendments);
+
+    /// <summary>The id of the <c>FeeSettings</c> object, of which a ledger has one.</summary>
+    public static string FeeSettings()
+        => Hash(Space.FeeSettings);
+
+    /// <summary>The id of the <c>NegativeUNL</c> object, of which a ledger has one.</summary>
+    public static string NegativeUnl()
+        => Hash(Space.NegativeUnl);
+
+    /// <summary>The id of the <c>LedgerHashes</c> object that holds the hashes of the latest ledgers.</summary>
+    public static string LedgerHashes()
+        => Hash(Space.LedgerHashes);
+
+    /// <summary>
+    /// The id of the <c>LedgerHashes</c> object that keeps, for good, the hash of every 256th ledger of the 65536
+    /// ledgers that <paramref name="ledgerIndex"/> is one of.
+    /// </summary>
+    /// <param name="ledgerIndex">The index of a ledger.</param>
+    public static string LedgerHashes(uint ledgerIndex)
+        => Hash(Space.LedgerHashes, Number(ledgerIndex >> 16));
+
+    // The first page of a directory is at the directory's own id; only the later ones are hashed with their number.
+    private static string Page(byte[] root, ulong page)
+    {
+        if (page == 0)
+            return Convert.ToHexString(root);
+
+        byte[] number = new byte[8];
+        BinaryPrimitives.WriteUInt64BigEndian(number, page);
+        return Hash(Space.DirectoryPage, root, number);
+    }
 
     private static string Hash(Space space, params byte[][] parts)
         => Convert.ToHexString(Digest(space, parts));
