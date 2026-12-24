@@ -143,6 +143,24 @@ namespace Xahau.Tests
             Assert.AreEqual(5, differences.Count, report);
         }
 
+        [TestMethod]
+        public void TestUDiff_ReportsAChangeOfTheLedgerStateAlone()
+        {
+            IReadOnlyList<XahauAmendment> recorded =
+                ProtocolSnapshot.Amendments(Features(), new[] { Cron, Escrow }, Macro, new List<string>());
+            JsonObject features = Features();
+            features[Cron]!["ledger_enabled"] = false;
+            features[new string('5', 64)] = Feature("Unheard", false, true);
+
+            IReadOnlyList<string> differences =
+                ProtocolDiff.Compare(StaticAnswer(), StaticAnswer(), recorded, features);
+
+            string report = string.Join('\n', differences);
+            foreach (string expected in new[] { "Cron", "Unheard" })
+                Assert.IsTrue(differences.Any(d => d.Contains(expected)), $"{expected} is missing in:\n{report}");
+            Assert.AreEqual(2, differences.Count, report);
+        }
+
         private static JsonObject StaticAnswer() => JsonNode.Parse("""
             {
               "TYPES": { "UInt32": 2 },
