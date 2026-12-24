@@ -50,10 +50,10 @@ public sealed class AmountEntry
 /// <summary>The URI token that a <c>Remit</c> mints.</summary>
 public sealed class MintURIToken
 {
-    /// <summary>The URI, as bytes in hex.</summary>
+    /// <summary>The URI, 1 to 256 bytes of UTF-8 in hex.</summary>
     public string? URI { get; init; }
 
-    /// <summary>A 256-bit hash in hex, usually of what the URI names.</summary>
+    /// <summary>A 256-bit number in hex that the token keeps, by its name a digest of what the URI names.</summary>
     public string? Digest { get; init; }
 
     /// <summary>The flags of the token as a number.</summary>
