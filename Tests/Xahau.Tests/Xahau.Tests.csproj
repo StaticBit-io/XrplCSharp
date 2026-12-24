@@ -21,6 +21,12 @@
     <None Include="..\..\Xahau\Protocol\xahaud\*" Link="xahaud\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The scripted node of the client tests of Xrpl. None of the three uses anything of that library. -->
+    <Compile Include="..\Xrpl.Tests\Client\ScriptedNode.cs" Link="Shared\ScriptedNode.cs" />
+    <Compile Include="..\Xrpl.Tests\Client\WebSocketTestServerBase.cs" Link="Shared\WebSocketTestServerBase.cs" />
+    <Compile Include="..\Xrpl.Tests\MockRippled\Helpers.cs" Link="Shared\Helpers.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\Xahau\Xahau.csproj" />
     <ProjectReference Include="..\..\Tools\XahauProtocol\XahauProtocol.csproj" />
     <ProjectReference Include="..\..\Tools\XahauXpop\XahauXpop.csproj" />
