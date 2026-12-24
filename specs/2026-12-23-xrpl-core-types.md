@@ -365,6 +365,9 @@ public abstract partial class LedgerConnection
     protected Task CoreRaiseErrorAsync(string? error, string? errorMessage, string? message, object? data) => throw null!;
     protected Task CoreRaiseWarningAsync(string warning, string? message) => throw null!;
 
+    // Both admin_user and admin_password, or null. From 3.5, the one place that knows the rule.
+    protected static AdminCredentials? CoreGetAdminCredentials(TransportOptions options) => throw null!;
+
     protected abstract LedgerRequestManager CoreRequests { get; }
     protected abstract ConnectionManager CoreWaiters { get; }
     protected abstract ref WebSocketClient? CoreSocket { get; }               // returns the field
@@ -444,7 +447,8 @@ handler runs, and the receive loop starts only after that part returns. **Code t
   connected, so a refused request leaves nothing in the table. It hands the caller's token to `CoreRegister`, and does not throw
   after that call: nobody would remove the entry.
 - `create` gets the options as they are after the wait, read once. Admin credentials and the default timeout come from that object:
-  another thread can replace server and options meanwhile, and two reads could mix those of two servers.
+  another thread can replace server and options meanwhile, and two reads could mix those of two servers. From 3.5 they are read
+  under the same lock as the session the request is written on. The credentials come from `CoreGetAdminCredentials(options)`.
 - `CoreRegister` calls `command` only when the timeout expires. If it throws, the text says `unknown`. In 11.32.1 such a request
   lost its timeout.
 - `CoreHandleFrame` looks an id up once and completes or rejects exactly that entry. A request that takes the id while
@@ -583,12 +587,22 @@ public abstract partial class LedgerConnection
 - It is applied under `_transitionLock`, after a second look: same generation, same session, same socket, not retiring. Under that
   lock the admission is only settled. If the session ended or the step was given up, `Cancel` follows outside the lock, as for the
   source of the reconnect loop, and what a callback throws is contained. `Dispose` waits until the step has returned as well.
-- Every path that ends a session settles its admission, before it raises `OnDisconnect` and before it releases anyone.
+- Every path that ends a session settles its admission, before it raises `OnDisconnect` and before it releases anyone. The
+  session itself cancels the token of the step when it ends, on a task of its own: no path can forget it, and a callback that
+  blocks holds neither the lock nor the semaphore of the attempt.
+- After a `Retry` the reconnect loop goes on only when the status of the failed attempt has been announced and its requests are
+  rejected. A close does not hold it up, so the next session can be there before the callback of the close has finished. That
+  callback then rejects the requests of its own session only and starts no second loop.
+- A close after which the client does not reconnect is recorded together with the end of the session. The loop ends then, before
+  the close is announced.
 - `Rejected`: note the cause, announce, reject, disconnect, as for a failing `OnConnected`. The signal that waiters sleep on gets
   the exception itself, in the step that records it. A status handler that calls `ChangeServer` at once therefore cannot turn the
   rejection into success for a caller who waited before. Every caller gets the same exception object. `Connect` and
-  `ChangeServer` clear it for later callers. The signal is completed with the exception as its result, or a fault is observed
+  `ChangeServer` clear it for later callers; `Disconnect` does not, the server is still the wrong one. The signal is completed with the exception as its result, or a fault is observed
   at once: a shared signal that is faulted and that nobody awaits raises `UnobservedTaskException` in the application.
+- The signals are linked, and a waiter follows them from the one he slept on. Somebody who was woken by an ordinary change and
+  runs again only after the rejection and the change of the server finds the rejection all the same. `Connect` and
+  `ChangeServer` follow them from their takeover, a request from its first look at the connection.
 - `WaitForConnectionAsync`, `Connect`, `ChangeServer` and the check before a request throw it; `WaitForConnectionOutcomeAsync` has
   to catch it and return `Rejected`.
 - A request is written only on the session it was prepared for. Today another thread can change the server between registering
