@@ -26,38 +26,50 @@ public sealed class SetHookEntry
     public string? HookHash { get; init; }
 
     /// <summary>
-    /// New code, WebAssembly in hex, which can be long; <see cref="GetCreateCode"/> gives the bytes. Empty to
-    /// delete the hook of the position.
+    /// New code, WebAssembly in hex, which can be long; <see cref="GetCreateCode"/> gives the bytes. An empty text
+    /// deletes the hook of the position, which needs <see cref="HookSetFlags.hsfOVERRIDE"/>.
     /// </summary>
     public string? CreateCode { get; init; }
 
-    /// <summary>Who else may change the state of this hook.</summary>
+    /// <summary>Which hooks of other accounts may change the state of this one.</summary>
     [WrappedList("HookGrant")]
     public IReadOnlyList<HookGrant>? HookGrants { get; init; }
 
-    /// <summary>The namespace of the state, 256 bits in hex.</summary>
+    /// <summary>The namespace of the state, 256 bits in hex; new code needs one.</summary>
     public string? HookNamespace { get; init; }
 
-    /// <summary>The parameters for this account.</summary>
+    /// <summary>The parameters of the hook.</summary>
     [WrappedList("HookParameter")]
     public IReadOnlyList<HookParameter>? HookParameters { get; init; }
 
-    /// <summary>The transaction types the hook runs on: the raw 256-bit mask in hex.</summary>
+    /// <summary>
+    /// The transaction types the hook runs on: the raw 256-bit mask in hex, where bit N stands for type N. A zero
+    /// bit means that it runs; bit 22, <c>SetHook</c>, is the other way round.
+    /// </summary>
     public string? HookOn { get; init; }
 
-    /// <summary>The mask for transactions that reach the account, in hex.</summary>
+    /// <summary>
+    /// Such a mask for transactions that reach the account. It comes with <see cref="HookOnOutgoing"/>, differs from
+    /// it, and the two stand in place of <see cref="HookOn"/>.
+    /// </summary>
     public string? HookOnIncoming { get; init; }
 
-    /// <summary>The mask for transactions that the account sends, in hex.</summary>
+    /// <summary>Such a mask for transactions that the account sends.</summary>
     public string? HookOnOutgoing { get; init; }
 
-    /// <summary>The transaction types the hook may emit, as a mask in hex.</summary>
+    /// <summary>
+    /// The transaction types the hook may emit, a mask like <see cref="HookOn"/>: a zero bit means that it may, and
+    /// bit 22, <c>SetHook</c>, is the other way round.
+    /// </summary>
     public string? HookCanEmit { get; init; }
 
-    /// <summary>The version of the interface between hook and node.</summary>
+    /// <summary>The version of the interface between hook and node. New code needs it, and only 0 is taken.</summary>
     public ushort? HookApiVersion { get; init; }
 
-    /// <summary>The name of the hook, in hex. Not in use on mainnet yet.</summary>
+    /// <summary>
+    /// The name of the hook, 4 to 16 bytes of UTF-8 in hex. A hook with a name runs only for a transaction that has
+    /// the same <c>HookName</c>.
+    /// </summary>
     public string? HookName { get; init; }
 
     /// <summary>The flags of the operation as a number.</summary>
@@ -92,6 +104,9 @@ public enum HookSetFlags : uint
     /// <summary>Deletes the state in the namespace of the hook.</summary>
     hsfNSDELETE = 0x00000002,
 
-    /// <summary>Lets the hook run for transactions that only touch the account, which pay for it.</summary>
+    /// <summary>
+    /// Lets the hook run also where its account is only a weak stakeholder of a transaction. The account of the hook
+    /// pays for these runs, and it has to have set <c>asfTshCollect</c> too.
+    /// </summary>
     hsfCOLLECT = 0x00000004,
 }

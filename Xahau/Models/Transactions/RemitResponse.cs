@@ -12,7 +12,7 @@ public sealed class RemitResponse : XahauTransactionResponse
     /// <summary>The account that receives.</summary>
     public string? Destination { get; init; }
 
-    /// <summary>The amounts to send, one for each asset.</summary>
+    /// <summary>The amounts to send, up to 32, one for each asset.</summary>
     [WrappedList("AmountEntry")]
     public IReadOnlyList<AmountEntry>? Amounts { get; init; }
 
@@ -23,17 +23,20 @@ public sealed class RemitResponse : XahauTransactionResponse
     /// <summary>A URI token to mint for the destination.</summary>
     public MintURIToken? MintURIToken { get; init; }
 
-    /// <summary>A 256-bit number in hex that the sender chose to mark the payment.</summary>
+    /// <summary>A 256-bit number in hex; the node does not act on it.</summary>
     [JsonPropertyName("InvoiceID")]
     public string? InvoiceId { get; init; }
 
-    /// <summary>A number that tells the receiver which user or purpose this is for.</summary>
+    /// <summary>A number for the receiver, needed when its account asks for one.</summary>
     public uint? DestinationTag { get; init; }
 
-    /// <summary>Data of the sender, bytes in hex. It is not the bytes of the transaction.</summary>
+    /// <summary>
+    /// Data of the sender, up to 128 KiB in hex; each byte adds a drop to the fee. It is not the bytes of the
+    /// transaction.
+    /// </summary>
     public string? Blob { get; init; }
 
-    /// <summary>An account whose hooks are told of the transaction too.</summary>
+    /// <summary>Another account whose hooks are told of the transaction too; neither the sender nor the destination.</summary>
     public string? Inform { get; init; }
 }
 

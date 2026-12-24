@@ -5,13 +5,16 @@ using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
 
-/// <summary>Claims the reward for the balance that the sender held, or starts or stops collecting it.</summary>
+/// <summary>Starts collecting the reward for a balance, claims it, or stops. The transaction resets the counters; a hook pays.</summary>
 public sealed class ClaimRewardResponse : XahauTransactionResponse
 {
-    /// <summary>The account whose hook pays the reward, the genesis account on the network.</summary>
+    /// <summary>
+    /// The account whose hook pays the reward: for XAH the genesis account; with <see cref="ClaimCurrency"/> another
+    /// account, never the genesis account. Absent with <see cref="ClaimRewardFlags.tfOptOut"/>.
+    /// </summary>
     public string? Issuer { get; init; }
 
-    /// <summary>The token whose balance is rewarded; absent for XAH.</summary>
+    /// <summary>The token whose balance is rewarded, for which the sender has a trust line; absent for XAH.</summary>
     public XahauIssue? ClaimCurrency { get; init; }
 
     /// <summary><see cref="XahauTransactionResponse.Flags"/> as the flags of this type; bits without a name are kept.</summary>

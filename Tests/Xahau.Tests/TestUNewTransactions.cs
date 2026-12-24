@@ -1,29 +1,29 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Json;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
-using Xahau.Protocol;
 using Xahau.Utils;
 
 namespace Xahau.Tests
 {
     /// <summary>
     /// The types that only Xahau has. The vectors of the network lack some of their fields and two of the types, so each
-    /// type also has one transaction made by hand with every field it can have.
+    /// type also has a sample with every field it can have, which <c>TestUInheritedTransactions</c> reads, writes and
+    /// encodes.
     /// </summary>
     [TestClass]
     public class TestUNewTransactions
     {
         private const string One = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
         private const string Two = "r9AD4Yzwwc5SnTV3FNfabXMJfC9eBqkqLf";
-        private const string Zero = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
         private const string Hash = "987BF468FD2F2DC8BD69C76F58A77BFD830D71370410B65A8089FBF61573FC96";
         private const string Key = "ED63863231670C47D1E073127157F68282A908FEF376D44126961D3472B429F2F7";
         private const string Mask = "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFBFFFFF";
@@ -56,122 +56,101 @@ namespace Xahau.Tests
                            "EmitHookHash":"{{{Hash}}}"}
             """;
 
-        /// <summary>Each type as the network has it, with every field of the type.</summary>
-        private static readonly Dictionary<XahauTransactionType, string> Samples = new()
+        /// <summary>The fields of each type, without those that every transaction has.</summary>
+        [TransactionSamples]
+        private static readonly Dictionary<XahauTransactionType, string> Fields = new()
         {
-            [XahauTransactionType.SetHook] = Signed("SetHook", Hooks),
-            [XahauTransactionType.URITokenMint] = Signed("URITokenMint", $$$"""
+            [XahauTransactionType.SetHook] = Hooks,
+            [XahauTransactionType.URITokenMint] = $$$"""
                 "Flags":1,"URI":"697066733A2F2F61","Digest":"{{{Hash}}}","Amount":{{{Token}}},"Destination":"{{{One}}}"
-                """),
-            [XahauTransactionType.URITokenBurn] = Signed("URITokenBurn", $$$""" "URITokenID":"{{{Hash}}}" """),
-            [XahauTransactionType.URITokenBuy] = Signed("URITokenBuy", $$$"""
-                "URITokenID":"{{{Hash}}}","Amount":{{{Token}}}
-                """),
-            [XahauTransactionType.URITokenCreateSellOffer] = Signed("URITokenCreateSellOffer", $$$"""
-                "URITokenID":"{{{Hash}}}","Amount":"100","Destination":"{{{One}}}"
-                """),
-            [XahauTransactionType.URITokenCancelSellOffer] = Signed("URITokenCancelSellOffer", $$$"""
-                "URITokenID":"{{{Hash}}}"
-                """),
-            [XahauTransactionType.Entropy] = Pseudo("Entropy", "", $$$"""
-                "LedgerSequence":3,"PublicKey":"{{{Key}}}","NextRandomDigest":"{{{Hash}}}","RandomData":"{{{Hash}}}"
-                """),
-            // The one form the node takes: no signature of its own, and no sequence (SetManifest.cpp).
-            [XahauTransactionType.SetManifest] = $$$"""
-                {"TransactionType":"SetManifest","Account":"{{{Two}}}","Fee":"2650","Sequence":0,"NetworkID":21337,
-                 "SigningPubKey":"","TxnSignature":"",{{{Manifest}}}}
                 """,
-            [XahauTransactionType.Cron] = Pseudo("Cron", Zero, $$$""" "Owner":"{{{One}}}","LedgerSequence":3 """),
-            [XahauTransactionType.CronSet] = Signed("CronSet", """
+            [XahauTransactionType.URITokenBurn] = $$$""" "URITokenID":"{{{Hash}}}" """,
+            [XahauTransactionType.URITokenBuy] = $$$"""
+                "URITokenID":"{{{Hash}}}","Amount":{{{Token}}}
+                """,
+            [XahauTransactionType.URITokenCreateSellOffer] = $$$"""
+                "URITokenID":"{{{Hash}}}","Amount":"100","Destination":"{{{One}}}"
+                """,
+            [XahauTransactionType.URITokenCancelSellOffer] = $$$"""
+                "URITokenID":"{{{Hash}}}"
+                """,
+            [XahauTransactionType.Entropy] = $$$"""
+                "LedgerSequence":3,"PublicKey":"{{{Key}}}","NextRandomDigest":"{{{Hash}}}","RandomData":"{{{Hash}}}"
+                """,
+            [XahauTransactionType.SetManifest] = Manifest,
+            [XahauTransactionType.Cron] = $$$""" "Owner":"{{{One}}}","LedgerSequence":3 """,
+            [XahauTransactionType.CronSet] = """
                 "Flags":1,"DelaySeconds":120,"RepeatCount":256,"StartTime":846371051
-                """),
-            [XahauTransactionType.SetRemarks] = Signed("SetRemarks", $$$"""
+                """,
+            [XahauTransactionType.SetRemarks] = $$$"""
                 "ObjectID":"{{{Hash}}}",
                 "Remarks":[{"Remark":{"RemarkName":"6E","RemarkValue":"76","Flags":1}},{"Remark":{"RemarkName":"6F"}}]
-                """),
-            [XahauTransactionType.Remit] = Signed("Remit", $$$"""
+                """,
+            [XahauTransactionType.Remit] = $$$"""
                 "Destination":"{{{One}}}","Amounts":[{"AmountEntry":{"Amount":"5"}},{"AmountEntry":{"Amount":{{{Token}}}}}],
                 "URITokenIDs":{{{Ids}}},"MintURIToken":{"URI":"697066733A2F2F61","Digest":"{{{Hash}}}","Flags":1},
                 "InvoiceID":"{{{Hash}}}","DestinationTag":7,"Blob":"AB","Inform":"{{{Two}}}"
-                """),
-            [XahauTransactionType.GenesisMint] = Pseudo("GenesisMint", One, $$$"""
-                {{{EmitDetails}}},
+                """,
+            [XahauTransactionType.GenesisMint] = $$$"""
                 "GenesisMints":[{"GenesisMint":{"Destination":"{{{One}}}","Amount":"100",
                                  "GovernanceFlags":"{{{Hash}}}","GovernanceMarks":"{{{Mask}}}"}}]
-                """),
-            [XahauTransactionType.Import] = Signed("Import", $$$"""
+                """,
+            [XahauTransactionType.Import] = $$$"""
                 "Blob":"7B226C6564676572223A7B7D7D","Issuer":"{{{One}}}"
-                """),
-            [XahauTransactionType.ClaimReward] = Signed("ClaimReward", $$$"""
+                """,
+            [XahauTransactionType.ClaimReward] = $$$"""
                 "Flags":1,"Issuer":"{{{One}}}","ClaimCurrency":{"currency":"USD","issuer":"{{{One}}}"}
-                """),
-            [XahauTransactionType.Invoke] = Signed("Invoke", $$$"""
+                """,
+            [XahauTransactionType.Invoke] = $$$"""
                 "Blob":"AB","Destination":"{{{One}}}","InvoiceID":"{{{Hash}}}","DestinationTag":7
-                """),
-            [XahauTransactionType.EmitFailure] = Pseudo("EmitFailure", "", $$$"""
-                {{{EmitDetails}}},"LedgerSequence":3,"TransactionHash":"{{{Hash}}}"
-                """),
-            [XahauTransactionType.UNLReport] = Pseudo("UNLReport", "", $$$"""
+                """,
+            [XahauTransactionType.EmitFailure] = $$$"""
+                "LedgerSequence":3,"TransactionHash":"{{{Hash}}}"
+                """,
+            [XahauTransactionType.UNLReport] = $$$"""
                 "LedgerSequence":3,"ActiveValidator":{"PublicKey":"{{{Key}}}","Account":"{{{One}}}"},
                 "ImportVLKey":{"PublicKey":"{{{Key}}}","Account":"{{{Two}}}"}
-                """),
+                """,
         };
 
-        private static IEnumerable<object[]> Types => Samples.Keys.Select(type => new object[] { type });
-
-        private static string Signed(string type, string fields)
+        private static string Signed(XahauTransactionType type)
             => $$$"""
                 {"TransactionType":"{{{type}}}","Account":"{{{Two}}}","Fee":"10","Sequence":5,"SigningPubKey":"{{{Key}}}",
-                 {{{fields}}}}
-                """;
-
-        /// <summary>A transaction that nobody signs: no fee, sequence or key.</summary>
-        private static string Pseudo(string type, string account, string fields)
-            => $$$"""
-                {"TransactionType":"{{{type}}}","Account":"{{{account}}}","Fee":"0","Sequence":0,"SigningPubKey":"",
-                 {{{fields}}}}
+                 {{{Fields[type]}}}}
                 """;
 
         private static T Read<T>(XahauTransactionType type)
             where T : XahauTransactionResponse
-            => (T)NetworkVectors.Transaction(Samples[type]);
+            => (T)NetworkVectors.Transaction(Signed(type));
 
+        /// <summary>
+        /// The two types that no vector has, as the network has them: the only form of a <c>SetManifest</c> the node
+        /// takes has no signature of its own and no sequence (<c>SetManifest.cpp</c>), and nobody signs an
+        /// <c>EmitFailure</c> (<c>TxQ.cpp</c>).
+        /// </summary>
         [TestMethod]
-        [DynamicData(nameof(Types))]
-        public void TestUHandMade_HasEveryFieldAndReadsAndWritesItBack(XahauTransactionType type)
+        [DataRow(XahauTransactionType.SetManifest)]
+        [DataRow(XahauTransactionType.EmitFailure)]
+        public void TestUWithoutVector_ReadsAsTheNetworkHasIt(XahauTransactionType type)
         {
-            string json = Samples[type];
-            CollectionAssert.IsSubsetOf(
-                XahauTransactionTable.Current.ByName[type.ToString()].Fields.Select(field => field.Name).ToList(),
-                JsonNode.Parse(json)!.AsObject().Select(member => member.Key).ToList(),
-                "The sample lacks a field of the table.");
+            string json = type == XahauTransactionType.SetManifest
+                ? $$$"""
+                    {"TransactionType":"SetManifest","Account":"{{{Two}}}","Fee":"2650","Sequence":0,"NetworkID":21337,
+                     "SigningPubKey":"","TxnSignature":"",{{{Manifest}}}}
+                    """
+                : $$$"""
+                    {"TransactionType":"EmitFailure","Account":"","Fee":"0","Sequence":0,"SigningPubKey":"",
+                     {{{EmitDetails}}},{{{Fields[type]}}}}
+                    """;
             List<string> unknown = new();
 
             XahauTransactionResponse read = JsonSerializer.Deserialize<XahauTransactionResponse>(
                 json, XahauJsonOptions.CreateStrict(unknown))!;
+            XahauTransactionResponse decoded = XahauBinary.ReadTransaction(XahauBinary.Encode(read));
 
             Assert.AreEqual("", string.Join(", ", unknown));
-            Assert.AreEqual($"{type}Response", read.GetType().Name, (read as XahauTransactionUnknown)?.DecodeError);
-            NetworkVectors.AssertSameFields(json, JsonSerializer.Serialize(read, XahauJsonOptions.Default), "JSON");
-
-            string blob = XahauBinary.Encode(read);
-            XahauTransactionResponse decoded = XahauBinary.ReadTransaction(blob);
-
-            Assert.AreEqual(read.GetType(), decoded.GetType(), (decoded as XahauTransactionUnknown)?.DecodeError);
+            Assert.AreEqual($"{type}Response", decoded.GetType().Name, (decoded as XahauTransactionUnknown)?.DecodeError);
             NetworkVectors.AssertSameFields(json, JsonSerializer.Serialize(decoded, XahauJsonOptions.Default), "bytes");
-            Assert.AreEqual(blob, XahauBinary.Encode(decoded));
-        }
-
-        /// <summary>A member that a transaction need not have, or that the node left out, is <c>null</c>.</summary>
-        [TestMethod]
-        [DynamicData(nameof(Types))]
-        public void TestURead_DoesNotNeedAnyFieldOfTheType(XahauTransactionType type)
-        {
-            XahauTransactionResponse read = NetworkVectors.Transaction($$$"""{"TransactionType":"{{{type}}}"}""");
-
-            Assert.AreEqual($"{type}Response", read.GetType().Name, (read as XahauTransactionUnknown)?.DecodeError);
-            Assert.AreEqual(
-                $$$"""{"TransactionType":"{{{type}}}"}""", JsonSerializer.Serialize(read, XahauJsonOptions.Default));
         }
 
         /// <summary>
@@ -190,6 +169,32 @@ namespace Xahau.Tests
                 new[] { true, false, false, false }, decoded.Hooks.Select(hook => hook.IsEmpty).ToArray());
             StringAssert.Contains(
                 JsonSerializer.Serialize(decoded, XahauJsonOptions.Default), "\"Hooks\":[{\"Hook\":{}},");
+        }
+
+        /// <summary>
+        /// Any member alone makes an element change its position, so a member that is added to the class and left out of
+        /// <see cref="SetHookEntry.IsEmpty"/> fails here.
+        /// </summary>
+        [TestMethod]
+        public void TestUSetHook_AnElementWithAnyMemberIsNotEmpty()
+        {
+            Assert.IsTrue(new SetHookEntry().IsEmpty);
+            List<PropertyInfo> members = typeof(SetHookEntry).GetProperties().Where(property => property.CanWrite).ToList();
+            Assert.AreNotEqual(0, members.Count);
+            foreach (PropertyInfo member in members)
+            {
+                Type type = Nullable.GetUnderlyingType(member.PropertyType) ?? member.PropertyType;
+                object value = type == typeof(string)
+                    ? "AB"
+                    : type.IsGenericType
+                        ? Activator.CreateInstance(typeof(List<>).MakeGenericType(type.GetGenericArguments()))!
+                        : Convert.ChangeType(1, type, CultureInfo.InvariantCulture);
+                SetHookEntry entry = new();
+
+                member.SetValue(entry, value);
+
+                Assert.IsFalse(entry.IsEmpty, member.Name);
+            }
         }
 
         [TestMethod]
@@ -234,11 +239,11 @@ namespace Xahau.Tests
             {
                 ImportResponse read = (ImportResponse)NetworkVectors.Transaction(vector.Json);
 
-                using JsonDocument proof = JsonDocument.Parse(read.BlobText!);
+                using JsonDocument proof = JsonDocument.Parse(read.GetBlobText()!);
                 Assert.IsTrue(proof.RootElement.TryGetProperty("ledger", out _), vector.ToString());
             }
-            Assert.IsNull(new ImportResponse { Blob = "FF" }.BlobText);
-            Assert.IsNull(new ImportResponse().BlobText);
+            Assert.IsNull(new ImportResponse { Blob = "FF" }.GetBlobText());
+            Assert.IsNull(new ImportResponse().GetBlobText());
         }
 
         [TestMethod]

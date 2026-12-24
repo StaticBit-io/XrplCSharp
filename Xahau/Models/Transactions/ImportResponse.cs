@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 using Xahau.Utils;
 
 namespace Xahau.Models.Transactions;
@@ -7,13 +5,15 @@ namespace Xahau.Models.Transactions;
 /// <summary>Takes over what a transaction did on the XRP Ledger, shown by a proof that its validators signed.</summary>
 public sealed class ImportResponse : XahauTransactionResponse
 {
-    /// <summary>The proof (XPOP): JSON as bytes in hex. It is not the bytes of the transaction.</summary>
+    /// <summary>The proof (XPOP): JSON as bytes in hex, up to 512 KiB. It is not the bytes of the transaction.</summary>
     public string? Blob { get; init; }
 
-    /// <summary>The publisher of the validator list that the proof is checked against, when the account is new.</summary>
+    /// <summary>
+    /// An account whose hooks are told of the import. It is not the sender and has to exist. With it, the import that
+    /// creates the account of the sender is not free.
+    /// </summary>
     public string? Issuer { get; init; }
 
-    /// <summary><see cref="Blob"/> as text; <c>null</c> when it is not valid UTF-8.</summary>
-    [JsonIgnore]
-    public string? BlobText => HexText.Decode(Blob);
+    /// <summary><see cref="Blob"/> as text, decoded at every call; <c>null</c> when it is not valid UTF-8.</summary>
+    public string? GetBlobText() => HexText.Decode(Blob);
 }

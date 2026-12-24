@@ -11,6 +11,6 @@ public sealed class URITokenBuyResponse : XahauTransactionResponse
     [JsonPropertyName("URITokenID")]
     public string? URITokenId { get; init; }
 
-    /// <summary>What the buyer pays, at least the price asked.</summary>
+    /// <summary>What the buyer pays: the asset of the price, and at least as much.</summary>
     public XahauAmount? Amount { get; init; }
 }
