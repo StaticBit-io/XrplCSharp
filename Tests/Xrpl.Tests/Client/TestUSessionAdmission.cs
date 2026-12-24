@@ -1564,7 +1564,7 @@ namespace Xrpl.Tests.ClientLib
             for (int i = 0; i < 200; i++)
             {
                 Volatile.Write(ref refuse, true);
-                Assert.AreSame(wrong, await FailureOf(connection.Connect(CancellationToken.None)));
+                Assert.AreSame(wrong, await FailureOf(connection.ChangeServer(node.Url)));
                 Volatile.Write(ref refuse, false);
 
                 bool looking = false;
