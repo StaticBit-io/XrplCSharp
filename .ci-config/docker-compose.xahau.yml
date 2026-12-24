@@ -1,0 +1,45 @@
+# Standalone Xahau node for the integration tests of the Xahau package.
+#
+# The other stands leave the project name to its default, the directory name, and so share one
+# project. This one has its own, so it can run next to them and be taken down without them.
+name: xahau-stand
+
+services:
+  xahaud:
+    build:
+      context: .
+      dockerfile: Dockerfile.xahaud
+    image: xahaud-release:local
+    container_name: xahaud-service
+    # The node starts from a prepared ledger, never with --start. A node with network id 21337
+    # that builds its own first ledger activates XahauGenesis in it, and that amendment disables
+    # the master key of rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh, the only funded account. In the
+    # prepared ledger the amendment is already enabled, so its activation never runs.
+    command: ["-a", "--ledgerfile", "/config/xahau-genesis.json"]
+    ports:
+      # Loopback only, as in docker-compose.ci.yml: both ports grant the admin role. The numbers
+      # leave 5005-5007 and 6006-6007 to the XRPL stands.
+      - "127.0.0.1:5105:5005"
+      - "127.0.0.1:6106:6006"
+    volumes:
+      - ./xahaud.cfg:/config/xahaud.cfg:ro
+      - ./xahaud-validators.txt:/config/xahaud-validators.txt:ro
+      - ./xahau-genesis.json:/config/xahau-genesis.json:ro
+
+  ledger-acceptor:
+    image: curlimages/curl:latest
+    container_name: xahaud-ledger-acceptor
+    depends_on:
+      - xahaud
+    entrypoint:
+      - sh
+      - -c
+      - |
+        sleep 3
+        while true; do
+          curl -s -X POST http://xahaud:5005/ \
+            -H "Content-Type: application/json" \
+            -d '{"method":"ledger_accept"}'
+          sleep 4
+        done
+    restart: unless-stopped
