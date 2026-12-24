@@ -77,26 +77,9 @@ namespace Xahau.Tests
 
                 ProtocolDefinitions definitions = XahauProtocol.Definitions;
                 return Difference(
-                    Plain(NodeJson.Normalize(node, definitions)),
+                    NodeJson.Normalize(node, definitions),
                     NodeJson.Normalize(XahauProtocol.Codec.Decode(vector.Blob), definitions),
                     "");
-            });
-
-        private static JsonNode Plain(JsonNode node)
-        {
-            string text = System.Text.RegularExpressions.Regex.Replace(
-                node.ToJsonString(),
-                "\"value\":\"([0-9]+e-?[0-9]+)\"",
-                m => "\"value\":\"" + decimal.Parse(m.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture).ToString("0.###############", System.Globalization.CultureInfo.InvariantCulture) + "\"");
-            return JsonNode.Parse(text)!;
-        }
-
-        [TestMethod]
-        public void TestUTemporary_EncodingTheNodeJsonGivesTheBytes()
-            => AssertEveryVector(vector =>
-            {
-                string blob = XahauProtocol.Codec.Encode(vector.Json);
-                return blob == vector.Blob ? null : $"node json encodes differently: {blob.Length} vs {vector.Blob.Length}";
             });
 
         [TestMethod]
