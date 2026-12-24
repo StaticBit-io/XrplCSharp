@@ -7,5 +7,5 @@ public sealed class OracleDeleteResponse : XahauTransactionResponse
 {
     /// <summary>The number of the oracle to remove.</summary>
     [JsonPropertyName("OracleDocumentID")]
-    public ushort? OracleDocumentId { get; init; }
+    public uint? OracleDocumentId { get; init; }
 }

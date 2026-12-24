@@ -115,6 +115,10 @@ namespace Xahau.Tests
             [XahauTransactionType.EnableAmendment] = $$$"""
                 "LedgerSequence":3,"Amendment":"{{{Hash}}}"
                 """,
+            [XahauTransactionType.SetFee] = """
+                "LedgerSequence":3,"BaseFee":"a","ReferenceFeeUnits":10,"ReserveBase":1000000,"ReserveIncrement":200000,
+                "BaseFeeDrops":"10","ReserveBaseDrops":"1000000","ReserveIncrementDrops":"200000"
+                """,
             [XahauTransactionType.UNLModify] = $$$"""
                 "UNLModifyDisabling":1,"LedgerSequence":3,"UNLModifyValidator":"{{{Key}}}"
                 """,
