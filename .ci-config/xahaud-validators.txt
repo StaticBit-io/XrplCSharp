@@ -1,0 +1,3 @@
+# A standalone node reads one section of this file: the publishers whose validator lists it
+# accepts in the proofs that Import carries. It trusts none until the tests bring their own.
+[import_vl_keys]
