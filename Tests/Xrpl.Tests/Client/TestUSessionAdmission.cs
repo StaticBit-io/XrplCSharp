@@ -412,6 +412,51 @@ namespace Xrpl.Tests.ClientLib
             CollectionAssert.DoesNotContain(log.Items.ToArray(), "connected");
         }
 
+        /// <summary>
+        /// The last attempt allowed has its socket open and waits for the verdict. The client must not
+        /// give up over its head.
+        /// </summary>
+        [TestMethod]
+        public async Task TestURetry_LastAttemptIsWaitedFor()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) =>
+                session.Index == 0 ? session.FailAsync(request, "slowDown") : Task.CompletedTask);
+            Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = 1;
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask, options);
+            Observed<string> log = Record(connection);
+            Task connect = connection.Connect(CancellationToken.None);
+            NodeSession last = await node.SessionAsync(1);
+            NodeRequest question = await last.ReceivedAsync("server_info");
+
+            // Far longer than the delay before the attempt that would be one too many.
+            await Task.Delay(200);
+            Assert.IsFalse(connect.IsCompleted);
+            CollectionAssert.DoesNotContain(log.Items.ToArray(), "Disconnected/ReconnectExhausted");
+
+            await last.AnswerAsync(question, RightNetwork);
+            await Within(connect);
+            await connection.Disconnect();
+        }
+
+        /// <summary>The step decides about a session that somebody has ended meanwhile.</summary>
+        [TestMethod]
+        public async Task TestUVerdictAboutAnEndedSession()
+        {
+            using ScriptedNode node = new ScriptedNode();
+            AdmittingConnection connection = new AdmittingConnection(node.Url);
+            connection.Step = (_, _) =>
+            {
+                RunElsewhere(() => connection.Disconnect());
+                return new ValueTask<SessionAdmission>(SessionAdmission.Rejected(new WrongNetworkException()));
+            };
+            Observed<string> log = Record(connection);
+
+            Assert.IsInstanceOfType<ClientDisconnectedException>(await FailureOf(connection.Connect(CancellationToken.None)));
+            Assert.IsInstanceOfType<ClientDisconnectedException>(await FailureOf(connection.Request(Command("later"))));
+            CollectionAssert.DoesNotContain(log.Items.ToArray(), "Disconnected/Rejected");
+        }
+
         [TestMethod]
         public async Task TestULateAnswerOfAnOldSession()
         {
@@ -699,11 +744,15 @@ namespace Xrpl.Tests.ClientLib
         }
 
         [TestMethod]
-        [DataRow(true)]
-        [DataRow(false)]
-        public async Task TestUAdmissionToken_OutlivesAccepted(bool atOnce)
+        [DataRow(true, false)]
+        [DataRow(false, false)]
+        [DataRow(true, true)]
+        public async Task TestUAdmissionToken_OutlivesAccepted(bool atOnce, bool changeServer)
         {
-            using ScriptedNode node = new ScriptedNode(AnswerAllBut());
+            // The node does not let go of the connection, so its close does not end the session.
+            TaskCompletionSource letGo = NewGate();
+            using ScriptedNode node = new ScriptedNode(AnswerAllBut()) { LettingGo = letGo.Task };
+            using ScriptedNode other = new ScriptedNode(AnswerAllBut());
             AdmittingConnection connection = new AdmittingConnection(node.Url);
             CancellationToken token = default;
             ISessionRequests? requests = null;
@@ -719,15 +768,18 @@ namespace Xrpl.Tests.ClientLib
             Assert.IsFalse(token.IsCancellationRequested);
             Assert.IsFalse(token.WaitHandle.WaitOne(0), "the source is disposed");
             TaskCompletionSource over = NewGate();
-            token.Register(over.SetResult);
+            token.Register(() => over.TrySetResult());
             JsonElement answer = await Within(requests!.SendAsync("b", new JsonObject { ["x"] = 1 }, CancellationToken.None));
             Assert.AreEqual(JsonValueKind.Object, answer.ValueKind);
             Assert.IsFalse(over.Task.IsCompleted);
 
-            await Within(connection.Disconnect());
+            ISessionRequests first = requests;
+            await Within(changeServer ? connection.ChangeServer(other.Url) : connection.Disconnect());
             await Within(over.Task);
-            Assert.IsInstanceOfType<DisconnectedException>(await FailureOf(requests.SendAsync("c", null, CancellationToken.None)));
+            Assert.IsInstanceOfType<DisconnectedException>(await FailureOf(first.SendAsync("c", null, CancellationToken.None)));
             Assert.AreEqual("a,b", (await node.SessionAsync(0)).Commands);
+            letGo.SetResult();
+            await connection.Disconnect();
 
             static async ValueTask<SessionAdmission> AcceptLaterAsync()
             {
@@ -1006,8 +1058,9 @@ namespace Xrpl.Tests.ClientLib
             using ScriptedNode node = new ScriptedNode(AnswerAllBut("server_info"));
             AdmittingConnection connection = new AdmittingConnection(node.Url);
             TaskCompletionSource<SessionAdmission> verdict = new TaskCompletionSource<SessionAdmission>();
+            TaskCompletionSource over = NewGate();
             ISessionRequests? requests = null;
-            connection.Step = (session, _) =>
+            connection.Step = (session, token) =>
             {
                 if (requests is not null)
                 {
@@ -1015,12 +1068,15 @@ namespace Xrpl.Tests.ClientLib
                 }
 
                 requests = session;
+                token.Register(() => over.TrySetResult());
                 return new ValueTask<SessionAdmission>(verdict.Task);
             };
             Observed<string> log = Record(connection);
             Observed<Exception> seen = new Observed<Exception>();
             connection.OnDisconnect += async (_, _) =>
             {
+                // The close waits for this handler, so nothing that comes after it can end the session.
+                await Within(over.Task);
                 verdict.TrySetResult(SessionAdmission.Accepted);
                 seen.Add(await FailureOf(requests!.SendAsync("x", null, CancellationToken.None)));
                 if (handlerThrows)
@@ -1202,7 +1258,10 @@ namespace Xrpl.Tests.ClientLib
             closing.SetResult();
             manager.Release.TrySetResult();
             await connection.Disconnect();
-            Assert.IsTrue(log.Items.Count(entry => entry.StartsWith("ended", StringComparison.Ordinal)) <= node.Sessions.Items.Count);
+            Assert.IsTrue(
+                log.Items.Count(entry => entry.StartsWith("ended", StringComparison.Ordinal)) <=
+                log.Items.Count(entry => entry.StartsWith("connected", StringComparison.Ordinal)),
+                string.Join(" ", log.Items));
         }
 
         [TestMethod]
@@ -1376,7 +1435,10 @@ namespace Xrpl.Tests.ClientLib
             ReconnectBaseDelay = TimeSpan.FromMilliseconds(5),
             ReconnectMaxDelay = TimeSpan.FromMilliseconds(20),
             ConnectionAttemptTimeout = Observed<string>.Limit,
-            ConnectionAcquisitionTimeout = Observed<string>.Limit,
+
+            // Longer than the tests wait: when this one expires, the client looks at the connection once
+            // more and may report success, which would hide that nobody woke the caller.
+            ConnectionAcquisitionTimeout = Observed<string>.Limit * 3,
             RequestTimeout = Observed<string>.Limit,
             UseCustomPing = false,
         };
