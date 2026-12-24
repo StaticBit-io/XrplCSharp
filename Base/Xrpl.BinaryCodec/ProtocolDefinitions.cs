@@ -15,8 +15,11 @@ namespace Xrpl.BinaryCodec
     /// </summary>
     /// <remarks>
     /// <see cref="Xrpl"/> wraps the process-wide tables of this library (<see cref="Field.Values"/> and the others) and
-    /// is therefore as changeable as they are. A set made by <see cref="Parse"/> does not change and shares no field,
-    /// type or code object with those tables.
+    /// is therefore as changeable as their entries are. It keeps the table instances it saw when it was first used:
+    /// replacing a public <c>Values</c> member afterwards, such as <see cref="TransactionType.Values"/>, does not
+    /// change this set.
+    /// A set made by <see cref="Parse"/> does not change and shares no field, type or code object with those tables.
+    /// It does share the <see cref="FieldType"/> objects, which it only reads.
     /// </remarks>
     public sealed class ProtocolDefinitions
     {
@@ -49,7 +52,7 @@ namespace Xrpl.BinaryCodec
         /// <summary>Code of the native currency.</summary>
         public string NativeCurrencyCode => _rules.NativeCurrencyCode;
 
-        /// <summary>Finds a field by its name.</summary>
+        /// <summary>Finds a field by its name. Every <c>TryGet</c> method answers <c>false</c> for a <c>null</c> name.</summary>
         public bool TryGetField(string name, out Field field) => _fields.TryGet(name, out field);
 
         /// <summary>
@@ -94,8 +97,10 @@ namespace Xrpl.BinaryCodec
         /// </remarks>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         /// <exception cref="ProtocolDefinitionsException">
-        /// The file is not readable, a section or a property is missing, a type is unknown, a name or a code is
-        /// repeated or out of range, or the native currency code differs from the rules.
+        /// The file is not readable; a section or a property is missing, or a section or a name is empty; the type of
+        /// a field is unknown or absent from <c>TYPES</c>; a name or a code is repeated or out of range; an ordinary
+        /// field is marked as not serialized; a decimal field of the rules is not a UInt64 field of the file; or the
+        /// native currency code differs from the rules.
         /// </exception>
         public static ProtocolDefinitions Parse(string json, ProtocolRules rules)
         {
@@ -157,7 +162,14 @@ namespace Xrpl.BinaryCodec
             }
 
             public bool TryGet(string name, out T item)
-                => _static != null ? _static.TryGet(name, out item) : _byName.TryGetValue(name, out item);
+            {
+                if (name == null)
+                {
+                    item = null;
+                    return false;
+                }
+                return _static != null ? _static.TryGet(name, out item) : _byName.TryGetValue(name, out item);
+            }
 
             public bool TryGet(int code, out T item)
                 => _static != null ? _static.TryGet(code, out item) : _byCode.TryGetValue(code, out item);
@@ -241,11 +253,13 @@ namespace Xrpl.BinaryCodec
                 {
                     Dictionary<string, JsonElement> sections = Members(document.RootElement, "The definitions");
                     CheckNativeCurrency(sections, rules);
-                    CheckTypeCodes(Section(sections, "TYPES"));
+                    HashSet<string> listedTypes = ReadTypes(Section(sections, "TYPES"));
+                    Table<Field> fields = ReadFields(Section(sections, "FIELDS"), listedTypes);
+                    CheckDecimalFields(fields, rules);
 
                     return new ProtocolDefinitions(
                         rules,
-                        ReadFields(Section(sections, "FIELDS")),
+                        fields,
                         ReadCodes(sections, "TRANSACTION_TYPES", -1, ushort.MaxValue, TransactionType.CreateUnregistered),
                         ReadCodes(sections, "LEDGER_ENTRY_TYPES", -1, ushort.MaxValue, LedgerEntryType.CreateUnregistered),
                         ReadCodes(sections, "TRANSACTION_RESULTS", short.MinValue, byte.MaxValue, EngineResult.CreateUnregistered));
@@ -292,13 +306,40 @@ namespace Xrpl.BinaryCodec
 
             // The codec takes type codes from its own FieldType objects, so a file that numbers a type differently
             // describes a format this library cannot write.
-            private static void CheckTypeCodes(JsonElement types)
+            private static HashSet<string> ReadTypes(JsonElement types)
             {
+                var listed = new HashSet<string>(StringComparer.Ordinal);
                 foreach (KeyValuePair<string, JsonElement> pair in Members(types, "TYPES"))
                 {
+                    CheckName(pair.Key, "TYPES");
                     int code = Integer(pair.Value, $"The type '{pair.Key}'");
                     if (FieldTypes.TryGetValue(pair.Key, out FieldType type) && type.Ordinal != code)
                         throw new ProtocolDefinitionsException($"The type '{pair.Key}' has the code {code}, expected {type.Ordinal}.");
+                    listed.Add(pair.Key);
+                }
+                CheckNotEmpty(listed.Count, "TYPES");
+                return listed;
+            }
+
+            private static void CheckName(string name, string section)
+            {
+                if (name.Length == 0)
+                    throw new ProtocolDefinitionsException($"{section} has an entry with an empty name.");
+            }
+
+            private static void CheckNotEmpty(int count, string section)
+            {
+                if (count == 0)
+                    throw new ProtocolDefinitionsException($"The section '{section}' is empty.");
+            }
+
+            // A misspelled name would otherwise leave the field hexadecimal without a word.
+            private static void CheckDecimalFields(Table<Field> fields, ProtocolRules rules)
+            {
+                foreach (string name in rules.DecimalUInt64Fields)
+                {
+                    if (!fields.TryGet(name, out Field field) || field.Type != FieldType.Uint64)
+                        throw new ProtocolDefinitionsException($"The rules name '{name}' as a decimal field, and the definitions have no UInt64 field of that name.");
                 }
             }
 
@@ -315,20 +356,25 @@ namespace Xrpl.BinaryCodec
                     throw new ProtocolDefinitionsException($"{section} is not a JSON object.");
 
                 // Repeated names are caught by the table, which reports them like repeated codes.
+                int count = 0;
                 foreach (JsonProperty property in element.EnumerateObject())
                 {
+                    CheckName(property.Name, section);
+                    count++;
                     int code = Integer(property.Value, $"{section} '{property.Name}'");
                     if (code < minimum || code > maximum)
                         throw new ProtocolDefinitionsException($"{section} '{property.Name}' has the code {code}, out of range.");
                     table.Add(create(property.Name, code));
                 }
+                CheckNotEmpty(count, section);
                 return table;
             }
 
-            private static Table<Field> ReadFields(JsonElement fields)
+            private static Table<Field> ReadFields(JsonElement fields, HashSet<string> listedTypes)
             {
                 if (fields.ValueKind != JsonValueKind.Array)
                     throw new ProtocolDefinitionsException("FIELDS is not a JSON array.");
+                CheckNotEmpty(fields.GetArrayLength(), "FIELDS");
 
                 var table = new Table<Field>();
                 var markers = new HashSet<string>(StringComparer.Ordinal);
@@ -341,8 +387,9 @@ namespace Xrpl.BinaryCodec
                     }
 
                     string name = entry[0].GetString();
+                    CheckName(name, "FIELDS");
                     Dictionary<string, JsonElement> properties = Members(entry[1], $"The field '{name}'");
-                    Field field = ReadField(name, properties);
+                    Field field = ReadField(name, properties, listedTypes);
                     bool isMarker = name == ObjectEndMarker || name == ArrayEndMarker;
                     if (isMarker)
                         markers.Add(name);
@@ -359,7 +406,7 @@ namespace Xrpl.BinaryCodec
             private static Field EndMarker(string name, FieldType type)
                 => Field.CreateUnregistered(name, 1, type, isSigningField: true, isSerialised: true);
 
-            private static Field ReadField(string name, Dictionary<string, JsonElement> properties)
+            private static Field ReadField(string name, Dictionary<string, JsonElement> properties, HashSet<string> listedTypes)
             {
                 JsonElement Property(string property)
                     => properties.TryGetValue(property, out JsonElement value)
@@ -377,6 +424,8 @@ namespace Xrpl.BinaryCodec
                 JsonElement typeName = Property("type");
                 if (typeName.ValueKind != JsonValueKind.String || !FieldTypes.TryGetValue(typeName.GetString(), out FieldType type))
                     throw new ProtocolDefinitionsException($"The field '{name}' has the unknown type {typeName.GetRawText()}.");
+                if (!listedTypes.Contains(typeName.GetString()))
+                    throw new ProtocolDefinitionsException($"The type {typeName.GetRawText()} of the field '{name}' is not listed in TYPES.");
 
                 int nth = Integer(Property("nth"), $"'nth' of the field '{name}'");
                 bool isVlEncoded = Flag("isVLEncoded");
@@ -394,13 +443,18 @@ namespace Xrpl.BinaryCodec
                 if (ServiceFields.Contains(name))
                     return Field.CreateUnregistered(name, nth, type, isSigningField: false, isSerialised: false);
 
+                // The serializer leaves such a field out without an error, so a wrong flag would sign a transaction
+                // that lacks it.
+                if (!isSerialised)
+                    throw new ProtocolDefinitionsException($"The field '{name}' is marked as not serialized.");
+
                 if (nth <= 0 || nth > byte.MaxValue || type.Ordinal <= 0 || type.Ordinal > byte.MaxValue)
                 {
                     throw new ProtocolDefinitionsException(
                         $"The field '{name}' cannot be written: type {type.Name}, number {nth}.");
                 }
 
-                Field field = Field.CreateUnregistered(name, nth, type, isSigningField, isSerialised);
+                Field field = Field.CreateUnregistered(name, nth, type, isSigningField, isSerialised: true);
                 if (field.IsVlEncoded != isVlEncoded)
                     throw new ProtocolDefinitionsException($"'isVLEncoded' of the field '{name}' contradicts its type {type.Name}.");
                 return field;

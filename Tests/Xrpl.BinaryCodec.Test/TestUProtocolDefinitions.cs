@@ -138,8 +138,15 @@ namespace XrplTests.BinaryCodecLib
             static void AssertMarker(Field marker, byte header)
             {
                 Assert.IsTrue(marker.IsSerialised, marker.Name);
-                CollectionAssert.AreEqual(new[] { header }, marker.Header, marker.Name);
+                CollectionAssert.AreEqual(new[] { header }, WrittenHeader(marker), marker.Name);
             }
+        }
+
+        private static byte[] WrittenHeader(Field field)
+        {
+            var bytes = new BytesList();
+            new BinarySerializer(bytes).AddFieldHeader(field);
+            return bytes.ToBytes();
         }
 
         [TestMethod]
@@ -268,6 +275,82 @@ namespace XrplTests.BinaryCodecLib
             var so = new StObject();
             so.Fields[flags] = new Uint32(1u);
             CollectionAssert.AreEqual(new byte[] { 0x22, 0, 0, 0, 1 }, so.ToBytes());
+        }
+
+        [TestMethod]
+        public void TestUParsedHeaders_DoNotComeFromThePublicArrays()
+        {
+            ProtocolDefinitions xahau = ParseXahau();
+            List<Field> parsed = XahauFile()["FIELDS"]!.AsArray()
+                .Select(entry => Get(xahau, entry![0]!.GetValue<string>()))
+                .ToList();
+            foreach (Field field in parsed)
+                Array.Fill(field.Header, (byte)0xAA);
+
+            var lengths = new HashSet<int>();
+            foreach (Field field in parsed.Concat(Field.Values).Where(f => f.IsSerialised))
+            {
+                byte[] expected = HeaderOf(field.Type.Ordinal, field.NthOfType);
+                CollectionAssert.AreEqual(expected, WrittenHeader(field), field.Name);
+                lengths.Add(expected.Length);
+            }
+
+            CollectionAssert.AreEquivalent(new[] { 1, 2, 3 }, lengths.ToList());
+
+            // The XRPL format's field ID encoding, written apart from the codec's.
+            static byte[] HeaderOf(int type, int nth)
+            {
+                if (type < 16 && nth < 16)
+                    return new[] { (byte)(type * 16 + nth) };
+                if (type < 16)
+                    return new[] { (byte)(type * 16), (byte)nth };
+                if (nth < 16)
+                    return new[] { (byte)nth, (byte)type };
+                return new byte[] { 0, (byte)type, (byte)nth };
+            }
+        }
+
+        [TestMethod]
+        public void TestUTryGet_ANullNameIsNotFound()
+        {
+            foreach (ProtocolDefinitions definitions in new[] { ProtocolDefinitions.Xrpl, ParseXahau() })
+            {
+                Assert.IsFalse(definitions.TryGetField(null!, out Field field));
+                Assert.IsNull(field);
+                Assert.IsFalse(definitions.TryGetTransactionType(null!, out int _));
+                Assert.IsFalse(definitions.TryGetLedgerEntryType(null!, out int _));
+                Assert.IsFalse(definitions.TryGetTransactionResult(null!, out int _));
+            }
+        }
+
+        [TestMethod]
+        [DataRow("MaximumAmuont", DisplayName = "a misspelled name")]
+        [DataRow("Flags", DisplayName = "a field of another type")]
+        public void TestUParse_RejectsADecimalFieldThatIsNotAUInt64Field(string name)
+        {
+            var rules = new ProtocolRules("XAH", new[] { name }, namedPermissions: false);
+
+            ProtocolDefinitionsException error = Assert.ThrowsExactly<ProtocolDefinitionsException>(
+                () => ProtocolDefinitions.Parse(ReadFixture("XahauDefinitions.json"), rules));
+
+            StringAssert.Contains(error.Message, $"'{name}'");
+        }
+
+        [TestMethod]
+        public void TestUParse_RejectsEmptyNamesAndSections()
+        {
+            AssertRefused(f => f["TYPES"]!.AsObject().Remove("Hash256"), "not listed in TYPES");
+            AssertRefused(f => f["TYPES"] = new JsonObject(), "'TYPES' is empty");
+            AssertRefused(f => f["FIELDS"] = new JsonArray(), "'FIELDS' is empty");
+            AssertRefused(f => f["TRANSACTION_TYPES"] = new JsonObject(), "'TRANSACTION_TYPES' is empty");
+            AssertRefused(f => f["LEDGER_ENTRY_TYPES"] = new JsonObject(), "'LEDGER_ENTRY_TYPES' is empty");
+            AssertRefused(f => f["TRANSACTION_RESULTS"] = new JsonObject(), "'TRANSACTION_RESULTS' is empty");
+
+            AssertRefused(f => f["TYPES"]![""] = 2, "TYPES has an entry with an empty name");
+            AssertRefused(f => f["FIELDS"]!.AsArray().Add((JsonNode)FieldEntry("", "UInt32", 200)), "FIELDS has an entry with an empty name");
+            AssertRefused(f => f["TRANSACTION_TYPES"]![""] = 200, "TRANSACTION_TYPES has an entry with an empty name");
+            AssertRefused(f => f["LEDGER_ENTRY_TYPES"]![""] = 200, "LEDGER_ENTRY_TYPES has an entry with an empty name");
+            AssertRefused(f => f["TRANSACTION_RESULTS"]![""] = 250, "TRANSACTION_RESULTS has an entry with an empty name");
         }
 
         [TestMethod]
