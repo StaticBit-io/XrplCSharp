@@ -33,8 +33,8 @@ namespace Xrpl.Core
     /// numbers, a text or a private key given as a <see cref="string"/> stays in memory until the
     /// garbage collector reuses it, and entropy given as an array belongs to the caller, who can
     /// clear it. An Ed25519 signature leaves the SHA-512 of the key and its nonce, either of which is
-    /// enough to forge signatures, in arrays the Ed25519 library does not clear; for secp256k1 the scalar and the
-    /// nonce are cleared. The short-lived arrays of the factories and of <see cref="Sign"/> are not
+    /// enough to forge signatures, in arrays the Ed25519 library does not clear; for
+    /// secp256k1 the scalar and the nonce are cleared. The short-lived arrays of the factories and of <see cref="Sign"/> are not
     /// pinned: the garbage collector may have copied one before it was cleared. Out of reach are also
     /// the temporary strings and buffers inside the decoders and key derivation functions, the state of
     /// the hash functions, the BIP-32 nodes between a mnemonic and its key, and pages the operating
