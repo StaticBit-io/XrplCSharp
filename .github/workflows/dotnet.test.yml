@@ -64,6 +64,42 @@ jobs:
     - name: Test Unit
       run: dotnet test --no-build --verbosity normal --settings test.runsettings --filter "TestU"
 
+  compatibility:
+    # The three published packages must stay compatible with their published versions: pack
+    # validates the public API, and the script runs an application compiled against the published
+    # package on the assemblies built here.
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    # A key of its own: this job restores only part of the solution, and under the shared
+    # prefix it could save that partial cache first and have the other jobs restore it.
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: compatibility-nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: compatibility-nuget-${{ runner.os }}-
+    - name: Build
+      id: build
+      run: dotnet build Xrpl/Xrpl.csproj -c Release
+    - name: Validate the packages against the published ones
+      run: |
+        # All three are packed even after a failure, so one run reports every break.
+        status=0
+        dotnet pack Xrpl/Xrpl.csproj -c Release --no-build || status=1
+        dotnet pack Base/Xrpl.BinaryCodec/Xrpl.BinaryCodec.csproj -c Release --no-build || status=1
+        dotnet pack Base/Xrpl.Keypairs/Xrpl.Keypairs.csproj -c Release --no-build || status=1
+        exit $status
+    # Runs after a failed validation too: the two checks see different breaks.
+    - name: Run the published consumer on these assemblies
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: bash .ci-config/check-published-consumer.sh
+
   stand-image:
     # Keeps the stand image's layers in the GitHub Actions cache of dev, the one cache the
     # merge queue's integration shards can read. The integration suite skips the push to dev,
