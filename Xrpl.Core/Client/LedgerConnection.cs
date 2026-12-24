@@ -316,21 +316,45 @@ public abstract partial class LedgerConnection
     /// <para>
     /// Completed with a value rather than an exception: nobody may be waiting, and a faulted task
     /// with no observer is an unobserved exception. The reason is built at the throw site, where it
-    /// already was.
+    /// already was. The one exception is the refusal of a session, and it is handed over as the
+    /// value: see <see cref="ReadySignal"/>.
     /// </para>
     /// </remarks>
-    private TaskCompletionSource<bool> _connectionReady = NewReadySignal();
+    private ReadySignal _connectionReady = new ReadySignal();
 
-    /// <remarks>
-    /// <c>RunContinuationsAsynchronously</c> is not optional: the signal is completed from inside
-    /// the critical sections that move the connection, and without it every parked waiter would
-    /// resume inline there - the same defect as issue #177, in a new place.
-    /// </remarks>
     /// <summary>The longest single wait <see cref="Task.WaitAsync(TimeSpan)"/> accepts.</summary>
     private static readonly TimeSpan MaxSignalWait = TimeSpan.FromMilliseconds(int.MaxValue);
 
-    private static TaskCompletionSource<bool> NewReadySignal() =>
-        new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>
+    /// One change of the connection, linked to the next one.
+    /// </summary>
+    /// <remarks>
+    /// The link is there for a caller who resumes late. He waited when the session was refused, so the
+    /// refusal is his answer, even if a status handler has moved the client to a good server before he
+    /// runs again. The state he would read then says "connected"; the signals he follows from the one
+    /// he slept on still hold what happened. Only waiters hold old signals, so the chain lives as
+    /// long as the slowest of them.
+    /// </remarks>
+    private sealed class ReadySignal
+    {
+        // RunContinuationsAsynchronously is not optional: the signal is completed from inside the
+        // critical sections that move the connection, and without it every parked waiter would
+        // resume inline there - the same defect as issue #177, in a new place.
+        private readonly TaskCompletionSource<SessionRejectedException?> _completion =
+            new TaskCompletionSource<SessionRejectedException?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes with the refusal of a session, or with null for any other change.</summary>
+        public Task<SessionRejectedException?> Task => _completion.Task;
+
+        /// <summary>The signal for the change after this one. Set once this one is completed.</summary>
+        public ReadySignal? Next { get; private set; }
+
+        public void Complete(ReadySignal next, SessionRejectedException? rejection)
+        {
+            Next = next;
+            _completion.TrySetResult(rejection);
+        }
+    }
 
     /// <summary>
     /// Wakes everyone waiting for the connection, so they re-read the state, and arms a fresh
@@ -345,16 +369,15 @@ public abstract partial class LedgerConnection
     /// same critical section that completes it, a waiter either holds one that is about to be
     /// completed or takes the next one on its following pass.
     /// </remarks>
-    private void WakeConnectionWaiters()
+    /// <param name="rejection">The refusal everyone waiting is to be told, if that is the change.</param>
+    private void WakeConnectionWaiters(SessionRejectedException? rejection = null)
     {
-        TaskCompletionSource<bool> waking;
         lock (_transitionLock)
         {
-            waking = _connectionReady;
-            _connectionReady = NewReadySignal();
+            ReadySignal waking = _connectionReady;
+            _connectionReady = new ReadySignal();
+            waking.Complete(_connectionReady, rejection);
         }
-
-        waking.TrySetResult(true);
     }
 
     /// <summary>
@@ -378,6 +401,26 @@ public abstract partial class LedgerConnection
     private sealed record ConnectHandlerFailure(string Message, int Failures, Exception? Error);
 
     /// <summary>
+    /// The refusal of a session the client stopped with, or null. Written under
+    /// <see cref="_transitionLock"/>.
+    /// </summary>
+    /// <remarks>
+    /// Only <c>Connect()</c> and <c>ChangeServer</c> clear it. A <c>Disconnect()</c> after a refusal
+    /// does not: the server is still the wrong one, and that is what a later caller has to know.
+    /// </remarks>
+    private SessionRejectedException? _rejected;
+
+    /// <summary>
+    /// The generation that ended with a close after which the client does not reconnect.
+    /// </summary>
+    /// <remarks>
+    /// Recorded together with the end of the session, long before the ending is announced: consumer
+    /// handlers run in between. The reconnect loop wakes at once when the session it waits for
+    /// ends, and without this it would dial again behind the back of that announcement.
+    /// </remarks>
+    private long _closedForGoodGeneration = NoGeneration;
+
+    /// <summary>
     /// The exception for "the client is not connected because it was taken down", with the cause
     /// filled in.
     /// </summary>
@@ -399,6 +442,11 @@ public abstract partial class LedgerConnection
     /// <remarks>Must be called with <see cref="_transitionLock"/> held.</remarks>
     private NotConnectedException DisconnectedBecauseLocked(string disconnectedMessage)
     {
+        if (_rejected is not null)
+        {
+            return _rejected;
+        }
+
         ConnectHandlerFailure? gaveUp = _connectHandlerGaveUp;
 
         return gaveUp is null
@@ -433,6 +481,12 @@ public abstract partial class LedgerConnection
     /// </remarks>
     private NotConnectedException? StoppedBecauseLocked()
     {
+        // Asked first: a refusal is true from the moment it is recorded, before it is announced.
+        if (_rejected is not null)
+        {
+            return _rejected;
+        }
+
         if (_stoppedGeneration != _generation)
         {
             return null;
@@ -440,7 +494,9 @@ public abstract partial class LedgerConnection
 
         return _stoppedReason switch
         {
-            ConnectionStopReason.UserDisconnected or ConnectionStopReason.ConnectHandlerFailed =>
+            ConnectionStopReason.UserDisconnected or
+            ConnectionStopReason.ConnectHandlerFailed or
+            ConnectionStopReason.Rejected =>
                 DisconnectedBecauseLocked("Client has been disconnected. Call Connect() to reconnect."),
 
             ConnectionStopReason.ReconnectExhausted => new ReconnectExhaustedException(
@@ -665,13 +721,15 @@ public abstract partial class LedgerConnection
 
     /// <summary>
     /// What <see cref="TakeOver"/> hands the new owner: its generation, the session and socket it
-    /// took from the previous one, and the exit of the message processor that went with them.
+    /// took from the previous one, the exit of the message processor that went with them, and the
+    /// signal of the first change after the takeover.
     /// </summary>
     private readonly record struct Takeover(
         long Generation,
         ConnectionSession? Session,
         WebSocketClient? Socket,
-        Task ProcessorExit);
+        Task ProcessorExit,
+        ReadySignal Signal);
 
     /// <summary>
     /// Whether <paramref name="generation"/> is still the transition in charge of the connection.
@@ -774,6 +832,11 @@ public abstract partial class LedgerConnection
         // deciding whether to fail over to another server.
         _connectHandlerGaveUp = _permanentlyDisconnected ? handlerFailure : null;
 
+        if (kind is TransitionKind.Connect or TransitionKind.ChangeServer)
+        {
+            _rejected = null;
+        }
+
         // The global intentional-disconnect flag follows the generation: set by a disconnect,
         // cleared by anything that connects. It used to be cleared only by OnceOpen and by
         // ChangeServer, so a Connect() after a Disconnect() ran with it still set, and a failure of
@@ -801,12 +864,13 @@ public abstract partial class LedgerConnection
             generation,
             session,
             socket,
-            AwaitMessageProcessorExitAsync(detached.processorTask, detached.processorCts));
+            AwaitMessageProcessorExitAsync(detached.processorTask, detached.processorCts),
+            _connectionReady);
     }
 
     /// <summary>
-    /// Takes the session and socket out of their fields. Must be called with
-    /// <see cref="_transitionLock"/> held.
+    /// Takes the session and socket out of their fields and ends the session, admitted or not.
+    /// Must be called with <see cref="_transitionLock"/> held.
     /// </summary>
     /// <remarks>
     /// Nothing is taken when there is no socket: the session then belongs to whoever took the
@@ -829,6 +893,7 @@ public abstract partial class LedgerConnection
         lock (_sessionLock)
         {
             session = _activeSession;
+            session?.End();
             if (retireSession)
             {
                 session?.MarkAsRetiring();
@@ -966,13 +1031,19 @@ public abstract partial class LedgerConnection
     /// the only way to compile, so the next one cannot be forgotten - it can only be wrong, which
     /// is a smaller and more visible mistake.
     /// </param>
+    /// <param name="onlyWhileLive">
+    /// The session this status speaks for, when it says that the client is connected. An automatic
+    /// reconnect keeps the generation, so the generation alone would let a slow
+    /// <c>OnConnected</c> handler of the previous session announce the next one before it is admitted.
+    /// </param>
     private void SetConnectionState(
         XrpConnectionState newState,
         string message,
         long announcingGeneration,
         ConnectionCloseSeverity severity = ConnectionCloseSeverity.Info,
         ReconnectInfo? reconnect = null,
-        ConnectionStopReason stopReason = ConnectionStopReason.None)
+        ConnectionStopReason stopReason = ConnectionStopReason.None,
+        ConnectionSession? onlyWhileLive = null)
     {
         bool stateChanged = false;
         bool suppressed = false;
@@ -1003,7 +1074,9 @@ public abstract partial class LedgerConnection
                              stopReason == ConnectionStopReason.None &&
                              newState != XrpConnectionState.Connected;
 
-            if (_generation != announcingGeneration || sealedOff)
+            if (_generation != announcingGeneration ||
+                sealedOff ||
+                (onlyWhileLive is not null && !IsLiveLocked(onlyWhileLive)))
             {
                 suppressed = true;
             }
@@ -1136,7 +1209,7 @@ public abstract partial class LedgerConnection
         SessionEndReason reason,
         string description)
     {
-        // A session that never got a connected socket carries nothing to lose, and its close
+        // A session that was never admitted carries nothing to lose, and its close
         // callback would otherwise announce an end for every failed retry.
         if (session?.IsOpened != true)
         {
@@ -1275,7 +1348,7 @@ public abstract partial class LedgerConnection
         Interlocked.Exchange(ref _connectHandlerFailures, value: 0);
 
         await ConnectCoreAsync(generation, cancellationToken);
-        await WaitForConnectionAsync(CoreOptions.ConnectionAcquisitionTimeout, cancellationToken);
+        await WaitForConnectionFromAsync(takeover.Signal, CoreOptions.ConnectionAcquisitionTimeout, cancellationToken);
 
         // Connected - but a later ChangeServer that took over during the wait connected to its own
         // server, and this call's is not where the client is.
@@ -1472,7 +1545,7 @@ public abstract partial class LedgerConnection
             // failure started a second loop, whose first attempt retired the live socket and
             // opened another - one reconnect became two, with a RestoringConnection reported on a
             // healthy client.
-            if (IsConnected())
+            if (ShouldBeConnected())
             {
                 _isFastReconnectActive = false;
                 Debug.WriteLine($"{DateTime.Now}Fast reconnect settled by the reconnect loop: {ex.Message}");
@@ -1490,6 +1563,13 @@ public abstract partial class LedgerConnection
                 return;
             }
 
+            // The node closed this connection for good; the close announces that, or has already.
+            if (IsClosedForGood(generation))
+            {
+                _isFastReconnectActive = false;
+                return;
+            }
+
             // Start the loop BEFORE notifying: SetConnectionState calls into consumer code, and an
             // exception from a handler must not cost us the reconnect loop. Ordering matters more
             // than the message here - without the loop the client never comes back.
@@ -1504,9 +1584,24 @@ public abstract partial class LedgerConnection
         }
     }
 
+    /// <summary>
+    /// Whether the socket is open. The session on it may still wait for its admission, and requests
+    /// with it.
+    /// </summary>
     public bool IsConnected() => State() == WebSocketState.Open;
 
-    public async Task WaitForConnectionAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    public Task WaitForConnectionAsync(TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        WaitForConnectionFromAsync(signal: null, timeout, cancellationToken);
+
+    /// <summary>
+    /// <see cref="WaitForConnectionAsync"/> for a caller whose wait began earlier: at
+    /// <paramref name="signal"/>. A session refused since then is his answer, whatever has happened
+    /// after it. Null when the wait begins now.
+    /// </summary>
+    private async Task WaitForConnectionFromAsync(
+        ReadySignal? signal,
+        TimeSpan? timeout,
+        CancellationToken cancellationToken)
     {
         // No fast path on IsConnected() here. The loop below answers the same question one lock
         // later and answers it with the rest of the state in hand, which is the whole difference:
@@ -1548,13 +1643,19 @@ public abstract partial class LedgerConnection
             // several of them at once. Read outside it they can be a mixture from two transitions,
             // and - since this wait no longer polls - a decision made on such a mixture is not
             // corrected a tick later but stands until the timeout.
-            Task ready;
             bool connected;
             NotConnectedException? terminal = null;
             lock (_transitionLock)
             {
-                ready = _connectionReady.Task;
-                connected = IsConnected();
+                // Followed from the signal this caller slept on, not read afresh: see ReadySignal.
+                signal ??= _connectionReady;
+                while (signal.Task.IsCompleted && terminal == null)
+                {
+                    terminal = signal.Task.Result;
+                    signal = signal.Next!;
+                }
+
+                connected = ShouldBeConnected();
 
                 // These two are asked whether or not a socket happens to be open, and that is the
                 // opposite of the order this used to have. The give-up path rejects the requests
@@ -1569,7 +1670,11 @@ public abstract partial class LedgerConnection
                 // Re-checked on every pass, not only on entry: the client can be disconnected
                 // while a caller is already waiting here - a user Disconnect(), or the client
                 // giving up on a permanently failing OnConnected handler.
-                if (_permanentlyDisconnected)
+                if (terminal != null)
+                {
+                    // Refused while this caller waited.
+                }
+                else if (_permanentlyDisconnected)
                 {
                     terminal = DisconnectedBecauseLocked(
                         "Client has been disconnected. Call Connect() to reconnect.");
@@ -1681,7 +1786,7 @@ public abstract partial class LedgerConnection
 
             try
             {
-                await ready.WaitAsync(waitSlice, cancellationToken);
+                await signal.Task.WaitAsync(waitSlice, cancellationToken);
             }
             catch (System.TimeoutException)
             {
@@ -1709,7 +1814,9 @@ public abstract partial class LedgerConnection
     /// <see cref="ConnectionWaitOutcome.ReconnectExhausted"/> to
     /// <see cref="ReconnectExhaustedException"/>,
     /// <see cref="ConnectionWaitOutcome.NotConnecting"/> to
-    /// <see cref="NotConnectingException"/>, and
+    /// <see cref="NotConnectingException"/>,
+    /// <see cref="ConnectionWaitOutcome.Rejected"/> to
+    /// <see cref="SessionRejectedException"/>, and
     /// <see cref="ConnectionWaitOutcome.TimedOut"/> to <see cref="System.TimeoutException"/>.
     /// </remarks>
     public async Task<ConnectionWaitOutcome> WaitForConnectionOutcomeAsync(
@@ -1720,6 +1827,10 @@ public abstract partial class LedgerConnection
         {
             await WaitForConnectionAsync(timeout, cancellationToken);
             return ConnectionWaitOutcome.Connected;
+        }
+        catch (SessionRejectedException)
+        {
+            return ConnectionWaitOutcome.Rejected;
         }
         catch (ConnectHandlerFailedException)
         {
@@ -1776,12 +1887,14 @@ public abstract partial class LedgerConnection
         // nothing, so nothing was going to reconnect.
         bool alreadyConnected;
         long connectedGeneration;
+        ConnectionSession? connectedSession;
         lock (_transitionLock)
         {
-            alreadyConnected = IsConnected() &&
+            alreadyConnected = ShouldBeConnected() &&
                                !_permanentlyDisconnected &&
                                StoppedBecauseLocked() == null;
             connectedGeneration = _generation;
+            connectedSession = SessionOfLocked(ws);
         }
 
         if (alreadyConnected)
@@ -1793,7 +1906,8 @@ public abstract partial class LedgerConnection
             SetConnectionState(
                 XrpConnectionState.Connected,
                 message: $"Already connected to {url}",
-                announcingGeneration: connectedGeneration);
+                announcingGeneration: connectedGeneration,
+                onlyWhileLive: connectedSession);
             return;
         }
 
@@ -1848,7 +1962,7 @@ public abstract partial class LedgerConnection
             // propagates.
         }
 
-        await WaitForConnectionAsync(CoreOptions.ConnectionAcquisitionTimeout, cancellationToken);
+        await WaitForConnectionFromAsync(takeover.Signal, CoreOptions.ConnectionAcquisitionTimeout, cancellationToken);
     }
 
     /// <summary>
@@ -1889,7 +2003,7 @@ public abstract partial class LedgerConnection
             {
                 ThrowIfSupersededLocked(generation);
 
-                if (ShouldBeConnected())
+                if (IsConnected())
                 {
                     return;
                 }
@@ -2049,6 +2163,7 @@ public abstract partial class LedgerConnection
                 if (superseded && ReferenceEquals(ws, capturedSocket))
                 {
                     ws = null;
+                    capturedSession.End();
                 }
             }
 
@@ -2081,40 +2196,54 @@ public abstract partial class LedgerConnection
     private (Takeover Takeover, TaskCompletionSource<bool>? Tcs) TakeOverForDisconnect(
         ConnectHandlerFailure? handlerFailure = null)
     {
-        // The socket is marked and the completion source installed in the same critical section
-        // that takes the socket: its close callback completes the source, and a peer closing the
-        // socket in the instant between would otherwise find no source to complete and leave
-        // DisconnectAndWaitAsync waiting out its timeout.
-        Takeover takeover;
-        TaskCompletionSource<bool>? tcs = null;
+        (Takeover Takeover, TaskCompletionSource<bool>? Tcs) taken;
         CancellationTokenSource? retiredCts;
         lock (_transitionLock)
         {
-            takeover = TakeOverLocked(TransitionKind.Disconnect, retireSession: false, out retiredCts, handlerFailure);
-
-            WebSocketClient? socketToClose = takeover.Socket;
-            if (socketToClose != null)
-            {
-                MarkSocketAsUserInitiated(socketToClose);
-                socketToClose.SetIntentionalDisconnect();
-
-                // Only for a socket whose close will be reported. A source installed for a
-                // handshake in flight is completed by nobody - the cancelled handshake reports
-                // nothing - and the next DisconnectAndWaitAsync would wait out its timeout on it.
-                if (WillReportClose(socketToClose))
-                {
-                    if (_disconnectTcs == null || _disconnectTcs.Task.IsCompleted)
-                    {
-                        _disconnectTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    }
-
-                    tcs = _disconnectTcs;
-                }
-            }
+            taken = TakeOverForDisconnectLocked(handlerFailure, out retiredCts);
         }
 
         retiredCts?.Cancel();
         retiredCts?.Dispose();
+
+        return taken;
+    }
+
+    /// <summary>
+    /// The body of <see cref="TakeOverForDisconnect"/>. Must be called with
+    /// <see cref="_transitionLock"/> held; the retired reconnect source comes out for the caller to
+    /// cancel and dispose outside it.
+    /// </summary>
+    private (Takeover Takeover, TaskCompletionSource<bool>? Tcs) TakeOverForDisconnectLocked(
+        ConnectHandlerFailure? handlerFailure,
+        out CancellationTokenSource? retiredCts)
+    {
+        // The socket is marked and the completion source installed in the same critical section
+        // that takes the socket: its close callback completes the source, and a peer closing the
+        // socket in the instant between would otherwise find no source to complete and leave
+        // DisconnectAndWaitAsync waiting out its timeout.
+        TaskCompletionSource<bool>? tcs = null;
+        Takeover takeover = TakeOverLocked(TransitionKind.Disconnect, retireSession: false, out retiredCts, handlerFailure);
+
+        WebSocketClient? socketToClose = takeover.Socket;
+        if (socketToClose != null)
+        {
+            MarkSocketAsUserInitiated(socketToClose);
+            socketToClose.SetIntentionalDisconnect();
+
+            // Only for a socket whose close will be reported. A source installed for a
+            // handshake in flight is completed by nobody - the cancelled handshake reports
+            // nothing - and the next DisconnectAndWaitAsync would wait out its timeout on it.
+            if (WillReportClose(socketToClose))
+            {
+                if (_disconnectTcs == null || _disconnectTcs.Task.IsCompleted)
+                {
+                    _disconnectTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+
+                tcs = _disconnectTcs;
+            }
+        }
 
         return (takeover, tcs);
     }
@@ -2587,6 +2716,8 @@ public abstract partial class LedgerConnection
             // For stale sockets (not current) or retiring sessions, do minimal cleanup
             if ((!isCurrentSocket && !wsIsNull) || isRetiringSession)
             {
+                EndSession(failedSession);
+
                 // This is a late callback from an old socket - don't touch current connection
                 if (intentionalDisconnect)
                 {
@@ -2629,6 +2760,7 @@ public abstract partial class LedgerConnection
             // installed a socket of its own, and that one is not this callback's to clear.
             lock (_transitionLock)
             {
+                failedSession?.End();
                 if (ReferenceEquals(ws, errorSocket))
                 {
                     ws = null;
@@ -2653,6 +2785,7 @@ public abstract partial class LedgerConnection
                 {
                     current = ws;
                     ws = null;
+                    SessionOfLocked(current)?.End();
                 }
 
                 if (current != null)
@@ -2703,7 +2836,14 @@ public abstract partial class LedgerConnection
         }
         else
         {
-            CoreWaiters.RejectAllAwaiting(new NotConnectedException(error.Message));
+            NotConnectedException failed = new NotConnectedException(error.Message);
+            CoreWaiters.RejectAllAwaiting(failed);
+
+            // The requests of an admission step that the attempt timer overtook.
+            if (failedSession != null)
+            {
+                CoreRequests.RejectSession(failedSession.SessionId, failed);
+            }
         }
 
         // The tail of a sequence that is over. This generation's reconnect loop spent its budget,
@@ -2803,7 +2943,7 @@ public abstract partial class LedgerConnection
             // Under the transition that opened the failed socket, unless a loop is already running
             // for it - this callback runs for each failed attempt of that loop too, and restarting
             // it would reset its counter - or a later transition took over during the callback.
-            StartReconnectLoop(generation);
+            StartReconnectLoop(generation, lost: failedSession);
         }
     }
 
@@ -2826,7 +2966,7 @@ public abstract partial class LedgerConnection
     }
 
     /// <summary>
-    /// Writes a request into the connection as it stands right now.
+    /// Writes a request on the session it was prepared for, and on no other one.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -2838,6 +2978,12 @@ public abstract partial class LedgerConnection
     /// sent - and the cleared socket refuses it - or already handed to the socket.
     /// </para>
     /// <para>
+    /// The socket has to be the one of <paramref name="target"/>, and its session still admitted.
+    /// An open socket is not enough: it can belong to the next session, whose node nobody has
+    /// looked at yet, and the caller of a request that was prepared for the previous one may have
+    /// been told already that it failed.
+    /// </para>
+    /// <para>
     /// What runs under the lock is the send's synchronous prefix: up to the write being issued
     /// to <see cref="ClientWebSocket"/>, or up to the wait for the socket's send lock when
     /// another message holds it - see <see cref="WebSocketClient.SendMessageAsync"/> for the
@@ -2845,13 +2991,13 @@ public abstract partial class LedgerConnection
     /// </para>
     /// </remarks>
     /// <returns>The send, which faults if the message could not be written.</returns>
-    /// <exception cref="DisconnectedException">There is no open connection to send into.</exception>
+    /// <exception cref="DisconnectedException">The session of the request is over.</exception>
     /// <exception cref="RequestTooLargeException">The message is over <see cref="TransportOptions.MaxRequestBytes"/>.</exception>
-    private Task SendRequestAsync(PendingRequest request)
+    private Task SendRequestAsync(PendingRequest request, RequestTarget target)
     {
         byte[] payload = Encoding.UTF8.GetBytes(request.Message);
 
-        int maxRequestBytes = CoreOptions.MaxRequestBytes;
+        int maxRequestBytes = target.Options.MaxRequestBytes;
         if (maxRequestBytes > 0 && payload.Length > maxRequestBytes)
         {
             throw new RequestTooLargeException(payload.Length, maxRequestBytes);
@@ -2859,31 +3005,12 @@ public abstract partial class LedgerConnection
 
         lock (_transitionLock)
         {
-            WebSocketClient? socket = ws;
-            if (socket is not { State: WebSocketState.Open })
+            if (!IsUsableLocked(target))
             {
                 throw new DisconnectedException("WebSocket connection was closed before request could be sent");
             }
 
-            // None when the socket is not the one of the active session: a user may have put a socket
-            // of his own into the field.
-            // Nothing reads it yet: a response completes a request of any session.
-            request.BindTo(SessionIdOf(socket));
-
-            return socket.SendMessageAsync(payload);
-        }
-    }
-
-    /// <summary>
-    /// The id of the active session if <paramref name="socket"/> is its socket, otherwise null.
-    /// </summary>
-    private long? SessionIdOf(WebSocketClient socket)
-    {
-        lock (_sessionLock)
-        {
-            return _activeSession is not null && ReferenceEquals(_activeSession.Socket, socket)
-                ? _activeSession.SessionId
-                : null;
+            return target.Socket.SendMessageAsync(payload);
         }
     }
 
@@ -2896,8 +3023,8 @@ public abstract partial class LedgerConnection
     /// The connection can be retired between the connectivity check and this send, and the
     /// socket can refuse the write. Either way the request never left, so it must not stay
     /// pending until RequestTimeout: the rejection is what the caller's await of the promise
-    /// surfaces. A request the retirement sweep rejected first is left as the sweep left it -
-    /// <see cref="LedgerRequestManager.Reject{T}"/> ignores a promise that is already gone.
+    /// surfaces. A request the retirement sweep rejected first is left as the sweep left it, and so
+    /// is a new request that has taken its id since: only this very entry is rejected.
     /// </para>
     /// <para>
     /// The send is observed, not awaited, by the request. The promise is what honours the
@@ -2906,19 +3033,19 @@ public abstract partial class LedgerConnection
     /// check's own ping with it, so the dead socket would never be noticed.
     /// </para>
     /// </remarks>
-    private void SendOrReject(PendingRequest request)
+    private void SendOrReject(PendingRequest request, RequestTarget target)
     {
         Task send;
         try
         {
-            send = SendRequestAsync(request);
+            send = SendRequestAsync(request, target);
         }
         catch (Exception error)
         {
             // Nothing left the client - a cleared socket, or the socket refusing to start the
             // send at all - so the request is rejected with what stopped it rather than thrown
             // past the promise the caller is about to await.
-            CoreRequests.Reject(request.Id, error);
+            request.Reject(error);
             return;
         }
 
@@ -2927,10 +3054,10 @@ public abstract partial class LedgerConnection
             return;
         }
 
-        _ = RejectOnSendFailureAsync(request.Id, send);
+        _ = RejectOnSendFailureAsync(request, send);
     }
 
-    private async Task RejectOnSendFailureAsync(Guid requestId, Task send)
+    private static async Task RejectOnSendFailureAsync(PendingRequest request, Task send)
     {
         try
         {
@@ -2938,17 +3065,27 @@ public abstract partial class LedgerConnection
         }
         catch (Exception error)
         {
-            CoreRequests.Reject(
-                requestId,
+            request.Reject(
                 new DisconnectedException($"The request could not be written to the WebSocket: {error.Message}", error));
         }
     }
 
-    private async Task EnsureConnectionForRequest(RequestFailurePolicy? policyOverride = null, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Waits for the connection by the policy and returns what the request is to be prepared for.
+    /// </summary>
+    private async Task<RequestTarget> EnsureConnectionForRequest(RequestFailurePolicy? policyOverride = null, CancellationToken cancellationToken = default)
     {
-        if (ShouldBeConnected())
+        // Taken with the first look: a session refused from here on is this caller's answer.
+        ReadySignal signal;
+        RequestTarget target;
+        lock (_transitionLock)
         {
-            return;
+            if (TryGetTargetLocked(out target))
+            {
+                return target;
+            }
+
+            signal = _connectionReady;
         }
 
         CheckIfNotConnected();
@@ -2968,13 +3105,16 @@ public abstract partial class LedgerConnection
                     "RequestFailurePolicy.WaitForConnection to have requests wait for the connection.");
 
             case RequestFailurePolicy.WaitForConnection:
-                await WaitForConnectionAsync(cancellationToken: cancellationToken);
-                if (!ShouldBeConnected())
+                await WaitForConnectionFromAsync(signal, timeout: null, cancellationToken);
+                lock (_transitionLock)
                 {
-                    throw new NotConnectedException("Failed to establish connection within timeout period");
+                    if (!TryGetTargetLocked(out target))
+                    {
+                        throw new NotConnectedException("Failed to establish connection within timeout period");
+                    }
                 }
 
-                break;
+                return target;
 
             default:
                 throw new NotConnectedException();
@@ -3016,19 +3156,18 @@ public abstract partial class LedgerConnection
         }
     }
 
-    /// <summary>
-    /// rippled requires both <c>admin_user</c> and <c>admin_password</c>; a half-configured pair sends neither.
-    /// </summary>
-    private static AdminCredentials? GetAdminCredentials(TransportOptions options) =>
-        string.IsNullOrEmpty(options.AdminUser) || string.IsNullOrEmpty(options.AdminPassword)
-            ? null
-            : new AdminCredentials(options.AdminUser, options.AdminPassword);
-
     public string GetUrl() => url;
 
     public WebSocketState State() => ws?.State ?? WebSocketState.Closed;
 
-    private bool ShouldBeConnected() => ws is { State: WebSocketState.Open, };
+    /// <summary>Whether a request can be sent: the socket is open and its session is admitted.</summary>
+    private bool ShouldBeConnected()
+    {
+        lock (_transitionLock)
+        {
+            return TryGetTargetLocked(out _);
+        }
+    }
 
     private async Task OnceOpen(WebSocketClient connectedSocket, long sessionId)
     {
@@ -3062,7 +3201,8 @@ public abstract partial class LedgerConnection
             // what announces a user disconnect) but does mark the socket it takes.
             if (openedSession.Generation != _generation ||
                 _permanentlyDisconnected ||
-                IsSocketUserInitiated(connectedSocket))
+                IsSocketUserInitiated(connectedSocket) ||
+                openedSession.IsEnded)
             {
                 return;
             }
@@ -3086,12 +3226,6 @@ public abstract partial class LedgerConnection
         timer?.Dispose();
         timer = null;
 
-        // The connection is up. The reconnect loop, if this socket is its attempt, releases its
-        // own state once ConnectCoreAsync returns to it - under the lock, with a re-check that
-        // the socket is still open - so nothing here touches it. Only the mode flags are cleared.
-        _reconnectMode = ReconnectMode.None;
-        _isFastReconnectActive = false;
-
         // Reset all intentional disconnect tracking now that new connection succeeded
         // This is the safe place to clear these - old socket callbacks will have already 
         // seen _isIntentionalDisconnect = true (set by ChangeServer/Disconnect before this point)
@@ -3106,18 +3240,19 @@ public abstract partial class LedgerConnection
 
         connectedSocket.ResetIntentionalDisconnect();
 
-        // The session has a socket that connected, and only from here can it hold subscriptions -
-        // which is what makes its end worth announcing. Sessions are created before the connect
-        // attempt, so without this a server that is down would announce one ended session per
-        // retry, each of them a connection that never was.
-        openedSession.MarkAsOpened();
-
         // Before ResolveAllAwaiting and before the OnConnected callback, because both hand control
         // to consumer code that subscribes - and the node can answer that subscription while the
         // handler is still running. Frames arriving with no channel take the fallback: outside the
         // capacity, uncounted by DroppedStreamMessages and dispatched concurrently, so the first
         // events after connecting were exactly the ones that could arrive out of order.
         StartMessageProcessor();
+
+        // Nobody is released before this, and nothing but the step itself can write on the socket.
+        // The default step is over at once, and then all of this method runs without a break.
+        if (!await AdmitAsync(openedSession, connectedSocket))
+        {
+            return;
+        }
 
         try
         {
@@ -3145,7 +3280,8 @@ public abstract partial class LedgerConnection
             SetConnectionState(
                 XrpConnectionState.Connected,
                 message: $"Connected {url}",
-                announcingGeneration: openedSession.Generation);
+                announcingGeneration: openedSession.Generation,
+                onlyWhileLive: openedSession);
         }
         catch (Exception error)
         {
@@ -3156,7 +3292,7 @@ public abstract partial class LedgerConnection
 
         // Start ping timer AFTER connection is fully established and all callbacks completed
         // This is outside try/catch to ensure it always runs on successful connection
-        StartPingTimer();
+        StartPingTimer(openedSession);
     }
 
     /// <summary>
@@ -3308,6 +3444,7 @@ public abstract partial class LedgerConnection
             if (wasCurrentSocket)
             {
                 ws = null;
+                failedSession.End();
                 StopPingTimerSync();
                 lock (_messageProcessorLock)
                 {
@@ -3350,7 +3487,7 @@ public abstract partial class LedgerConnection
         // StopAfterMaxAttempts = false (no give-up branch) that means connect -> handler failure ->
         // teardown forever at a constant 2s, a sustained connection load on a node that accepts
         // TCP but cannot serve requests yet.
-        StartReconnectLoop(failedSession.Generation, initialAttempts: failures);
+        StartReconnectLoop(failedSession.Generation, initialAttempts: failures, lost: failedSession);
     }
 
     /// <summary>
@@ -3424,6 +3561,8 @@ public abstract partial class LedgerConnection
         // For stale sockets (not current) or retiring sessions, only do minimal cleanup
         if ((!isCurrentSocket && !wsWasNull) || isRetiringSession)
         {
+            EndSession(closingSession);
+
             // This is a late callback from an old socket - don't touch current connection state
             // Just complete the TCS if this was an intentional disconnect
             if (intentionalDisconnect)
@@ -3439,13 +3578,30 @@ public abstract partial class LedgerConnection
         // that lands between them would otherwise have its own timer and processor torn down. The
         // clear is conditional for the same reason - a takeover may already have installed a
         // socket of its own, and that one is not this callback's to clear.
-        (Task? task, CancellationTokenSource? cts) detachedProcessor;
+        //
+        // The session ends in the same critical section, so its admission is settled before any
+        // handler below runs. That lets a reconnect loop that waits for it go on at once - whether it
+        // may dial again is therefore recorded here too, and the next session can be there before
+        // this callback has finished: from here on it speaks for its own session only.
+        long closingGeneration = closingSession?.Generation ?? CurrentGeneration();
+        bool willReconnect = !intentionalDisconnect && (ShouldReconnect(code) || code == 1000);
+        (Task? task, CancellationTokenSource? cts) detachedProcessor = default;
         lock (_transitionLock)
         {
-            StopPingTimerSync();
-            lock (_messageProcessorLock)
+            closingSession?.End();
+
+            if (IsNewestLocked(closingSession))
             {
-                detachedProcessor = DetachMessageProcessor();
+                StopPingTimerSync();
+                lock (_messageProcessorLock)
+                {
+                    detachedProcessor = DetachMessageProcessor();
+                }
+
+                if (!willReconnect && Owns(closingGeneration))
+                {
+                    _closedForGoodGeneration = closingGeneration;
+                }
             }
 
             if (ReferenceEquals(ws, closingSocket))
@@ -3471,18 +3627,31 @@ public abstract partial class LedgerConnection
         // sweeping and reporting for itself now; rejecting its requests here would reject the
         // requests of the connection it is building. A callback with no session to name (none
         // in this class) is taken to be about the current transition.
-        long closingGeneration = closingSession?.Generation ?? CurrentGeneration();
         if (Owns(closingGeneration))
         {
             // For intentional disconnect or network drop, use cancellation (no Critical logging)
-            if (intentionalDisconnect || isNetworkDrop)
+            bool cancel = intentionalDisconnect || isNetworkDrop;
+            DisconnectedException closed = new DisconnectedException($"websocket was closed, code: {code}, reason: {userMessage}");
+
+            bool newest;
+            lock (_transitionLock)
+            {
+                newest = IsNewestLocked(closingSession);
+            }
+
+            if (!newest)
+            {
+                CoreRequests.RejectSession(
+                    closingSession.SessionId,
+                    cancel ? new OperationCanceledException("Connection was intentionally closed.") : closed);
+            }
+            else if (cancel)
             {
                 CoreRequests.RejectAllWithCancellation();
             }
             else
             {
-                CoreRequests.RejectAll(
-                    new DisconnectedException($"websocket was closed, code: {code}, reason: {userMessage}"));
+                CoreRequests.RejectAll(closed);
             }
         }
 
@@ -3532,14 +3701,14 @@ public abstract partial class LedgerConnection
             return;
         }
 
-        if (ShouldReconnect(code) || code == 1000)
+        if (willReconnect)
         {
             // The loop is started before the notification, so an escaping handler cannot cost it,
             // and only when none is running for this transition - the decision is one lock, so
             // there is no loop exit to race with. A loop that is running handles the close itself:
             // it re-checks the socket under the same lock before it releases.
             ReconnectInfo firstAttempt = BuildReconnectInfo(explicitAttempt: 1);
-            if (StartReconnectLoop(closingGeneration))
+            if (StartReconnectLoop(closingGeneration, lost: closingSession))
             {
                 SetConnectionState(
                     XrpConnectionState.RestoringConnection,
@@ -3584,8 +3753,12 @@ public abstract partial class LedgerConnection
     /// itself under. Split, it would race with that release and with another start: two loops
     /// could end up running, or none.
     /// </remarks>
+    /// <param name="lost">
+    /// The session whose end is the reason. If the same transition has opened another one since,
+    /// there is nothing to reconnect.
+    /// </param>
     /// <returns>Whether a loop was started.</returns>
-    private bool StartReconnectLoop(long generation, int initialAttempts = 0)
+    private bool StartReconnectLoop(long generation, int initialAttempts = 0, ConnectionSession? lost = null)
     {
         CancellationTokenSource retired = null;
         lock (_transitionLock)
@@ -3599,6 +3772,11 @@ public abstract partial class LedgerConnection
             // - the close of its last failed attempt above all - is the tail of a sequence that is
             // over, not the start of a new one.
             if (_reconnectExhaustedGeneration == generation)
+            {
+                return false;
+            }
+
+            if (_closedForGoodGeneration == generation || !IsNewestLocked(lost))
             {
                 return false;
             }
@@ -3636,14 +3814,16 @@ public abstract partial class LedgerConnection
     }
 
     /// <summary>
-    /// Releases the loop's claim on the reconnect state, for a loop that connected. Must be called
-    /// with <see cref="_transitionLock"/> held, by a loop that still owns its generation. The
-    /// source comes out for the caller to dispose outside the lock.
+    /// Releases the loop's claim on the reconnect state, for a loop that connected or whose node has
+    /// closed the connection for good. Must be called with <see cref="_transitionLock"/> held, by a
+    /// loop that still owns its generation. The source comes out for the caller to dispose outside
+    /// the lock.
     /// </summary>
     private CancellationTokenSource? ReleaseReconnectLoopLocked(CancellationTokenSource ownCts)
     {
         _reconnectLoopGeneration = 0;
         _reconnectAttempts = 0;
+        _reconnectMode = ReconnectMode.None;
 
         if (!ReferenceEquals(_reconnectCts, ownCts))
         {
@@ -3769,15 +3949,18 @@ public abstract partial class LedgerConnection
 
             try
             {
+                await WaitForVerdictAsync(ct);
+
                 // Retire the previous attempt's session and socket - under the lock, without a
                 // takeover: this is the same transition, one attempt further on. An open socket
                 // here means the transition connected by some other means while this loop was
                 // waiting out its delay; the loop is done then, and retiring a healthy connection
-                // would trade it for a reconnect nobody needed.
+                // would trade it for a reconnect nobody needed. The same if the node has closed that
+                // connection for good meanwhile.
                 ConnectionSession? oldSession = null;
                 WebSocketClient? oldSocket = null;
                 CancellationTokenSource? releasedBeforeAttempt = null;
-                bool alreadyConnected;
+                bool done;
                 lock (_transitionLock)
                 {
                     if (!Owns(generation))
@@ -3785,8 +3968,8 @@ public abstract partial class LedgerConnection
                         break;
                     }
 
-                    alreadyConnected = ShouldBeConnected();
-                    if (alreadyConnected)
+                    done = ShouldBeConnected() || _closedForGoodGeneration == generation;
+                    if (done)
                     {
                         releasedBeforeAttempt = ReleaseReconnectLoopLocked(ownCts);
                     }
@@ -3796,7 +3979,7 @@ public abstract partial class LedgerConnection
                     }
                 }
 
-                if (alreadyConnected)
+                if (done)
                 {
                     releasedBeforeAttempt?.Dispose();
                     return;
@@ -3809,16 +3992,26 @@ public abstract partial class LedgerConnection
                     oldSocket.SetIntentionalDisconnect();
                     // Fire-and-forget graceful disposal
                     _ = RetireOldSessionAsync(oldSession, oldSocket);
+                    if (oldSession != null)
+                    {
+                        // Retired, so its close callback leaves its requests to whoever retired it.
+                        CoreRequests.RejectSession(oldSession.SessionId, SweptBy(ConnectionTransitionKind.Reconnect, url));
+                    }
                 }
 
                 await ConnectCoreAsync(generation, ct);
+
+                // An open socket is not a success yet. Releasing the claim here would make every
+                // attempt the first one, and a node that never answers would be tried forever.
+                await WaitForVerdictAsync(ct);
 
                 // Release under the lock, with the socket re-checked under the same lock. This is
                 // the window OnceClose used to fall into: the loop saw an open socket, broke out,
                 // and a close processed before its task completed saw a running loop that was
                 // about to exit and started nothing. Now a close either sees the loop released
                 // (and starts a new one) or sees it running - and the loop, taking the lock next,
-                // sees the socket closed and goes round again.
+                // sees the socket closed and goes round again. Unless the node closed it for good:
+                // that ends the loop too, and the close announces it.
                 CancellationTokenSource? released = null;
                 bool settled;
                 lock (_transitionLock)
@@ -3828,7 +4021,7 @@ public abstract partial class LedgerConnection
                         break;
                     }
 
-                    settled = ShouldBeConnected();
+                    settled = ShouldBeConnected() || _closedForGoodGeneration == generation;
                     if (settled)
                     {
                         released = ReleaseReconnectLoopLocked(ownCts);
@@ -3934,7 +4127,7 @@ public abstract partial class LedgerConnection
 
     private System.Threading.Timer? _wasmPingTimer;
 
-    private void StartWasmPingTimer(CancellationTokenSource cts)
+    private void StartWasmPingTimer(CancellationTokenSource cts, ConnectionSession session)
     {
         _wasmPingTimer = new System.Threading.Timer(
             callback: state =>
@@ -3950,18 +4143,18 @@ public abstract partial class LedgerConnection
                 var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Interlocked.Exchange(ref _currentPingTask, tcs.Task);
 
-                _ = ExecutePingCheckAndReleaseAsync(innerCts, tcs);
+                _ = ExecutePingCheckAndReleaseAsync(innerCts, session, tcs);
             },
             state: cts,
             dueTime: (int)CoreOptions.HealthCheckInterval.TotalMilliseconds,
             period: (int)CoreOptions.HealthCheckInterval.TotalMilliseconds);
     }
 
-    private async Task ExecutePingCheckAndReleaseAsync(CancellationTokenSource cts, TaskCompletionSource<bool> tcs)
+    private async Task ExecutePingCheckAndReleaseAsync(CancellationTokenSource cts, ConnectionSession session, TaskCompletionSource<bool> tcs)
     {
         try
         {
-            await ExecutePingCheckAsync(cts);
+            await ExecutePingCheckAsync(cts, session);
             Debug.WriteLine($"{DateTime.Now}[PING-WASM] Ping check completed.");
         }
         catch (Exception ex)
@@ -3975,7 +4168,8 @@ public abstract partial class LedgerConnection
         }
     }
 
-    private async Task ExecutePingCheckAsync(CancellationTokenSource cts)
+    /// <summary>Checks the connection of <paramref name="session"/>, and no later one.</summary>
+    private async Task ExecutePingCheckAsync(CancellationTokenSource cts, ConnectionSession session)
     {
         _insidePingCheck.Value = true;
 
@@ -3990,7 +4184,7 @@ public abstract partial class LedgerConnection
             WebSocketClient? currentSocket;
             lock (_transitionLock)
             {
-                currentSocket = ws;
+                currentSocket = IsLiveLocked(session) ? session.Socket : null;
             }
 
             if (currentSocket == null || cts.IsCancellationRequested)
@@ -4073,15 +4267,25 @@ public abstract partial class LedgerConnection
                     return;
                 }
 
-                await CoreSendAsync(
+                // Bound to the session the check is about. If that is over by now, there is nothing
+                // to ping, and nothing has failed.
+                RequestTarget target;
+                lock (_transitionLock)
+                {
+                    if (!TryGetTargetLocked(out target) || !ReferenceEquals(target.Session, session))
+                    {
+                        return;
+                    }
+                }
+
+                await SendPreparedAsync(
                     options => CoreRequests.RegisterCore(
                         "ping",
                         parameters: null,
                         timeout: TimeSpan.FromSeconds(45),
-                        GetAdminCredentials(options),
+                        CoreGetAdminCredentials(options),
                         CancellationToken.None),
-                    RequestFailurePolicy.ImmediateFail,
-                    CancellationToken.None);
+                    target);
 
                 Debug.WriteLine($"{DateTime.Now}[PING-CHECK] Server pong received");
                 if (OnPing != null && !cts.IsCancellationRequested)
@@ -4125,26 +4329,40 @@ public abstract partial class LedgerConnection
         }
     }
 
-    private void StartPingTimer()
+    /// <summary>
+    /// Starts the ping timer of <paramref name="session"/>, unless that session is over.
+    /// </summary>
+    /// <remarks>
+    /// Checked and started in one critical section with the takeovers, which stop the timer. A slow
+    /// <c>OnConnected</c> handler can return when its session has already been replaced.
+    /// </remarks>
+    private void StartPingTimer(ConnectionSession session)
     {
         if (!CoreOptions.UseCustomPing && !CoreOptions.UseCheckHealth)
         {
             return;
         }
 
-        StopPingTimerSync();
-
-        lastActivityTime = DateTime.UtcNow;
-
-        var cts = new CancellationTokenSource();
-        _pingCts = cts;
-
-        if (OperatingSystem.IsBrowser())
+        lock (_transitionLock)
         {
-            StartWasmPingTimer(cts);
-        }
-        else
-        {
+            if (!IsLiveLocked(session))
+            {
+                return;
+            }
+
+            StopPingTimerSync();
+
+            lastActivityTime = DateTime.UtcNow;
+
+            var cts = new CancellationTokenSource();
+            _pingCts = cts;
+
+            if (OperatingSystem.IsBrowser())
+            {
+                StartWasmPingTimer(cts, session);
+                return;
+            }
+
             pingTimer = new Timer(CoreOptions.HealthCheckInterval.TotalMilliseconds);
             pingTimer.Elapsed += (sender, e) =>
             {
@@ -4171,7 +4389,7 @@ public abstract partial class LedgerConnection
                 {
                     try
                     {
-                        await ExecutePingCheckAsync(cts).ConfigureAwait(false);
+                        await ExecutePingCheckAsync(cts, session).ConfigureAwait(false);
                     }
                     finally
                     {

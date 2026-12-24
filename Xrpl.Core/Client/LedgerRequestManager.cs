@@ -44,7 +44,7 @@ namespace Xrpl.Core
         /// fire after the request has finished, when a caller that reuses the request object may
         /// already have registered a new request under the same id; that one is left alone.
         /// </summary>
-        private void RejectOwned(Guid id, TaskInfo owner, Exception error)
+        internal void RejectOwned(Guid id, TaskInfo owner, Exception error)
         {
             if (promisesAwaitingResponse.TryGetValue(id, out TaskInfo current) && ReferenceEquals(current, owner))
             {
@@ -173,6 +173,21 @@ namespace Xrpl.Core
             foreach (var id in this.promisesAwaitingResponse.Keys)
             {
                 this.Reject(id, error);
+            }
+        }
+
+        /// <summary>
+        /// Rejects the requests bound to one session, for a path that ends a session while another one
+        /// may be open already.
+        /// </summary>
+        internal void RejectSession(long sessionId, Exception error)
+        {
+            foreach (KeyValuePair<Guid, TaskInfo> pending in this.promisesAwaitingResponse)
+            {
+                if (pending.Value.SessionId == sessionId)
+                {
+                    this.RejectOwned(pending.Key, pending.Value, error);
+                }
             }
         }
 

@@ -49,7 +49,8 @@ namespace Xrpl.Client
         internal bool IsCoreRequest { get; set; }
 
         /// <summary>
-        /// The session the request was written on, or null while it was not written by a connection.
+        /// The session the request was prepared for, or null when it did not come from a connection.
+        /// A frame of another session does not answer it.
         /// </summary>
         internal long? SessionId { get; set; }
 

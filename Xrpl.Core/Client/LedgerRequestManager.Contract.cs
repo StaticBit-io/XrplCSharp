@@ -75,7 +75,9 @@ namespace Xrpl.Core
         /// The envelope, and whether a request with its id was pending. If none was, the frame is a
         /// stream message or a follow-up, such as an update of <c>path_find</c>.
         /// </returns>
-        // sessionId is only carried so far: a frame of any session completes a request.
+        // A caller can use an id again, and a retiring socket still delivers. So a frame answers only a
+        // request of its own session. A request that no connection prepared has none and takes any
+        // frame, and a frame that names no session answers any request.
         [EditorBrowsable(EditorBrowsableState.Never)]
         protected internal (ResponseEnvelope Envelope, bool Handled) CoreHandleFrame(byte[] frame, long? sessionId)
         {
@@ -89,6 +91,11 @@ namespace Xrpl.Core
             // Looked up once. The members below run code of the library and of the application, and
             // meanwhile the request can end and another one take its id: that one is left alone.
             if (!promisesAwaitingResponse.TryGetValue(id, out TaskInfo? taskInfo))
+            {
+                return (envelope, false);
+            }
+
+            if (sessionId is long from && taskInfo.SessionId is long preparedFor && from != preparedFor)
             {
                 return (envelope, false);
             }
