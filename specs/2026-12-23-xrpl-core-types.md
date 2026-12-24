@@ -517,13 +517,6 @@ The same program compiled from source against the scratch copy, before the names
 
 The unit tests of `Xrpl.Tests` on the scratch copy, with only `TestURequestManagerCancellation` changed as planned: 2546 passed, none failed. The same with the admission of section 6 added.
 
-### The check
-
-`Tools/CoreBoundary/CoreBoundary.cs` reads compiled metadata: a type of `core-types.txt` must not mention one that is not on the
-list, and the rest of `Xrpl` must not use a non-public member of it. On today's `Xrpl.dll`: no error for the 42 types that move whole. With `SessionEndReason` taken off the list it reports `OnSessionEnded`. It is a help for 3.2, while
-everything is still one assembly, and not a proof; its header lists what it does not see. After 3.3 the compiler does the job
-and the tool can go.
-
 ## 6. Admission: what an open socket means today
 
 Task 3.5 changes these places. The Xahau connection of the experiment ran against a scripted server: a `submit` issued while the node had not
