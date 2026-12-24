@@ -32,6 +32,11 @@ namespace Xahau.Tests
         {
             // Any object is a memo to the codec; isMemoOkay in STTx.cpp allows these three.
             ["Memo"] = new[] { "MemoType", "MemoData", "MemoFormat" },
+            // SetManifest carries the manifest as an object, whose template is in deserializeManifest of Manifest.cpp.
+            ["Manifest"] = new[]
+            {
+                "PublicKey", "MasterSignature", "Sequence", "Version", "Domain", "SigningPubKey", "Signature",
+            },
         };
 
         private static ProtocolSources _sources = null!;
