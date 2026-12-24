@@ -104,6 +104,9 @@ public enum ConnectionStopReason
 
     /// <summary>The connection was closed for good, with no reconnect to follow.</summary>
     ClosedPermanently,
+
+    /// <summary>The library refused the node for good, for example because it serves another network.</summary>
+    Rejected,
 }
 
 /// <summary>
@@ -153,6 +156,12 @@ public enum ConnectionWaitOutcome
 
     /// <summary>There is no connection and no attempt to make one: <c>Connect()</c> is due.</summary>
     NotConnecting,
+
+    /// <summary>
+    /// The library refused the node for good. The counterpart of
+    /// <see cref="ConnectionStopReason.Rejected"/>.
+    /// </summary>
+    Rejected,
 }
 
 public class ConnectionStatusInfo

@@ -203,6 +203,11 @@ namespace Xrpl.Client.Exceptions
     /// swept it.
     /// </para>
     /// <para>
+    /// A request that failed with it may have reached the node all the same: it can have been written
+    /// before the transition. After a <c>submit</c>, look the transaction up by its hash before you
+    /// send another one.
+    /// </para>
+    /// <para>
     /// It derives from <see cref="OperationCanceledException"/> because that is what these paths
     /// have always thrown, so no existing <c>catch</c> and no task status changes. Two consequences
     /// are worth knowing:
@@ -247,6 +252,12 @@ namespace Xrpl.Client.Exceptions
     /// <summary>
     /// Exception thrown when xrpl.js has disconnected from rippled server.
     /// </summary>
+    /// <remarks>
+    /// A request that failed with it may have reached the node all the same: the connection can end
+    /// after the write and before the answer. After a <c>submit</c>, look the transaction up by its hash
+    /// before you send another one. The same holds for the <see cref="OperationCanceledException"/> that
+    /// a request gets when the network drops, and for <see cref="ConnectionSupersededException"/>.
+    /// </remarks>
     public class DisconnectedException : XrplException
     {
         public DisconnectedException(string message) : base(message)

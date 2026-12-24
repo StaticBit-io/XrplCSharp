@@ -316,7 +316,7 @@ Result: `specs/2026-12-23-xrpl-core-types.md`. Where it differs from what stood 
 
 ### Task 3.2: The boundary, still inside `Xrpl`
 
-**Files:** Create in `Xrpl/Client/`: `LedgerConnection.cs`, `TransportOptions.cs`, `LedgerRequestManager.cs`, `PendingRequest.cs`, `ResponseEnvelope.cs`, `ConnectionStatus.cs`, `Delegates.cs`, `AdminCredentials.cs`, `Exceptions/ConnectionExceptions.cs`; `Xrpl/Wallet/TextWalletKdf.cs`; `Tools/CoreBoundary/core-types.txt` exists and is changed. Modify `connection.cs`, `RequestManager.cs`, `IXrplClient.cs`, `Exceptions/XrplException.cs`, `XrplWallet.cs`, `BaseResponse.cs`, `Tests/PublishedConsumer/Program.cs`.
+**Files:** Create in `Xrpl/Client/`: `LedgerConnection.cs`, `TransportOptions.cs`, `LedgerRequestManager.cs`, `PendingRequest.cs`, `ResponseEnvelope.cs`, `ConnectionStatus.cs`, `Delegates.cs`, `AdminCredentials.cs`, `Exceptions/ConnectionExceptions.cs`; `Xrpl/Wallet/TextWalletKdf.cs`. Modify `connection.cs`, `RequestManager.cs`, `IXrplClient.cs`, `Exceptions/XrplException.cs`, `XrplWallet.cs`, `BaseResponse.cs`, `Tests/PublishedConsumer/Program.cs`.
 
 **Interfaces:** Produces the following, bodies left out, next to the public members that section 3 of the types document moves up and `TransportOptions` with all properties of today's `ConnectionOptions`. Section 4 of that document says what each member may rely on. Every new protected member begins with `Core`:
 
@@ -404,8 +404,7 @@ public readonly struct ResponseEnvelope
 - [ ] **Step 4:** The keep-alive ping becomes a request of the transport itself, marked by `internal bool IsCoreRequest` on `TaskInfo`; the flag, never the result type, keeps it away from `CoreCreateResult`: `internal PendingRequest RegisterCore(string command, JsonObject parameters, TimeSpan timeout, AdminCredentials credentials, CancellationToken cancellationToken)`. The JSON it sends does not change, nor what counts as a good answer: `result` is an object, missing or null; an array or a scalar is a failed ping. The exception filters of the ping stay. Tests: `result: []` reconnects, and an `OnPing` handler that throws each of `OperationCanceledException`, `ObjectDisposedException`, `NotConnectedException` does not. Task 3.5 uses the same method.
 - [ ] **Step 5:** `TestURequestManagerCancellation` reads private fields of `RequestManager` by reflection. Give it `internal int PendingCount` and `internal int TimerCount` in the base instead. No other test changes.
 - [ ] **Step 6:** Add the checks of section 5 of the types document to `Tests/PublishedConsumer`, with the values the published package gives. Add a project that compiles a subclass of `Connection` which uses `System.Net.Sockets.Socket`.
-- [ ] **Step 7:** In `core-types.txt` remove the two lines of split types and add the new ones. `dotnet run Tools/CoreBoundary/CoreBoundary.cs -- <Xrpl.dll> Tools/CoreBoundary/core-types.txt <Xrpl.Tests.dll>` reports no error.
-- [ ] **Step 8:** Run every test in `Tests/Xrpl.Tests/Client`, `TestIConnectionStates` and `compatibility`. Expected: PASS. Commit `refactor(client): separate transport from protocol`.
+- [ ] **Step 7:** Run every test in `Tests/Xrpl.Tests/Client`, `TestIConnectionStates` and `compatibility`. Expected: PASS. Commit `refactor(client): separate transport from protocol`.
 
 ### Task 3.3: The move
 

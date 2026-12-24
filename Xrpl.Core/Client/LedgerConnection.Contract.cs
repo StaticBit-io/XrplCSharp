@@ -118,10 +118,16 @@ public abstract partial class LedgerConnection
     /// <summary>
     /// Waits for the connection by the policy, registers a request, writes it and returns its result.
     /// </summary>
+    /// <remarks>
+    /// The request is written only on the session that was there when the wait ended. If that is over
+    /// before the write, the request fails with <see cref="Xrpl.Client.Exceptions.DisconnectedException"/>,
+    /// or with what the operation that ended it told the pending requests.
+    /// </remarks>
     /// <param name="create">
-    /// Registers the request. It gets the options as they are after the wait, read once: the admin
+    /// Registers the request, on the thread it is called on. It gets the options as they are after the wait, read once: the admin
     /// credentials and the default timeout have to come from this object, not from
     /// <see cref="CoreOptions"/>, which another thread can replace meanwhile together with the server.
+    /// They are the options of the session the request is written on.
     /// Runs only when the client is connected, so a refused request leaves nothing in the table. It must hand
     /// <paramref name="cancellationToken"/> on to <c>CoreRegister</c> and must not throw after that
     /// call: nobody would remove the entry.
@@ -134,13 +140,19 @@ public abstract partial class LedgerConnection
         RequestFailurePolicy? policyOverride,
         CancellationToken cancellationToken)
     {
-        await EnsureConnectionForRequest(policyOverride, cancellationToken);
-
-        PendingRequest request = create(CoreOptions);
-        SendOrReject(request);
-
-        return await request.Promise;
+        RequestTarget target = await EnsureConnectionForRequest(policyOverride, cancellationToken);
+        return await SendPreparedAsync(create, target);
     }
+
+    /// <summary>
+    /// The admin credentials of <paramref name="options"/>, or null. The node requires both
+    /// <c>admin_user</c> and <c>admin_password</c>; a half-configured pair sends neither.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected static AdminCredentials? CoreGetAdminCredentials(TransportOptions options) =>
+        string.IsNullOrEmpty(options.AdminUser) || string.IsNullOrEmpty(options.AdminPassword)
+            ? null
+            : new AdminCredentials(options.AdminUser, options.AdminPassword);
 
     /// <summary>
     /// Raises <see cref="OnError"/> and passes on what the handler throws. With several handlers all
