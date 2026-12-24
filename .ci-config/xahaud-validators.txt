@@ -1,3 +1,4 @@
 # A standalone node reads one section of this file: the publishers whose validator lists it
-# accepts in the proofs that Import carries. It trusts none until the tests bring their own.
+# accepts in the proofs that Import carries. While it is empty the node looks for keys in the
+# UNLReport of the ledger, which the stand does not have, so it accepts no proof.
 [import_vl_keys]
