@@ -46,6 +46,9 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary>
         /// IOU Issue: currency with specified issuer.
         /// </summary>
+        /// <exception cref="BinaryCodecException">
+        /// The currency is XRP and the issuer is an account other than <see cref="AccountId.Zero"/>, or the issuer is empty.
+        /// </exception>
         [XrplFacade]
         public Issue(Currency currency, AccountId issuer) : this(ProtocolDefinitions.Xrpl, currency, issuer)
         {
@@ -54,9 +57,14 @@ namespace Xrpl.BinaryCodec.Types
         /// <param name="definitions">The network whose native currency a missing <paramref name="currency"/> means.</param>
         /// <param name="currency">The currency, or <c>null</c> for the native one.</param>
         /// <param name="issuer">The issuer, or <c>null</c> for the native currency.</param>
+        /// <exception cref="BinaryCodecException">The native currency has an issuer, or the issuer is empty.</exception>
         internal Issue(ProtocolDefinitions definitions, Currency currency, AccountId issuer)
         {
+            AccountId.ThrowIfEmpty(issuer, "Issue issuer");
             Currency = currency ?? definitions.Native;
+            // The native currency is written alone, so the issuer would be dropped.
+            if (Currency.IsNative && issuer != null && !issuer.IsZero)
+                throw new BinaryCodecException($"{Currency.NativeCode} (the zero currency) cannot have an issuer.");
             Issuer = issuer;
             MptIssuanceId = null;
         }

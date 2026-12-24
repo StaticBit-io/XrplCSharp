@@ -7,9 +7,31 @@
 * `ProtocolCodec` (new): `Decode`, `Encode`, `EncodeForSigning`, `EncodeForMultiSigning` and `EncodeForSigningClaim` for the network of a `ProtocolDefinitions`. `XrplBinaryCodec` calls the one for `ProtocolDefinitions.Xrpl`. For a parsed set `Decode` refuses bytes that are not exactly one object: a missing or misplaced end marker, bytes after the end, a field given twice
 * A request is written only on the session it was prepared for. One that passed the connection check on one session and is registered after a server switch has rejected what was pending now fails with `DisconnectedException`. It used to be written to the new server
 * A close after which the client does not reconnect (codes 1002, 1003, 1007 and 1010) also ends a reconnect that is still running. The client used to announce `ClosedPermanently` and dial again. `Connect()` starts again
+* Callers of `AwaitConnection` are ended with an exception when the client stops for good (`ClosedPermanently`, `ReconnectExhausted`). They used to wait until the next `Connect()`, `ChangeServer` or `Disconnect()`
 * `LedgerConnection.CoreAdmitSessionAsync`, `CoreAdmissionTimeout`, `CoreSendAsync(sessionId, create)`, `CoreGetAdminCredentials`, `SessionAdmission`, `ISessionRequests`, `SessionRejectedException` (new, for client libraries): a session can be checked before anything else is sent on it. `Connection` admits every session at once
 * `ConnectionStopReason.Rejected`, `ConnectionWaitOutcome.Rejected` (new, last members). `XrplClient` does not report them
 * Tests: `TestUDefinitionsFirstTouch.TestUCallerFields_KeepWorking`, `TestUNativeCurrency`, `TestUProtocolCodec`, `TestUSessionAdmission`
+
+## 11.33.0.0 24/12/2026
+
+Binary codec, stricter input:
+
+* **Breaking**: `Amount` refuses the zero currency (XRP) together with an issuer. `{"value","currency":"00..00","issuer"}` throws `InvalidJsonException`; `new Amount("1", "XRP", issuer)` throws `BinaryCodecException`. Both used to encode as drops of XRP and drop the issuer. An issued amount with the zero currency read from bytes throws `BinaryCodecException`, as rippled refuses it. Migration: pass XRP as a string of drops, without an issuer
+* **Breaking**: the `Amount(AmountValue, Currency, AccountId)` constructor refuses a value that is not of the currency's kind (drops with an issued currency, an issued value with XRP)
+* **Breaking**: `Amount` refuses an issued currency whose issuer is the zero account (`rrrrrrrrrrrrrrrrrrrrrhoLvTp`): `InvalidJsonException` from JSON, `BinaryCodecException` from bytes and from the constructor. rippled refuses to read such an amount. Migration: name the real issuer
+* **Breaking**: `new Issue(currency, issuer)` with XRP and an issuer throws `BinaryCodecException`. It used to encode as XRP and drop the issuer. Migration: `new Issue()`
+* **Breaking**: an empty account (`""`) throws `BinaryCodecException` in a path step (`account`, `issuer`), in `LockingChainDoor` / `IssuingChainDoor` of an `XChainBridge`, and as the issuer of an `Amount` or `Issue` built in code. A path step or a door used to be written without its 20 bytes, which shifted the rest of the blob.
+* **Breaking**: `IsNative()` of an `MptAmount` is false (was true). Code that used it to tell drops from issued amounts has to handle `MptAmount` first: its `Currency` and `Issuer` hold no asset
+* `operator *` and `NewValue` of an `MptAmount` return an `MptAmount` of the same issuance (was XRP drops without the issuance ID); a result that is not a whole number or exceeds the MPT maximum throws `BinaryCodecException`. `Amount.NewValue` and `Amount.IsNative` are virtual
+* `DecimalValue()` of a negative MPT amount read from bytes is negative (was positive)
+* Tests: `TestUNativeCurrencyWithIssuer`, `TestUMptAmountArithmetic`, `TestUEmptyAccount`
+
+Client:
+
+* An exception from a consumer's `OnDisconnect` handler no longer stops `OnSessionEnded` and the reconnect, neither after a closed socket nor after a failed connection attempt. It is reported through `OnError` with `errorMessage` `disconnectHandlerError`
+* Tests: `TestUOnDisconnectHandlerFailure`
+
+* `Xrpl` is 11.33.0.0, `Xrpl.BinaryCodec` is 11.28.0.0
 
 ## 11.32.1.0 22/12/2026
 

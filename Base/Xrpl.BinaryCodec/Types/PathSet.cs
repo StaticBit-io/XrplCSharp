@@ -57,6 +57,9 @@ namespace Xrpl.BinaryCodec.Types
                 throw new InvalidJsonException("Path step cannot hold both currency and mpt_issuance_id.");
             }
 
+            AccountId.ThrowIfEmpty(account, "Path step account");
+            AccountId.ThrowIfEmpty(issuer, "Path step issuer");
+
             Account = account;
             Issuer = issuer;
             Currency = currency;
