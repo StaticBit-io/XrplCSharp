@@ -225,17 +225,69 @@ jobs:
       if: always()
       run: docker compose -f .ci-config/docker-compose.ci.yml down
 
+  integration-xahau:
+    # The Xahau package against a standalone xahaud, under the same conditions as
+    # integration-shard. It is a job of its own because the shards run Xrpl.Tests only.
+    if: >-
+      (github.event_name != 'pull_request' || contains(fromJSON('["release", "feat/xahau"]'), github.base_ref)) &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    # No layer cache: the image is little more than one download from GitHub, checked by SHA-256.
+    - name: Start xahaud + ledger-acceptor
+      run: docker compose -f .ci-config/docker-compose.xahau.yml up -d --build
+
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    # A key of its own for the reason given in the job compatibility: only part of the solution
+    # is restored here.
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: xahau-nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: xahau-nuget-${{ runner.os }}-
+    - name: Build
+      run: dotnet build Tests/Xahau.Tests/Xahau.Tests.csproj
+    # XahauStand itself waits until the node has validated its first ledgers.
+    - name: Test Integration (Xahau)
+      id: test
+      run: >-
+        dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build --verbosity normal
+        --settings test.runsettings --filter "FullyQualifiedName~.TestI"
+        --logger "trx;LogFileName=xahau.trx" --results-directory TestResults/xahau
+    # Runs after failed tests too: a run can both fail and be incomplete.
+    - name: Compare with the expected tests
+      if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+      run: python3 .ci-config/check-xahau-tests.py TestResults/xahau/xahau.trx
+
+    - name: Show the node's log
+      if: failure()
+      run: |
+        docker compose -f .ci-config/docker-compose.xahau.yml ps
+        docker compose -f .ci-config/docker-compose.xahau.yml logs --no-color --tail 300 xahaud
+    - name: Stop docker containers
+      if: always()
+      run: docker compose -f .ci-config/docker-compose.xahau.yml down
+
   integration:
-    # The required check the branch rules name: green when every shard is. It skips exactly
-    # when the shards do, and a skipped required check counts as satisfied.
-    needs: integration-shard
+    # The required check the branch rules name: green when every shard and the Xahau job
+    # are. It skips exactly when they do, and a skipped required check counts as satisfied.
+    needs: [integration-shard, integration-xahau]
     if: >-
       always() &&
       (github.event_name != 'pull_request' || contains(fromJSON('["release", "feat/xahau"]'), github.base_ref)) &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     steps:
-    - name: All shards passed
+    - name: All shards and the Xahau job passed
       run: |
         echo "integration-shard: ${{ needs.integration-shard.result }}"
+        echo "integration-xahau: ${{ needs.integration-xahau.result }}"
         test "${{ needs.integration-shard.result }}" = "success"
+        test "${{ needs.integration-xahau.result }}" = "success"

@@ -27,7 +27,8 @@ internal sealed class NodeClient
     internal async Task<string> BuildVersionAsync(CancellationToken cancellationToken)
     {
         JsonObject result = await CallAsync("server_info", new JsonObject(), cancellationToken);
-        return result["info"]!["build_version"]!.GetValue<string>();
+        return result["info"]?["build_version"]?.GetValue<string>()
+            ?? throw new InvalidOperationException("The answer to server_info has no build_version, so the release of the node is unknown.");
     }
 
     internal Task<JsonObject> DefinitionsAsync(CancellationToken cancellationToken)

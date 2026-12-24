@@ -12,6 +12,7 @@
   <ItemGroup>
     <None Include="coverage.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Vectors\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\.ci-config\Dockerfile.xahaud" Link="Dockerfile.xahaud" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Xahau\Xahau.csproj" />

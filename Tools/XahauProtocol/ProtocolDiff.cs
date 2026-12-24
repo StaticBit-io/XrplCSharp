@@ -44,16 +44,24 @@ internal static class ProtocolDiff
         {
             JsonNode? entry = features[amendment.Id];
             if (entry is null)
+            {
                 differences.Add($"amendment {amendment.Name}: the node does not list it");
-            else if (entry["enabled"]!.GetValue<bool>() != amendment.Enabled)
+                continue;
+            }
+
+            if (entry["enabled"]!.GetValue<bool>() != amendment.Enabled)
                 differences.Add($"amendment {amendment.Name}: enabled on the node = {!amendment.Enabled}");
+            // The genesis file of the stand is made from the ledger state, so it can go stale on its own.
+            if (entry["ledger_enabled"]!.GetValue<bool>() != amendment.EnabledInLedger)
+                differences.Add($"amendment {amendment.Name}: enabled in the ledger of the node = {!amendment.EnabledInLedger}");
         }
 
         HashSet<string> known = recorded.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
         foreach ((string id, JsonNode? entry) in features)
         {
-            if (!known.Contains(id) && entry!["enabled"]!.GetValue<bool>())
-                differences.Add($"amendment {entry["name"]?.GetValue<string>() ?? id}: enabled on the node and not recorded");
+            if (!known.Contains(id)
+                && (entry!["enabled"]!.GetValue<bool>() || entry["ledger_enabled"]!.GetValue<bool>()))
+                differences.Add($"amendment {entry!["name"]?.GetValue<string>() ?? id}: enabled on the node and not recorded");
         }
 
         return differences;
