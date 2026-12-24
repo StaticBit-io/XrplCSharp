@@ -8,6 +8,10 @@ using Xahau.Models.Common;
 namespace Xahau.Models.Metadata;
 
 /// <summary>What a transaction did to the ledger, and which hooks ran.</summary>
+/// <remarks>
+/// <see cref="TransactionIndex"/>, <see cref="TransactionResult"/> and <see cref="AffectedNodes"/> are in all metadata.
+/// When one is missing, the metadata is not whole and <see cref="DecodeError"/> says so.
+/// </remarks>
 public sealed class XahauTransactionMetadata
 {
     /// <summary>The position of the transaction in its ledger.</summary>
@@ -20,11 +24,12 @@ public sealed class XahauTransactionMetadata
     public string? TransactionResult { get; init; }
 
     /// <summary>The ledger objects that were created, changed or deleted.</summary>
+    [JsonConverter(typeof(AffectedNodesConverter))]
     public IReadOnlyList<AffectedNode>? AffectedNodes { get; init; }
 
     /// <summary>
-    /// What the node says was delivered. <c>XahauTransactionResponse.DeliveredAmount</c> also knows it for binary
-    /// metadata, in which the node says it only sometimes.
+    /// What the node says was delivered. It is not in binary metadata; <c>XahauTransactionResponse.DeliveredAmount</c>
+    /// covers that too.
     /// </summary>
     [JsonPropertyName("delivered_amount")]
     public XahauDeliveredAmount? DeliveredAmount { get; init; }
@@ -51,7 +56,7 @@ public sealed class XahauTransactionMetadata
     [JsonIgnore]
     public JsonElement? Raw { get; internal set; }
 
-    /// <summary>The bytes in hex, when the metadata was binary.</summary>
+    /// <summary>The bytes in hex, when the metadata was binary and a part of it could not be read.</summary>
     [JsonIgnore]
     public string? Blob { get; internal set; }
 
@@ -61,4 +66,8 @@ public sealed class XahauTransactionMetadata
     /// </summary>
     [JsonIgnore]
     public string? DecodeError { get; internal set; }
+
+    /// <summary>Whether one of the two delivered amounts was there and neither could be read.</summary>
+    [JsonIgnore]
+    internal bool HasUnreadableDeliveredAmount { get; set; }
 }

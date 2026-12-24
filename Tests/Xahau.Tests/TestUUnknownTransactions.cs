@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -35,10 +36,25 @@ namespace Xahau.Tests
             public XahauAmount? LimitAmount { get; init; }
 
             public uint? QualityIn { get; init; }
+
+            public uint? QualityOut { get; init; }
         }
 
-        private static readonly TransactionReader WithTrustSet = new(
-            new Dictionary<XahauTransactionType, Type> { [XahauTransactionType.TrustSet] = typeof(TestTrustSet) });
+        private sealed class TestPayment : XahauTransactionResponse
+        {
+            public XahauAmount? Amount { get; init; }
+
+            [JsonInclude]
+            internal XahauAmount? DeliverMax { get => null; init => Amount ??= value; }
+
+            internal override XahauAmount? RequestedAmount => Amount;
+        }
+
+        private static readonly TransactionReader WithTestClasses = new(new Dictionary<XahauTransactionType, Type>
+        {
+            [XahauTransactionType.TrustSet] = typeof(TestTrustSet),
+            [XahauTransactionType.Payment] = typeof(TestPayment),
+        });
 
         private static NetworkVector Vector(string type) => NetworkVectors.Transactions.First(v => v.Type == type);
 
@@ -48,8 +64,8 @@ namespace Xahau.Tests
             return (XahauTransactionUnknown)transaction;
         }
 
-        private static XahauTransactionResponse ReadWithTrustSet(string json)
-            => WithTrustSet.Read(JsonElement.Parse(json), XahauJsonOptions.Default);
+        private static XahauTransactionResponse ReadWithTestClasses(string json)
+            => WithTestClasses.Read(JsonElement.Parse(json), XahauJsonOptions.Default);
 
         private static string TrustSet(string currency) =>
             $$$"""
@@ -147,7 +163,7 @@ namespace Xahau.Tests
             Assert.AreEqual(good.Hash, read[9].Hash);
             foreach (int whole in new[] { 3, 10 })
             {
-                Assert.IsNull(Unknown(read[whole]).DecodeError);
+                Assert.IsNull((read[whole] as XahauTransactionUnknown)?.DecodeError);
                 Assert.AreEqual(XahauTransactionType.Invoke, read[whole].TransactionType);
                 Assert.IsNotNull(read[whole].Account);
             }
@@ -217,6 +233,7 @@ namespace Xahau.Tests
 
         [TestMethod]
         [DataRow("tx_json", "meta")]
+        [DataRow("tx_json", "metadata")]
         [DataRow("tx", "meta")]
         [DataRow("transaction", "meta")]
         [DataRow(null, "metaData")]
@@ -230,7 +247,7 @@ namespace Xahau.Tests
                 ? fields[..^1] + "," + meta + "}"
                 : $$"""{"{{holder}}":{{fields}},{{meta}}}""";
 
-            TestTrustSet read = (TestTrustSet)ReadWithTrustSet(json);
+            TestTrustSet read = (TestTrustSet)ReadWithTestClasses(json);
 
             Assert.AreEqual("100", read.LimitAmount!.Value);
             Assert.AreEqual("tesSUCCESS", read.Result);
@@ -242,7 +259,7 @@ namespace Xahau.Tests
         {
             string json = TrustSet("USD").Replace("\"100\"", "\"a lot\"", StringComparison.Ordinal);
 
-            XahauTransactionUnknown unknown = Unknown(ReadWithTrustSet(json));
+            XahauTransactionUnknown unknown = Unknown(ReadWithTestClasses(json));
 
             StringAssert.Contains(unknown.DecodeError, "a lot");
             Assert.AreEqual(XahauTransactionType.TrustSet, unknown.TransactionType);
@@ -257,7 +274,7 @@ namespace Xahau.Tests
                 {"tx_json":{{{TrustSet("USD")}}},"meta":{"TransactionResult":"tecPATH_DRY","AffectedNodes":5,"HookExecutions":[{}]}}
                 """;
 
-            TestTrustSet read = (TestTrustSet)ReadWithTrustSet(json);
+            TestTrustSet read = (TestTrustSet)ReadWithTestClasses(json);
 
             Assert.AreEqual("tecPATH_DRY", read.Result);
             Assert.IsNotNull(read.Meta!.DecodeError);
@@ -268,7 +285,7 @@ namespace Xahau.Tests
         public void TestUStrict_ShowsWhatReadingHides()
         {
             JsonSerializerOptions reading = new(XahauJsonOptions.Default);
-            reading.Converters.Add(new TransactionConverter(WithTrustSet));
+            reading.Converters.Add(new TransactionConverter(WithTestClasses));
             reading.MakeReadOnly();
             List<string> unknown = new();
             JsonSerializerOptions strict = new(XahauJsonOptions.Default);
@@ -278,7 +295,11 @@ namespace Xahau.Tests
             string json =
                 $$$"""
                 [{"TransactionType":"Teleport","Target":1,"Memos":[{"Memo":{"MemoColor":"00"}}]},
-                 {"tx_json":{{{trustSet[..^1]}}},"New":1},"meta":{"HookExecutions":[{"HookExecution":{"HookMood":1}}]}},
+                 {"tx_json":{{{trustSet[..^1]}}},"New":1},"meta":{"TransactionIndex":1,"TransactionResult":"tesSUCCESS",
+                  "AffectedNodes":[],"HookExecutions":[{"HookExecution":{
+                   "HookResult":3,"HookHash":"AA","HookAccount":"r","HookReturnCode":"0","HookReturnString":"",
+                   "HookInstructionCount":"1","HookExecutionIndex":0,"HookStateChangeCount":0,"HookEmitCount":0,
+                   "HookMood":1}}]}},
                  {"tx_blob":"12"},
                  {"tx_json":{{{trustSet}}},"meta":"00"},
                  {{{trustSet}}}]
@@ -341,7 +362,7 @@ namespace Xahau.Tests
                     {
                         XahauTransactionResponse holder =
                             NetworkVectors.Transaction($$"""{"tx_blob":"{{Vector("Invoke").Blob}}","meta":"{{blob}}"}""");
-                        Assert.AreEqual(blob, holder.Meta!.Blob);
+                        Assert.AreEqual(holder.Meta!.DecodeError is null ? null : blob, holder.Meta.Blob);
                         continue;
                     }
                     XahauTransactionResponse read = XahauBinary.ReadTransaction(blob);
@@ -367,7 +388,7 @@ namespace Xahau.Tests
         {
             string blob = XahauProtocol.Codec.Encode(JsonNode.Parse(TrustSet(readable))!);
 
-            XahauTransactionResponse read = ReadWithTrustSet(TrustSet(printed));
+            XahauTransactionResponse read = ReadWithTestClasses(TrustSet(printed));
 
             Assert.AreEqual(printed, ((TestTrustSet)read).LimitAmount!.Currency);
             Assert.AreEqual(blob, XahauBinary.Encode(read));
@@ -409,36 +430,33 @@ namespace Xahau.Tests
                 () => XahauBinary.Encode(NetworkVectors.Transaction("""{"TransactionType":"Teleport"}""")));
 
         [TestMethod]
-        public void TestUSources_OnlyXahauBinaryWritesThroughTheCodec()
+        public void TestUSources_OnlyXahauBinaryUsesTheCodec()
         {
             string library = Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", "..", "Xahau");
             List<string> writers = Directory.EnumerateFiles(library, "*.cs", SearchOption.AllDirectories)
                 .Where(file => !Regex.IsMatch(file, @"[\\/](bin|obj)[\\/]"))
-                .Where(file => Regex.IsMatch(File.ReadAllText(file), @"[Cc]odec\s*\.\s*Encode(For\w+)?\s*\("))
+                .Where(file => Regex.IsMatch(File.ReadAllText(file), @"\bXahauProtocol\s*\.\s*Codec\b|\bProtocolCodec\b"))
                 .Select(file => Path.GetFileName(file))
+                .Order(StringComparer.Ordinal)
                 .ToList();
 
-            // Found once: the search itself works.
-            Assert.AreEqual("XahauBinary.cs", string.Join(", ", writers));
+            // The one that makes the codec and the one that uses it.
+            Assert.AreEqual("XahauBinary.cs, XahauProtocol.cs", string.Join(", ", writers));
         }
 
         [TestMethod]
-        [DataRow("Payment", "tesSUCCESS", "", "5")]
-        [DataRow("Payment", "tesSUCCESS", ",\"DeliveredAmount\":\"3\"", "3")]
-        [DataRow("Payment", "tesSUCCESS", ",\"DeliveredAmount\":\"3\",\"delivered_amount\":\"unavailable\"", "unavailable")]
-        [DataRow("CheckCash", "tesSUCCESS", "", "5")]
-        [DataRow("Payment", "tecPATH_DRY", "", null)]
-        [DataRow("EscrowCreate", "tesSUCCESS", "", null)]
-        public void TestUDelivered_IsFoundAsTheNodeFindsIt(string type, string result, string more, string? expected)
-        {
-            XahauTransactionResponse read = NetworkVectors.Transaction(
-                $$$"""{"TransactionType":"{{{type}}}","Amount":"5","meta":{"TransactionResult":"{{{result}}}"{{{more}}}}}""");
-
-            string? delivered = read.DeliveredAmount is null
-                ? null
-                : read.DeliveredAmount.Amount?.Value ?? "unavailable";
-            Assert.AreEqual(expected, delivered);
-        }
+        [DataRow("Payment", "Amount", "tesSUCCESS", "", "5")]
+        [DataRow("Payment", "DeliverMax", "tesSUCCESS", "", "5")]
+        [DataRow("Payment", "Amount", "tesSUCCESS", ",\"DeliveredAmount\":\"3\"", "3")]
+        [DataRow("Payment", "Amount", "tesSUCCESS", ",\"DeliveredAmount\":\"3\",\"delivered_amount\":\"unavailable\"", "unavailable")]
+        [DataRow("Payment", "Amount", "tecPATH_DRY", "", null)]
+        [DataRow("EscrowCreate", "Amount", "tesSUCCESS", "", null)]
+        public void TestUDelivered_IsFoundAsTheNodeFindsIt(string type, string member, string result, string more, string? expected)
+            => Assert.AreEqual(expected, Delivered(ReadWithTestClasses(
+                $$$"""
+                {"TransactionType":"{{{type}}}","{{{member}}}":"5",
+                 "meta":{"TransactionIndex":1,"TransactionResult":"{{{result}}}","AffectedNodes":[]{{{more}}}}}
+                """)));
 
         [TestMethod]
         [DataRow("\"delivered_amount\":{\"value\":\"3\"}", "unavailable")]
@@ -455,7 +473,7 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUDelivered_IsNeverGuessedFromCutMetadata()
         {
-            // The delivered amount is there in the first and cut away in the second; both say tesSUCCESS nowhere.
+            // Both lack the result, which sorts last. Only the first has the delivered amount.
             string withAmount = XahauProtocol.Codec.Encode(
                 JsonNode.Parse("""{"TransactionIndex":1,"DeliveredAmount":"3"}""")!);
             string without = XahauProtocol.Codec.Encode(JsonNode.Parse("""{"TransactionIndex":1}""")!);
@@ -468,10 +486,26 @@ namespace Xahau.Tests
 
         /// <summary>What a payment of 5 drops with this metadata delivered.</summary>
         private static string? Delivered(string meta)
+            => Delivered(ReadWithTestClasses(
+                "{\"TransactionType\":\"Payment\",\"Amount\":\"5\",\"meta\":" + meta + "}"));
+
+        private static string? Delivered(XahauTransactionResponse transaction)
+            => transaction.DeliveredAmount is XahauDeliveredAmount delivered
+                ? delivered.Amount?.Value ?? "unavailable"
+                : null;
+
+        [TestMethod]
+        public void TestUClass_EncodesTheVectorsToTheirBytes()
         {
-            XahauDeliveredAmount? delivered = NetworkVectors.Transaction(
-                "{\"TransactionType\":\"Payment\",\"Amount\":\"5\",\"meta\":" + meta + "}").DeliveredAmount;
-            return delivered is null ? null : delivered.Amount?.Value ?? "unavailable";
+            List<NetworkVector> vectors = NetworkVectors.Transactions.Where(v => v.Type == "TrustSet").ToList();
+            Assert.AreNotEqual(0, vectors.Count);
+            foreach (NetworkVector vector in vectors)
+            {
+                XahauTransactionResponse read = ReadWithTestClasses(vector.Json);
+
+                Assert.IsInstanceOfType<TestTrustSet>(read);
+                Assert.AreEqual(vector.Blob, XahauBinary.Encode(read), vector.ToString());
+            }
         }
 
         private static string ThisFile([CallerFilePath] string path = "") => path;

@@ -48,7 +48,7 @@ public sealed class AffectedNode
 
     /// <summary>The type of the object, such as <c>AccountRoot</c>; its number when the node has no name for it.</summary>
     [JsonIgnore]
-    public string? LedgerEntryType => Body?.LedgerEntryType;
+    public string? LedgerEntryTypeName => Body?.LedgerEntryType;
 
     /// <summary>The id of the object.</summary>
     [JsonIgnore]

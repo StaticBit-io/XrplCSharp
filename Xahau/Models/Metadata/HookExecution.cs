@@ -44,6 +44,7 @@ public sealed class HookExecution
     };
 
     /// <summary>The number behind <see cref="Result"/>.</summary>
+    [JsonRequired]
     [JsonPropertyName("HookResult")]
     public byte ResultCode { get; init; }
 
@@ -52,17 +53,21 @@ public sealed class HookExecution
     public bool IsAccepted => ResultCode == Accepted;
 
     /// <summary>The hash of the hook's code.</summary>
+    [JsonRequired]
     public string HookHash { get; init; } = "";
 
     /// <summary>The account that has the hook.</summary>
+    [JsonRequired]
     public string HookAccount { get; init; } = "";
 
     /// <summary>The number the hook ended with. Its meaning is up to the hook; negative ones are usually errors.</summary>
+    [JsonRequired]
     [JsonPropertyName("HookReturnCode")]
     [JsonConverter(typeof(HookReturnCodeConverter))]
     public long ReturnCode { get; init; }
 
     /// <summary>The bytes the hook ended with. They can be anything, also not text.</summary>
+    [JsonRequired]
     [JsonPropertyName("HookReturnString")]
     [JsonConverter(typeof(HexBytesConverter))]
     public byte[] ReturnData { get; init; } = [];
@@ -75,19 +80,23 @@ public sealed class HookExecution
     public string? ReturnText => HexText.Decode(ReturnData.AsSpan().TrimEnd((byte)0));
 
     /// <summary>How many instructions the hook ran.</summary>
+    [JsonRequired]
     [JsonPropertyName("HookInstructionCount")]
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong Instructions { get; init; }
 
     /// <summary>The position of the run among those of the transaction.</summary>
+    [JsonRequired]
     [JsonPropertyName("HookExecutionIndex")]
     public ushort ExecutionIndex { get; init; }
 
     /// <summary>How many state entries the hook changed.</summary>
+    [JsonRequired]
     [JsonPropertyName("HookStateChangeCount")]
     public ushort StateChangeCount { get; init; }
 
     /// <summary>How many transactions the hook emitted.</summary>
+    [JsonRequired]
     [JsonPropertyName("HookEmitCount")]
     public ushort EmitCount { get; init; }
 

@@ -29,10 +29,11 @@ internal sealed class MetadataConverter : JsonConverter<XahauTransactionMetadata
 
     public override void Write(Utf8JsonWriter writer, XahauTransactionMetadata value, JsonSerializerOptions options)
     {
-        if (value.Raw is JsonElement raw)
-            raw.WriteTo(writer);
-        else if (value.DecodeError is not null && value.Blob is not null)
+        // What could not be read is written as it came.
+        if (value.Blob is not null)
             writer.WriteStringValue(value.Blob);
+        else if (value.Raw is JsonElement raw)
+            raw.WriteTo(writer);
         else
             JsonSerializer.Serialize(writer, value, options);
     }
@@ -76,9 +77,29 @@ internal sealed class MetadataConverter : JsonConverter<XahauTransactionMetadata
 
         XahauTransactionMetadata metadata =
             MemberReader.Read<XahauTransactionMetadata>(fields.Value, options, out string? error);
-        metadata.Blob = blob;
-        metadata.DecodeError = error;
-        metadata.Raw = error is null ? null : fields;
+        metadata.HasUnreadableDeliveredAmount =
+            metadata.DeliveredAmount is null
+            && metadata.RecordedDeliveredAmount is null
+            && (fields.Value.TryGetProperty("delivered_amount", out _) || fields.Value.TryGetProperty("DeliveredAmount", out _));
+        metadata.DecodeError = error ?? MissingField(metadata);
+        if (metadata.DecodeError is not null)
+        {
+            metadata.Blob = blob;
+            metadata.Raw = fields;
+        }
         return metadata;
+    }
+
+    /// <summary>
+    /// What tells that metadata is not whole. The result sorts last in the bytes, so that every cut between two fields
+    /// loses it.
+    /// </summary>
+    private static string? MissingField(XahauTransactionMetadata metadata)
+    {
+        string? name = metadata.TransactionIndex is null ? nameof(metadata.TransactionIndex)
+            : metadata.AffectedNodes is null ? nameof(metadata.AffectedNodes)
+            : metadata.TransactionResult is null ? nameof(metadata.TransactionResult)
+            : null;
+        return name is null ? null : $"The metadata is not whole: there is no {name}.";
     }
 }

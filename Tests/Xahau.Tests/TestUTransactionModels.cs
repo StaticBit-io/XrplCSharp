@@ -9,6 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xahau.Json;
 using Xahau.Models.Transactions;
 using Xahau.Protocol;
+using Xahau.Utils;
 
 namespace Xahau.Tests
 {
@@ -78,6 +79,17 @@ namespace Xahau.Tests
                 classes, TransactionModels.All.Values.ToList(), "A class needs its line in TransactionModels.");
         }
 
+        [TestMethod]
+        public void TestUClasses_AreNamedAfterTheirTypeAndHaveAContract()
+        {
+            foreach ((XahauTransactionType type, Type model) in TransactionModels.All)
+            {
+                Assert.AreEqual($"{type}Response", model.Name);
+                // The serializer finds two properties for one name, or a converter for another type, only now.
+                Assert.IsNotNull(XahauJsonOptions.Default.GetTypeInfo(model));
+            }
+        }
+
         /// <summary>A class gets this test with its registration: it has no part for single types.</summary>
         [TestMethod]
         public void TestUVectors_ReadIntoTheirClassAndWriteBack()
@@ -98,6 +110,8 @@ namespace Xahau.Tests
 
                 string written = JsonSerializer.Serialize(transaction, XahauJsonOptions.Default);
                 NetworkVectors.AssertSameFields(vector.Json, written, vector.ToString());
+                if (hasClass)
+                    Assert.AreEqual(vector.Blob, XahauBinary.Encode(transaction), vector.ToString());
             }
         }
     }

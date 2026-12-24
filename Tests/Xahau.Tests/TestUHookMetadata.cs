@@ -17,7 +17,14 @@ namespace Xahau.Tests
     [TestClass]
     public class TestUHookMetadata
     {
-        private static HookExecution Execution(string members) => NetworkVectors.Read<HookExecution>("{" + members + "}");
+        /// <summary>A whole execution with one member changed.</summary>
+        private static HookExecution Execution(string member)
+        {
+            JsonObject execution = JsonNode.Parse(WholeExecution)!.AsObject();
+            KeyValuePair<string, JsonNode?> changed = JsonNode.Parse("{" + member + "}")!.AsObject().Single();
+            execution[changed.Key] = changed.Value?.DeepClone();
+            return NetworkVectors.Read<HookExecution>(execution.ToJsonString());
+        }
 
         [TestMethod]
         [DataRow("8000000000000005", -5L)]
@@ -92,7 +99,7 @@ namespace Xahau.Tests
                 Assert.IsNull(meta.DecodeError, vector.ToString());
                 Assert.IsNull(meta.Raw);
                 Assert.IsTrue(meta.AffectedNodes!.All(node => node.Kind != AffectedNodeKind.Unknown
-                    && node.LedgerIndex!.Length == 64 && node.LedgerEntryType is not null), vector.ToString());
+                    && node.LedgerIndex!.Length == 64 && node.LedgerEntryTypeName is not null), vector.ToString());
                 NetworkVectors.AssertSameFields(
                     vector.Json, JsonSerializer.Serialize(meta, XahauJsonOptions.Default), vector.ToString());
                 executions += meta.HookExecutions?.Count ?? 0;
@@ -111,7 +118,7 @@ namespace Xahau.Tests
                 XahauTransactionMetadata bytes = Meta($"\"{vector.Blob}\"");
 
                 Assert.IsNull(bytes.DecodeError, vector.ToString());
-                Assert.AreEqual(vector.Blob, bytes.Blob);
+                Assert.IsNull(bytes.Blob);
                 Assert.AreEqual(json.TransactionResult, bytes.TransactionResult, vector.ToString());
                 Assert.AreEqual(json.TransactionIndex, bytes.TransactionIndex, vector.ToString());
                 Assert.AreEqual(json.AffectedNodes!.Count, bytes.AffectedNodes!.Count, vector.ToString());
@@ -159,9 +166,15 @@ namespace Xahau.Tests
         {
             XahauTransactionResponse parentWithoutMetadata = NetworkVectors.Transaction("""{"TransactionType":"Payment","hash":"AA"}""");
             XahauTransactionResponse namesTheParent = NetworkVectors.Transaction(
-                """{"TransactionType":"Remit","hash":"BB","EmitDetails":{"EmitParentTxnID":"aa"}}""");
+                """
+                {"TransactionType":"Remit","hash":"BB","EmitDetails":{"EmitGeneration":1,"EmitBurden":"1",
+                 "EmitParentTxnID":"aa","EmitNonce":"BB","EmitHookHash":"CC"}}
+                """);
             XahauTransactionResponse parentWithEmission = NetworkVectors.Transaction(
-                """{"TransactionType":"Payment","meta":{"HookEmissions":[{"HookEmission":{"EmittedTxnID":"CC"}}]}}""");
+                """
+                {"TransactionType":"Payment","meta":{"HookEmissions":[
+                 {"HookEmission":{"HookHash":"AA","HookAccount":"r","EmittedTxnID":"CC"}}]}}
+                """);
             XahauTransactionResponse onlyAHash = NetworkVectors.Transaction("""{"TransactionType":"Remit","hash":"CC"}""");
             XahauTransactionResponse nothing = NetworkVectors.Transaction("""{"TransactionType":"Remit"}""");
 
@@ -180,7 +193,7 @@ namespace Xahau.Tests
 
             AffectedNode node = remit.Meta!.AffectedNodes![0];
             Assert.AreEqual(AffectedNodeKind.Modified, node.Kind);
-            Assert.AreEqual("AccountRoot", node.LedgerEntryType);
+            Assert.AreEqual("AccountRoot", node.LedgerEntryTypeName);
             Assert.AreEqual(28029397u, node.PreviousTxnLgrSeq);
             Assert.IsNull(node.NewFields);
             Assert.AreEqual(XahauAmount.Native(2389950939686), node.FinalFields!.Get<XahauAmount>("Balance"));
@@ -282,8 +295,8 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUWhole_EveryRequiredMemberOfEmitDetailsIsNeeded()
             => AssertNeedsItsMembers(WholeEmitDetails, details =>
-                ((XahauTransactionUnknown)NetworkVectors.Transaction(
-                    $$"""{"TransactionType":"Invoke","EmitDetails":{{details}}}""")).DecodeError);
+                (NetworkVectors.Transaction(
+                    $$"""{"TransactionType":"Invoke","EmitDetails":{{details}}}""") as XahauTransactionUnknown)?.DecodeError);
 
         /// <summary>The whole object is read without an error, and none of it can be missing or <c>null</c>.</summary>
         private static void AssertNeedsItsMembers(string json, Func<string, string?> errorOf)

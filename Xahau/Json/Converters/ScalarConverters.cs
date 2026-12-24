@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Xahau.Utils;
+
 namespace Xahau.Json.Converters;
 
 /// <summary>
@@ -52,18 +54,9 @@ internal sealed class HookReturnCodeConverter : JsonConverter<long>
 internal sealed class HexBytesConverter : JsonConverter<byte[]>
 {
     public override byte[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-    {
-        if (reader.TokenType != JsonTokenType.String)
-            throw new JsonException("Bytes are a string of hex digits.");
-        try
-        {
-            return Convert.FromHexString(reader.GetString()!);
-        }
-        catch (FormatException error)
-        {
-            throw new JsonException("Bytes are a string of hex digits.", error);
-        }
-    }
+        => reader.TokenType == JsonTokenType.String && HexText.Bytes(reader.GetString()!) is byte[] bytes
+            ? bytes
+            : throw new JsonException("Bytes are a string of hex digits.");
 
     public override void Write(Utf8JsonWriter writer, byte[] value, JsonSerializerOptions options)
         => writer.WriteStringValue(Convert.ToHexString(value));

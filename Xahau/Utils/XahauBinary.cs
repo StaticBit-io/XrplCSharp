@@ -72,16 +72,7 @@ public static class XahauBinary
 
     /// <summary>The id of a transaction with these bytes; <c>null</c> when they are not hex.</summary>
     internal static string? TransactionHash(string blob)
-    {
-        try
-        {
-            return Convert.ToHexString(SHA512.HashData(Convert.FromHexString(IdPrefix + blob)), 0, 32);
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
-    }
+        => HexText.Bytes(IdPrefix + blob) is byte[] bytes ? Convert.ToHexString(SHA512.HashData(bytes), 0, 32) : null;
 
     /// <summary>The type that bytes begin with: its name, or its number when the definitions have none.</summary>
     internal static string? TransactionTypeName(string blob)
@@ -157,18 +148,13 @@ public static class XahauBinary
     /// Whether an object needs as many bytes as it was decoded from. The codec takes an object or array that ends
     /// without its end marker, stops at an end marker and lets a field replace an earlier one, all without an error.
     /// </summary>
+    /// <remarks>
+    /// This encodes without <see cref="Outgoing"/>: the fields come from the codec, which gives the currency 0x00..01 with
+    /// all digits and not as a node prints it. It throws when a value cannot be encoded, since nothing then shows that the
+    /// bytes are whole.
+    /// </remarks>
     private static bool IsWhole(JsonObject fields, string blob)
-    {
-        try
-        {
-            return XahauProtocol.Codec.Encode(fields).Length == blob.Length;
-        }
-        catch (Exception e) when (MemberReader.IsContent(e))
-        {
-            // A value that the codec reads but does not write says nothing about the bytes around it.
-            return true;
-        }
-    }
+        => XahauProtocol.Codec.Encode(fields).Length == blob.Length;
 
     private static bool TryGetTypeCode(string blob, out int code)
     {

@@ -9,12 +9,15 @@ namespace Xahau.Models.Metadata;
 public sealed class HookEmission
 {
     /// <summary>The hash of the hook's code.</summary>
+    [JsonRequired]
     public string HookHash { get; init; } = "";
 
     /// <summary>The account that has the hook.</summary>
+    [JsonRequired]
     public string HookAccount { get; init; } = "";
 
     /// <summary>The id of the emitted transaction, with which it can be looked up.</summary>
+    [JsonRequired]
     [JsonPropertyName("EmittedTxnID")]
     public string EmittedTxnId { get; init; } = "";
 

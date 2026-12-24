@@ -19,10 +19,10 @@ namespace Xahau.Models.Transactions;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Read it as <see cref="XahauTransactionResponse"/> and not as one of its classes: only then is every form a node uses
-/// understood (the fields next to <c>hash</c> and <c>meta</c>, inside <c>tx_json</c>, <c>tx</c> or <c>transaction</c>, or
+/// Read and write it as <see cref="XahauTransactionResponse"/> and not as one of its classes: only then is every form a
+/// node uses understood (the fields next to <c>hash</c> and <c>meta</c>, inside <c>tx_json</c>, <c>tx</c> or <c>transaction</c>, or
 /// binary in <c>tx_blob</c> or <c>tx</c>), and only then does a transaction that cannot be read become an unknown one
-/// instead of an error.
+/// instead of an error, and is written with everything it was read from.
 /// </para>
 /// <para>
 /// A member that the node did not send is <c>null</c>.
@@ -191,6 +191,11 @@ public abstract class XahauTransactionResponse
     internal XahauTransactionMetadata? BinaryMeta { get => null; init => Meta ??= value; }
 
     [JsonInclude]
+    [JsonPropertyName("metadata")]
+    [JsonConverter(typeof(MetadataConverter))]
+    internal XahauTransactionMetadata? TransactionEntryMeta { get => null; init => Meta ??= value; }
+
+    [JsonInclude]
     [JsonPropertyName("inLedger")]
     internal uint? InLedger { get => null; init => LedgerIndex ??= value; }
 
@@ -199,33 +204,46 @@ public abstract class XahauTransactionResponse
     public string? Result => Meta?.TransactionResult;
 
     /// <summary>
-    /// What a payment or a cashed check delivered, which can be less than its amount; <c>null</c> for other types, when
-    /// it failed and without metadata.
+    /// What a payment or a cashed check delivered, which can be less than its amount. It is
+    /// <see cref="XahauDeliveredAmount.Unavailable"/> when the metadata has an amount that could not be read, and
+    /// <c>null</c> for other types, when the transaction failed, without metadata, and when the metadata could not be read
+    /// far enough to tell.
     /// </summary>
     /// <remarks>
-    /// Binary metadata names the amount only when it differs from the one asked for. It is then taken from the
-    /// transaction, as the node does.
+    /// Binary metadata names the amount only when it can differ from the one asked for. Otherwise it is the amount asked
+    /// for, as for the node, but only when all of the metadata was read.
     /// </remarks>
     [JsonIgnore]
     public XahauDeliveredAmount? DeliveredAmount
     {
         get
         {
-            if (Meta?.DeliveredAmount is XahauDeliveredAmount stated)
+            if (Meta is null)
+                return null;
+            if (Meta.DeliveredAmount is XahauDeliveredAmount stated)
                 return stated;
-            if (Meta?.RecordedDeliveredAmount is XahauAmount recorded)
+            if (Meta.RecordedDeliveredAmount is XahauAmount recorded)
                 return XahauDeliveredAmount.Of(recorded);
-            bool delivers = TransactionType is XahauTransactionType.Payment or XahauTransactionType.CheckCash;
-            return delivers && Result == "tesSUCCESS" && RawAmount() is XahauAmount amount
-                ? XahauDeliveredAmount.Of(amount)
+            if (Meta.HasUnreadableDeliveredAmount)
+                return XahauDeliveredAmount.Unavailable;
+            return Meta.DecodeError is null && Result == "tesSUCCESS" && RequestedAmount is XahauAmount requested
+                ? XahauDeliveredAmount.Of(requested)
                 : null;
         }
     }
 
     /// <summary>
+    /// The amount that the transaction asked to deliver, for the types whose metadata can leave the delivered amount out:
+    /// <c>Payment</c> and <c>CheckCash</c> (<c>DeliveredAmount.cpp</c>). Their classes override it with <c>Amount</c>,
+    /// which for a payment has to be read from <c>DeliverMax</c> too, the only name in version 2 of the API.
+    /// </summary>
+    internal virtual XahauAmount? RequestedAmount => null;
+
+    /// <summary>
     /// The transaction as JSON, with every member the node sent, known or not: the fields, and next to them what the
     /// node put around them, such as <c>hash</c> and <c>meta</c>. For a binary transaction it is what the bytes say.
-    /// <c>null</c> when the bytes could not be decoded or the object was not read from an answer.
+    /// It may be absent: <c>null</c> when the bytes could not be decoded and when the object was not read as a
+    /// <see cref="XahauTransactionResponse"/>. Nothing else in this class depends on it.
     /// </summary>
     [JsonIgnore]
     public JsonElement? Raw { get; internal set; }
@@ -260,18 +278,4 @@ public abstract class XahauTransactionResponse
 
     private static bool SameId(string? left, string? right)
         => !string.IsNullOrEmpty(left) && string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
-
-    private XahauAmount? RawAmount()
-    {
-        if (Raw is not JsonElement raw || !raw.TryGetProperty("Amount", out JsonElement amount))
-            return null;
-        try
-        {
-            return amount.Deserialize<XahauAmount>(XahauJsonOptions.Default);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
 }
