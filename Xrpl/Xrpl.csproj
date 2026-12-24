@@ -38,5 +38,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Base\Xrpl.BinaryCodec\Xrpl.BinaryCodec.csproj" />
     <ProjectReference Include="..\Base\Xrpl.Keypairs\Xrpl.Keypairs.csproj" />
+    <ProjectReference Include="..\Base\Xrpl.Core\Xrpl.Core.csproj" />
   </ItemGroup>
 </Project>
