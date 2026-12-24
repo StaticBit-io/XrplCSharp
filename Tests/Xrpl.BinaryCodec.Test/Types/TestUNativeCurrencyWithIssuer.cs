@@ -17,6 +17,7 @@ public class TestUNativeCurrencyWithIssuer
     private const string Issuer = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
     private const string IssuerHex = "B5F762798A53D543A014CAF8B297CFF8F2F937E8";
     private const string ZeroCurrency = "0000000000000000000000000000000000000000";
+    private const string UsdHex = "0000000000000000000000005553440000000000";
     private const string One = "D4838D7EA4C68000";
 
     private static JsonObject IssuedAmount(string currency) => new JsonObject
@@ -85,6 +86,60 @@ public class TestUNativeCurrencyWithIssuer
     }
 
     [TestMethod]
+    [DataRow("XRP")]
+    [DataRow(ZeroCurrency)]
+    public void Encode_XrpIssueWithIssuer_Throws(string currency)
+    {
+        JsonObject Issue(string code) => new JsonObject { ["currency"] = code, ["issuer"] = Issuer };
+
+        Assert.ThrowsExactly<InvalidJsonException>(
+            () => XrplBinaryCodec.Encode(new JsonObject { ["Asset"] = Issue(currency) }));
+        foreach (string member in new[] { "LockingChainIssue", "IssuingChainIssue" })
+        {
+            JsonObject bridge = new JsonObject
+            {
+                ["LockingChainDoor"] = Issuer,
+                ["LockingChainIssue"] = Issue("USD"),
+                ["IssuingChainDoor"] = Issuer,
+                ["IssuingChainIssue"] = Issue("USD"),
+            };
+            bridge[member] = Issue(currency);
+
+            Assert.ThrowsExactly<InvalidJsonException>(
+                () => XrplBinaryCodec.Encode(new JsonObject { ["XChainBridge"] = bridge }), member);
+        }
+    }
+
+    [TestMethod]
+    public void IssuedAmount_WithZeroAccountAsIssuer_Throws()
+    {
+        const string zeroAccount = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
+        JsonObject json = IssuedAmount("USD");
+        json["issuer"] = zeroAccount;
+
+        Assert.ThrowsExactly<InvalidJsonException>(() => Amount.FromJson(json));
+        Assert.ThrowsExactly<InvalidJsonException>(() => XrplBinaryCodec.Encode(new JsonObject { ["Amount"] = json.DeepClone() }));
+        Assert.ThrowsExactly<BinaryCodecException>(() => new Amount("1", "USD", AccountId.Zero));
+        Assert.ThrowsExactly<BinaryCodecException>(() => new Amount("1", "USD", zeroAccount));
+        Assert.ThrowsExactly<BinaryCodecException>(() => Amount.FromParser(new BufferParser(One + UsdHex + ZeroCurrency)));
+        Assert.ThrowsExactly<BinaryCodecException>(() => XrplBinaryCodec.Decode("61" + One + UsdHex + ZeroCurrency));
+    }
+
+    [TestMethod]
+    public void IssuedAmount_WithAccountOneAsIssuer_RoundTrips()
+    {
+        // The issuer in the Balance of every trust line.
+        const string accountOne = "rrrrrrrrrrrrrrrrrrrrBZbvji";
+        const string encoded = "62" + "8000000000000000" + UsdHex + "0000000000000000000000000000000000000001";
+
+        JsonNode decoded = XrplBinaryCodec.Decode(encoded);
+
+        Assert.AreEqual(accountOne, decoded["Balance"]!["issuer"]!.GetValue<string>());
+        Assert.AreEqual(encoded, XrplBinaryCodec.Encode(decoded));
+        Assert.AreEqual(accountOne, new Amount("0", "USD").Issuer.ToString());
+    }
+
+    [TestMethod]
     public void FromParser_IssuedValueWithZeroCurrency_Throws()
     {
         BufferParser parser = new BufferParser(One + ZeroCurrency + IssuerHex);
@@ -105,11 +160,9 @@ public class TestUNativeCurrencyWithIssuer
     [TestMethod]
     public void IssuedAmount_KeepsItsBytes()
     {
-        const string usd = "0000000000000000000000005553440000000000";
-
-        Assert.AreEqual(One + usd + IssuerHex, Hex(Amount.FromJson(IssuedAmount("USD"))));
-        Assert.AreEqual(One + usd + IssuerHex, Hex(Amount.FromParser(new BufferParser(One + usd + IssuerHex))));
-        Assert.AreEqual(One + usd + IssuerHex, Hex(new Amount("0.5", "USD", Issuer) * 2m));
+        Assert.AreEqual(One + UsdHex + IssuerHex, Hex(Amount.FromJson(IssuedAmount("USD"))));
+        Assert.AreEqual(One + UsdHex + IssuerHex, Hex(Amount.FromParser(new BufferParser(One + UsdHex + IssuerHex))));
+        Assert.AreEqual(One + UsdHex + IssuerHex, Hex(new Amount("0.5", "USD", Issuer) * 2m));
     }
 
     private static string Hex(Amount amount)
