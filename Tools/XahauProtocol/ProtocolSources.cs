@@ -8,12 +8,12 @@ using System.Threading.Tasks;
 namespace XahauProtocolTool;
 
 /// <summary>
-/// The files of <c>xahaud</c> the two tables are made from. A copy of them at the pinned commit is kept beside the
+/// The files of <c>xahaud</c> the tables are made from. A copy of them at the pinned commit is kept beside the
 /// tables, so that a test can tell without the network whether the tables are what they give.
 /// </summary>
 internal sealed record ProtocolSources(
     string TransactionsMacro, string TxFormats, string TxFlags, string LedgerFormats, string LedgerEntriesMacro,
-    string LedgerCommonFields, string License)
+    string LedgerCommonFields, string InnerObjectFormats, string License)
 {
     /// <summary>Folder of the copies, below <c>Xahau/Protocol</c>.</summary>
     internal const string Folder = "xahaud";
@@ -26,6 +26,7 @@ internal sealed record ProtocolSources(
         "include/xrpl/protocol/LedgerFormats.h",
         "include/xrpl/protocol/detail/ledger_entries.macro",
         "src/libxrpl/protocol/LedgerFormats.cpp",
+        "src/libxrpl/protocol/InnerObjectFormats.cpp",
         // The terms under which the others are copied.
         "LICENSE.md",
     };
@@ -35,7 +36,8 @@ internal sealed record ProtocolSources(
         => Paths.Zip(
             new[]
             {
-                TransactionsMacro, TxFormats, TxFlags, LedgerFormats, LedgerEntriesMacro, LedgerCommonFields, License,
+                TransactionsMacro, TxFormats, TxFlags, LedgerFormats, LedgerEntriesMacro, LedgerCommonFields,
+                InnerObjectFormats, License,
             },
             (path, text) => (Name(path), text));
 
@@ -54,6 +56,6 @@ internal sealed record ProtocolSources(
         string[] texts = new string[Paths.Length];
         for (int i = 0; i < Paths.Length; i++)
             texts[i] = (await load(Paths[i])).Replace("\r\n", "\n");
-        return new ProtocolSources(texts[0], texts[1], texts[2], texts[3], texts[4], texts[5], texts[6]);
+        return new ProtocolSources(texts[0], texts[1], texts[2], texts[3], texts[4], texts[5], texts[6], texts[7]);
     }
 }

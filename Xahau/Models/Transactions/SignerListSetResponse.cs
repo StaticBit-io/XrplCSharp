@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 
 using Xahau.Json.Converters;
+using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
 
@@ -13,17 +14,4 @@ public sealed class SignerListSetResponse : XahauTransactionResponse
     /// <summary>The signers and their weights.</summary>
     [WrappedList("SignerEntry")]
     public IReadOnlyList<SignerEntry>? SignerEntries { get; init; }
-}
-
-/// <summary>One member of a signer list.</summary>
-public sealed class SignerEntry
-{
-    /// <summary>The address of the signer.</summary>
-    public string? Account { get; init; }
-
-    /// <summary>What the signature of this signer counts toward the quorum.</summary>
-    public ushort? SignerWeight { get; init; }
-
-    /// <summary>A 256-bit number in hex that the owner of the list may use as it likes.</summary>
-    public string? WalletLocator { get; init; }
 }

@@ -29,18 +29,21 @@ public sealed class HookDefinitionEntry : XahauThreadedEntry
     public string? HookHash { get; init; }
 
     /// <summary>
-    /// The transaction types the hook runs on: the raw 256-bit mask in hex. A 0 bit selects a type, except for the bit
-    /// of <c>SetHook</c>, where 1 does.
+    /// The transaction types the hook runs on: the raw 256-bit mask in hex, bit 0 the lowest, one bit for each type
+    /// number. A 0 bit means that it runs on the type, except for bit 22, <c>SetHook</c>, where a 1 bit means so.
     /// </summary>
     public string? HookOn { get; init; }
 
-    /// <summary>The same mask for transactions that reach the account, when the two directions differ.</summary>
+    /// <summary>The mask like <see cref="HookOn"/> for transactions that reach the account, when the directions differ.</summary>
     public string? HookOnIncoming { get; init; }
 
-    /// <summary>The same mask for transactions that the account sends, when the two directions differ.</summary>
+    /// <summary>The mask like <see cref="HookOn"/> for transactions that the account sends, when the directions differ.</summary>
     public string? HookOnOutgoing { get; init; }
 
-    /// <summary>The transaction types the hook may emit, as a raw 256-bit mask in hex.</summary>
+    /// <summary>
+    /// The transaction types the hook may emit, as a raw 256-bit mask in hex: a 0 bit means that it may emit the type,
+    /// except for bit 22, <c>SetHook</c>, where a 1 bit means so.
+    /// </summary>
     public string? HookCanEmit { get; init; }
 
     /// <summary>The namespace of its state, 256 bits in hex.</summary>

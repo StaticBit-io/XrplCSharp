@@ -26,7 +26,7 @@ public enum AccountRootFlags : uint
     /// <summary>The account has to authorize who holds its tokens.</summary>
     RequireAuth = 0x00040000,
 
-    /// <summary>The account asks not to be sent XAH.</summary>
+    /// <summary>The account asks not to be sent XAH. The node does not enforce it.</summary>
     DisallowXrp = 0x00080000,
 
     /// <summary>The master key cannot sign.</summary>
@@ -44,7 +44,10 @@ public enum AccountRootFlags : uint
     /// <summary>Payments to the account need its authorization.</summary>
     DepositAuth = 0x01000000,
 
-    /// <summary>The account pays for hooks of transactions that others send and that concern it.</summary>
+    /// <summary>
+    /// The account lets its hooks run, and pay for the run from its balance, after transactions of others that concern
+    /// it.
+    /// </summary>
     TshCollect = 0x02000000,
 
     /// <summary>No NFT offers to the account.</summary>
@@ -151,7 +154,10 @@ public sealed class AccountRootEntry : XahauThreadedEntry
     [JsonPropertyName("FirstNFTokenSequence")]
     public uint? FirstNFTokenSequence { get; init; }
 
-    /// <summary>The highest account sequence of the XRP Ledger that was imported; older proofs are refused.</summary>
+    /// <summary>
+    /// The account sequence of the newest transaction of the XRP Ledger that was imported; an import with this sequence
+    /// or a lower one is refused.
+    /// </summary>
     public uint? ImportSequence { get; init; }
 
     /// <summary>256 bits of the governance hooks, in hex.</summary>
@@ -164,7 +170,10 @@ public sealed class AccountRootEntry : XahauThreadedEntry
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? AccountIndex { get; init; }
 
-    /// <summary>A counter of the transactions that changed the account.</summary>
+    /// <summary>
+    /// A counter that the node raises when a transaction of another account concerns this one, as a stakeholder whose
+    /// hooks may run or by a write into its hook state.
+    /// </summary>
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? TouchCount { get; init; }
 

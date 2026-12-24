@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
 using Xahau.Json.Converters;
+using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
 
@@ -27,21 +28,4 @@ public sealed class OracleSetResponse : XahauTransactionResponse
     /// <summary>The prices.</summary>
     [WrappedList("PriceData")]
     public IReadOnlyList<PriceData>? PriceDataSeries { get; init; }
-}
-
-/// <summary>The price of one asset in another.</summary>
-public sealed class PriceData
-{
-    /// <summary>The currency code of the asset that is priced.</summary>
-    public string? BaseAsset { get; init; }
-
-    /// <summary>The currency code that the price is in.</summary>
-    public string? QuoteAsset { get; init; }
-
-    /// <summary>The price times ten to the power of <see cref="Scale"/>; absent to remove the pair from the oracle.</summary>
-    [JsonConverter(typeof(HexUInt64Converter))]
-    public ulong? AssetPrice { get; init; }
-
-    /// <summary>How many decimal places <see cref="AssetPrice"/> has; absent means 0.</summary>
-    public byte? Scale { get; init; }
 }

@@ -18,10 +18,10 @@ internal static class Program
     private const string Usage = """
         Usage:
           update <node-url> <release> [--timeout <sec>]   rewrite Xahau/Protocol/definitions.json, source.json,
-                                                          transactions.json, ledger-entries.json and the sources
-                                                          in xahaud/ from a node that runs <release>
+                                                          the three tables and the sources in xahaud/ from a
+                                                          node that runs <release>
           diff <node-url> [--timeout <sec>]               compare definitions.json and source.json with a node
-          table                                           rewrite the two tables from the sources in xahaud/
+          table                                           rewrite the three tables from the sources in xahaud/
           table --check [--timeout <sec>]                 compare them and the copies with the pinned commit
         The node URL is JSON-RPC over http or https. Exit codes: 0 done or no difference, 1 difference, 2 error.
         """;
@@ -107,6 +107,7 @@ internal static class Program
         ProtocolDefinitions.Parse(definitions, XahauProtocol.Rules);
         XahauTransactionTable table = TransactionTable.Generate(sources, sections);
         XahauLedgerEntryTable entries = LedgerEntryTable.Generate(sources, sections);
+        XahauInnerObjectTable inner = InnerObjectTable.Generate(sources, sections);
 
         XahauSource source = new XahauSource(
             release,
@@ -127,10 +128,12 @@ internal static class Program
             ("source.json", source.ToJson()),
             ("transactions.json", table.ToJson()),
             ("ledger-entries.json", entries.ToJson()),
+            ("inner-objects.json", inner.ToJson()),
         }.Concat(sources.Files()).ToArray();
         await ReplaceTogetherAsync(folder, cancellationToken, files);
         Console.WriteLine($"Written for {release} ({commit}), ledger {ledgerIndex}, {source.Amendments.Count} amendments, "
-            + $"{table.Types.Count} transaction types, {entries.Types.Count} ledger entry types.");
+            + $"{table.Types.Count} transaction types, {entries.Types.Count} ledger entry types, "
+            + $"{inner.Objects.Count} inner objects.");
         return 0;
     }
 
@@ -143,12 +146,13 @@ internal static class Program
         {
             ("transactions.json", TransactionTable.Generate(copies, definitions).ToJson()),
             ("ledger-entries.json", LedgerEntryTable.Generate(copies, definitions).ToJson()),
+            ("inner-objects.json", InnerObjectTable.Generate(copies, definitions).ToJson()),
         };
 
         if (!check)
         {
             await ReplaceTogetherAsync(folder, cancellationToken, tables);
-            Console.WriteLine($"{string.Join(" and ", tables.Select(table => table.Name))} written.");
+            Console.WriteLine($"{string.Join(", ", tables.Select(table => table.Name))} written.");
             return 0;
         }
 

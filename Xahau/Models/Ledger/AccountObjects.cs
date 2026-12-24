@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
-using Xahau.Json;
 using Xahau.Json.Converters;
 using Xahau.Models.Common;
 
@@ -55,8 +54,9 @@ public sealed class DepositPreauthEntry : XahauThreadedEntry
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? OwnerNode { get; init; }
 
-    /// <summary>Credentials that permit a payment. Their amendment is not enabled, so it is kept as JSON.</summary>
-    public XahauRawJson? AuthorizeCredentials { get; init; }
+    /// <summary>The kinds of credentials whose holders may pay it. Their amendment is not enabled yet.</summary>
+    [WrappedList("Credential")]
+    public IReadOnlyList<AcceptedCredential>? AuthorizeCredentials { get; init; }
 }
 
 /// <summary>A sequence number set aside for a later transaction.</summary>
