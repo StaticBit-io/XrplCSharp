@@ -173,13 +173,8 @@ namespace Xahau.Tests
                 .Select(pair => LedgerIds.HookStateDirectory(pair.Account, pair.Namespace))
                 .ToHashSet();
 
-            List<Entry> found = Nodes.Value.Concat(Objects.Value)
-                .Where(o => o.Type == "DirectoryNode" && directories.Contains(o.Id))
-                .ToList();
-
-            Assert.AreEqual(6, found.Count, "First pages of state directories in the vectors.");
-            foreach (Entry o in found)
-                Assert.AreEqual(o.Id, o.Text("RootIndex"));
+            // Only the first page of a directory has this id; the RootIndex of every page repeats it.
+            AssertIds("DirectoryNode", 1, 10, o => directories.Contains(o.Id) ? o.Text("RootIndex") : null);
         }
 
         [TestMethod]
