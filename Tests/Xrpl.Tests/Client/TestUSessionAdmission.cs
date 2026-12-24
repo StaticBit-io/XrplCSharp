@@ -439,6 +439,42 @@ namespace Xrpl.Tests.ClientLib
             await connection.Disconnect();
         }
 
+        /// <summary>
+        /// A reconnect of the health check waits only so long for the connection, and then starts the
+        /// loop. The session it has opened may still get its verdict, and the loop must not cut it.
+        /// </summary>
+        [TestMethod]
+        public async Task TestULoop_LeavesAPendingSessionAlone()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) => (session.Index, request.Command) switch
+            {
+                (0, "server_info") => session.AnswerAsync(request, RightNetwork),
+                (1, "ping") => session.AnswerAsync(request),
+                _ => Task.CompletedTask,
+            });
+            Connection.ConnectionOptions options = Options();
+            options.UseCustomPing = true;
+            options.HealthCheckInterval = TimeSpan.FromMilliseconds(50);
+            options.InactivityTimeout = TimeSpan.FromMilliseconds(500);
+            options.ConnectionAttemptTimeout = TimeSpan.FromSeconds(1);
+            options.ConnectionAcquisitionTimeout = TimeSpan.FromSeconds(1);
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask, options);
+            Observed<string> log = Record(connection);
+            await Within(connection.Connect(CancellationToken.None));
+            NodeSession next = await node.SessionAsync(1);
+            NodeRequest question = await next.ReceivedAsync("server_info");
+
+            // The first one is from the health check, the others are from the end of its wait and the loop.
+            await log.WaitAsync(entry => entry == "RestoringConnection", occurrence: 3);
+            await Task.Delay(100);
+            Assert.AreEqual(2, node.Sessions.Items.Count, "the loop has cut a session that waited for its verdict");
+
+            int from = log.Items.Count;
+            await next.AnswerAsync(question, RightNetwork);
+            await log.WaitAsync(entry => entry == "connected", from: from);
+            await connection.Disconnect();
+        }
+
         /// <summary>The step decides about a session that somebody has ended meanwhile.</summary>
         [TestMethod]
         public async Task TestUVerdictAboutAnEndedSession()
