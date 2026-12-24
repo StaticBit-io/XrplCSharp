@@ -23,6 +23,16 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
+        using SocketsHttpHandler handler = new SocketsHttpHandler();
+        return await RunAsync(args, handler);
+    }
+
+    /// <summary>One run of the tool.</summary>
+    /// <param name="args">The command line.</param>
+    /// <param name="handler">What sends the requests.</param>
+    /// <param name="protocolFolder">Folder of the two files; by default that of the repository the tool was built in.</param>
+    internal static async Task<int> RunAsync(string[] args, HttpMessageHandler handler, string? protocolFolder = null)
+    {
         try
         {
             List<string> positional = new List<string>();
@@ -37,14 +47,14 @@ internal static class Program
                     positional.Add(args[i]);
             }
 
-            using HttpClient http = new HttpClient { Timeout = timeout };
+            using HttpClient http = new HttpClient(handler, disposeHandler: false) { Timeout = timeout };
             // A generic name: GitHub refuses requests without one.
             http.DefaultRequestHeaders.UserAgent.ParseAdd("xahau-protocol-tool");
 
             if (positional is ["update", string updateUrl, string release])
-                return await UpdateAsync(http, new Uri(updateUrl), release, CancellationToken.None);
+                return await UpdateAsync(http, new Uri(updateUrl), release, protocolFolder ?? ProtocolFolder(), CancellationToken.None);
             if (positional is ["diff", string diffUrl])
-                return await DiffAsync(http, new Uri(diffUrl), CancellationToken.None);
+                return await DiffAsync(http, new Uri(diffUrl), protocolFolder ?? ProtocolFolder(), CancellationToken.None);
 
             return Fail(Usage);
         }
@@ -60,9 +70,9 @@ internal static class Program
         return 2;
     }
 
-    private static async Task<int> UpdateAsync(HttpClient http, Uri url, string release, CancellationToken cancellationToken)
+    private static async Task<int> UpdateAsync(
+        HttpClient http, Uri url, string release, string folder, CancellationToken cancellationToken)
     {
-        string folder = ProtocolFolder();
         List<string> warnings = new List<string>();
 
         ReleaseClient github = new ReleaseClient(http);
@@ -102,9 +112,8 @@ internal static class Program
         return 0;
     }
 
-    private static async Task<int> DiffAsync(HttpClient http, Uri url, CancellationToken cancellationToken)
+    private static async Task<int> DiffAsync(HttpClient http, Uri url, string folder, CancellationToken cancellationToken)
     {
-        string folder = ProtocolFolder();
         List<string> warnings = new List<string>();
 
         JsonObject local = JsonNode.Parse(
