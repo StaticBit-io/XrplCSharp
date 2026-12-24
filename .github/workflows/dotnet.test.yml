@@ -61,6 +61,16 @@ jobs:
       run: dotnet build
     # --no-build: the step above has built everything. Building again here printed every
     # compiler warning a second time, at normal verbosity, around the test results.
+    - name: TEMPORARY record the codec bytes
+      continue-on-error: true
+      env:
+        RECORD_BYTES: "1"
+      run: dotnet test Tests/Xrpl.BinaryCodec.Test --no-build --verbosity normal --filter "TestURecordedBytes"
+    - name: TEMPORARY upload the recorded bytes
+      uses: actions/upload-artifact@v4
+      with:
+        name: recorded-bytes
+        path: Tests/Xrpl.BinaryCodec.Test/Fixtures/RecordedBytes.json
     - name: Test Unit
       run: dotnet test --no-build --verbosity normal --settings test.runsettings --filter "TestU"
 
