@@ -24,7 +24,7 @@ The SHA-256 of the files:
 
 ```text
 0e9b5af6e691fd29473e74112a18a18cc53f4a893aa8ce4e3f3da1d3b60625c6  accept.wasm
-cbffb84074b086a5aaf735bf00c38920d24b97f84f76b98d7fa7da8899a26743  reject.wasm
+bd2b2f012f7e2aba6d7fc3e0aafd32cffd4ef2b54f33592669ca4a3868d8b7ff  reject.wasm
 3cbd54b05fb3d7ac9bbacfc1cebb949d6b865946a62da574413bfcb86e5d86d2  state.wasm
 ```
 
