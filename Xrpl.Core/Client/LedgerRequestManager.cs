@@ -44,7 +44,7 @@ namespace Xrpl.Core
         /// fire after the request has finished, when a caller that reuses the request object may
         /// already have registered a new request under the same id; that one is left alone.
         /// </summary>
-        private void RejectOwned(Guid id, TaskInfo owner, Exception error)
+        internal void RejectOwned(Guid id, TaskInfo owner, Exception error)
         {
             if (promisesAwaitingResponse.TryGetValue(id, out TaskInfo current) && ReferenceEquals(current, owner))
             {
@@ -174,6 +174,45 @@ namespace Xrpl.Core
             {
                 this.Reject(id, error);
             }
+        }
+
+        /// <summary>
+        /// Rejects the requests bound to one session, for a path that ends a session while another one
+        /// may be open already.
+        /// </summary>
+        internal void RejectSession(long sessionId, Exception error)
+        {
+            foreach (KeyValuePair<Guid, TaskInfo> pending in this.promisesAwaitingResponse)
+            {
+                if (pending.Value.SessionId == sessionId)
+                {
+                    this.RejectOwned(pending.Key, pending.Value, error);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Takes down which requests no connection has prepared as of now, and returns what rejects exactly
+        /// those of them that are still pending when it is called.
+        /// </summary>
+        internal Action<Exception> CaptureUnbound()
+        {
+            List<KeyValuePair<Guid, TaskInfo>> unbound = new List<KeyValuePair<Guid, TaskInfo>>();
+            foreach (KeyValuePair<Guid, TaskInfo> pending in this.promisesAwaitingResponse)
+            {
+                if (pending.Value.SessionId is null)
+                {
+                    unbound.Add(pending);
+                }
+            }
+
+            return error =>
+            {
+                foreach (KeyValuePair<Guid, TaskInfo> pending in unbound)
+                {
+                    this.RejectOwned(pending.Key, pending.Value, error);
+                }
+            };
         }
 
         /// <summary>

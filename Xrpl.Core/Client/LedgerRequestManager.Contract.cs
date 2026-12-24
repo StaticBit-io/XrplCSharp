@@ -75,7 +75,9 @@ namespace Xrpl.Core
         /// The envelope, and whether a request with its id was pending. If none was, the frame is a
         /// stream message or a follow-up, such as an update of <c>path_find</c>.
         /// </returns>
-        // sessionId is only carried so far: a frame of any session completes a request.
+        // A caller can use an id again, and a retiring socket still delivers. So a frame answers only a
+        // request of its own session. A request that no connection prepared has none and takes any
+        // frame, and a frame that names no session answers any request.
         [EditorBrowsable(EditorBrowsableState.Never)]
         protected internal (ResponseEnvelope Envelope, bool Handled) CoreHandleFrame(byte[] frame, long? sessionId)
         {
@@ -89,6 +91,11 @@ namespace Xrpl.Core
             // Looked up once. The members below run code of the library and of the application, and
             // meanwhile the request can end and another one take its id: that one is left alone.
             if (!promisesAwaitingResponse.TryGetValue(id, out TaskInfo? taskInfo))
+            {
+                return (envelope, false);
+            }
+
+            if (sessionId is long from && taskInfo.SessionId is long preparedFor && from != preparedFor)
             {
                 return (envelope, false);
             }
@@ -263,6 +270,37 @@ namespace Xrpl.Core
             CancellationToken cancellationToken) =>
             Register(id, message, command, resultType, isCoreRequest: false, timeout, cancellationToken);
 
+        // The session the transport prepares a request for, while the library's code for that runs, and the
+        // table it goes into: that code can call an application, which may register a request of its own
+        // elsewhere. The code is synchronous, so the thread says which session it is. An entry has to be in the
+        // table with its session from the first moment: a late frame of a retired socket can carry a
+        // reused id.
+        [ThreadStatic]
+        private static (LedgerRequestManager Manager, long? SessionId) _preparing;
+
+        /// <summary>
+        /// Runs <paramref name="create"/>; what it registers here is bound to <paramref name="sessionId"/>.
+        /// </summary>
+        internal PendingRequest PrepareFor(long? sessionId, Func<PendingRequest> create)
+        {
+            (LedgerRequestManager, long?) before = _preparing;
+            _preparing = (this, sessionId);
+            PendingRequest request;
+            try
+            {
+                request = create();
+            }
+            finally
+            {
+                _preparing = before;
+            }
+
+            // Registered on another thread, against the contract, or in a table that a user has put in
+            // the place of this one. Late, but before anything is written.
+            request.Entry.SessionId ??= sessionId;
+            return request;
+        }
+
         /// <summary>
         /// Registers a request the transport makes on its own behalf. Its promise completes with a
         /// <see cref="JsonElement"/> that is an object, and the library does not see its result.
@@ -323,6 +361,7 @@ namespace Xrpl.Core
             taskInfo.RemoveUponCompletion = true;
             taskInfo.Type = resultType;
             taskInfo.IsCoreRequest = isCoreRequest;
+            taskInfo.SessionId = ReferenceEquals(_preparing.Manager, this) ? _preparing.SessionId : null;
 
             if (!promisesAwaitingResponse.TryAdd(id, taskInfo))
             {

@@ -136,7 +136,7 @@ public class Connection : LedgerConnection
         CancellationToken cancellationToken = default)
     {
         object resolved = await CoreSendAsync(
-            options => requestManager.Prepare(request, timeout ?? options.RequestTimeout, cancellationToken, GetAdminCredentials(options)),
+            options => requestManager.Prepare(request, timeout ?? options.RequestTimeout, cancellationToken, CoreGetAdminCredentials(options)),
             policyOverride,
             cancellationToken);
         return XrplResponse.From<Dictionary<string, object>>(resolved);
@@ -149,20 +149,11 @@ public class Connection : LedgerConnection
         CancellationToken cancellationToken = default)
     {
         object resolved = await CoreSendAsync(
-            options => requestManager.PrepareG<T, R>(request, timeout ?? options.RequestTimeout, cancellationToken, GetAdminCredentials(options)),
+            options => requestManager.PrepareG<T, R>(request, timeout ?? options.RequestTimeout, cancellationToken, CoreGetAdminCredentials(options)),
             policyOverride,
             cancellationToken);
         return XrplResponse.From<T>(resolved);
     }
-
-    /// <summary>
-    /// rippled requires both <c>admin_user</c> and <c>admin_password</c>; a half-configured pair sends neither.
-    /// </summary>
-    // The transport has the same rule for its own requests, privately.
-    private static AdminCredentials? GetAdminCredentials(TransportOptions options) =>
-        string.IsNullOrEmpty(options.AdminUser) || string.IsNullOrEmpty(options.AdminPassword)
-            ? null
-            : new AdminCredentials(options.AdminUser, options.AdminPassword);
 
     /// <inheritdoc/>
     [EditorBrowsable(EditorBrowsableState.Never)]

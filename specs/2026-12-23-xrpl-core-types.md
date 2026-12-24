@@ -365,6 +365,9 @@ public abstract partial class LedgerConnection
     protected Task CoreRaiseErrorAsync(string? error, string? errorMessage, string? message, object? data) => throw null!;
     protected Task CoreRaiseWarningAsync(string warning, string? message) => throw null!;
 
+    // Both admin_user and admin_password, or null. From 3.5, the one place that knows the rule.
+    protected static AdminCredentials? CoreGetAdminCredentials(TransportOptions options) => throw null!;
+
     protected abstract LedgerRequestManager CoreRequests { get; }
     protected abstract ConnectionManager CoreWaiters { get; }
     protected abstract ref WebSocketClient? CoreSocket { get; }               // returns the field
@@ -444,7 +447,8 @@ handler runs, and the receive loop starts only after that part returns. **Code t
   connected, so a refused request leaves nothing in the table. It hands the caller's token to `CoreRegister`, and does not throw
   after that call: nobody would remove the entry.
 - `create` gets the options as they are after the wait, read once. Admin credentials and the default timeout come from that object:
-  another thread can replace server and options meanwhile, and two reads could mix those of two servers.
+  another thread can replace server and options meanwhile, and two reads could mix those of two servers. From 3.5 they are read
+  under the same lock as the session the request is written on. The credentials come from `CoreGetAdminCredentials(options)`.
 - `CoreRegister` calls `command` only when the timeout expires. If it throws, the text says `unknown`. In 11.32.1 such a request
   lost its timeout.
 - `CoreHandleFrame` looks an id up once and completes or rejects exactly that entry. A request that takes the id while
@@ -517,13 +521,6 @@ The same program compiled from source against the scratch copy, before the names
 
 The unit tests of `Xrpl.Tests` on the scratch copy, with only `TestURequestManagerCancellation` changed as planned: 2546 passed, none failed. The same with the admission of section 6 added.
 
-### The check
-
-`Tools/CoreBoundary/CoreBoundary.cs` reads compiled metadata: a type of `core-types.txt` must not mention one that is not on the
-list, and the rest of `Xrpl` must not use a non-public member of it. On today's `Xrpl.dll`: no error for the 42 types that move whole. With `SessionEndReason` taken off the list it reports `OnSessionEnded`. It is a help for 3.2, while
-everything is still one assembly, and not a proof; its header lists what it does not see. After 3.3 the compiler does the job
-and the tool can go.
-
 ## 6. Admission: what an open socket means today
 
 Task 3.5 changes these places. The Xahau connection of the experiment ran against a scripted server: a `submit` issued while the node had not
@@ -590,21 +587,61 @@ public abstract partial class LedgerConnection
 - It is applied under `_transitionLock`, after a second look: same generation, same session, same socket, not retiring. Under that
   lock the admission is only settled. If the session ended or the step was given up, `Cancel` follows outside the lock, as for the
   source of the reconnect loop, and what a callback throws is contained. `Dispose` waits until the step has returned as well.
-- Every path that ends a session settles its admission, before it raises `OnDisconnect` and before it releases anyone.
+- Every path that ends a session settles its admission, before it raises `OnDisconnect` and before it releases anyone. The
+  session itself cancels the token of the step when it ends, on a task of its own: no path can forget it, and a callback that
+  blocks holds neither the lock nor the semaphore of the attempt.
+- After a `Retry` the reconnect loop goes on only when the status of the failed attempt has been announced and its requests are
+  rejected. A close does not hold it up, so the next session can be there before the callback of the close has finished. That
+  callback then rejects the requests of its own session only and starts no second loop.
+- A close after which the client does not reconnect is recorded together with the end of the session. The loop ends then, before
+  the close is announced.
 - `Rejected`: note the cause, announce, reject, disconnect, as for a failing `OnConnected`. The signal that waiters sleep on gets
   the exception itself, in the step that records it. A status handler that calls `ChangeServer` at once therefore cannot turn the
   rejection into success for a caller who waited before. Every caller gets the same exception object. `Connect` and
-  `ChangeServer` clear it for later callers. The signal is completed with the exception as its result, or a fault is observed
+  `ChangeServer` clear it for later callers; `Disconnect` does not, the server is still the wrong one. The signal is completed with the exception as its result, or a fault is observed
   at once: a shared signal that is faulted and that nobody awaits raises `UnobservedTaskException` in the application.
+- The signals are linked, and a waiter follows them from the one he slept on. Somebody who was woken by an ordinary change and
+  runs again only after the rejection and the change of the server finds the rejection all the same. `Connect` and
+  `ChangeServer` follow them from their takeover, a request from its first look at the connection.
 - `WaitForConnectionAsync`, `Connect`, `ChangeServer` and the check before a request throw it; `WaitForConnectionOutcomeAsync` has
   to catch it and return `Rejected`.
 - A request is written only on the session it was prepared for. Today another thread can change the server between registering
   and writing: the caller is told "failed", and a `submit` still goes out, to the new server.
-- A request of `CoreSendAsync` is bound to its session right after `create`, not only at the write: in between it would count as
-  bound to none, and a late frame of the old socket with the same id could complete it. `CoreHandleFrame` looks an id up once
+- A request of `CoreSendAsync` stands in the table with its session from the first moment, not only after `create` or at the write:
+  until then it would count as bound to none, and a late frame of the old socket with the same id could complete it. The core tells
+  the manager for which session `create` runs on this thread, so `create` registers on the thread it is called on. If it does not, the
+  entry is bound after `create`. A request registered through public `CreateRequest` stays bound to none. `CoreHandleFrame` looks an id up once
   and completes or rejects exactly the entry it checked, not whatever stands under the id a moment later.
-- **One visible change for XRPL.** A request that passed the check on session A and is registered after a server switch has
-  rejected what was pending fails with `DisconnectedException`. Today it is written to session B.
+- The end of a session makes its socket refuse every message whose write has not begun, in the same critical section. Between the
+  look at that mark and the write there are a few instructions without a lock, as before.
+- The end of a session takes down which requests are bound to none at that moment. The sweep of the session, by its close, a failing
+  `OnConnected`, a `Retry` or a rejection, rejects its own requests and exactly those, whoever owns the connection by then.
+  Requests that are registered later are never touched by it.
+- The callers of `AwaitConnection` are ended together with the record that the client stops for good.
+- **Two visible changes for XRPL**, both in `CHANGES.md`. A request that passed the check on session A and is registered after a server
+  switch has rejected what was pending fails with `DisconnectedException`; before, it was written to session B. A close for good ends a
+  reconnect that is still running; before, the client announced `ClosedPermanently` and dialled again.
+
+A caller of `AwaitConnection` is ended when the client stops for good (`ClosedPermanently`, `ReconnectExhausted`), with the exception
+other waiters get. Before, it could wait until the next `Connect()`, `ChangeServer` or `Disconnect()`.
+
+**Smaller differences of the default client.** Unlike the ones above, each of these needs two things to happen within moments of each other.
+
+1. An `OnConnected` handler that returns after its session was lost does not announce `Connected` and starts no ping timer. If it
+   throws then, the callers of `AwaitConnection` are not rejected: they wait for the next session.
+2. `OnConnected` is not raised for a session that has ended since it was admitted. The check stands right before the event, outside the
+   lock, so an end in between still lets `OnConnected` come after `OnSessionEnded` of the same session. Whatever the handler sends then
+   goes to the next session or fails; it is not written on the lost one.
+3. A handshake that completes after the attempt timer has given it up is ignored. Before, `OnConnected` was raised for the cancelled socket.
+4. A late close does not touch the requests, the ping timer, the message queue or the state of the next session.
+5. A second `Connect()` between the handshake and the admission starts a new connection, as one during the handshake does. Before, it
+   found the open socket and returned. In the same moment a request does not count the open socket as a connection either: with
+   `RequestFailurePolicy.ImmediateFail` it is refused with `RequestRefusedException`, and with `WaitForConnection` it waits for the
+   admission. Before, it was sent.
+6. The requests of a session that an attempt timer or the reconnect loop has retired are rejected at once. Before, they waited for
+   their timeout.
+7. A message that waits behind an earlier write when its session ends is not written any more, and the health check leaves a socket
+   alone that a user has put into `ws`.
 
 **The end of `OnceOpen` and the ping.** An automatic reconnect keeps the generation (`StartReconnectLoop(closingGeneration)`,
 `connection.cs:3958`) and opens a new session. A slow `OnConnected` of session A that returns after B opened passes the check at

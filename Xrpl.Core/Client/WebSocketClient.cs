@@ -41,6 +41,7 @@ namespace Xrpl.Client
         // retired in the meantime - see SendMessageAsync.
         private readonly SemaphoreSlim _sendLock = new SemaphoreSlim(1, 1);
         private volatile bool _isIntentionalDisconnect;
+        private volatile bool _refusesMessages;
         
         public SocketFailureReason FailureReason { get; private set; } = SocketFailureReason.None;
 
@@ -84,6 +85,12 @@ namespace Xrpl.Client
             _isIntentionalDisconnect = true;
         }
         
+        /// <summary>
+        /// Refuses every message whose write has not begun, those that wait for an earlier one
+        /// included. For good, and without a word about how the socket will close.
+        /// </summary>
+        internal void RefuseMessages() => _refusesMessages = true;
+
         /// <summary>
         /// Resets the intentional disconnect flag to false.
         /// Called after successful connection to enable error detection.
@@ -331,7 +338,7 @@ namespace Xrpl.Client
             await _sendLock.WaitAsync(_cancellationToken).ConfigureAwait(false);
             try
             {
-                if (_isIntentionalDisconnect || socket.State != WebSocketState.Open)
+                if (_refusesMessages || _isIntentionalDisconnect || socket.State != WebSocketState.Open)
                 {
                     throw new InvalidOperationException("The WebSocket was closed before the message could be written.");
                 }

@@ -39,6 +39,10 @@ public sealed class PendingRequest
 
     internal TaskInfo Entry { get; }
 
-    /// <summary>Notes the session the request is written on.</summary>
-    internal void BindTo(long? sessionId) => Entry.SessionId = sessionId;
+    // For tests: completes when a write that did not end at once has ended, and its failure, if it
+    // failed, has been dealt with.
+    internal Task? Written { get; set; }
+
+    /// <summary>Rejects this very request, and not one that took its id meanwhile.</summary>
+    internal void Reject(Exception error) => Manager.RejectOwned(Id, Entry, error);
 }
