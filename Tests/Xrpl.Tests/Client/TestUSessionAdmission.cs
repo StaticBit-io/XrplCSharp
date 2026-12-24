@@ -4,6 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net.WebSockets;
 using System.Reflection;
@@ -446,9 +447,10 @@ namespace Xrpl.Tests.ClientLib
         /// loop. The session it has opened may still get its verdict, and the loop must not cut it.
         /// </summary>
         [TestMethod]
-        [DataRow(1)]
-        [DataRow(3)]
-        public async Task TestULoop_LeavesAPendingSessionAlone(int attempts)
+        [DataRow(1, false)]
+        [DataRow(3, false)]
+        [DataRow(1, true)]
+        public async Task TestULoop_LeavesAPendingSessionAlone(int attempts, bool verdictFirst)
         {
             using ScriptedNode node = new ScriptedNode((session, request) =>
                 session.Index == 0 && request.Command == "server_info" ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
@@ -472,7 +474,16 @@ namespace Xrpl.Tests.ClientLib
             await log.WaitAsync(entry => entry == "Connected");
 
             // Only now: the health check finds the connection dead, and its wait for the next one is short.
-            options.ConnectionAttemptTimeout = TimeSpan.FromMilliseconds(50);
+            BusyThread loop = new BusyThread();
+            if (verdictFirst)
+            {
+                // The loop yields before it does anything, so what follows on this thread is kept back.
+                connection.OnNextLookFrom(
+                    "ShouldBeConnected",
+                    "RetireCurrentSessionAndReconnect",
+                    () => SynchronizationContext.SetSynchronizationContext(loop));
+            }
+
             options.ConnectionAcquisitionTimeout = TimeSpan.FromMilliseconds(50);
             options.InactivityTimeout = TimeSpan.FromMilliseconds(1);
             NodeSession next = await node.SessionAsync(1);
@@ -481,14 +492,24 @@ namespace Xrpl.Tests.ClientLib
             // One from the health check, one from the end of its wait. The loop is started by then, and
             // it would dial again within 20 ms.
             await log.WaitAsync(entry => entry == "RestoringConnection", occurrence: 2);
-            await Task.Delay(100);
+            if (!verdictFirst)
+            {
+                await Task.Delay(100);
+            }
+
             Assert.AreEqual(2, node.Sessions.Items.Count, "the loop has cut a session that waited for its verdict");
             CollectionAssert.DoesNotContain(log.Items.ToArray(), "Disconnected/ReconnectExhausted");
 
-            options.ConnectionAttemptTimeout = Observed<string>.Limit;
             options.ConnectionAcquisitionTimeout = Observed<string>.Limit * 3;
             await next.AnswerAsync(question, RightNetwork);
             await log.WaitAsync(entry => entry == "Connected", occurrence: 2);
+
+            if (verdictFirst)
+            {
+                Assert.AreEqual(1, loop.Posted, "the loop has not been kept back");
+                loop.Release();
+                CollectionAssert.DoesNotContain(log.Items.ToArray(), "Disconnected/ReconnectExhausted");
+            }
 
             // The budget is whole again.
             await next.CloseAsync(1001);
@@ -917,9 +938,10 @@ namespace Xrpl.Tests.ClientLib
         }
 
         [TestMethod]
-        [DataRow(true)]
-        [DataRow(false)]
-        public async Task TestULateFrame_BetweenCreateAndWrite(bool insideCreate)
+        [DataRow("inside create")]
+        [DataRow("before the write")]
+        [DataRow("registered on another thread")]
+        public async Task TestULateFrame_BetweenCreateAndWrite(string moment)
         {
             using ScriptedNode node = new ScriptedNode();
             using ScriptedNode other = new ScriptedNode((session, request) => session.AnswerAsync(request, "{\"from\":\"new\"}"));
@@ -931,10 +953,20 @@ namespace Xrpl.Tests.ClientLib
 
             Task<object> request = connection.SendAsync(options =>
             {
-                PendingRequest registered = connection.requestManager.RegisterCore(
-                    "submit", null, options.RequestTimeout, null, CancellationToken.None);
+                PendingRequest registered = null!;
+                if (moment == "registered on another thread")
+                {
+                    // A thread of its own: a pool task that is waited for can run right here.
+                    Thread thread = new Thread(Register);
+                    thread.Start();
+                    thread.Join();
+                }
+                else
+                {
+                    Register();
+                }
 
-                if (insideCreate)
+                if (moment == "inside create")
                 {
                     Inject();
                 }
@@ -946,6 +978,9 @@ namespace Xrpl.Tests.ClientLib
 
                 return registered;
 
+                void Register() => registered = connection.requestManager.RegisterCore(
+                    "submit", null, options.RequestTimeout, null, CancellationToken.None);
+
                 void Inject()
                 {
                     injected = true;
@@ -956,6 +991,30 @@ namespace Xrpl.Tests.ClientLib
             JsonElement answer = (JsonElement)await Within(request);
             Assert.IsTrue(injected);
             Assert.AreEqual("new", answer.GetProperty("from").GetString());
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// An application may register a request of its own while the library prepares one, for example in a
+        /// getter. It belongs to no session of this connection.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUPublicRegistrationInsideCreate_StaysUnbound()
+        {
+            using ScriptedNode node = new ScriptedNode(AnswerAllBut());
+            AdmittingConnection connection = new AdmittingConnection(node.Url);
+            RequestManager other = new RequestManager();
+            await Within(connection.Connect(CancellationToken.None));
+            RequestManager.XrplRequest? own = null;
+
+            await Within(connection.SendAsync(options =>
+            {
+                own = other.CreateRequest(Command("own"), Timeout.InfiniteTimeSpan);
+                return connection.requestManager.Prepare(Command("a"), options.RequestTimeout, CancellationToken.None, null);
+            }));
+
+            Assert.IsTrue(other.CoreHandleFrame(Answer(own!.Id.ToString(), "{}"), sessionId: 0).Handled);
+            await Within(own.Promise);
             await connection.Disconnect();
         }
 
@@ -1548,6 +1607,64 @@ namespace Xrpl.Tests.ClientLib
         }
 
         /// <summary>
+        /// The close waits for its message queue, and meanwhile the next session is in use. A request that
+        /// an application has registered itself is bound to no session; it is the next one's.
+        /// </summary>
+        [TestMethod]
+        public async Task TestULateClose_LeavesUnboundRequestsOfTheNextSession()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) =>
+                session.Index != 1 ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
+            TaskCompletionSource busy = NewGate();
+            TaskCompletionSource release = NewGate();
+            connection.OnStream = () =>
+            {
+                busy.TrySetResult();
+                return release.Task;
+            };
+            Observed<string> log = Record(connection);
+            await Within(connection.Connect(CancellationToken.None));
+            await (await node.SessionAsync(0)).CloseAsync(1001);
+            NodeSession lost = await node.SessionAsync(1);
+            await lost.ReceivedAsync("server_info");
+            await lost.SendAsync("{\"type\":\"test\"}");
+            await Within(busy.Task);
+
+            await lost.CloseAsync(1001);
+            await Within(connection.WaitForConnectionAsync());
+            RequestManager.XrplRequest own = connection.requestManager.CreateRequest(Command("own"), Timeout.InfiniteTimeSpan);
+            release.SetResult();
+
+            // Raised after the close has rejected what it rejects.
+            await log.WaitAsync(entry => entry == "disconnect", occurrence: 2);
+            connection.requestManager.HandleResponse(Answer(own.Id.ToString(), "{}"));
+            await Within(own.Promise);
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// Registered while the handler of <c>OnConnected</c> runs, so the admission has not released it, and
+        /// no session comes after this one.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUCloseForGood_EndsAwaitConnection()
+        {
+            using ScriptedNode node = new ScriptedNode();
+            AdmittingConnection connection = new AdmittingConnection(node.Url);
+            TaskCompletionSource handler = NewGate();
+            connection.OnConnected += () => handler.Task;
+            await Within(connection.Connect(CancellationToken.None));
+            Task waiter = connection.connectionManager.AwaitConnection();
+
+            await (await node.SessionAsync(0)).CloseAsync(1002);
+
+            Assert.IsInstanceOfType<ConnectionClosedPermanentlyException>(await FailureOf(waiter));
+            handler.SetException(new InvalidOperationException("handler"));
+            await connection.Disconnect();
+        }
+
+        /// <summary>
         /// A change of the server right after the request has looked at a refused connection. The two
         /// threads really race here, so it is done many times; what the request has seen does not
         /// depend on who wins.
@@ -1804,6 +1921,7 @@ namespace Xrpl.Tests.ClientLib
         {
             private Action? _onLook;
             private int _lookingThread;
+            private (string Method, string Caller, Action Action)? _onLookFrom;
             private (string Method, Action Action)? _onRequests;
             private (string Method, Action Action)? _onWaiters;
 
@@ -1833,6 +1951,12 @@ namespace Xrpl.Tests.ClientLib
             {
                 get
                 {
+                    if (_onLookFrom is { } from && IsCalledFrom(from.Method, from.Caller))
+                    {
+                        _onLookFrom = null;
+                        from.Action();
+                    }
+
                     if (_onLook is not null && _lookingThread == Environment.CurrentManagedThreadId)
                     {
                         Interlocked.Exchange(ref _onLook, null)?.Invoke();
@@ -1847,6 +1971,21 @@ namespace Xrpl.Tests.ClientLib
             {
                 _lookingThread = Environment.CurrentManagedThreadId;
                 _onLook = action;
+            }
+
+            /// <summary>
+            /// Runs <paramref name="action"/> when <paramref name="method"/>, called directly by
+            /// <paramref name="caller"/>, asks for the socket next.
+            /// </summary>
+            public void OnNextLookFrom(string method, string caller, Action action) => _onLookFrom = (method, caller, action);
+
+            // An asynchronous method runs in a type that is named after it.
+            private static bool IsCalledFrom(string method, string caller)
+            {
+                MethodBase?[] calls = new StackTrace().GetFrames().Select(frame => frame.GetMethod()).ToArray();
+                int index = Array.FindIndex(calls, call => call?.Name == method);
+                return index >= 0 && index + 1 < calls.Length &&
+                       calls[index + 1]?.DeclaringType?.Name.Contains(caller, StringComparison.Ordinal) == true;
             }
 
             /// <summary>Handles the frames of the stream instead of the connection.</summary>
@@ -1924,6 +2063,8 @@ namespace Xrpl.Tests.ClientLib
                 new ConcurrentQueue<(SendOrPostCallback Callback, object? State)>();
 
             private int _released;
+
+            public int Posted => _posted.Count;
 
             public override void Post(SendOrPostCallback d, object? state)
             {
