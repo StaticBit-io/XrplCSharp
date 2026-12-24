@@ -129,13 +129,16 @@ namespace XrplTests.BinaryCodecLib
 
                 foreach (JsonNode hook in json["Hooks"]!.AsArray())
                     members.UnionWith(hook!["Hook"]!.AsObject().Select(member => member.Key));
-                // What follows the array belongs to the transaction again.
-                Assert.AreEqual("SetHook", Text(json, "TransactionType"));
-                Assert.IsTrue(json.AsObject().ContainsKey("Account"));
             }
 
             // No transaction on record has both, so two of them share the test.
             CollectionAssert.IsSubsetOf(new[] { "HookParameters", "HookGrants" }, members.ToList());
+
+            // No field of a SetHook is written after the array, and a missed end marker would not show. TickSize is.
+            const string Hooks = "\"Hooks\":[{\"Hook\":{\"HookGrants\":[{\"HookGrant\":{\"HookHash\":\"" + Id + "\"}}]}},{\"Hook\":{}}]";
+            string after = StObject.FromJson(JsonNode.Parse("{" + Hooks + ",\"TickSize\":5}"), Xahau, strict: true).ToHex();
+            StringAssert.EndsWith(after, "EEE1F1" + "00101005");
+            Assert.AreEqual("{" + Hooks + ",\"TickSize\":5}", Decode(after, Xahau).ToJsonString());
         }
 
         [TestMethod]
@@ -249,6 +252,12 @@ namespace XrplTests.BinaryCodecLib
             Check(Xahau, "TransactionType", "12{0:X4}", 60, "OracleSet");
             Check(ProtocolDefinitions.Xrpl, "TransactionType", "12{0:X4}", 51, "OracleSet");
             Check(Xahau, "TransactionType", "12{0:X4}", 51, "XChainCommit");
+            Check(Xahau, "LedgerEntryType", "11{0:X4}", 73, "ImportVLSequence");
+            Check(ProtocolDefinitions.Xrpl, "LedgerEntryType", "11{0:X4}", 73, "DID");
+            Check(Xahau, "LedgerEntryType", "11{0:X4}", 141, "DID");
+            Check(Xahau, "TransactionResult", "0310{0:X2}", 196, "tecARRAY_EMPTY");
+            Check(ProtocolDefinitions.Xrpl, "TransactionResult", "0310{0:X2}", 196, "tecPSEUDO_ACCOUNT");
+            Check(ProtocolDefinitions.Xrpl, "TransactionResult", "0310{0:X2}", 190, "tecARRAY_EMPTY");
 
             foreach (ProtocolDefinitions definitions in BothSets)
             {
@@ -284,6 +293,100 @@ namespace XrplTests.BinaryCodecLib
             obj[Field.LedgerEntryType] = LedgerEntryType.AccountRoot;
             obj[Field.TransactionResult] = EngineResult.tesSUCCESS;
             Assert.AreEqual("110061120000031000", obj.ToHex());
+        }
+
+        [TestMethod]
+        public void TestUSigning_GoesByTheFieldOfTheSet()
+        {
+            JsonNode file = JsonNode.Parse(ReadFixture("XahauDefinitions.json"));
+            file["FIELDS"]!.AsArray().Single(f => f![0]!.GetValue<string>() == "Flags")![1]!["isSigningField"] = false;
+            ProtocolDefinitions unsignedFlags = ProtocolDefinitions.Parse(
+                file.ToJsonString(), new ProtocolRules("XAH", Array.Empty<string>(), namedPermissions: false));
+
+            // Field.Flags has the name and the code of this set's field, and says that it is signed.
+            StObject Create()
+            {
+                var obj = new StObject(unsignedFlags);
+                obj.Fields[Field.Flags] = new Uint32(1u);
+                obj.Fields[Field.Sequence] = new Uint32(2u);
+                return obj;
+            }
+
+            Assert.AreEqual("22000000012400000002", Create().ToHex());
+            Assert.AreEqual("535458002400000002", Convert.ToHexString(Create().SigningData()));
+            Assert.AreEqual("2400000002", Create().FilterIsSigning().ToHex());
+        }
+
+        [TestMethod]
+        public void TestUWrittenBytes_AreNotTheOnesTheCodecKeeps()
+        {
+            foreach (ProtocolDefinitions definitions in BothSets)
+            {
+                string native = definitions.NativeCurrencyCode;
+                AssertIndependent(() => StObject.FromJson(
+                    JsonNode.Parse("{\"TransactionType\":\"OfferCreate\",\"LedgerEntryType\":\"AccountRoot\",\"TransactionResult\":\"tecCLAIM\"}"),
+                    definitions,
+                    strict: true));
+                AssertIndependent(() => Currency.FromString(native, definitions));
+                AssertIndependent(() => Issue.FromJson(new JsonObject { ["currency"] = native }, definitions));
+                AssertIndependent(() => PathSet.FromJson(JsonNode.Parse("[[{\"currency\":\"" + native + "\"}]]"), definitions));
+                AssertIndependent(() => Issue.FromJson(
+                    JsonNode.Parse("{\"mpt_issuance_id\":\"" + new string('0', 46) + "AB\"}"), definitions));
+            }
+
+            // Nor does a value of a parsed set hand out something another value uses.
+            Currency.FromString("XAH", Xahau).Buffer[0] = 0xAA;
+            Assert.AreEqual(new string('0', 40), Currency.FromString("XAH", Xahau).ToHex());
+
+            static void AssertIndependent(Func<ISerializedType> create)
+            {
+                string expected = create().ToHex();
+                var written = new BytesList();
+                create().ToBytes(written);
+                List<byte[]> copies = written.RawList().Select(bytes => (byte[])bytes.Clone()).ToList();
+                try
+                {
+                    foreach (byte[] bytes in written.RawList())
+                        Array.Fill(bytes, (byte)0xAA);
+                    Assert.AreEqual(expected, create().ToHex());
+                }
+                finally
+                {
+                    // Whatever was shared after all is put right for the other tests of this process.
+                    for (int i = 0; i < copies.Count; i++)
+                        copies[i].CopyTo(written.RawList()[i], 0);
+                }
+            }
+        }
+
+        [TestMethod]
+        public void TestUMixedNetworks_AreRefusedInJsonToo()
+        {
+            var obj = new StObject(Xahau);
+            obj[Field.Memo] = new StObject();
+            Assert.ThrowsExactly<ProtocolMismatchException>(() => obj.ToJson());
+
+            obj = new StObject(Xahau);
+            obj[Field.Memos] = new StArray { new StObject() };
+            Assert.ThrowsExactly<ProtocolMismatchException>(() => obj.ToJson());
+
+            Assert.ThrowsExactly<ProtocolMismatchException>(() => new TransactionResult(new StObject(Xahau), new StObject()));
+            Assert.IsNotNull(new TransactionResult(new StObject(Xahau), new StObject(Xahau)));
+        }
+
+        [TestMethod]
+        public void TestUNegativeResult_IsKnownAndCannotBeWritten()
+        {
+            Assert.IsTrue(Xahau.TryGetTransactionResult("temMALFORMED", out int code));
+            Assert.IsLessThan(0, code);
+            StObject obj = StObject.FromJson(new JsonObject { ["TransactionResult"] = "temMALFORMED" }, Xahau, strict: true);
+            Assert.AreEqual("temMALFORMED", Text(obj.ToJson(), "TransactionResult"));
+            BinaryCodecException error = Assert.ThrowsExactly<BinaryCodecException>(() => obj.ToBytes());
+            StringAssert.Contains(error.Message, "'temMALFORMED'");
+
+            // The XRP Ledger's side keeps writing the low byte, as it always did.
+            string low = EngineResult.temMALFORMED.Ordinal.ToString("X8").Substring(6);
+            Assert.AreEqual("0310" + low, XrplBinaryCodec.Encode(new JsonObject { ["TransactionResult"] = "temMALFORMED" }));
         }
 
         [TestMethod]

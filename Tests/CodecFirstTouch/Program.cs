@@ -44,6 +44,10 @@ internal static class Program
             case "parallel":
                 ParallelFirst(xahauPath);
                 break;
+            case "caller":
+                // Changes the tables, so their sizes say nothing.
+                CallerFields.Run();
+                return 0;
             default:
                 throw new ArgumentException($"Unknown case '{mode}'.");
         }
