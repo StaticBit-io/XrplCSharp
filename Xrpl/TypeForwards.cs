@@ -7,7 +7,6 @@ using Xrpl.Client.Exceptions;
 
 [assembly: TypeForwardedTo(typeof(WebSocketClient))]
 [assembly: TypeForwardedTo(typeof(SocketFailureReason))]
-[assembly: TypeForwardedTo(typeof(ConnectionManager))]
 [assembly: TypeForwardedTo(typeof(TaskInfo))]
 [assembly: TypeForwardedTo(typeof(AdminCredentials))]
 [assembly: TypeForwardedTo(typeof(ConnectionCloseSeverity))]

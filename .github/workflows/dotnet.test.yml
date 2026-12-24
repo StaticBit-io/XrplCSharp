@@ -88,6 +88,12 @@ jobs:
     - name: Build
       id: build
       run: dotnet build Xrpl/Xrpl.csproj -c Release
+    - name: TEMPORARY - show the dependencies of the packages
+      run: |
+        for p in Xrpl/Xrpl.csproj Xrpl.Core/Xrpl.Core.csproj; do
+          dotnet pack $p -c Release --no-build -p:EnablePackageValidation=false -o "$RUNNER_TEMP/nuspec"
+        done
+        for f in "$RUNNER_TEMP"/nuspec/*.nupkg; do echo "== $f"; unzip -p "$f" '*.nuspec'; echo; unzip -l "$f" | grep lib/; done
     - name: Validate the packages against the published ones
       run: |
         # All are packed even after a failure, so one run reports every break.
