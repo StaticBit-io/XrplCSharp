@@ -312,66 +312,81 @@ The tool: `update <url> <release>` and `diff <url>`, exit codes 0, 1, 2 like `Ge
 - [ ] **Step 2:** Write the contract of each overridable member as C# that compiles against stubs. Check by script that no moving type mentions one that stays.
 - [ ] **Step 3:** Update the interfaces of tasks 3.2 to 3.5 here. The owner approves before 3.2 starts.
 
-Starting point:
-
-| | |
-| --- | --- |
-| Move | `WebSocketClient`, `SocketFailureReason`, `ConnectionManager`, `ConnectionSession`, `TaskInfo`, `AdminCredentials`, the status types at the top of `connection.cs`, `XrplException` and the connection exceptions, delegates without models |
-| Split | `Connection`, `RequestManager` |
-| Stay | `XrplRequest`, `XrplGRequest`, `BaseResponse`, `BaseStream`, `ErrorResponse`, `XrplResponse<T>`, `RawJson`, `JsonSlice`, `XrplJsonOptions`, `RippledException`, `TransactionFailedException`, the outcome exceptions, `XrplErrorClassifier`, `CurrencyConverter`, delegates with stream models |
+Result: `specs/2026-12-23-xrpl-core-types.md`. Where it differs from what stood here before, its section 7 gives the reason.
 
 ### Task 3.2: The boundary, still inside `Xrpl`
 
-**Files:** Create `Xrpl/Client/LedgerConnection.cs`, `TransportOptions.cs`, `LedgerRequestManager.cs`, `ResponseEnvelope.cs`. Modify `connection.cs`, `RequestManager.cs`.
+**Files:** Create in `Xrpl/Client/`: `LedgerConnection.cs`, `TransportOptions.cs`, `LedgerRequestManager.cs`, `PendingRequest.cs`, `ResponseEnvelope.cs`, `ConnectionStatus.cs`, `Delegates.cs`, `AdminCredentials.cs`, `Exceptions/ConnectionExceptions.cs`; `Xrpl/Wallet/TextWalletKdf.cs`; `Tools/CoreBoundary/core-types.txt` exists and is changed. Modify `connection.cs`, `RequestManager.cs`, `IXrplClient.cs`, `Exceptions/XrplException.cs`, `XrplWallet.cs`, `BaseResponse.cs`, `Tests/PublishedConsumer/Program.cs`.
 
-**Interfaces:** Produces:
+**Interfaces:** Produces, in the namespace `Xrpl.Core`; section 4 of the types document says what each member may rely on:
 
 ```csharp
+public class TransportOptions { /* all properties of today's ConnectionOptions */ }
+
 public abstract class LedgerConnection
 {
     protected LedgerConnection(string server, TransportOptions options);
-    public ConnectionManager connectionManager;                       // moved up, same name
     protected TransportOptions Options { get; }
+    protected Task ChangeServerCore(string server, TransportOptions options, CancellationToken cancellationToken);
+    protected Task<object> SendAsync(Func<AdminCredentials, PendingRequest> create, RequestFailurePolicy? policyOverride, CancellationToken cancellationToken);
+    protected bool HasErrorHandler { get; }
+    protected bool HasWarningHandler { get; }
+    protected Task RaiseErrorAsync(string error, string errorMessage, string message, object data);
+    protected Task RaiseWarningAsync(string warning, string message);
     protected abstract LedgerRequestManager Requests { get; }
-    protected abstract Task DispatchStreamAsync(ResponseEnvelope envelope, byte[] frame);
+    protected abstract ConnectionManager Waiters { get; }
+    protected abstract ref WebSocketClient Socket { get; }            // returns the field
+    protected abstract ref System.Timers.Timer AttemptTimer { get; }  // returns the field
+    protected abstract Task DispatchStreamAsync(byte[] frame);
     protected abstract Task DispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame);
     protected abstract string DescribeError(Exception error);
-    protected Task ChangeServerCore(string server, TransportOptions? options, CancellationToken cancellationToken);
-    // protected Raise... methods for the events that moved up
+    // and the public members that section 3 of the types document moves up
 }
 
 public abstract class LedgerRequestManager
 {
-    protected PendingRequest Register(Guid id, string message, Type resultType, TimeSpan timeout, CancellationToken cancellationToken);
+    protected internal (ResponseEnvelope Envelope, bool Handled) HandleFrame(byte[] frame);
+    protected PendingRequest Register(Guid id, string message, string command, Type resultType, TimeSpan timeout, CancellationToken cancellationToken);
+    protected void Complete(Guid id, ResponseEnvelope envelope, byte[] frame);
+    protected static void ValidateTimeout(TimeSpan timeout);
+    protected static string ApplyAdminCredentials(string json, AdminCredentials credentials);
+    protected virtual ResponseEnvelope ReadEnvelope(byte[] frame);
     protected abstract object CreateResult(ResponseEnvelope envelope, byte[] frame, Type resultType);
     protected abstract Exception CreateNodeError(ResponseEnvelope envelope, byte[] frame);
 }
 
-public readonly struct ResponseEnvelope { Guid? Id; string? Type; string? Status; string? Error; bool HasWarnings; int ResultOffset; int ResultLength; }
+public sealed class PendingRequest { public PendingRequest(Guid id, string message, Task<object> promise); Guid Id; string Message; Task<object> Promise; }
+
+public readonly struct ResponseEnvelope { Guid? Id; string Type; string Status; string Error; bool HasError; bool HasWarnings; int ResultOffset; int ResultLength; object Document; static ResponseEnvelope Read(byte[] frame); }
 ```
 
-- [ ] **Step 1:** `Connection : LedgerConnection` keeps `ConnectionOptions` (now derived from `TransportOptions`, without members of its own), `config` with its present type, `public RequestManager requestManager`, which `Requests` returns, the typed events, and `ChangeServer(string, ConnectionOptions?, CancellationToken)`.
-- [ ] **Step 2:** `RequestManager : LedgerRequestManager` keeps its nested types and the signatures that return them.
-- [ ] **Step 3:** `TestURequestManagerCancellation` reads private fields of `RequestManager` by reflection. Give it `internal int PendingCount` and `internal int TimerCount` in the base instead. No other test changes.
-- [ ] **Step 4:** Run every test in `Tests/Xrpl.Tests/Client`, `TestIConnectionStates` and `compatibility`. Expected: PASS. Commit `refactor(client): separate transport from protocol`.
+- [ ] **Step 1:** Separate commit, no line changed otherwise: every moving type gets a file of its own, so that 3.3 is `git mv` only.
+- [ ] **Step 2:** `Connection : LedgerConnection`. `ConnectionOptions` stays nested, derives from `TransportOptions` and declares nothing. `config` returns `(ConnectionOptions)Options`; there is no second field. **The public fields `ws`, `timer`, `connectionManager` and `requestManager` stay declared here**: the runtime does not find a field in a base class, and an application compiled against 11.32.1 would fail. The overrides return them. `Base64Encode` and `Base64Decode` stay. `Request` and `GRequest` go through `SendAsync`.
+- [ ] **Step 3:** `RequestManager : LedgerRequestManager` keeps its nested types and the signatures that return them. It overrides `ReadEnvelope` with the `ErrorResponse` it reads today and passes it on in `Document`.
+- [ ] **Step 4:** The keep-alive ping becomes a request of the transport itself, whose result is a `JsonElement`: `internal PendingRequest RegisterCore(string command, JsonObject parameters, TimeSpan timeout, AdminCredentials credentials, CancellationToken cancellationToken)`. The JSON it sends does not change. Task 3.5 uses the same method.
+- [ ] **Step 5:** `TestURequestManagerCancellation` reads private fields of `RequestManager` by reflection. Give it `internal int PendingCount` and `internal int TimerCount` in the base instead. No other test changes.
+- [ ] **Step 6:** Add the checks of section 5 of the types document to `Tests/PublishedConsumer`, with the values the published package gives.
+- [ ] **Step 7:** In `core-types.txt` remove the two lines of split types and add the new ones. `dotnet run Tools/CoreBoundary/CoreBoundary.cs -- <Xrpl.dll> Tools/CoreBoundary/core-types.txt <Xrpl.Tests.dll>` reports no error.
+- [ ] **Step 8:** Run every test in `Tests/Xrpl.Tests/Client`, `TestIConnectionStates` and `compatibility`. Expected: PASS. Commit `refactor(client): separate transport from protocol`.
 
 ### Task 3.3: The move
 
 **Files:** Create `Xrpl.Core/Xrpl.Core.csproj`; `git mv` the files of the list; create `Xrpl/TypeForwards.cs`.
 
-- [ ] **Step 1:** Move. Only `using`, visibility and project files change. Namespaces stay. Members that became public for the libraries get `[EditorBrowsable(EditorBrowsableState.Never)]`.
+- [ ] **Step 1:** Move. Only `using` and project files change. Namespaces stay. Protected members that exist for the two libraries, and the classes `LedgerConnection` and `LedgerRequestManager`, get `[EditorBrowsable(EditorBrowsableState.Never)]`. The project references `Xrpl.Keypairs` and `NBitcoin`, not the codec, and does not set `<Nullable>`: annotations on moved types would be new warnings for users. `Xrpl.Core` joins the solution, and the assemblies `check-published-consumer.sh` requires to be loaded.
 - [ ] **Step 2:** `InternalsVisibleTo` for `Xrpl.Tests` and `Xahau.Tests` only.
 - [ ] **Step 3:** Run all unit tests, all integration shards and `compatibility`. Expected: PASS, and no suppression file for package validation. If validation reports forwarded types or members that moved to a base class, stop and bring the report to the owner. Commit `refactor: move the transport to Xrpl.Core`.
 
 ### Task 3.4: Keys
 
-**Files:** Create `Xrpl.Core/Keys/KeyDerivation.cs`, `DerivedKey.cs`, `LedgerKey.cs`, `TextKeyKdf.cs`; move `RFC1751.cs` and the word list. Modify `Xrpl/Wallet/XrplWallet.cs`, `XrplSigningKey.cs`. Test `Tests/Xrpl.Tests/Wallet/TestULedgerKey.cs`.
+**Files:** Create `Xrpl.Core/Keys/KeyDerivation.cs`, `DerivedKey.cs`, `LedgerKey.cs`, namespace `Xrpl.Core`. `RFC1751`, `XummExtension` and `TextWalletKdf` came with 3.3; the BIP-39 words are in NBitcoin, which `Xrpl` keeps for `GenerateMnemonic` and its neighbors. Modify `Xrpl/Wallet/XrplWallet.cs`, `XrplSigningKey.cs`. Test `Tests/Xrpl.Tests/Wallet/TestULedgerKey.cs`.
 
 **Interfaces:** Produces:
 
 ```csharp
 [EditorBrowsable(EditorBrowsableState.Never)]
-public static class KeyDerivation { /* one method per source below, each returning DerivedKey(PublicKey, PrivateKey, Seed?, Algorithm) */ }
+public static class KeyDerivation { /* one method per source below, each returning DerivedKey(PublicKey, PrivateKey, Seed?, Algorithm).
+    Where a seed is generated the algorithm is mandatory: XrplWallet passes its public, changeable DEFAULT_ALGORITHM, which the core cannot see */ }
 
 public sealed class LedgerKey : IDisposable
 {
@@ -382,7 +397,7 @@ public sealed class LedgerKey : IDisposable
     public static LedgerKey FromMnemonic(/* parameters of XrplWallet.FromMnemonic without masterAddress */);
     public static LedgerKey FromSecretNumbers(string[] numbers, string algorithm = "secp256k1");
     public static LedgerKey FromSecretString(string secret, string algorithm = "secp256k1");
-    public static LedgerKey FromNormalizedText(/* parameters of XrplWallet.FromNormalizedText without masterAddress */);
+    public static LedgerKey FromNormalizedText(/* parameters of XrplWallet.FromNormalizedText without masterAddress; the KDF is TextWalletKdf */);
     public static LedgerKey FromExternalSigner(string publicKey, Func<byte[], byte[]> sign);
     public string PublicKey { get; }
     public string DerivedAddress { get; }
@@ -391,7 +406,7 @@ public sealed class LedgerKey : IDisposable
 }
 ```
 
-- [ ] **Step 1:** Tests: every wallet fixture gives the same key and address through both classes; `ToString` and JSON of `LedgerKey` contain no secret, and the JSON of `XrplWallet` is what it was; `Sign` after `Dispose` throws; `new XrplWallet(publicKey, null)` and a pair that does not match behave as before, and only `Key` throws for the first.
+- [ ] **Step 1:** Tests: every wallet fixture gives the same key and address through both classes; `ToString` and JSON of `LedgerKey` contain no secret, and the JSON of `XrplWallet` is what it was; `Sign` after `Dispose` throws; `new XrplWallet(publicKey, null)` and a pair that does not match behave as before, and only `Key` throws for the first; after `XrplWallet.DEFAULT_ALGORITHM = "secp256k1"` the wallet generates such keys and `LedgerKey` still ed25519.
 - [ ] **Step 2:** `XrplWallet` keeps fields and constructors, fills them from `KeyDerivation` and creates `[JsonIgnore] public LedgerKey Key` on first use. `XrplSigningKey` keeps its class and its part that signs transactions.
 - [ ] **Step 3:** Run wallet tests and `compatibility`. Expected: PASS. Commit `refactor: move key derivation to Xrpl.Core`.
 
@@ -402,17 +417,23 @@ public sealed class LedgerKey : IDisposable
 **Interfaces:** Produces:
 
 ```csharp
-public readonly struct SessionAdmission
+public readonly struct SessionAdmission                    // default(SessionAdmission) is Retry, so a step that decided nothing opens nothing
 {
     public static SessionAdmission Accepted { get; }
     public static SessionAdmission Retry(string reason);
     public static SessionAdmission Rejected(SessionRejectedException error);
 }
-public interface ISessionRequests { Task<JsonElement> SendAsync(string command, JsonObject? parameters, CancellationToken cancellationToken); }
+public interface ISessionRequests                          // usable for the life of the session, also after admission
+{
+    long SessionId { get; }
+    Task<JsonElement> SendAsync(string command, JsonObject? parameters, CancellationToken cancellationToken);
+}
+protected virtual TimeSpan AdmissionTimeout { get; }       // 10 seconds; the core enforces it, whatever the step does with its token
 protected virtual ValueTask<SessionAdmission> AdmitSessionAsync(ISessionRequests session, CancellationToken cancellationToken) => new(SessionAdmission.Accepted);
+protected Task<object> SendAsync(long sessionId, Func<AdminCredentials?, PendingRequest> create);   // refuses any other session; task 5.7 needs it
 ```
 
-`SessionRejectedException : NotConnectedException`. `ConnectionStopReason` and `ConnectionWaitOutcome` each get `Rejected`.
+`SessionRejectedException : NotConnectedException`, not sealed, in `Xrpl.Client.Exceptions`, constructor `(string message, Exception? innerException = null)`. `ConnectionStopReason` and `ConnectionWaitOutcome` each get `Rejected` as their **last** member, so the numbers of the others stay.
 
 - [ ] **Step 1:** Tests, each with a scripted server:
 
@@ -427,9 +448,11 @@ protected virtual ValueTask<SessionAdmission> AdmitSessionAsync(ISessionRequests
 | `TestURetry_CountsAttempts` | a server that never answers is tried as often as the options allow, then `ReconnectExhaustedException` |
 | `TestULateAnswerOfAnOldSession` | does not admit the new one |
 | `TestUChangeServerAndDisconnect_DuringAdmission` | neither hangs; the later operation wins; `ChangeServer` clears a rejection |
+| `TestUStepThatThrowsOrHangs` | an exception, and a step that ignores its token, both count as `Retry` |
+| `TestUSessionNeverAdmitted_IsNotAnnounced` | neither `OnConnected` nor `OnSessionEnded` for it |
 | `TestUDefault_IsWhatItWas` | with the default method, order of events and release of requests are as recorded before |
 
-- [ ] **Step 2:** The state lives on `ConnectionSession`. It is read in `ShouldBeConnected`, `WaitForConnectionAsync` and `Connect`, and under `_transitionLock`, with the identity of the session, where a request is written. The public `IsConnected()` still speaks about the socket. The step runs after the message processor has started and before waiting callers are released; the reconnect counter is reset only after admission.
+- [ ] **Step 2:** Section 6 of the types document lists every place that takes an open socket for a connection and what it asks afterwards. The state lives on `ConnectionSession`. It is read in `ShouldBeConnected`, `WaitForConnectionAsync` and `Connect`, and under `_transitionLock`, with the identity of the session, where a request is written. The public `IsConnected()` still speaks about the socket. The step runs after the message processor has started and before waiting callers are released; the reconnect loop waits for the verdict before it lets go of its counter.
 - [ ] **Step 3:** Run the tests of tasks 3.2 and 3.3 again. Expected: PASS. Commit `feat: admit a session before sending anything on it`.
 
 ---
@@ -502,6 +525,7 @@ public class XahauClient : IXahauClient
 }
 ```
 
+- [ ] `XahauConnection` is `internal sealed`: the public `WebsocketSendAsync` of its base class would be a way around every check.
 - [ ] `network_id` is in `result.info`, `native_currency_code` in `result` itself. Same id and `XAH`: accepted. Another value, or an answer without an id: rejected. An error such as `slowDown`, or no answer in 10 seconds: retry. `Custom` throws for ids of 1024 and less.
 - [ ] Tests: a client for `Testnet` and a server that says 21337 throws and has sent nothing but `server_info`; the same with the right id and `XRP`; an address in X-format whose test flag contradicts `IsTest` is refused.
 - [ ] Commit `feat(xahau): client bound to a network`.
