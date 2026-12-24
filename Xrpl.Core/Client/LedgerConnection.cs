@@ -3585,12 +3585,14 @@ public abstract partial class LedgerConnection
         // this callback has finished: from here on it speaks for its own session only.
         long closingGeneration = closingSession?.Generation ?? CurrentGeneration();
         bool willReconnect = !intentionalDisconnect && (ShouldReconnect(code) || code == 1000);
+        bool wasNewest;
         (Task? task, CancellationTokenSource? cts) detachedProcessor = default;
         lock (_transitionLock)
         {
             closingSession?.End();
 
-            if (IsNewestLocked(closingSession))
+            wasNewest = IsNewestLocked(closingSession);
+            if (wasNewest)
             {
                 StopPingTimerSync();
                 lock (_messageProcessorLock)
@@ -3683,8 +3685,9 @@ public abstract partial class LedgerConnection
             userMessage);
 
         // Asked again after the two callbacks above: a handler may have moved the client on, and
-        // the state it reports is its own.
-        if (!Owns(closingGeneration))
+        // the state it reports is its own. The same if the next session was there before this one
+        // had closed.
+        if (!Owns(closingGeneration) || !wasNewest)
         {
             return;
         }
