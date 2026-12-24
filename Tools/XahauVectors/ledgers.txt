@@ -1,0 +1,76 @@
+# The ledgers Tools/XahauVectors reads: network, ledger index, what the ledger was listed for.
+# A validated ledger never changes, so the same list gives the same vectors.
+
+# Recent traffic of mainnet.
+mainnet 28028524    # a currency spelled XRP
+mainnet 28029009    # SetRegularKey
+mainnet 28029397    # Remit
+mainnet 28030464    # UNLReport
+mainnet 28030755    # Remit
+mainnet 28031333    # busy ledger with hook executions
+mainnet 28033665    # OracleSet
+mainnet 28033956    # OracleSet, several signers
+mainnet 28035508    # OfferCancel
+mainnet 28035799    # TrustSet
+mainnet 28036284    # OracleSet
+mainnet 28037545    # Invoke
+mainnet 28037836    # AccountSet
+mainnet 28038030    # emitted transactions
+mainnet 28038127    # OfferCreate
+mainnet 28038515    # OfferCreate, URIToken offers
+mainnet 28038612    # URITokenBuy
+mainnet 28039000    # busy ledger
+
+# Types that are rare, found in the history of accounts.
+mainnet 3           # EnableAmendment in the first ledgers
+mainnet 2440        # first Invoke
+mainnet 487310      # SetRegularKey
+mainnet 1216465     # GenesisMint
+mainnet 1423712     # Import
+mainnet 1424884     # Import
+mainnet 3846934     # Import
+mainnet 4396095     # SignerList
+mainnet 4396110     # TicketCreate
+mainnet 5433571     # SetHook of the genesis account
+mainnet 5433573     # SetHook with grants
+mainnet 6908743     # Import
+mainnet 11080629    # SetRegularKey
+mainnet 13640762    # OfferCreate
+mainnet 13641559    # OfferCancel
+mainnet 13654501    # Payment with Paths
+mainnet 13671573    # Payment with Paths
+mainnet 13671957    # Payment with Paths
+mainnet 13672281    # Payment with Paths
+mainnet 16062723    # SetHook
+mainnet 19178218    # EscrowCreate
+mainnet 19676119    # EscrowCreate
+mainnet 22296344    # Remit
+mainnet 25903305    # SetRemarks
+mainnet 25903321    # SetRemarks
+mainnet 27711272    # CronSet
+mainnet 27772968    # Cron object
+mainnet 27786497    # EnableAmendment
+mainnet 27913471    # SignerListSet
+mainnet 27931317    # SetRemarks
+mainnet 27934834    # URITokenCancelSellOffer
+mainnet 27964325    # Cron object
+mainnet 28039454    # ClaimReward
+mainnet 28039751    # TicketCreate
+
+# Types that mainnet gave no example of.
+testnet 13521600    # CheckCreate
+testnet 13521607    # CheckCreate
+testnet 13521631    # CheckCancel
+testnet 13797764    # EscrowCreate
+testnet 13797765    # CronSet
+testnet 13797766    # Cron
+testnet 13797787    # EscrowFinish
+testnet 13797860    # EscrowCancel
+testnet 14231180    # SignerListSet
+testnet 14325355    # Clawback
+testnet 14543471    # TicketCreate
+testnet 15159597    # DepositPreauth
+testnet 15197693    # PaymentChannelCreate
+testnet 15197695    # TicketCreate
+testnet 15197696    # DepositPreauth
+testnet 15197960    # PaymentChannelCreate

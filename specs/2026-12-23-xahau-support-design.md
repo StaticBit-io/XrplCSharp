@@ -192,7 +192,12 @@ XRPL too, and the one place where its decoded text changes. The bytes do not.
   compared with the node's after two steps: members that are not in the definitions are removed by a fixed list
   (`hash`, `date`, `ledger_index`, `ledger_hash`, `close_time_iso`, `inLedger`, `validated`, `ctid`, `meta`, `metaData`,
   `DeliverMax`, `delivered_amount`), and hexadecimal `UInt64` values are compared as numbers, because the node leaves out
-  leading zeros and the codec does not. Metadata and ledger objects have vector sets of their own.
+  leading zeros and the codec does not. The `value` of an issued amount (an object of `currency`, `issuer` and `value`)
+  is compared as an exact number, because both servers write it in scientific form when the exponent is not 0 and lies
+  outside -25 to -5 (`STAmount.cpp`), and the codec writes plain decimals on both networks; the number and the bytes are
+  the same. A ledger object from `ledger_entry` also has `index`, its key and no part of it: the test checks that it is
+  the index asked for and removes it. The node's JSON, so prepared, also encodes to the same bytes. Metadata and ledger
+  objects have vector sets of their own.
 - Each vector records where it came from. Types absent from mainnet get theirs from the testnet or the stand.
 - Both networks encode in parallel threads and get the bytes they get alone.
 - An issued `XRP` on Xahau and an issued `XAH` on XRPL keep their issuer in every place an amount can stand.
