@@ -64,6 +64,14 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
+        public async Task TestUUpdate_SaysThatTheNodeGivesNoBuildVersion()
+        {
+            (int code, string errors) = await UpdateAsync(new FakeServers { Build = null });
+
+            AssertRefused(code, errors, "build_version");
+        }
+
+        [TestMethod]
         public async Task TestUUpdate_RefusesAnErrorOfTheNode()
         {
             (int code, string errors) = await UpdateAsync(new FakeServers { DefinitionsError = "noPermission" });
@@ -162,7 +170,7 @@ namespace Xahau.Tests
                 XRPL_RETIRE(Escrow)
                 """;
 
-            internal string Build { get; init; } = Release;
+            internal string? Build { get; init; } = Release;
 
             internal string Downloaded { get; init; } = Binary;
 
