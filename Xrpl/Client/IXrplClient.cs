@@ -1009,7 +1009,7 @@ namespace Xrpl.Client
             }
             SetSettings(options);
 
-            await connection.ChangeServer(server, options, cancellationToken);
+            await connection.ChangeServerRenamed(server, options, cancellationToken);
 
             // Carried across a teardown, exactly as Connect() does it. A switch is the same two
             // operations as a connection - the connection, and the server_info that reads the
