@@ -1,1 +1,2027 @@
-{}
+{
+  "commonFields": [
+    {
+      "name": "TransactionType",
+      "presence": "required"
+    },
+    {
+      "name": "Flags",
+      "presence": "optional"
+    },
+    {
+      "name": "SourceTag",
+      "presence": "optional"
+    },
+    {
+      "name": "Account",
+      "presence": "required"
+    },
+    {
+      "name": "Sequence",
+      "presence": "required"
+    },
+    {
+      "name": "PreviousTxnID",
+      "presence": "optional"
+    },
+    {
+      "name": "LastLedgerSequence",
+      "presence": "optional"
+    },
+    {
+      "name": "AccountTxnID",
+      "presence": "optional"
+    },
+    {
+      "name": "Fee",
+      "presence": "required"
+    },
+    {
+      "name": "OperationLimit",
+      "presence": "optional"
+    },
+    {
+      "name": "Memos",
+      "presence": "optional"
+    },
+    {
+      "name": "SigningPubKey",
+      "presence": "required"
+    },
+    {
+      "name": "TicketSequence",
+      "presence": "optional"
+    },
+    {
+      "name": "TxnSignature",
+      "presence": "optional"
+    },
+    {
+      "name": "Signers",
+      "presence": "optional"
+    },
+    {
+      "name": "EmitDetails",
+      "presence": "optional"
+    },
+    {
+      "name": "FirstLedgerSequence",
+      "presence": "optional"
+    },
+    {
+      "name": "NetworkID",
+      "presence": "optional"
+    },
+    {
+      "name": "HookParameters",
+      "presence": "optional"
+    },
+    {
+      "name": "HookName",
+      "presence": "optional"
+    },
+    {
+      "name": "Time",
+      "presence": "optional"
+    },
+    {
+      "name": "JsonTxDelta",
+      "presence": "optional"
+    }
+  ],
+  "universalFlags": {
+    "tfFullyCanonicalSig": 2147483648
+  },
+  "types": [
+    {
+      "name": "Payment",
+      "code": 0,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required",
+          "mpt": true
+        },
+        {
+          "name": "SendMax",
+          "presence": "optional",
+          "mpt": true
+        },
+        {
+          "name": "Paths",
+          "presence": "default"
+        },
+        {
+          "name": "InvoiceID",
+          "presence": "optional"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        },
+        {
+          "name": "DeliverMin",
+          "presence": "optional",
+          "mpt": true
+        },
+        {
+          "name": "CredentialIDs",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfNoRippleDirect": 65536,
+        "tfPartialPayment": 131072,
+        "tfLimitQuality": 262144
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "EscrowCreate",
+      "code": 1,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "Condition",
+          "presence": "optional"
+        },
+        {
+          "name": "CancelAfter",
+          "presence": "optional"
+        },
+        {
+          "name": "FinishAfter",
+          "presence": "optional"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "EscrowFinish",
+      "code": 2,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "required"
+        },
+        {
+          "name": "OfferSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "EscrowID",
+          "presence": "optional"
+        },
+        {
+          "name": "Fulfillment",
+          "presence": "optional"
+        },
+        {
+          "name": "Condition",
+          "presence": "optional"
+        },
+        {
+          "name": "CredentialIDs",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "AccountSet",
+      "code": 3,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "EmailHash",
+          "presence": "optional"
+        },
+        {
+          "name": "WalletLocator",
+          "presence": "optional"
+        },
+        {
+          "name": "WalletSize",
+          "presence": "optional"
+        },
+        {
+          "name": "MessageKey",
+          "presence": "optional"
+        },
+        {
+          "name": "Domain",
+          "presence": "optional"
+        },
+        {
+          "name": "TransferRate",
+          "presence": "optional"
+        },
+        {
+          "name": "SetFlag",
+          "presence": "optional"
+        },
+        {
+          "name": "ClearFlag",
+          "presence": "optional"
+        },
+        {
+          "name": "TickSize",
+          "presence": "optional"
+        },
+        {
+          "name": "NFTokenMinter",
+          "presence": "optional"
+        },
+        {
+          "name": "HookStateScale",
+          "presence": "optional"
+        },
+        {
+          "name": "AppLoader",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfRequireDestTag": 65536,
+        "tfOptionalDestTag": 131072,
+        "tfRequireAuth": 262144,
+        "tfOptionalAuth": 524288,
+        "tfDisallowXRP": 1048576,
+        "tfAllowXRP": 2097152
+      },
+      "setFlagValues": {
+        "asfRequireDest": 1,
+        "asfRequireAuth": 2,
+        "asfDisallowXRP": 3,
+        "asfDisableMaster": 4,
+        "asfAccountTxnID": 5,
+        "asfNoFreeze": 6,
+        "asfGlobalFreeze": 7,
+        "asfDefaultRipple": 8,
+        "asfDepositAuth": 9,
+        "asfAuthorizedNFTokenMinter": 10,
+        "asfTshCollect": 11,
+        "asfDisallowIncomingNFTokenOffer": 12,
+        "asfDisallowIncomingCheck": 13,
+        "asfDisallowIncomingPayChan": 14,
+        "asfDisallowIncomingTrustline": 15,
+        "asfDisallowIncomingRemit": 16,
+        "asfAllowTrustLineClawback": 17
+      }
+    },
+    {
+      "name": "EscrowCancel",
+      "code": 4,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "required"
+        },
+        {
+          "name": "OfferSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "EscrowID",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "SetRegularKey",
+      "code": 5,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "RegularKey",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "OfferCreate",
+      "code": 7,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "TakerPays",
+          "presence": "required"
+        },
+        {
+          "name": "TakerGets",
+          "presence": "required"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        },
+        {
+          "name": "OfferSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "OfferID",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfPassive": 65536,
+        "tfImmediateOrCancel": 131072,
+        "tfFillOrKill": 262144,
+        "tfSell": 524288
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "OfferCancel",
+      "code": 8,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "OfferSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "OfferID",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "TicketCreate",
+      "code": 10,
+      "category": "signable",
+      "amendment": "TicketBatch",
+      "fields": [
+        {
+          "name": "TicketCount",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "SignerListSet",
+      "code": 12,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "SignerQuorum",
+          "presence": "required"
+        },
+        {
+          "name": "SignerEntries",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "PaymentChannelCreate",
+      "code": 13,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "SettleDelay",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "CancelAfter",
+          "presence": "optional"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "PaymentChannelFund",
+      "code": 14,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Channel",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "PaymentChannelClaim",
+      "code": 15,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Channel",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "optional"
+        },
+        {
+          "name": "Balance",
+          "presence": "optional"
+        },
+        {
+          "name": "Signature",
+          "presence": "optional"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "optional"
+        },
+        {
+          "name": "CredentialIDs",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfRenew": 65536,
+        "tfClose": 131072
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "CheckCreate",
+      "code": 16,
+      "category": "signable",
+      "amendment": "Checks",
+      "fields": [
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "SendMax",
+          "presence": "required"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        },
+        {
+          "name": "InvoiceID",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "CheckCash",
+      "code": 17,
+      "category": "signable",
+      "amendment": "Checks",
+      "fields": [
+        {
+          "name": "CheckID",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "optional"
+        },
+        {
+          "name": "DeliverMin",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "CheckCancel",
+      "code": 18,
+      "category": "signable",
+      "amendment": "Checks",
+      "fields": [
+        {
+          "name": "CheckID",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "DepositPreauth",
+      "code": 19,
+      "category": "signable",
+      "amendment": "DepositPreauth",
+      "fields": [
+        {
+          "name": "Authorize",
+          "presence": "optional"
+        },
+        {
+          "name": "Unauthorize",
+          "presence": "optional"
+        },
+        {
+          "name": "AuthorizeCredentials",
+          "presence": "optional"
+        },
+        {
+          "name": "UnauthorizeCredentials",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "TrustSet",
+      "code": 20,
+      "category": "signable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "LimitAmount",
+          "presence": "optional"
+        },
+        {
+          "name": "QualityIn",
+          "presence": "optional"
+        },
+        {
+          "name": "QualityOut",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfSetfAuth": 65536,
+        "tfSetNoRipple": 131072,
+        "tfClearNoRipple": 262144,
+        "tfSetFreeze": 1048576,
+        "tfClearFreeze": 2097152,
+        "tfSetDeepFreeze": 4194304,
+        "tfClearDeepFreeze": 8388608
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "AccountDelete",
+      "code": 21,
+      "category": "readable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        },
+        {
+          "name": "CredentialIDs",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "SetHook",
+      "code": 22,
+      "category": "signable",
+      "amendment": "Hooks",
+      "fields": [
+        {
+          "name": "Hooks",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "NFTokenMint",
+      "code": 25,
+      "category": "unknown",
+      "amendment": "NonFungibleTokensV1",
+      "fields": [
+        {
+          "name": "NFTokenTaxon",
+          "presence": "required"
+        },
+        {
+          "name": "TransferFee",
+          "presence": "optional"
+        },
+        {
+          "name": "Issuer",
+          "presence": "optional"
+        },
+        {
+          "name": "URI",
+          "presence": "optional"
+        },
+        {
+          "name": "Amount",
+          "presence": "optional"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfBurnable": 1,
+        "tfOnlyXRP": 2,
+        "tfTrustLine": 4,
+        "tfTransferable": 8,
+        "tfMutable": 16,
+        "tfStrongTSH": 32768
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "NFTokenBurn",
+      "code": 26,
+      "category": "unknown",
+      "amendment": "NonFungibleTokensV1",
+      "fields": [
+        {
+          "name": "NFTokenID",
+          "presence": "required"
+        },
+        {
+          "name": "Owner",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "NFTokenCreateOffer",
+      "code": 27,
+      "category": "unknown",
+      "amendment": "NonFungibleTokensV1",
+      "fields": [
+        {
+          "name": "NFTokenID",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        },
+        {
+          "name": "Owner",
+          "presence": "optional"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfSellNFToken": 1
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "NFTokenCancelOffer",
+      "code": 28,
+      "category": "unknown",
+      "amendment": "NonFungibleTokensV1",
+      "fields": [
+        {
+          "name": "NFTokenOffers",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "NFTokenAcceptOffer",
+      "code": 29,
+      "category": "unknown",
+      "amendment": "NonFungibleTokensV1",
+      "fields": [
+        {
+          "name": "NFTokenBuyOffer",
+          "presence": "optional"
+        },
+        {
+          "name": "NFTokenSellOffer",
+          "presence": "optional"
+        },
+        {
+          "name": "NFTokenBrokerFee",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "Clawback",
+      "code": 30,
+      "category": "signable",
+      "amendment": "Clawback",
+      "fields": [
+        {
+          "name": "Amount",
+          "presence": "required",
+          "mpt": true
+        },
+        {
+          "name": "Holder",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "AMMClawback",
+      "code": 31,
+      "category": "unknown",
+      "amendment": "AMMClawback",
+      "fields": [
+        {
+          "name": "Holder",
+          "presence": "required"
+        },
+        {
+          "name": "Asset",
+          "presence": "required"
+        },
+        {
+          "name": "Asset2",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfClawTwoAssets": 1
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "AMMCreate",
+      "code": 35,
+      "category": "unknown",
+      "amendment": "AMM",
+      "fields": [
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "Amount2",
+          "presence": "required"
+        },
+        {
+          "name": "TradingFee",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "AMMDeposit",
+      "code": 36,
+      "category": "unknown",
+      "amendment": "AMM",
+      "fields": [
+        {
+          "name": "Asset",
+          "presence": "required"
+        },
+        {
+          "name": "Asset2",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "optional"
+        },
+        {
+          "name": "Amount2",
+          "presence": "optional"
+        },
+        {
+          "name": "EPrice",
+          "presence": "optional"
+        },
+        {
+          "name": "LPTokenOut",
+          "presence": "optional"
+        },
+        {
+          "name": "TradingFee",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfLPToken": 65536,
+        "tfSingleAsset": 524288,
+        "tfTwoAsset": 1048576,
+        "tfOneAssetLPToken": 2097152,
+        "tfLimitLPToken": 4194304,
+        "tfTwoAssetIfEmpty": 8388608
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "AMMWithdraw",
+      "code": 37,
+      "category": "unknown",
+      "amendment": "AMM",
+      "fields": [
+        {
+          "name": "Asset",
+          "presence": "required"
+        },
+        {
+          "name": "Asset2",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "optional"
+        },
+        {
+          "name": "Amount2",
+          "presence": "optional"
+        },
+        {
+          "name": "EPrice",
+          "presence": "optional"
+        },
+        {
+          "name": "LPTokenIn",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfLPToken": 65536,
+        "tfWithdrawAll": 131072,
+        "tfOneAssetWithdrawAll": 262144,
+        "tfSingleAsset": 524288,
+        "tfTwoAsset": 1048576,
+        "tfOneAssetLPToken": 2097152,
+        "tfLimitLPToken": 4194304
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "AMMVote",
+      "code": 38,
+      "category": "unknown",
+      "amendment": "AMM",
+      "fields": [
+        {
+          "name": "Asset",
+          "presence": "required"
+        },
+        {
+          "name": "Asset2",
+          "presence": "required"
+        },
+        {
+          "name": "TradingFee",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "AMMBid",
+      "code": 39,
+      "category": "unknown",
+      "amendment": "AMM",
+      "fields": [
+        {
+          "name": "Asset",
+          "presence": "required"
+        },
+        {
+          "name": "Asset2",
+          "presence": "required"
+        },
+        {
+          "name": "BidMin",
+          "presence": "optional"
+        },
+        {
+          "name": "BidMax",
+          "presence": "optional"
+        },
+        {
+          "name": "AuthAccounts",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "AMMDelete",
+      "code": 40,
+      "category": "unknown",
+      "amendment": "AMM",
+      "fields": [
+        {
+          "name": "Asset",
+          "presence": "required"
+        },
+        {
+          "name": "Asset2",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "URITokenMint",
+      "code": 45,
+      "category": "signable",
+      "amendment": "URIToken",
+      "fields": [
+        {
+          "name": "URI",
+          "presence": "required"
+        },
+        {
+          "name": "Digest",
+          "presence": "optional"
+        },
+        {
+          "name": "Amount",
+          "presence": "optional"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfBurnable": 1
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "URITokenBurn",
+      "code": 46,
+      "category": "signable",
+      "amendment": "URIToken",
+      "fields": [
+        {
+          "name": "URITokenID",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "URITokenBuy",
+      "code": 47,
+      "category": "signable",
+      "amendment": "URIToken",
+      "fields": [
+        {
+          "name": "URITokenID",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "URITokenCreateSellOffer",
+      "code": 48,
+      "category": "signable",
+      "amendment": "URIToken",
+      "fields": [
+        {
+          "name": "URITokenID",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "URITokenCancelSellOffer",
+      "code": 49,
+      "category": "signable",
+      "amendment": "URIToken",
+      "fields": [
+        {
+          "name": "URITokenID",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "XChainCreateClaimID",
+      "code": 50,
+      "category": "unknown",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "SignatureReward",
+          "presence": "required"
+        },
+        {
+          "name": "OtherChainSource",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "XChainCommit",
+      "code": 51,
+      "category": "unknown",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "XChainClaimID",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "OtherChainDestination",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "XChainClaim",
+      "code": 52,
+      "category": "unknown",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "XChainClaimID",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "XChainAccountCreateCommit",
+      "code": 53,
+      "category": "unknown",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "SignatureReward",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "XChainAddClaimAttestation",
+      "code": 54,
+      "category": "unknown",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "AttestationSignerAccount",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "Signature",
+          "presence": "required"
+        },
+        {
+          "name": "OtherChainSource",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "AttestationRewardAccount",
+          "presence": "required"
+        },
+        {
+          "name": "WasLockingChainSend",
+          "presence": "required"
+        },
+        {
+          "name": "XChainClaimID",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "XChainAddAccountCreateAttestation",
+      "code": 55,
+      "category": "unknown",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "AttestationSignerAccount",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "Signature",
+          "presence": "required"
+        },
+        {
+          "name": "OtherChainSource",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "AttestationRewardAccount",
+          "presence": "required"
+        },
+        {
+          "name": "WasLockingChainSend",
+          "presence": "required"
+        },
+        {
+          "name": "XChainAccountCreateCount",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "SignatureReward",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "XChainModifyBridge",
+      "code": 56,
+      "category": "unknown",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "SignatureReward",
+          "presence": "optional"
+        },
+        {
+          "name": "MinAccountCreateAmount",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfClearAccountCreateAmount": 65536
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "XChainCreateBridge",
+      "code": 57,
+      "category": "unknown",
+      "amendment": "XChainBridge",
+      "fields": [
+        {
+          "name": "XChainBridge",
+          "presence": "required"
+        },
+        {
+          "name": "SignatureReward",
+          "presence": "required"
+        },
+        {
+          "name": "MinAccountCreateAmount",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "DIDSet",
+      "code": 58,
+      "category": "unknown",
+      "amendment": "DID",
+      "fields": [
+        {
+          "name": "DIDDocument",
+          "presence": "optional"
+        },
+        {
+          "name": "URI",
+          "presence": "optional"
+        },
+        {
+          "name": "Data",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "DIDDelete",
+      "code": 59,
+      "category": "unknown",
+      "amendment": "DID",
+      "fields": [],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "OracleSet",
+      "code": 60,
+      "category": "signable",
+      "amendment": "PriceOracle",
+      "fields": [
+        {
+          "name": "OracleDocumentID",
+          "presence": "required"
+        },
+        {
+          "name": "Provider",
+          "presence": "optional"
+        },
+        {
+          "name": "URI",
+          "presence": "optional"
+        },
+        {
+          "name": "AssetClass",
+          "presence": "optional"
+        },
+        {
+          "name": "LastUpdateTime",
+          "presence": "required"
+        },
+        {
+          "name": "PriceDataSeries",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "OracleDelete",
+      "code": 61,
+      "category": "signable",
+      "amendment": "PriceOracle",
+      "fields": [
+        {
+          "name": "OracleDocumentID",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "LedgerStateFix",
+      "code": 62,
+      "category": "unknown",
+      "amendment": "fixNFTokenPageLinks",
+      "fields": [
+        {
+          "name": "LedgerFixType",
+          "presence": "required"
+        },
+        {
+          "name": "Owner",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "MPTokenIssuanceCreate",
+      "code": 63,
+      "category": "unknown",
+      "amendment": "MPTokensV1",
+      "fields": [
+        {
+          "name": "AssetScale",
+          "presence": "optional"
+        },
+        {
+          "name": "TransferFee",
+          "presence": "optional"
+        },
+        {
+          "name": "MaximumAmount",
+          "presence": "optional"
+        },
+        {
+          "name": "MPTokenMetadata",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfMPTCanLock": 2,
+        "tfMPTRequireAuth": 4,
+        "tfMPTCanEscrow": 8,
+        "tfMPTCanTrade": 16,
+        "tfMPTCanTransfer": 32,
+        "tfMPTCanClawback": 64
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "MPTokenIssuanceDestroy",
+      "code": 64,
+      "category": "unknown",
+      "amendment": "MPTokensV1",
+      "fields": [
+        {
+          "name": "MPTokenIssuanceID",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "MPTokenIssuanceSet",
+      "code": 65,
+      "category": "unknown",
+      "amendment": "MPTokensV1",
+      "fields": [
+        {
+          "name": "MPTokenIssuanceID",
+          "presence": "required"
+        },
+        {
+          "name": "Holder",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfMPTLock": 1,
+        "tfMPTUnlock": 2
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "MPTokenAuthorize",
+      "code": 66,
+      "category": "unknown",
+      "amendment": "MPTokensV1",
+      "fields": [
+        {
+          "name": "MPTokenIssuanceID",
+          "presence": "required"
+        },
+        {
+          "name": "Holder",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfMPTUnauthorize": 1
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "CredentialCreate",
+      "code": 67,
+      "category": "unknown",
+      "amendment": "Credentials",
+      "fields": [
+        {
+          "name": "Subject",
+          "presence": "required"
+        },
+        {
+          "name": "CredentialType",
+          "presence": "required"
+        },
+        {
+          "name": "Expiration",
+          "presence": "optional"
+        },
+        {
+          "name": "URI",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "CredentialAccept",
+      "code": 68,
+      "category": "unknown",
+      "amendment": "Credentials",
+      "fields": [
+        {
+          "name": "Issuer",
+          "presence": "required"
+        },
+        {
+          "name": "CredentialType",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "CredentialDelete",
+      "code": 69,
+      "category": "unknown",
+      "amendment": "Credentials",
+      "fields": [
+        {
+          "name": "Subject",
+          "presence": "optional"
+        },
+        {
+          "name": "Issuer",
+          "presence": "optional"
+        },
+        {
+          "name": "CredentialType",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "NFTokenModify",
+      "code": 70,
+      "category": "unknown",
+      "amendment": "DynamicNFT",
+      "fields": [
+        {
+          "name": "NFTokenID",
+          "presence": "required"
+        },
+        {
+          "name": "Owner",
+          "presence": "optional"
+        },
+        {
+          "name": "URI",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "PermissionedDomainSet",
+      "code": 71,
+      "category": "unknown",
+      "amendment": "PermissionedDomains",
+      "fields": [
+        {
+          "name": "DomainID",
+          "presence": "optional"
+        },
+        {
+          "name": "AcceptedCredentials",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "PermissionedDomainDelete",
+      "code": 72,
+      "category": "unknown",
+      "amendment": "PermissionedDomains",
+      "fields": [
+        {
+          "name": "DomainID",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "Entropy",
+      "code": 89,
+      "category": "readable",
+      "amendment": "RNG",
+      "fields": [
+        {
+          "name": "LedgerSequence",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "NextRandomDigest",
+          "presence": "required"
+        },
+        {
+          "name": "RandomData",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "SetManifest",
+      "code": 91,
+      "category": "relayed",
+      "amendment": "OnChainManifests",
+      "fields": [
+        {
+          "name": "Manifest",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "Cron",
+      "code": 92,
+      "category": "readable",
+      "amendment": "Cron",
+      "fields": [
+        {
+          "name": "Owner",
+          "presence": "required"
+        },
+        {
+          "name": "LedgerSequence",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "CronSet",
+      "code": 93,
+      "category": "signable",
+      "amendment": "Cron",
+      "fields": [
+        {
+          "name": "DelaySeconds",
+          "presence": "optional"
+        },
+        {
+          "name": "RepeatCount",
+          "presence": "optional"
+        },
+        {
+          "name": "StartTime",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfCronUnset": 1
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "SetRemarks",
+      "code": 94,
+      "category": "signable",
+      "amendment": "Remarks",
+      "fields": [
+        {
+          "name": "ObjectID",
+          "presence": "required"
+        },
+        {
+          "name": "Remarks",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "Remit",
+      "code": 95,
+      "category": "signable",
+      "amendment": "Remit",
+      "fields": [
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "Amounts",
+          "presence": "optional"
+        },
+        {
+          "name": "URITokenIDs",
+          "presence": "optional"
+        },
+        {
+          "name": "MintURIToken",
+          "presence": "optional"
+        },
+        {
+          "name": "InvoiceID",
+          "presence": "optional"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        },
+        {
+          "name": "Blob",
+          "presence": "optional"
+        },
+        {
+          "name": "Inform",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "GenesisMint",
+      "code": 96,
+      "category": "readable",
+      "amendment": "XahauGenesis",
+      "fields": [
+        {
+          "name": "GenesisMints",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "Import",
+      "code": 97,
+      "category": "signable",
+      "amendment": "Import",
+      "fields": [
+        {
+          "name": "Blob",
+          "presence": "required"
+        },
+        {
+          "name": "Issuer",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "ClaimReward",
+      "code": 98,
+      "category": "signable",
+      "amendment": "BalanceRewards",
+      "fields": [
+        {
+          "name": "Issuer",
+          "presence": "optional"
+        },
+        {
+          "name": "ClaimCurrency",
+          "presence": "optional"
+        }
+      ],
+      "flags": {
+        "tfOptOut": 1
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "Invoke",
+      "code": 99,
+      "category": "signable",
+      "amendment": "Hooks",
+      "fields": [
+        {
+          "name": "Blob",
+          "presence": "optional"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        },
+        {
+          "name": "InvoiceID",
+          "presence": "optional"
+        },
+        {
+          "name": "DestinationTag",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "EnableAmendment",
+      "code": 100,
+      "category": "readable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "LedgerSequence",
+          "presence": "required"
+        },
+        {
+          "name": "Amendment",
+          "presence": "required"
+        }
+      ],
+      "flags": {
+        "tfGotMajority": 65536,
+        "tfLostMajority": 131072,
+        "tfTestSuite": 2147483648
+      },
+      "setFlagValues": {}
+    },
+    {
+      "name": "SetFee",
+      "code": 101,
+      "category": "readable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "LedgerSequence",
+          "presence": "optional"
+        },
+        {
+          "name": "BaseFee",
+          "presence": "optional"
+        },
+        {
+          "name": "ReferenceFeeUnits",
+          "presence": "optional"
+        },
+        {
+          "name": "ReserveBase",
+          "presence": "optional"
+        },
+        {
+          "name": "ReserveIncrement",
+          "presence": "optional"
+        },
+        {
+          "name": "BaseFeeDrops",
+          "presence": "optional"
+        },
+        {
+          "name": "ReserveBaseDrops",
+          "presence": "optional"
+        },
+        {
+          "name": "ReserveIncrementDrops",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "UNLModify",
+      "code": 102,
+      "category": "readable",
+      "amendment": null,
+      "fields": [
+        {
+          "name": "UNLModifyDisabling",
+          "presence": "required"
+        },
+        {
+          "name": "LedgerSequence",
+          "presence": "required"
+        },
+        {
+          "name": "UNLModifyValidator",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "EmitFailure",
+      "code": 103,
+      "category": "readable",
+      "amendment": "Hooks",
+      "fields": [
+        {
+          "name": "LedgerSequence",
+          "presence": "required"
+        },
+        {
+          "name": "TransactionHash",
+          "presence": "required"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    },
+    {
+      "name": "UNLReport",
+      "code": 104,
+      "category": "readable",
+      "amendment": "XahauGenesis",
+      "fields": [
+        {
+          "name": "LedgerSequence",
+          "presence": "required"
+        },
+        {
+          "name": "ActiveValidator",
+          "presence": "optional"
+        },
+        {
+          "name": "ImportVLKey",
+          "presence": "optional"
+        }
+      ],
+      "flags": {},
+      "setFlagValues": {}
+    }
+  ]
+}
