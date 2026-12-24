@@ -14,7 +14,7 @@ namespace Xrpl.BinaryCodec.Types
     public class Currency : Hash160
     {
         /// <summary>
-        ///  ISO code of this currency
+        /// The code of this currency: three characters, or <c>null</c> for a currency that is shown as hex.
         /// </summary>
         public readonly string IsoCode;
         /// <summary>
@@ -41,13 +41,28 @@ namespace Xrpl.BinaryCodec.Types
         /// <param name="nativeCode">the text of the zero currency on that network</param>
         internal Currency(byte[] buffer, string nativeCode) : base(buffer)
         {
+            NativeCode = nativeCode;
             IsoCode = GetCurrencyCodeFromTlcBytes(buffer, nativeCode, out IsNative);
         }
+
+        /// <summary>The text of the zero currency on the network this object was made for.</summary>
+        internal string NativeCode { get; }
+
+        /// <summary>
+        /// Whether these bytes are the same currency on a network with another native code. The zero currency is not,
+        /// and neither is the native code of one of the two in the ISO position: one network writes it as text and
+        /// the other as hex. Every other code reads alike everywhere.
+        /// </summary>
+        internal bool MeansTheSameWith(string nativeCode)
+            => string.Equals(NativeCode, nativeCode, StringComparison.Ordinal)
+               || string.Equals(IsoCode, GetCurrencyCodeFromTlcBytes(Buffer, nativeCode, out _), StringComparison.Ordinal);
+
         /// <summary>
         /// get currency code from bytes: <c>XRP</c> for the zero currency, the three characters of a
         /// standard code (bytes 12-14, every other byte zero), and <c>null</c> for anything else, which
         /// is then shown as hex. A code whose text starts at byte 0 is a nonstandard code, not the
-        /// standard code with the same letters, so it is not read as one.
+        /// standard code with the same letters, so it is not read as one. <c>XRP</c> at bytes 12-14 gives
+        /// <c>null</c> too, as in rippled: read as text it would turn into the zero currency.
         /// </summary>
         /// <param name="bytes">bytes</param>
         /// <param name="isNative">will true if currency is XRP</param>
@@ -77,7 +92,8 @@ namespace Xrpl.BinaryCodec.Types
             if (zeroInNonCurrencyBytes)
             {
                 isNative = false;
-                return IsoCodeFromBytesAndOffset(bytes, 12);
+                string code = IsoCodeFromBytesAndOffset(bytes, 12);
+                return string.Equals(code, nativeCode, StringComparison.Ordinal) ? null : code;
             }
             isNative = false;
             return null;
@@ -126,7 +142,9 @@ namespace Xrpl.BinaryCodec.Types
 
         internal static Currency FromString(string str, ProtocolDefinitions definitions)
         {
-            if (string.Equals(str, definitions.NativeCurrencyCode, StringComparison.Ordinal))
+            // Both servers read an empty string as the native currency. This codec has always refused it for the XRP Ledger.
+            if (string.Equals(str, definitions.NativeCurrencyCode, StringComparison.Ordinal)
+                || (str.Length == 0 && !definitions.IsBuiltIn))
             {
                 return definitions.Native;
             }

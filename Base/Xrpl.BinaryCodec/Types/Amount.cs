@@ -44,16 +44,33 @@ namespace Xrpl.BinaryCodec.Types
         /// <param name="value">The value.</param>
         /// <param name="currency">The currency, or <c>null</c> for the native one.</param>
         /// <param name="issuer">The issuer, or <c>null</c> for the default of the currency.</param>
-        internal Amount(ProtocolDefinitions definitions, AmountValue value, Currency currency = null, AccountId issuer = null) :
-            this(currency ?? definitions.Native, issuer, value)
+        internal Amount(ProtocolDefinitions definitions, AmountValue value, Currency currency = null, AccountId issuer = null)
         {
+            Currency = currency ?? definitions.Native;
+            Issuer = issuer ?? DefaultIssuer(Currency, definitions);
+            Value = value;
         }
 
         private Amount(Currency currency, AccountId issuer, AmountValue value)
         {
             Currency = currency;
-            Issuer = issuer ?? (Currency.IsNative ? AccountId.Zero : AccountId.Neutral);
+            Issuer = issuer;
             Value = value;
+        }
+
+        /// <summary>
+        /// The issuer of an amount that names none. The XRP Ledger's amounts have always held the public objects; the
+        /// bytes of those can be changed, so an amount of a parsed set gets its own.
+        /// </summary>
+        private static AccountId DefaultIssuer(Currency currency, ProtocolDefinitions definitions)
+        {
+            if (definitions.IsBuiltIn)
+                return currency.IsNative ? AccountId.Zero : AccountId.Neutral;
+
+            byte[] account = new byte[20];
+            account[19] = currency.IsNative ? (byte)0 : (byte)1;
+            // The address is left out, so that it is computed only when somebody reads it.
+            return new AccountId(account, null);
         }
 
         public virtual void ToBytes(IBytesSink sink)
@@ -162,6 +179,8 @@ namespace Xrpl.BinaryCodec.Types
 
                 string value = valueToken.GetValue<string>();
                 Currency currency = Currency.FromString(currencyToken.GetValue<string>(), definitions);
+                if (HasNoPlaceForAnIssuer(currency, definitions))
+                    throw new InvalidJsonException($"An amount with an issuer cannot be in {definitions.NativeCurrencyCode}, the native currency.");
                 AccountId issuer = new AccountId(issuerToken.GetValue<string>());
                 return new Amount(definitions, AmountValue.FromString(value, currency.IsNative), currency, issuer);
             }
@@ -170,6 +189,13 @@ namespace Xrpl.BinaryCodec.Types
                 throw new InvalidJsonException($"Can not create Amount from `{kind}`");
             }
         }
+
+        /// <summary>
+        /// Whether an amount that has an issuer names the native currency. The servers refuse it, in JSON and in
+        /// bytes. For the XRP Ledger this codec has always taken it and dropped the issuer, and still does.
+        /// </summary>
+        private static bool HasNoPlaceForAnIssuer(Currency currency, ProtocolDefinitions definitions)
+            => currency.IsNative && !definitions.IsBuiltIn;
 
         private static Amount NativeFromString(string value, ProtocolDefinitions definitions)
             => new Amount(definitions, AmountValue.FromString(value, native: true));
@@ -202,6 +228,11 @@ namespace Xrpl.BinaryCodec.Types
                 var currBytes = new byte[20];
                 System.Array.Copy(bytes, 8, currBytes, 0, 20);
                 var curr = Currency.FromParser(new BufferParser(currBytes, parser.Definitions));
+                if (HasNoPlaceForAnIssuer(curr, parser.Definitions))
+                {
+                    throw new BinaryCodecException(
+                        $"An amount with an issuer cannot be in {parser.Definitions.NativeCurrencyCode}, the native currency.");
+                }
                 
                 var issuerBytes = new byte[20];
                 System.Array.Copy(bytes, 28, issuerBytes, 0, 20);

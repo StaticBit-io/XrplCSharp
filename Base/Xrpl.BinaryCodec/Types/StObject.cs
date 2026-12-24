@@ -246,14 +246,14 @@ namespace Xrpl.BinaryCodec.Types
             foreach (KeyValuePair<Field, ISerializedType> pair in Fields)
             {
                 Definitions.Own(pair.Key);
-                RequireOwnValue(pair.Key, pair.Value);
-                if (pair.Value is Uint64 u64 && Definitions.IsDecimalUInt64(pair.Key))
+                ISerializedType value = OwnValue(pair.Key, pair.Value);
+                if (value is Uint64 u64 && Definitions.IsDecimalUInt64(pair.Key))
                 {
                     json[(string)pair.Key] = JsonValue.Create(u64.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 }
                 else if (Definitions.NamedPermissions
                          && string.Equals(pair.Key.Name, FieldCodecs.PermissionValueFieldName, StringComparison.Ordinal)
-                         && pair.Value is Uint32 permission
+                         && value is Uint32 permission
                          && Definitions.Permissions.TryGetName(permission.Value, out string permissionName))
                 {
                     // Matches rippled's STUInt32::getJson, which reports the name whenever it
@@ -262,7 +262,7 @@ namespace Xrpl.BinaryCodec.Types
                 }
                 else
                 {
-                    json[(string)pair.Key] = pair.Value.ToJson();
+                    json[(string)pair.Key] = value.ToJson();
                 }
             }
             return json;
@@ -282,38 +282,75 @@ namespace Xrpl.BinaryCodec.Types
                 {
                     continue;
                 }
-                RequireOwnValue(field, pair.Value);
-                serializer.Add(field, pair.Value);
+                serializer.Add(field, OwnValue(field, pair.Value));
             }
         }
 
         /// <summary>
-        /// Refuses a type code or a nested object of another network. <see cref="Fields"/> and the elements of an
-        /// array can be changed without passing by this class, so the last check is where the bytes or the JSON are written.
+        /// The value to write for a field. It refuses a type code, a nested object or a currency that means something else
+        /// on this network, and gives this network's entry for a type code that means the same: the entry of another
+        /// one can follow other rules when written. <see cref="Fields"/> and the elements of an array can be changed
+        /// without passing by this class, so the last check is where the bytes or the JSON are written.
         /// </summary>
         /// <exception cref="ProtocolMismatchException">The value belongs to another network.</exception>
-        private void RequireOwnValue(Field field, ISerializedType value)
+        private ISerializedType OwnValue(Field field, ISerializedType value)
         {
             switch (value)
             {
                 case StObject nested:
                     RequireOwnObject(field, nested);
-                    break;
+                    return nested;
                 case StArray array:
                     foreach (StObject element in array)
                     {
                         RequireOwnObject(field, element);
                     }
-                    break;
+                    return array;
                 case TransactionType type:
-                    Definitions.Own(type);
-                    break;
+                    return Definitions.Own(type);
                 case LedgerEntryType type:
-                    Definitions.Own(type);
-                    break;
+                    return Definitions.Own(type);
                 case EngineResult result:
-                    Definitions.Own(result);
-                    break;
+                    return Definitions.Own(result);
+                case MptAmount mpt:
+                    // Its currency is a placeholder that is never written.
+                    return mpt;
+                case Amount amount:
+                    RequireOwnCurrency(field, amount.Currency);
+                    return amount;
+                case Issue issue:
+                    RequireOwnCurrency(field, issue.Currency);
+                    return issue;
+                case Currency currency:
+                    RequireOwnCurrency(field, currency);
+                    return currency;
+                case PathSet paths:
+                    foreach (Path path in paths)
+                    {
+                        foreach (PathHop hop in path)
+                        {
+                            RequireOwnCurrency(field, hop.Currency);
+                        }
+                    }
+                    return paths;
+                case XChainBridgeType bridge:
+                    RequireOwnCurrency(field, bridge.LockingChainIssue?.Currency);
+                    RequireOwnCurrency(field, bridge.IssuingChainIssue?.Currency);
+                    return bridge;
+                default:
+                    return value;
+            }
+        }
+
+        /// <param name="field">The field the currency is in.</param>
+        /// <param name="currency">The currency, or <c>null</c> where the value has none, as an MPT issue.</param>
+        private void RequireOwnCurrency(Field field, Currency currency)
+        {
+            if (currency != null && !currency.MeansTheSameWith(Definitions.NativeCurrencyCode))
+            {
+                throw new ProtocolMismatchException(
+                    $"The currency '{currency}' in '{field.Name}' was made for the network of {currency.NativeCode}, "
+                    + $"and its bytes mean something else on the network of {Definitions.NativeCurrencyCode}.");
             }
         }
 
