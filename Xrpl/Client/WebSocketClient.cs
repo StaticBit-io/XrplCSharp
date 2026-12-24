@@ -306,7 +306,7 @@ namespace Xrpl.Client
         /// <para>
         /// The write is issued synchronously when the send lock is free: everything up to the
         /// first incomplete await of <see cref="ClientWebSocket.SendAsync(ArraySegment{byte}, WebSocketMessageType, bool, CancellationToken)"/>
-        /// runs on the caller's thread. <c>Connection</c> relies on that - it starts the send
+        /// runs on the caller's thread. <c>LedgerConnection</c> relies on that - it starts the send
         /// under the lock its retirement paths take, so a retirement either finds the request not
         /// yet sent, or already handed to the socket.
         /// </para>

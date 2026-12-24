@@ -9,22 +9,16 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 
-using Xrpl.AddressCodec;
+using Xrpl.Client;
 using Xrpl.Client.Exceptions;
-using Xrpl.Client.Json;
-using Xrpl.Models.Methods;
-using Xrpl.Models.Subscriptions;
-
-using static System.Runtime.InteropServices.JavaScript.JSType;
-using static Xrpl.Client.RequestManager;
 
 using Timer = System.Timers.Timer;
 
 // https://github.com/XRPLF/xrpl.js/blob/main/packages/xrpl/src/client/connection.ts
 
-namespace Xrpl.Client;
+namespace Xrpl.Core;
 
-public partial class Connection
+public abstract partial class LedgerConnection
 {
     public event OnError OnError;
 
@@ -41,13 +35,11 @@ public partial class Connection
 
     public event Action<ConnectionStatusInfo> OnConnectionStatus;
 
-    private void ValidateConfig() => ValidateOptions(config);
-
     /// <summary>
-    /// Rejects an option set the client cannot run with. Static so <see cref="ChangeServer"/> can
+    /// Rejects an option set the client cannot run with. Static so <c>ChangeServer</c> can
     /// validate the options it was handed before it tears the current connection down.
     /// </summary>
-    private static void ValidateOptions(ConnectionOptions options)
+    private static void ValidateOptions(TransportOptions options)
     {
         if (options.ConnectionAcquisitionTimeout < options.ConnectionAttemptTimeout)
         {
@@ -74,18 +66,18 @@ public partial class Connection
     }
 
     // https://github.com/XRPLF/xrpl.js/blob/main/packages/xrpl/src/client/connection.ts createWebSocket
-    private static WebSocketClient CreateWebSocket(string url, ConnectionOptions config) =>
-        WebSocketClient.Create(url, BuildHandshakeHeaders(config));
+    private static WebSocketClient CreateWebSocket(string url, TransportOptions options) =>
+        WebSocketClient.Create(url, BuildHandshakeHeaders(options));
 
     /// <summary>
     /// Builds the HTTP headers put on the WebSocket upgrade handshake: the caller's own
-    /// <see cref="ConnectionOptions.headers"/> plus a Basic <c>Authorization</c> header derived
-    /// from <see cref="ConnectionOptions.authorization"/>.
+    /// <see cref="TransportOptions.headers"/> plus a Basic <c>Authorization</c> header derived
+    /// from <see cref="TransportOptions.authorization"/>.
     /// </summary>
-    internal static Dictionary<string, string>? BuildHandshakeHeaders(ConnectionOptions config)
+    internal static Dictionary<string, string>? BuildHandshakeHeaders(TransportOptions options)
     {
-        bool hasAuthorization = !string.IsNullOrEmpty(config.authorization);
-        bool hasHeaders = config.headers is { Count: > 0 };
+        bool hasAuthorization = !string.IsNullOrEmpty(options.authorization);
+        bool hasHeaders = options.headers is { Count: > 0 };
 
         if (!hasAuthorization && !hasHeaders)
         {
@@ -93,18 +85,33 @@ public partial class Connection
         }
 
         Dictionary<string, string> headers = hasHeaders
-            ? new Dictionary<string, string>(config.headers, StringComparer.OrdinalIgnoreCase)
+            ? new Dictionary<string, string>(options.headers, StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         if (hasAuthorization)
         {
-            headers["Authorization"] = $"Basic {Base64Encode(config.authorization)}";
+            headers["Authorization"] = $"Basic {Convert.ToBase64String(Encoding.UTF8.GetBytes(options.authorization))}";
         }
 
         return headers;
     }
 
     public string url { get; private set; }
+
+    // The two fields stand on the derived class, where a compiled application looks for them, and a
+    // user may assign them: they are asked for every time and never kept. Volatile, as ws itself is;
+    // when it is written and read is said there.
+    private WebSocketClient ws
+    {
+        get => Volatile.Read(ref CoreSocket);
+        set => Volatile.Write(ref CoreSocket, value);
+    }
+
+    private Timer timer
+    {
+        get => CoreAttemptTimer;
+        set => CoreAttemptTimer = value;
+    }
 
     private int? reconnectTimeoutID = null;
 
@@ -429,10 +436,10 @@ public partial class Connection
                 DisconnectedBecauseLocked("Client has been disconnected. Call Connect() to reconnect."),
 
             ConnectionStopReason.ReconnectExhausted => new ReconnectExhaustedException(
-                $"Connection failed permanently after {config.MaxReconnectAttempts} attempts. " +
+                $"Connection failed permanently after {CoreOptions.MaxReconnectAttempts} attempts. " +
                 "Reconnection has been stopped.",
-                attempts: config.MaxReconnectAttempts,
-                maxAttempts: config.MaxReconnectAttempts),
+                attempts: CoreOptions.MaxReconnectAttempts,
+                maxAttempts: CoreOptions.MaxReconnectAttempts),
 
             ConnectionStopReason.ClosedPermanently => new ConnectionClosedPermanentlyException(
                 "The node closed the connection with a code this client does not reconnect after. " +
@@ -523,7 +530,7 @@ public partial class Connection
     /// </summary>
     /// <remarks>
     /// Exists for tests. <c>OnceOpen</c> now starts the processor before it resolves the waiters
-    /// through <c>connectionManager.ResolveAllAwaiting()</c> and before the <c>OnConnected</c>
+    /// through <c>CoreWaiters.ResolveAllAwaiting()</c> and before the <c>OnConnected</c>
     /// callback, so a returned <c>Connect()</c> does imply a queue - it did not until the ping
     /// timer stopped taking the processor down with it.
     /// <para>
@@ -598,7 +605,7 @@ public partial class Connection
     /// </summary>
     /// <remarks>
     /// The queue feeding stream handlers is bounded (see
-    /// <see cref="ConnectionOptions.StreamMessageQueueCapacity"/>) and discards the oldest message
+    /// <see cref="TransportOptions.StreamMessageQueueCapacity"/>) and discards the oldest message
     /// when full, so a slow handler costs events rather than stalling the socket. That discard used
     /// to be entirely silent: nothing threw, nothing logged, and a consumer building state from the
     /// stream simply drifted from the ledger with no way to notice. This counter is the way to
@@ -1090,11 +1097,11 @@ public partial class Connection
     /// <para>
     /// A session that ends because its socket closed is announced from <see cref="OnceClose"/>,
     /// alongside <see cref="OnDisconnect"/>. The two paths that retire a session deliberately -
-    /// <see cref="ChangeServer"/> and <see cref="RetireCurrentSessionAndReconnectAsync"/> - mark it
+    /// <c>ChangeServer</c> and <see cref="RetireCurrentSessionAndReconnectAsync"/> - mark it
     /// retiring before the socket goes, which makes <see cref="OnceClose"/> return early by design,
     /// so each has to speak for itself. For the fast-reconnect path a
     /// <see cref="XrpConnectionState.RestoringConnection"/> status at least went out; for
-    /// <see cref="ChangeServer"/> nothing did, and that is issue #123: the client reported
+    /// <c>ChangeServer</c> nothing did, and that is issue #123: the client reported
     /// <c>Connected</c> while the subscriptions, which the node keeps against the old connection,
     /// were gone for good.
     /// </para>
@@ -1106,7 +1113,7 @@ public partial class Connection
     /// and the consumer must still hear about it once.
     /// </para>
     /// <para>
-    /// A throwing consumer handler must not reach the caller. <see cref="ChangeServer"/> calls
+    /// A throwing consumer handler must not reach the caller. <c>ChangeServer</c> calls
     /// this after it has torn the old socket down and before it connects the new one, so an
     /// escaping exception would leave the client with no socket, no session and no reconnect
     /// loop - the same reason <see cref="SetConnectionState"/> contains its handler.
@@ -1156,7 +1163,7 @@ public partial class Connection
         return new ReconnectInfo
         {
             CurrentAttempt = attempt,
-            MaxAttempts = config.MaxReconnectAttempts,
+            MaxAttempts = CoreOptions.MaxReconnectAttempts,
             RemainingDelay = delay ?? TimeSpan.Zero,
         };
     }
@@ -1168,34 +1175,14 @@ public partial class Connection
         return _reconnectMode != ReconnectMode.None;
     }
 
-    /// <summary>
-    /// Moves the client to another server: retires the current session and connects to
-    /// <paramref name="server"/>.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// This is a transition of the connection and it can be superseded by a later one - a
-    /// <c>Disconnect()</c>, another <c>ChangeServer</c>, a <c>Connect()</c> - issued while it is
-    /// still under way, from another thread or from a consumer callback it runs. It then stops
-    /// where it is, leaves the rest to the operation that took over, and tells the caller:
-    /// <see cref="NotConnectedException"/> when a <c>Disconnect()</c> won, because the client is
-    /// down; <see cref="OperationCanceledException"/> when anything else won, because the client
-    /// is connecting, or connected, somewhere this call did not ask for. It used to reset the
-    /// disconnect and connect anyway - the client online after the consumer took it down.
-    /// </para>
-    /// <para>
-    /// The old session is retired in the background whatever happens, and the switch is
-    /// announced through <see cref="OnSessionEnded"/> before the new connection is opened.
-    /// </para>
-    /// </remarks>
-    public async Task ChangeServer(
+    private async Task ChangeServerAsync(
         string server,
-        ConnectionOptions? options = null,
-        CancellationToken cancellationToken = default)
+        TransportOptions? options,
+        CancellationToken cancellationToken)
     {
         // Validated before anything is torn down: a bad option set used to be reported only
         // after the old connection was gone.
-        ValidateOptions(options ?? config);
+        ValidateOptions(options ?? CoreOptions);
 
         Takeover takeover = TakeOver(TransitionKind.ChangeServer, retireSession: true);
         long generation = takeover.Generation;
@@ -1235,8 +1222,8 @@ public partial class Connection
             // continuations - inline on this thread when there is no synchronization context - and
             // a request issued from one of them must already see no usable connection (issue #177).
             ConnectionSupersededException switched = SweptBy(ConnectionTransitionKind.ChangeServer, server);
-            requestManager.RejectAll(switched);
-            connectionManager.RejectAllAwaiting(switched);
+            CoreRequests.RejectAll(switched);
+            CoreWaiters.RejectAllAwaiting(switched);
             ThrowIfSuperseded(generation);
 
             // The message processor went with the session, and its reader is let go of after the
@@ -1273,14 +1260,14 @@ public partial class Connection
             url = server;
             if (options != null)
             {
-                config = options;
+                CoreOptions = options;
             }
         }
 
         Interlocked.Exchange(ref _connectHandlerFailures, value: 0);
 
         await ConnectCoreAsync(generation, cancellationToken);
-        await WaitForConnectionAsync(config.ConnectionAcquisitionTimeout, cancellationToken);
+        await WaitForConnectionAsync(CoreOptions.ConnectionAcquisitionTimeout, cancellationToken);
 
         // Connected - but a later ChangeServer that took over during the wait connected to its own
         // server, and this call's is not where the client is.
@@ -1394,8 +1381,8 @@ public partial class Connection
         // ws is already null, so a request issued from a rejected continuation sees no usable
         // connection (issue #177). The rejection also lets the ping handler exit quickly.
         ConnectionSupersededException rebuilding = SweptBy(ConnectionTransitionKind.Reconnect, url);
-        requestManager.RejectAll(rebuilding);
-        connectionManager.RejectAllAwaiting(rebuilding);
+        CoreRequests.RejectAll(rebuilding);
+        CoreWaiters.RejectAllAwaiting(rebuilding);
 
         if (!Owns(generation))
         {
@@ -1437,7 +1424,7 @@ public partial class Connection
             // Disconnect(), say - cancels it, so the attempt below stops instead of opening a
             // socket behind a client that was taken down.
             await ConnectCoreAsync(generation, ownCts.Token).ConfigureAwait(false);
-            await WaitForConnectionAsync(config.ConnectionAcquisitionTimeout, ownCts.Token).ConfigureAwait(false);
+            await WaitForConnectionAsync(CoreOptions.ConnectionAcquisitionTimeout, ownCts.Token).ConfigureAwait(false);
 
             _isFastReconnectActive = false;
 
@@ -1518,7 +1505,7 @@ public partial class Connection
         // a socket can be open while the client has already been announced as stopped, and a
         // caller that reads only the socket is told the connection is up moments after it was told
         // why it is over.
-        var waitTimeout = timeout ?? config.ConnectionAcquisitionTimeout;
+        var waitTimeout = timeout ?? CoreOptions.ConnectionAcquisitionTimeout;
 
         if (waitTimeout != Timeout.InfiniteTimeSpan && waitTimeout <= TimeSpan.Zero)
         {
@@ -1601,8 +1588,8 @@ public partial class Connection
                     // published breaks the ring. The second condition stays for the same state
                     // reached without a loop of this generation having run.
                     if (_reconnectExhaustedGeneration == _generation ||
-                             (config.StopAfterMaxAttempts &&
-                              _reconnectAttempts >= config.MaxReconnectAttempts &&
+                             (CoreOptions.StopAfterMaxAttempts &&
+                              _reconnectAttempts >= CoreOptions.MaxReconnectAttempts &&
                               _reconnectCts == null))
                     {
                         // Attempts is reported as the budget, not as the raw counter: the loop
@@ -1610,10 +1597,10 @@ public partial class Connection
                         // budget, so the counter stands one past it here and a consumer would read
                         // "6 of 5".
                         terminal = new ReconnectExhaustedException(
-                            $"Connection failed permanently after {config.MaxReconnectAttempts} attempts. " +
+                            $"Connection failed permanently after {CoreOptions.MaxReconnectAttempts} attempts. " +
                             "Reconnection has been stopped.",
-                            attempts: config.MaxReconnectAttempts,
-                            maxAttempts: config.MaxReconnectAttempts);
+                            attempts: CoreOptions.MaxReconnectAttempts,
+                            maxAttempts: CoreOptions.MaxReconnectAttempts);
                     }
                     // Last of the four, and that order is the whole of what it is for. After a
                     // sequence ends there is no socket, no cancellation source and a Disconnected
@@ -1818,7 +1805,7 @@ public partial class Connection
         // would have swept these, but a close that is still being processed when this takeover
         // lands finds the connection owned by someone else and leaves the sweep to that owner -
         // and that owner is this call.
-        requestManager.RejectAll(SweptBy(ConnectionTransitionKind.Connect, url));
+        CoreRequests.RejectAll(SweptBy(ConnectionTransitionKind.Connect, url));
 
         // The previous session's reader may still be inside a consumer handler; the new
         // connection's reader must not run alongside it. Completed at once on a client that had
@@ -1853,7 +1840,7 @@ public partial class Connection
             // propagates.
         }
 
-        await WaitForConnectionAsync(config.ConnectionAcquisitionTimeout, cancellationToken);
+        await WaitForConnectionAsync(CoreOptions.ConnectionAcquisitionTimeout, cancellationToken);
     }
 
     /// <summary>
@@ -1909,7 +1896,7 @@ public partial class Connection
                     throw new XrplException("Websocket connection never cleaned up.");
                 }
 
-                capturedSocket = CreateWebSocket(url, config);
+                capturedSocket = CreateWebSocket(url, CoreOptions);
                 ws = capturedSocket;
                 _lastActiveSocket = capturedSocket;
 
@@ -1920,14 +1907,14 @@ public partial class Connection
                 }
             }
 
-            timer = new Timer(config.ConnectionAttemptTimeout.TotalMilliseconds);
+            timer = new Timer(CoreOptions.ConnectionAttemptTimeout.TotalMilliseconds);
             timer.Elapsed += async (sender, e) =>
             {
                 try
                 {
                     await OnConnectionFailed(
                         error: new ConnectionException(
-                            $"Error: connect() timed out after {config.ConnectionAttemptTimeout.TotalSeconds:F1} seconds. If your internet connection is working, the rippled server may be blocked or inaccessible. You can also try setting the 'ConnectionAttemptTimeout' option in the Client constructor."),
+                            $"Error: connect() timed out after {CoreOptions.ConnectionAttemptTimeout.TotalSeconds:F1} seconds. If your internet connection is working, the rippled server may be blocked or inaccessible. You can also try setting the 'ConnectionAttemptTimeout' option in the Client constructor."),
                         capturedSocket,
                         capturedSession.SessionId);
                 }
@@ -2144,8 +2131,8 @@ public partial class Connection
         // rejected continuation finds no socket to go into (issue #177). The rejection also lets
         // the ping handler exit quickly.
         ConnectionSupersededException takenDown = SweptBy(ConnectionTransitionKind.Disconnect, destination: null);
-        requestManager.RejectAll(takenDown);
-        connectionManager.RejectAllAwaiting(takenDown);
+        CoreRequests.RejectAll(takenDown);
+        CoreWaiters.RejectAllAwaiting(takenDown);
 
         await takeover.ProcessorExit;
         await WaitForPingToFinishAsync();
@@ -2204,8 +2191,8 @@ public partial class Connection
 
         // Same ordering as Disconnect(): the socket left ws before the sweep runs (issue #177).
         ConnectionSupersededException closing = SweptBy(ConnectionTransitionKind.Disconnect, destination: null);
-        requestManager.RejectAll(closing);
-        connectionManager.RejectAllAwaiting(closing);
+        CoreRequests.RejectAll(closing);
+        CoreWaiters.RejectAllAwaiting(closing);
 
         await takeover.ProcessorExit;
         await WaitForPingToFinishAsync();
@@ -2676,7 +2663,7 @@ public partial class Connection
 
         if (intentionalDisconnect)
         {
-            connectionManager.RejectAllAwaitingWithCancellation();
+            CoreWaiters.RejectAllAwaitingWithCancellation();
 
             // Announced only while this callback still speaks for the connection. The attempt
             // timer of a handshake outlives the Disconnect() that cancelled it, and this branch
@@ -2703,12 +2690,12 @@ public partial class Connection
         // exception with the message.
         if (isNetworkDrop)
         {
-            requestManager.RejectAllWithCancellation();
-            connectionManager.RejectAllAwaitingWithCancellation();
+            CoreRequests.RejectAllWithCancellation();
+            CoreWaiters.RejectAllAwaitingWithCancellation();
         }
         else
         {
-            connectionManager.RejectAllAwaiting(new NotConnectedException(error.Message));
+            CoreWaiters.RejectAllAwaiting(new NotConnectedException(error.Message));
         }
 
         // The tail of a sequence that is over. This generation's reconnect loop spent its budget,
@@ -2816,7 +2803,7 @@ public partial class Connection
     /// Sends a message through the WebSocket connection, fire-and-forget.
     /// </summary>
     /// <remarks>
-    /// Kept for callers outside this class. <see cref="Request"/> and <see cref="GRequest{T, R}"/>
+    /// Kept for callers outside this class. <c>Request</c> and <c>GRequest</c>
     /// use <see cref="SendRequestAsync"/> instead, which pairs the socket read with the send under
     /// the retirement lock and observes the send.
     /// </remarks>
@@ -2851,12 +2838,12 @@ public partial class Connection
     /// </remarks>
     /// <returns>The send, which faults if the message could not be written.</returns>
     /// <exception cref="DisconnectedException">There is no open connection to send into.</exception>
-    /// <exception cref="RequestTooLargeException">The message is over <see cref="ConnectionOptions.MaxRequestBytes"/>.</exception>
-    private Task SendRequestAsync(string message)
+    /// <exception cref="RequestTooLargeException">The message is over <see cref="TransportOptions.MaxRequestBytes"/>.</exception>
+    private Task SendRequestAsync(PendingRequest request)
     {
-        byte[] payload = Encoding.UTF8.GetBytes(message);
+        byte[] payload = Encoding.UTF8.GetBytes(request.Message);
 
-        int maxRequestBytes = config.MaxRequestBytes;
+        int maxRequestBytes = CoreOptions.MaxRequestBytes;
         if (maxRequestBytes > 0 && payload.Length > maxRequestBytes)
         {
             throw new RequestTooLargeException(payload.Length, maxRequestBytes);
@@ -2870,12 +2857,16 @@ public partial class Connection
                 throw new DisconnectedException("WebSocket connection was closed before request could be sent");
             }
 
+            // Noted under the lock that a takeover needs, so it is the session of this very socket.
+            // Nothing reads it yet: a response completes a request of any session.
+            request.BindTo(ActiveSessionId);
+
             return socket.SendMessageAsync(payload);
         }
     }
 
     /// <summary>
-    /// Starts sending <paramref name="message"/> for the request <paramref name="requestId"/>,
+    /// Starts sending the message of <paramref name="request"/>,
     /// rejecting the request instead of leaving it pending if the message could not be written.
     /// </summary>
     /// <remarks>
@@ -2884,7 +2875,7 @@ public partial class Connection
     /// socket can refuse the write. Either way the request never left, so it must not stay
     /// pending until RequestTimeout: the rejection is what the caller's await of the promise
     /// surfaces. A request the retirement sweep rejected first is left as the sweep left it -
-    /// <see cref="RequestManager.Reject{T}"/> ignores a promise that is already gone.
+    /// <see cref="LedgerRequestManager.Reject{T}"/> ignores a promise that is already gone.
     /// </para>
     /// <para>
     /// The send is observed, not awaited, by the request. The promise is what honours the
@@ -2893,19 +2884,19 @@ public partial class Connection
     /// check's own ping with it, so the dead socket would never be noticed.
     /// </para>
     /// </remarks>
-    private void SendOrReject(Guid requestId, string message)
+    private void SendOrReject(PendingRequest request)
     {
         Task send;
         try
         {
-            send = SendRequestAsync(message);
+            send = SendRequestAsync(request);
         }
         catch (Exception error)
         {
             // Nothing left the client - a cleared socket, or the socket refusing to start the
             // send at all - so the request is rejected with what stopped it rather than thrown
             // past the promise the caller is about to await.
-            requestManager.Reject(requestId, error);
+            CoreRequests.Reject(request.Id, error);
             return;
         }
 
@@ -2914,7 +2905,7 @@ public partial class Connection
             return;
         }
 
-        _ = RejectOnSendFailureAsync(requestId, send);
+        _ = RejectOnSendFailureAsync(request.Id, send);
     }
 
     private async Task RejectOnSendFailureAsync(Guid requestId, Task send)
@@ -2925,7 +2916,7 @@ public partial class Connection
         }
         catch (Exception error)
         {
-            requestManager.Reject(
+            CoreRequests.Reject(
                 requestId,
                 new DisconnectedException($"The request could not be written to the WebSocket: {error.Message}", error));
         }
@@ -2940,7 +2931,7 @@ public partial class Connection
 
         CheckIfNotConnected();
 
-        var policy = policyOverride ?? config.RequestPolicy;
+        var policy = policyOverride ?? CoreOptions.RequestPolicy;
 
         switch (policy)
         {
@@ -3007,9 +2998,9 @@ public partial class Connection
     /// rippled requires both <c>admin_user</c> and <c>admin_password</c>; a half-configured pair sends neither.
     /// </summary>
     private AdminCredentials? GetAdminCredentials() =>
-        string.IsNullOrEmpty(config.AdminUser) || string.IsNullOrEmpty(config.AdminPassword)
+        string.IsNullOrEmpty(CoreOptions.AdminUser) || string.IsNullOrEmpty(CoreOptions.AdminPassword)
             ? null
-            : new AdminCredentials(config.AdminUser, config.AdminPassword);
+            : new AdminCredentials(CoreOptions.AdminUser, CoreOptions.AdminPassword);
 
     public string GetUrl() => url;
 
@@ -3108,7 +3099,7 @@ public partial class Connection
 
         try
         {
-            connectionManager.ResolveAllAwaiting();
+            CoreWaiters.ResolveAllAwaiting();
 
             // Before the OnConnected handler, which is consumer code and may take its time: a
             // caller waiting for the connection is waiting for the socket, not for the handler.
@@ -3136,7 +3127,7 @@ public partial class Connection
         }
         catch (Exception error)
         {
-            connectionManager.RejectAllAwaiting(error);
+            CoreWaiters.RejectAllAwaiting(error);
             await OnConnectHandlerFailedAsync(connectedSocket, openedSession, error);
             return; // Don't start ping timer if connection failed
         }
@@ -3158,8 +3149,8 @@ public partial class Connection
     /// <para>
     /// Instead the socket is torn down as a transport failure so the regular reconnect loop (with exponential
     /// backoff) brings the client back. A handler that keeps failing is bounded by
-    /// <see cref="ConnectionOptions.MaxReconnectAttempts"/> when
-    /// <see cref="ConnectionOptions.StopAfterMaxAttempts"/> is set, so a broken consumer cannot spin forever.
+    /// <see cref="TransportOptions.MaxReconnectAttempts"/> when
+    /// <see cref="TransportOptions.StopAfterMaxAttempts"/> is set, so a broken consumer cannot spin forever.
     /// </para>
     /// </summary>
     /// <param name="failedSocket">The socket whose <see cref="OnConnected"/> handler threw.</param>
@@ -3199,7 +3190,7 @@ public partial class Connection
 
         Debug.WriteLine($"{DateTime.Now}OnConnected handler failed ({failures}): {error.Message}");
 
-        bool giveUp = config.StopAfterMaxAttempts && failures >= config.MaxReconnectAttempts;
+        bool giveUp = CoreOptions.StopAfterMaxAttempts && failures >= CoreOptions.MaxReconnectAttempts;
         if (giveUp)
         {
             // Terminal state on purpose: the handler is broken, not the connection. Disconnect() gives the
@@ -3237,7 +3228,7 @@ public partial class Connection
             SetConnectionState(
                 XrpConnectionState.Disconnected,
                 message:
-                $"OnConnected handler failed {failures} time(s) in a row: {error.Message}. Giving up after {config.MaxReconnectAttempts} attempts. Call Connect() to retry.",
+                $"OnConnected handler failed {failures} time(s) in a row: {error.Message}. Giving up after {CoreOptions.MaxReconnectAttempts} attempts. Call Connect() to retry.",
                 severity: ConnectionCloseSeverity.Error,
                 stopReason: ConnectionStopReason.ConnectHandlerFailed,
                 announcingGeneration: failedSession.Generation);
@@ -3260,7 +3251,7 @@ public partial class Connection
             // SetNetworkId sends straight after, and the socket really does open for a moment
             // before a failing handler brings it down. A caller that got as far as the second
             // operation was told its own request had been cancelled, having cancelled nothing.
-            requestManager.RejectAll(new ConnectHandlerFailedException(gaveUp.Message, gaveUp.Failures, gaveUp.Error));
+            CoreRequests.RejectAll(new ConnectHandlerFailedException(gaveUp.Message, gaveUp.Failures, gaveUp.Error));
 
             // The cause travels with the disconnect this path performs. Everything that reports the
             // resulting state - a caller parked in WaitForConnectionAsync, an operation this
@@ -3318,7 +3309,7 @@ public partial class Connection
         // The handler failed and the client will try again: for the request that died with the
         // connection this is a rebuild, not "the handler is broken" - that answer belongs to the
         // terminal branch above, which gives up.
-        requestManager.RejectAll(SweptBy(ConnectionTransitionKind.Reconnect, url));
+        CoreRequests.RejectAll(SweptBy(ConnectionTransitionKind.Reconnect, url));
         await AwaitMessageProcessorExitAsync(detachedProcessor.task, detachedProcessor.cts);
         await WaitForPingToFinishAsync();
 
@@ -3464,11 +3455,11 @@ public partial class Connection
             // For intentional disconnect or network drop, use cancellation (no Critical logging)
             if (intentionalDisconnect || isNetworkDrop)
             {
-                requestManager.RejectAllWithCancellation();
+                CoreRequests.RejectAllWithCancellation();
             }
             else
             {
-                requestManager.RejectAll(
+                CoreRequests.RejectAll(
                     new DisconnectedException($"websocket was closed, code: {code}, reason: {userMessage}"));
             }
         }
@@ -3686,9 +3677,9 @@ public partial class Connection
                 ? "Reconnecting immediately..."
                 : $"Reconnecting in {delay.TotalSeconds:F1} seconds... (attempt #{_reconnectAttempts})";
             var type = ConnectionCloseSeverity.Info;
-            if (_reconnectAttempts > config.MaxReconnectAttempts)
+            if (_reconnectAttempts > CoreOptions.MaxReconnectAttempts)
             {
-                if (config.StopAfterMaxAttempts)
+                if (CoreOptions.StopAfterMaxAttempts)
                 {
                     // Recorded before the notification, for the same reason the loop is started
                     // before one: the notification runs consumer code, and the close of the
@@ -3709,7 +3700,7 @@ public partial class Connection
                     // "gave up" over the Connecting the new transition had just reported.
                     SetConnectionState(
                         XrpConnectionState.Disconnected,
-                        message: $"Reconnection stopped after {config.MaxReconnectAttempts} attempts.",
+                        message: $"Reconnection stopped after {CoreOptions.MaxReconnectAttempts} attempts.",
                         severity: ConnectionCloseSeverity.Error,
                         stopReason: ConnectionStopReason.ReconnectExhausted,
                         announcingGeneration: generation);
@@ -3718,7 +3709,7 @@ public partial class Connection
                 }
 
                 reconnectMessage =
-                    $"Reconnection in {delay.TotalSeconds:F1} seconds... attempt #{_reconnectAttempts} (exceeded max {config.MaxReconnectAttempts}). Will keep trying, but this may indicate a persistent issue.";
+                    $"Reconnection in {delay.TotalSeconds:F1} seconds... attempt #{_reconnectAttempts} (exceeded max {CoreOptions.MaxReconnectAttempts}). Will keep trying, but this may indicate a persistent issue.";
                 type = ConnectionCloseSeverity.Warning;
             }
 
@@ -3884,8 +3875,8 @@ public partial class Connection
                 _reconnectMode = ReconnectMode.None;
             }
 
-            if (config.StopAfterMaxAttempts &&
-                _reconnectAttempts >= config.MaxReconnectAttempts &&
+            if (CoreOptions.StopAfterMaxAttempts &&
+                _reconnectAttempts >= CoreOptions.MaxReconnectAttempts &&
                 ReferenceEquals(_reconnectCts, ownCts))
             {
                 finished = _reconnectCts;
@@ -3940,8 +3931,8 @@ public partial class Connection
                 _ = ExecutePingCheckAndReleaseAsync(innerCts, tcs);
             },
             state: cts,
-            dueTime: (int)config.HealthCheckInterval.TotalMilliseconds,
-            period: (int)config.HealthCheckInterval.TotalMilliseconds);
+            dueTime: (int)CoreOptions.HealthCheckInterval.TotalMilliseconds,
+            period: (int)CoreOptions.HealthCheckInterval.TotalMilliseconds);
     }
 
     private async Task ExecutePingCheckAndReleaseAsync(CancellationTokenSource cts, TaskCompletionSource<bool> tcs)
@@ -4001,7 +3992,7 @@ public partial class Connection
                 return;
             }
 
-            if (!config.UseCustomPing)
+            if (!CoreOptions.UseCustomPing)
             {
                 return;
             }
@@ -4012,7 +4003,7 @@ public partial class Connection
                 return;
             }
 
-            double inactivityLimit = config.InactivityTimeout.TotalSeconds;
+            double inactivityLimit = CoreOptions.InactivityTimeout.TotalSeconds;
             if (timeSinceLastActivity > inactivityLimit)
             {
                 _pingTimeoutSocket = currentSocket;
@@ -4060,13 +4051,15 @@ public partial class Connection
                     return;
                 }
 
-                await Request(
-                    request: new Dictionary<string, object>
-                    {
-                        { "command", "ping" },
-                    },
-                    timeout: TimeSpan.FromSeconds(45),
-                    RequestFailurePolicy.ImmediateFail);
+                await CoreSendAsync(
+                    credentials => CoreRequests.RegisterCore(
+                        "ping",
+                        parameters: null,
+                        timeout: TimeSpan.FromSeconds(45),
+                        credentials,
+                        CancellationToken.None),
+                    RequestFailurePolicy.ImmediateFail,
+                    CancellationToken.None);
 
                 Debug.WriteLine($"{DateTime.Now}[PING-CHECK] Server pong received");
                 if (OnPing != null && !cts.IsCancellationRequested)
@@ -4112,7 +4105,7 @@ public partial class Connection
 
     private void StartPingTimer()
     {
-        if (!config.UseCustomPing && !config.UseCheckHealth)
+        if (!CoreOptions.UseCustomPing && !CoreOptions.UseCheckHealth)
         {
             return;
         }
@@ -4130,7 +4123,7 @@ public partial class Connection
         }
         else
         {
-            pingTimer = new Timer(config.HealthCheckInterval.TotalMilliseconds);
+            pingTimer = new Timer(CoreOptions.HealthCheckInterval.TotalMilliseconds);
             pingTimer.Elapsed += (sender, e) =>
             {
                 if (cts.IsCancellationRequested)
@@ -4182,7 +4175,7 @@ public partial class Connection
     /// <c>OnConnected</c> callback, leaving every frame answered during that callback to the
     /// fallback path. The processor is now stopped explicitly wherever a connection genuinely
     /// ends: <see cref="Disconnect"/>, <see cref="DisconnectAndWaitAsync"/>, <c>OnceClose</c>,
-    /// <c>OnConnectHandlerFailedAsync</c>, <see cref="ChangeServer"/> and
+    /// <c>OnConnectHandlerFailedAsync</c>, <c>ChangeServer</c> and
     /// <c>RetireCurrentSessionAndReconnectAsync</c> - the same six places the side effect used to
     /// fire, so when the processor stops is unchanged; only the spurious stop inside
     /// <see cref="StartPingTimer"/> is gone.
@@ -4305,8 +4298,8 @@ public partial class Connection
 
     private TimeSpan CalcBackoff(int attempts)
     {
-        var exponentialDelay = config.ReconnectBaseDelay.TotalSeconds * Math.Pow(x: 2, attempts);
-        var cappedDelay = Math.Min(exponentialDelay, config.ReconnectMaxDelay.TotalSeconds);
+        var exponentialDelay = CoreOptions.ReconnectBaseDelay.TotalSeconds * Math.Pow(x: 2, attempts);
+        var cappedDelay = Math.Min(exponentialDelay, CoreOptions.ReconnectMaxDelay.TotalSeconds);
 
         var jitterPercent = 0.25;
         var jitter = cappedDelay * jitterPercent * (2 * _random.NextDouble() - 1);
@@ -4428,7 +4421,7 @@ public partial class Connection
             // increment: raising an event or logging here would put consumer code back on the path
             // this channel exists to keep it off. Callers read DroppedStreamMessages instead.
             _streamMessageChannel = System.Threading.Channels.Channel.CreateBounded<SessionFrame>(
-                new BoundedChannelOptions(Math.Max(1, config?.StreamMessageQueueCapacity ?? 10000))
+                new BoundedChannelOptions(Math.Max(1, CoreOptions?.StreamMessageQueueCapacity ?? 10000))
                 {
                     SingleReader = true,
                     SingleWriter = false,
@@ -4534,7 +4527,7 @@ public partial class Connection
     /// while stream messages are queued for background processing.
     /// 
     /// Threading Model:
-    /// - Response handling (requestManager.HandleResponse) is SYNCHRONOUS and immediate
+    /// - Response handling (CoreRequests.CoreHandleFrame) is SYNCHRONOUS and immediate
     /// - Warning/error callbacks are dispatched via fire-and-forget Task.Run for performance
     /// - Stream messages are queued to a background processor
     /// 
@@ -4627,19 +4620,17 @@ public partial class Connection
         {
             // This is a response (including ping/pong) - process immediately with full parsing
             // CRITICAL: Minimize async operations here to prevent blocking subsequent messages
-            BaseResponse data;
+            ResponseEnvelope envelope;
             bool handled;
             try
             {
                 // FIRST: Handle response immediately to unblock any waiting requests (like ping)
                 // This is the most time-critical operation
-                (data, handled) = utf8Message is null
-                    ? requestManager.HandleResponse(message)
-                    : requestManager.HandleResponse(utf8Message);
+                (envelope, handled) = CoreRequests.CoreHandleFrame(Frame(), sessionId);
             }
             catch (Exception error)
             {
-                var errInfo = XrplErrorClassifier.Classify(error);
+                string userMessage = DescribeErrorSafely(error);
                 if (OnError is null)
                 {
                     return;
@@ -4665,7 +4656,7 @@ public partial class Connection
                 {
                     if (OnError is not null)
                     {
-                        await OnError.Invoke(error: "error", errorMessage: "badMessage", errInfo.UserMessage, capturedText);
+                        await OnError.Invoke(error: "error", errorMessage: "badMessage", userMessage, capturedText);
                     }
                 });
                 return;
@@ -4681,29 +4672,12 @@ public partial class Connection
 
             // THEN: Handle warnings and errors in background (fire-and-forget)
             // These are informational and should not delay response processing.
-            // Materialize the text only when something is actually listening: rippled attaches a
-            // warning to every response under load and on a reporting-mode server, so building a
-            // UTF-16 copy for a callback nobody registered would put back, page after page,
-            // exactly the allocation this path exists to avoid.
-            bool warningNeedsText = (data.Warning != null && OnWarning is not null)
-                                    || (data.Warnings is { Count: > 0 } && OnServerWarning is not null);
-
-            if (warningNeedsText)
+            // What they say, and whether anybody listens, is known to the library alone: the frame
+            // goes there as it is, and text is made of it there, if at all.
+            if (envelope.HasWarnings)
             {
-                var capturedData = data;
-                var capturedMessage = Text();
-                _ = Task.Run(async () =>
-                {
-                    if (capturedData.Warning != null && OnWarning is not null)
-                    {
-                        await OnWarning.Invoke(capturedData.Warning, capturedMessage);
-                    }
-
-                    if (capturedData.Warnings is { Count: > 0 } && OnServerWarning is not null)
-                    {
-                        await OnServerWarning.Invoke(capturedData.Warnings, capturedMessage);
-                    }
-                });
+                byte[] answered = Frame();
+                _ = Task.Run(() => CoreDispatchWarningsAsync(envelope, answered));
             }
         }
         else
@@ -4769,7 +4743,7 @@ public partial class Connection
     /// that matches no pending request, such as <c>path_find</c> updates.
     /// <para>
     /// Browsers used to take a separate path here - one fire-and-forget task per frame, bypassing
-    /// the queue entirely, so <see cref="ConnectionOptions.StreamMessageQueueCapacity"/> did not
+    /// the queue entirely, so <see cref="TransportOptions.StreamMessageQueueCapacity"/> did not
     /// apply, <see cref="DroppedStreamMessages"/> stayed at zero however far handlers fell behind,
     /// the backlog was bounded by nothing, and concurrent dispatch could hand handlers events out
     /// of the order the node sent them. The queue was built for this environment in the first
@@ -4844,7 +4818,7 @@ public partial class Connection
     /// This is where the session check has to be final. A frame can be queued while its session is
     /// live and dequeued after <c>ChangeServer</c> has moved the client to another network
     /// entirely - and the queue holds up to
-    /// <see cref="ConnectionOptions.StreamMessageQueueCapacity"/> frames, so the wait is not
+    /// <see cref="TransportOptions.StreamMessageQueueCapacity"/> frames, so the wait is not
     /// necessarily short. Asking again here costs one uncontended lock per frame, against a JSON
     /// parse and a handler call.
     /// </remarks>
@@ -4856,7 +4830,8 @@ public partial class Connection
             return Task.CompletedTask;
         }
 
-        return ProcessStreamMessageAsync(item.Frame);
+        lastActivityTime = DateTime.UtcNow;
+        return CoreDispatchStreamAsync(item.Frame);
     }
 
     /// <summary>
@@ -4871,7 +4846,7 @@ public partial class Connection
     /// <para>
     /// The yield is what makes "fire and forget" true. Without it an async method runs on the
     /// caller's thread up to its first real await, and the first real await inside
-    /// <see cref="ProcessStreamMessageAsync"/> comes after
+    /// <see cref="CoreDispatchStreamAsync"/> comes after
     /// <c>JsonSerializer.Deserialize</c> - so the receive loop would pay for parsing every frame
     /// that takes this path, plus whatever a handler does before its own first await. That is
     /// precisely the head-of-line blocking the queue exists to prevent, and the fallback would
@@ -4895,7 +4870,7 @@ public partial class Connection
 
     /// <summary>
     /// Surfaces an exception raised while processing a stream message — including exceptions
-    /// thrown by consumer stream handlers (e.g. <see cref="OnLedgerClosed"/>, <see cref="OnTransaction"/>) —
+    /// thrown by consumer stream handlers (e.g. <c>OnLedgerClosed</c>, <c>OnTransaction</c>) —
     /// through the <see cref="OnError"/> event instead of swallowing it into a debug trace, so consumer
     /// bugs are observable. The message loop is always kept alive: cancellation is ignored, and an
     /// exception thrown by the <see cref="OnError"/> handler itself is contained.

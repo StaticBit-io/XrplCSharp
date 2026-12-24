@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Compiling is the whole test: a user's subclass of Connection, as it compiles against the published
+    package. A member that Connection inherits wins over a type of the same name inside every
+    subclass, so a new protected member called Socket would break it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Xrpl\Xrpl.csproj" />
+  </ItemGroup>
+
+</Project>

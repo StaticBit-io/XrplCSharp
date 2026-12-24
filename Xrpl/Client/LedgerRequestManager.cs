@@ -1,63 +1,26 @@
-using NBitcoin.Protocol;
-
 using System;
-using System.Buffers.Text;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
-using System.Text;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Xrpl.Client.Exceptions;
-using Xrpl.Client.Json;
-using Xrpl.Models.Subscriptions;
+using Xrpl.Client;
 
-using TimeoutException = Xrpl.Client.Exceptions.TimeoutException;
 using Timer = System.Timers.Timer;
 
-namespace Xrpl.Client
+namespace Xrpl.Core
 {
-    public partial class RequestManager
+    public abstract partial class LedgerRequestManager
     {
         private readonly ConcurrentDictionary<Guid, Timer> timeoutsAwaitingResponse = new ConcurrentDictionary<Guid, Timer>();
         private readonly ConcurrentDictionary<Guid, TaskInfo> promisesAwaitingResponse = new ConcurrentDictionary<Guid, TaskInfo>();
 
-        /// <summary>
-        /// </summary>
-        public void Resolve(Guid id, BaseResponse response)
-        {
-            if (!promisesAwaitingResponse.TryGetValue(id, out var taskInfo) || taskInfo == null)
-            {
-                // Nothing to clean up: a request removes its own timer however it finishes, and a
-                // timer under this id may already belong to a new request that reused it.
-                Debug.WriteLine($"Resolve called for non-existent promise {id} (likely already cancelled/timed out)");
-                return;
-            }
+        // For tests: what a finished request must not leave behind.
+        internal int PendingCount => promisesAwaitingResponse.Count;
 
-            DisposeTimeout(id, taskInfo);
-
-            object deserialized;
-            try
-            {
-                deserialized = DeserializeResult(response.RawResult, taskInfo.Type);
-            }
-            catch (Exception ex)
-            {
-                var error = new XrplException($"Failed to deserialize response for request {id}: {ex.Message}", ex);
-                this.RejectOwned(id, taskInfo, error);
-                throw;  // re-throw so IOnMessageFastPath also logs via OnError
-            }
-
-            // The id is released before the caller is woken: a caller that sends its next request
-            // with the same id (a reused request object, as marker pagination does) must not find
-            // this one still registered.
-            this.DeletePromise(id, taskInfo);
-            CompleteWithResult(taskInfo, new ResolvedResponse(deserialized, response));
-        }
+        internal int TimerCount => timeoutsAwaitingResponse.Count;
 
         /// <summary>
         /// Rejects a pending request with the specified exception.
@@ -224,23 +187,6 @@ namespace Xrpl.Client
             {
                 this.Reject(id, cancellationError);
             }
-        }
-
-        private static string ApplyAdminCredentials(string json, AdminCredentials? credentials)
-        {
-            if (credentials is null)
-            {
-                return json;
-            }
-
-            if (JsonNode.Parse(json) is not JsonObject request)
-            {
-                return json;
-            }
-
-            request["admin_user"] = credentials.User;
-            request["admin_password"] = credentials.Password;
-            return request.ToJsonString();
         }
 
         /// <summary>

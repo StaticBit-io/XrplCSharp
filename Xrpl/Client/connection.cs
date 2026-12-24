@@ -1,22 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
-using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
 
-using Xrpl.AddressCodec;
 using Xrpl.Client.Exceptions;
 using Xrpl.Client.Json;
+using Xrpl.Core;
 using Xrpl.Models.Methods;
 using Xrpl.Models.Subscriptions;
-
-using static System.Runtime.InteropServices.JavaScript.JSType;
-using static Xrpl.Client.RequestManager;
 
 using Timer = System.Timers.Timer;
 
@@ -24,7 +17,7 @@ using Timer = System.Timers.Timer;
 
 namespace Xrpl.Client;
 
-public partial class Connection
+public class Connection : LedgerConnection
 {
     public event OnServerWarning OnServerWarning;
 
@@ -58,6 +51,17 @@ public partial class Connection
         return System.Text.Encoding.UTF8.GetString(base64EncodedBytes);
     }
 
+    /// <summary>
+    /// The settings of a <see cref="Connection"/>. All of them are inherited from
+    /// <see cref="TransportOptions"/>.
+    /// </summary>
+    public class ConnectionOptions : TransportOptions
+    {
+    }
+
+    // The public fields below stay on this class. The runtime does not look for a field in a base
+    // class, so an application compiled against an earlier version would not find them there.
+
     // Volatile: this is the connectivity gate. It is written only under _transitionLock - by the
     // takeover that begins a transition and by ConnectCoreAsync installing that transition's
     // socket - and read lock-free by ShouldBeConnected/State/CheckIfNotConnected.
@@ -65,19 +69,59 @@ public partial class Connection
 
     public Timer timer;
 
-    public ConnectionOptions config { get; private set; }
+    // A view of the one place that holds the options, so that server and options are still
+    // published together. Nothing but a ConnectionOptions gets in: see the constructor and
+    // ChangeServer.
+    public ConnectionOptions config => (ConnectionOptions)CoreOptions;
 
     public RequestManager requestManager = new();
 
     public ConnectionManager connectionManager = new();
 
     public Connection(string server, ConnectionOptions? options = null)
+        : base(server, options ?? new ConnectionOptions())
     {
-        url = server;
-        config = options ?? new ConnectionOptions();
-
-        ValidateConfig();
     }
+
+    /// <inheritdoc/>
+    protected override LedgerRequestManager CoreRequests => requestManager;
+
+    /// <inheritdoc/>
+    protected override ConnectionManager CoreWaiters => connectionManager;
+
+#pragma warning disable CS0420 // The base class reads and writes the reference through Volatile.
+    /// <inheritdoc/>
+    protected override ref WebSocketClient CoreSocket => ref ws;
+#pragma warning restore CS0420
+
+    /// <inheritdoc/>
+    protected override ref Timer CoreAttemptTimer => ref timer;
+
+    /// <summary>
+    /// Moves the client to another server: retires the current session and connects to
+    /// <paramref name="server"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is a transition of the connection and it can be superseded by a later one - a
+    /// <c>Disconnect()</c>, another <c>ChangeServer</c>, a <c>Connect()</c> - issued while it is
+    /// still under way, from another thread or from a consumer callback it runs. It then stops
+    /// where it is, leaves the rest to the operation that took over, and tells the caller:
+    /// <see cref="NotConnectedException"/> when a <c>Disconnect()</c> won, because the client is
+    /// down; <see cref="OperationCanceledException"/> when anything else won, because the client
+    /// is connecting, or connected, somewhere this call did not ask for. It used to reset the
+    /// disconnect and connect anyway - the client online after the consumer took it down.
+    /// </para>
+    /// <para>
+    /// The old session is retired in the background whatever happens, and the switch is
+    /// announced through <see cref="OnSessionEnded"/> before the new connection is opened.
+    /// </para>
+    /// </remarks>
+    public Task ChangeServer(
+        string server,
+        ConnectionOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        CoreChangeServerAsync(server, options, cancellationToken);
 
     public async Task<XrplResponse<Dictionary<string, object>>> Request(
         Dictionary<string, object> request,
@@ -85,12 +129,10 @@ public partial class Connection
         RequestFailurePolicy? policyOverride = null,
         CancellationToken cancellationToken = default)
     {
-        await EnsureConnectionForRequest(policyOverride, cancellationToken);
-
-        var _request = requestManager.CreateRequest(request, timeout: timeout ?? config.RequestTimeout, adminCredentials: GetAdminCredentials(), cancellationToken: cancellationToken);
-        SendOrReject(_request.Id, _request.Message);
-
-        object resolved = await _request.Promise;
+        object resolved = await CoreSendAsync(
+            credentials => requestManager.Prepare(request, timeout ?? config.RequestTimeout, cancellationToken, credentials),
+            policyOverride,
+            cancellationToken);
         return XrplResponse.From<Dictionary<string, object>>(resolved);
     }
 
@@ -100,13 +142,38 @@ public partial class Connection
         RequestFailurePolicy? policyOverride = null,
         CancellationToken cancellationToken = default)
     {
-        await EnsureConnectionForRequest(policyOverride, cancellationToken);
-
-        var _request = requestManager.CreateGRequest<T, R>(request, timeout: timeout ?? config.RequestTimeout, adminCredentials: GetAdminCredentials(), cancellationToken: cancellationToken);
-        SendOrReject(_request.Id, _request.Message);
-
-        object resolved = await _request.Promise;
+        object resolved = await CoreSendAsync(
+            credentials => requestManager.PrepareG<T, R>(request, timeout ?? config.RequestTimeout, cancellationToken, credentials),
+            policyOverride,
+            cancellationToken);
         return XrplResponse.From<T>(resolved);
+    }
+
+    /// <inheritdoc/>
+    protected override string CoreDescribeError(Exception error) => XrplErrorClassifier.Classify(error).UserMessage;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Materializes the text only when something is actually listening: rippled attaches a
+    /// warning to every response under load and on a reporting-mode server, so building a
+    /// UTF-16 copy for a callback nobody registered would put back, page after page,
+    /// exactly the allocation the response path exists to avoid.
+    /// </remarks>
+    protected override async Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame)
+    {
+        BaseResponse response = (BaseResponse)envelope.Document;
+        string text = null;
+        string Text() => text ??= Encoding.UTF8.GetString(frame);
+
+        if (response.Warning != null && CoreHasWarningHandler)
+        {
+            await CoreRaiseWarningAsync(response.Warning, Text());
+        }
+
+        if (response.Warnings is { Count: > 0 } && OnServerWarning is not null)
+        {
+            await OnServerWarning.Invoke(response.Warnings, Text());
+        }
     }
 
     /// <summary>
@@ -123,10 +190,8 @@ public partial class Connection
     /// <see cref="OnWarning"/>/<see cref="OnServerWarning"/>/<see cref="OnError"/>, which predate
     /// this change and still take a string, and only when something is listening.
     /// </remarks>
-    private async Task ProcessStreamMessageAsync(byte[] frame)
+    protected override async Task CoreDispatchStreamAsync(byte[] frame)
     {
-        lastActivityTime = DateTime.UtcNow;
-
         // Lazily materialized, and shared by every caller below: rippled can attach both warnings
         // to the same message, and a null frame - OnMessage(null), routed rather than raised at
         // the entry point - must not throw again here, out of the very report that is supposed to
@@ -141,16 +206,16 @@ public partial class Connection
         }
         catch (Exception error)
         {
-            if (OnError is not null)
+            if (CoreHasErrorHandler)
             {
-                await OnError?.Invoke(error: "error", errorMessage: "badMessage", error.Message, Text())!;
+                await CoreRaiseErrorAsync("error", "badMessage", error.Message, Text());
             }
             return;
         }
 
-        if (data.Warning != null && OnWarning is not null)
+        if (data.Warning != null && CoreHasWarningHandler)
         {
-            await OnWarning.Invoke(data.Warning, Text());
+            await CoreRaiseWarningAsync(data.Warning, Text());
         }
 
         if (data.Warnings is { Count: > 0, } && OnServerWarning is not null)
@@ -267,9 +332,9 @@ public partial class Connection
                 {
                     var response = JsonSerializer.Deserialize<ErrorResponse>(frame, XrplJsonOptions.Default);
                     response.AttachFrame(frame);
-                    if (OnError is not null)
+                    if (CoreHasErrorHandler)
                     {
-                        await OnError.Invoke(response.Error, response.ErrorMessage, response.ErrorCode?.ToString(), response);
+                        await CoreRaiseErrorAsync(response.Error, response.ErrorMessage, response.ErrorCode?.ToString(), response);
                     }
 
                     break;

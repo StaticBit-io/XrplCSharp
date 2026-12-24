@@ -58,7 +58,7 @@ namespace Xrpl.Client
         /// </summary>
         /// <remarks>
         /// Non-zero means events reached this client and never reached its handlers. The queue in
-        /// front of them is bounded (<see cref="Connection.ConnectionOptions.StreamMessageQueueCapacity"/>)
+        /// front of them is bounded (<see cref="Xrpl.Core.TransportOptions.StreamMessageQueueCapacity"/>)
         /// and drops the oldest when full, so a slow handler costs events instead of stalling the
         /// socket - silently, until something reads this. A consumer building state from the
         /// stream should treat any increase as a signal that its state has drifted.
@@ -89,7 +89,7 @@ namespace Xrpl.Client
         /// </remarks>
         long StaleSessionFramesDropped => connection.StaleSessionFramesDropped;
 
-        /// <inheritdoc cref="Connection.WaitForConnectionOutcomeAsync"/>
+        /// <inheritdoc cref="Xrpl.Core.LedgerConnection.WaitForConnectionOutcomeAsync"/>
         /// <remarks>
         /// Defaulted, like <see cref="DroppedStreamMessages"/>: forwarding to
         /// <see cref="connection"/> is the only implementation that means anything, and an external
@@ -803,7 +803,7 @@ namespace Xrpl.Client
         /// <inheritdoc />
         public long DroppedStreamMessages => connection.DroppedStreamMessages;
 
-        /// <inheritdoc cref="Connection.WaitForConnectionOutcomeAsync"/>
+        /// <inheritdoc cref="Xrpl.Core.LedgerConnection.WaitForConnectionOutcomeAsync"/>
         public Task<ConnectionWaitOutcome> WaitForConnectionOutcomeAsync(
             TimeSpan? timeout = null,
             CancellationToken cancellationToken = default) =>

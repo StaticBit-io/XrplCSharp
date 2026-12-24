@@ -1,0 +1,153 @@
+#nullable enable
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Xrpl.Client;
+
+namespace Xrpl.Core;
+
+/// <summary>
+/// The WebSocket transport to a node of the XRP Ledger family: sessions, reconnection, requests
+/// and the events that carry no model of a network.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Made for the client libraries, not for applications. What the transport cannot know - the
+/// fields a library declares, the request table, what a stream frame means, the text of an error -
+/// it asks for through the abstract members.
+/// </para>
+/// <para>
+/// No event and no overridable member that does work is called under a lock of the transport.
+/// <see cref="CoreRequests"/>, <see cref="CoreWaiters"/>, <see cref="CoreSocket"/> and
+/// <see cref="CoreAttemptTimer"/> are, and must only return a field.
+/// </para>
+/// </remarks>
+public abstract partial class LedgerConnection
+{
+    /// <summary>
+    /// Validates <paramref name="options"/> and keeps the object, not a copy. Calls no overridable
+    /// member.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
+    /// <exception cref="ArgumentException">The client cannot run with these options.</exception>
+    protected LedgerConnection(string server, TransportOptions options)
+    {
+        url = server;
+        CoreOptions = options ?? throw new ArgumentNullException(nameof(options));
+
+        ValidateOptions(options);
+    }
+
+    /// <summary>
+    /// The options in effect: the very object that was given last, to the constructor or to
+    /// <see cref="CoreChangeServerAsync"/>.
+    /// </summary>
+    protected TransportOptions CoreOptions { get; private set; }
+
+    /// <summary>Whether <see cref="OnError"/> has a handler.</summary>
+    protected bool CoreHasErrorHandler => OnError is not null;
+
+    /// <summary>Whether <see cref="OnWarning"/> has a handler.</summary>
+    protected bool CoreHasWarningHandler => OnWarning is not null;
+
+    /// <summary>The table of the requests in flight.</summary>
+    protected abstract LedgerRequestManager CoreRequests { get; }
+
+    /// <summary>The callers that wait for the connection.</summary>
+    protected abstract ConnectionManager CoreWaiters { get; }
+
+    /// <summary>A reference to the field that holds the socket in use.</summary>
+    protected abstract ref WebSocketClient? CoreSocket { get; }
+
+    /// <summary>A reference to the field that holds the timer of the connection attempt.</summary>
+    protected abstract ref System.Timers.Timer? CoreAttemptTimer { get; }
+
+    /// <summary>
+    /// Reads one stream frame and raises its event. The frames come one by one in the order of
+    /// arrival, except those that did not go through the queue.
+    /// </summary>
+    /// <param name="frame">
+    /// The whole frame, an array of exact size that nobody reuses. Null only after
+    /// <c>OnMessage(null)</c>.
+    /// </param>
+    /// <remarks>
+    /// What it throws is reported through <see cref="OnError"/> as <c>streamHandlerError</c>, and
+    /// the next frame follows; an <see cref="OperationCanceledException"/> is dropped.
+    /// </remarks>
+    protected abstract Task CoreDispatchStreamAsync(byte[]? frame);
+
+    /// <summary>
+    /// Raises the warnings of a response. Runs on a pool thread after the response has been
+    /// completed, and only when <see cref="ResponseEnvelope.HasWarnings"/> is set.
+    /// </summary>
+    protected abstract Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame);
+
+    /// <summary>
+    /// The text a user reads about an error in a response frame. Called on the receive loop, which
+    /// waits for it.
+    /// </summary>
+    protected abstract string CoreDescribeError(Exception error);
+
+    /// <summary>
+    /// Moves the client to another server. With no <paramref name="options"/> the current ones stay.
+    /// </summary>
+    protected Task CoreChangeServerAsync(string server, TransportOptions? options, CancellationToken cancellationToken) =>
+        ChangeServerAsync(server, options, cancellationToken);
+
+    /// <summary>
+    /// Waits for the connection by the policy, registers a request, writes it and returns its result.
+    /// </summary>
+    /// <param name="create">
+    /// Registers the request, with the admin credentials to put into it, or null. Runs only when the
+    /// client is connected, so a refused request leaves nothing in the table. It must hand
+    /// <paramref name="cancellationToken"/> on to <c>CoreRegister</c> and must not throw after that
+    /// call: nobody would remove the entry.
+    /// </param>
+    /// <param name="policyOverride">Used instead of <see cref="TransportOptions.RequestPolicy"/>.</param>
+    /// <param name="cancellationToken">Cancels the wait for the connection.</param>
+    protected async Task<object> CoreSendAsync(
+        Func<AdminCredentials?, PendingRequest> create,
+        RequestFailurePolicy? policyOverride,
+        CancellationToken cancellationToken)
+    {
+        await EnsureConnectionForRequest(policyOverride, cancellationToken);
+
+        PendingRequest request = create(GetAdminCredentials());
+        SendOrReject(request);
+
+        return await request.Promise;
+    }
+
+    /// <summary>
+    /// Raises <see cref="OnError"/> and passes on what the handler throws. With several handlers all
+    /// are called and only the last one is awaited.
+    /// </summary>
+    protected Task CoreRaiseErrorAsync(string? error, string? errorMessage, string? message, object? data)
+    {
+        OnError? handler = OnError;
+        return handler is null ? Task.CompletedTask : handler.Invoke(error, errorMessage, message, data);
+    }
+
+    /// <summary>
+    /// Raises <see cref="OnWarning"/>, in the way <see cref="CoreRaiseErrorAsync"/> does.
+    /// </summary>
+    protected Task CoreRaiseWarningAsync(string warning, string? message)
+    {
+        OnWarning? handler = OnWarning;
+        return handler is null ? Task.CompletedTask : handler.Invoke(warning, message);
+    }
+
+    // The report of a bad frame must not be lost to a second failure inside the library's reader.
+    private string DescribeErrorSafely(Exception error)
+    {
+        try
+        {
+            return CoreDescribeError(error);
+        }
+        catch (Exception)
+        {
+            return error.Message;
+        }
+    }
+}

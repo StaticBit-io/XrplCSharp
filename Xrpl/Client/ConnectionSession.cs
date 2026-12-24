@@ -24,7 +24,7 @@ namespace Xrpl.Client
 
         /// <summary>
         /// The connection transition this session was created under - see
-        /// <c>Connection.TakeOver</c>.
+        /// <c>LedgerConnection.TakeOver</c>.
         /// </summary>
         /// <remarks>
         /// A socket callback carries the session, and the session carries the generation, so a

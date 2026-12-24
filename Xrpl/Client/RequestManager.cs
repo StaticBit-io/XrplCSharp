@@ -1,23 +1,15 @@
-using NBitcoin.Protocol;
-
 using System;
 using System.Buffers.Text;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Xrpl.Client.Exceptions;
 using Xrpl.Client.Json;
+using Xrpl.Core;
 using Xrpl.Models.Subscriptions;
-
-using TimeoutException = Xrpl.Client.Exceptions.TimeoutException;
-using Timer = System.Timers.Timer;
 
 // https://github.com/XRPLF/xrpl.js/blob/main/packages/xrpl/src/client/RequestManager.ts
 
@@ -29,7 +21,7 @@ namespace Xrpl.Client
     /// after-the-fact, so this manager will tie that response to resolve the
     /// original request.
     /// </summary>
-    public partial class RequestManager
+    public class RequestManager : LedgerRequestManager
     {
 
         public class XrplRequest
@@ -59,6 +51,87 @@ namespace Xrpl.Client
         }
 
         /// <summary>
+        /// </summary>
+        public void Resolve(Guid id, BaseResponse response) => CoreComplete(id, EnvelopeOf(response), frame: null);
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The frame is kept rather than sliced away: the envelope records where <c>result</c> sits
+        /// inside it, and both the typed deserialization and <see cref="BaseResponse.RawResult"/>
+        /// are cut from those bounds. The array is the exact-sized one the receive loop already
+        /// allocated, so keeping it costs nothing over what was allocated anyway.
+        /// </remarks>
+        protected override ResponseEnvelope CoreReadEnvelope(byte[] frame)
+        {
+            ErrorResponse response = JsonSerializer.Deserialize<ErrorResponse>(frame, serializerOptions);
+            // A frame that is the bare JSON literal `null` deserializes to a null ErrorResponse
+            // rather than throwing - System.Text.Json's contract for a reference type. That is a
+            // malformed protocol response (a node or intermediary proxy sending no object at all),
+            // not an internal bug, so it must surface as a typed protocol error instead of an NRE
+            // out of the next line.
+            if (response is null)
+            {
+                throw new XrplException("Response frame did not contain a JSON object (received JSON null).");
+            }
+
+            response.AttachFrame(frame);
+            return EnvelopeOf(response);
+        }
+
+        // A null comes from a caller of Resolve. It is left to CoreCreateResult, which fails for a
+        // request that is pending and rejects it; without such a request nothing happens at all.
+        private static ResponseEnvelope EnvelopeOf(BaseResponse response)
+        {
+            if (response is null)
+            {
+                return default;
+            }
+
+            ErrorResponse error = response as ErrorResponse;
+            return new ResponseEnvelope
+            {
+                Id = TryParseIdAsGuid(response.RawId, out Guid id) ? id : null,
+                Type = response.Type,
+                Status = response.Status,
+                Error = error?.Error,
+                HasError = error?.Error is not null || error?.ErrorMessage is not null || error?.ErrorException is not null,
+                HasWarnings = response.Warning is not null || response.Warnings is { Count: > 0 },
+                ResultOffset = response.ResultBounds.Offset,
+                ResultLength = response.ResultBounds.Length,
+                Document = response,
+            };
+        }
+
+        /// <inheritdoc/>
+        protected override object CoreCreateResult(ResponseEnvelope envelope, byte[] frame, Type resultType)
+        {
+            BaseResponse response = (BaseResponse)envelope.Document;
+            return new ResolvedResponse(DeserializeResult(response.RawResult, resultType), response);
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The same exception with a status and without one, so Classify() and a
+        /// catch of RippledException see the server's error either way.
+        /// </remarks>
+        protected override Exception CoreCreateNodeError(ResponseEnvelope envelope, byte[] frame)
+        {
+            // The message was already deserialized into an ErrorResponse, so the error
+            // details are in hand - parsing it a second time only produced an equal copy.
+            ErrorResponse response = (ErrorResponse)envelope.Document;
+            string detail = response.ErrorMessage ?? response.ErrorException;
+            if (response.Status is null)
+            {
+                detail ??= "Unknown error";
+            }
+
+            string message = response.Error is null
+                ? detail
+                : $"{response.Error} - {detail}";
+            return new RippledException(message, response);
+        }
+
+        /// <summary>
         /// Converts the <c>result</c> member of a response into the type the request was created
         /// with, parsing it straight out of the frame.
         /// </summary>
@@ -81,23 +154,23 @@ namespace Xrpl.Client
             return JsonSerializer.Deserialize(json, type, serializerOptions);
         }
 
-        /// <summary>
-        /// Adds rippled's admin credentials to an already serialized request.
-        /// </summary>
-        /// <remarks>
-        /// Applied to the serialized JSON rather than to the request object so that the credentials
-        /// never end up in the request instance that error messages are built from.
-        /// </remarks>
-        // The command and id only, never the body: a request can carry a secret or seed
-        // (channel_authorize), and an exception message ends up in logs and crash reports.
-        private static string TimeoutMessage(object request, Guid id)
+        // For the text of a timeout: the command and id only, never the body. A request can carry a
+        // secret or seed (channel_authorize), and an exception message ends up in logs and crash reports.
+        private static string? CommandOf(object request)
         {
-            string? command = request switch
+            try
             {
-                IDictionary<string, object> dictionary when dictionary.TryGetValue("command", out object? value) => value?.ToString(),
-                _ => request?.GetType().GetProperty("Command")?.GetValue(request) as string,
-            };
-            return $"Timeout for request '{command ?? "unknown"}' with id {id}";
+                return request switch
+                {
+                    IDictionary<string, object> dictionary when dictionary.TryGetValue("command", out object? value) => value?.ToString(),
+                    _ => request?.GetType().GetProperty("Command")?.GetValue(request) as string,
+                };
+            }
+            catch (Exception)
+            {
+                // A type can declare the property twice. That must not refuse a request that can be sent.
+                return null;
+            }
         }
 
         public XrplGRequest CreateGRequest<T, R>(
@@ -106,11 +179,22 @@ namespace Xrpl.Client
             CancellationToken cancellationToken = default,
             AdminCredentials? adminCredentials = null)
         {
-            if (timeout != System.Threading.Timeout.InfiniteTimeSpan && timeout <= TimeSpan.Zero)
+            PendingRequest pending = PrepareG<T, R>(request, timeout, cancellationToken, adminCredentials);
+            return new XrplGRequest()
             {
-                throw new ArgumentOutOfRangeException(nameof(timeout), 
-                    $"Timeout must be positive or Timeout.InfiniteTimeSpan, but was {timeout.TotalSeconds:F1}s");
-            }
+                Id = pending.Id,
+                Message = pending.Message,
+                Promise = pending.Promise
+            };
+        }
+
+        internal PendingRequest PrepareG<T, R>(
+            R request,
+            TimeSpan timeout,
+            CancellationToken cancellationToken,
+            AdminCredentials? adminCredentials)
+        {
+            CoreValidateTimeout(timeout);
 
             var info = request.GetType().GetProperty("Id");
             object existingId = info.GetValue(request);
@@ -119,85 +203,9 @@ namespace Xrpl.Client
             info.SetValue(request, newId, null);
 
             string newRequest = JsonSerializer.Serialize(request, serializerOptions);
-            string outgoingRequest = ApplyAdminCredentials(newRequest, adminCredentials);
+            string outgoingRequest = CoreApplyAdminCredentials(newRequest, adminCredentials);
 
-            TaskCompletionSource<object> task = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            TaskInfo taskInfo = new TaskInfo();
-            taskInfo.TaskId = newId;
-            taskInfo.TaskCompletionResult = task;
-            taskInfo.SetResult = result => task.TrySetResult(result);
-            taskInfo.SetException = error => task.TrySetException(error);
-            taskInfo.CompletionTask = task.Task;
-            taskInfo.RemoveUponCompletion = true;
-            taskInfo.Type = typeof(T);
-
-            if (!promisesAwaitingResponse.TryAdd(newId, taskInfo))
-            {
-                throw new XrplException($"Response with id '{newId}' is already pending");
-            }
-
-            if (cancellationToken.CanBeCanceled)
-            {
-                CancellationTokenRegistration registration = cancellationToken.Register(() =>
-                {
-                    try
-                    {
-                        this.RejectOwned(newId, taskInfo, new OperationCanceledException("Request was cancelled"));
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.WriteLine($"CancellationToken callback error: {ex.Message}");
-                    }
-                });
-                taskInfo.CancellationRegistration = registration;
-
-                // An already cancelled token runs its callback inline, so Reject completed and
-                // removed the promise before the registration was stored — nothing would ever
-                // dispose it.
-                if (!promisesAwaitingResponse.ContainsKey(newId))
-                {
-                    _ = registration.DisposeAsync();
-                }
-            }
-
-            if (timeout != System.Threading.Timeout.InfiniteTimeSpan)
-            {
-                Timer timer = new Timer(timeout.TotalMilliseconds);
-                timer.AutoReset = false;
-                timer.Elapsed += (sender, e) =>
-                {
-                    try
-                    {
-                        this.RejectOwned(newId, taskInfo, new TimeoutException(TimeoutMessage(request, newId), request));
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.WriteLine($"Timer.Elapsed Reject error (already resolved?): {ex.Message}");
-                    }
-                };
-                timer.Start();
-                timeoutsAwaitingResponse.TryAdd(newId, timer);
-
-                // Published only once started: a cancellation that disposed it before Start would
-                // make the request throw instead of returning its already completed promise.
-                taskInfo.TimeoutTimer = timer;
-
-                // Same inline-cancellation case: the request may already be finished, and the
-                // Reject that finished it ran before this timer existed, so it had nothing to
-                // remove. Whatever is registered under this id now belongs to a request that is
-                // already gone.
-                if (!promisesAwaitingResponse.TryGetValue(newId, out TaskInfo registered) || !ReferenceEquals(registered, taskInfo))
-                {
-                    DisposeTimeout(newId, taskInfo);
-                }
-            }
-
-            return new XrplGRequest()
-            {
-                Id = newId,
-                Message = outgoingRequest,
-                Promise = task.Task
-            };
+            return CoreRegister(newId, outgoingRequest, CommandOf(request), typeof(T), timeout, cancellationToken);
         }
 
         /// <summary>
@@ -208,11 +216,22 @@ namespace Xrpl.Client
             CancellationToken cancellationToken = default,
             AdminCredentials? adminCredentials = null)
         {
-            if (timeout != System.Threading.Timeout.InfiniteTimeSpan && timeout <= TimeSpan.Zero)
+            PendingRequest pending = Prepare(request, timeout, cancellationToken, adminCredentials);
+            return new XrplRequest()
             {
-                throw new ArgumentOutOfRangeException(nameof(timeout), 
-                    $"Timeout must be positive or Timeout.InfiniteTimeSpan, but was {timeout.TotalSeconds:F1}s");
-            }
+                Id = pending.Id,
+                Message = pending.Message,
+                Promise = pending.Promise
+            };
+        }
+
+        internal PendingRequest Prepare(
+            Dictionary<string, object> request,
+            TimeSpan timeout,
+            CancellationToken cancellationToken,
+            AdminCredentials? adminCredentials)
+        {
+            CoreValidateTimeout(timeout);
 
             var hasId = request.TryGetValue("id", out var id);
             Guid newId = hasId ? (Guid)id : Guid.NewGuid();
@@ -220,85 +239,9 @@ namespace Xrpl.Client
             request["id"] = newId;
 
             string newRequest = JsonSerializer.Serialize(request, serializerOptions);
-            string outgoingRequest = ApplyAdminCredentials(newRequest, adminCredentials);
+            string outgoingRequest = CoreApplyAdminCredentials(newRequest, adminCredentials);
 
-            TaskCompletionSource<object> task = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
-            TaskInfo taskInfo = new TaskInfo();
-            taskInfo.TaskId = newId;
-            taskInfo.TaskCompletionResult = task;
-            taskInfo.SetResult = result => task.TrySetResult(result);
-            taskInfo.SetException = error => task.TrySetException(error);
-            taskInfo.CompletionTask = task.Task;
-            taskInfo.RemoveUponCompletion = true;
-            taskInfo.Type = typeof(Dictionary<string, object>);
-
-            if (!promisesAwaitingResponse.TryAdd(newId, taskInfo))
-            {
-                throw new XrplException($"Response with id '{newId}' is already pending");
-            }
-
-            if (cancellationToken.CanBeCanceled)
-            {
-                CancellationTokenRegistration registration = cancellationToken.Register(() =>
-                {
-                    try
-                    {
-                        this.RejectOwned(newId, taskInfo, new OperationCanceledException("Request was cancelled"));
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.WriteLine($"CancellationToken callback error: {ex.Message}");
-                    }
-                });
-                taskInfo.CancellationRegistration = registration;
-
-                // An already cancelled token runs its callback inline, so Reject completed and
-                // removed the promise before the registration was stored — nothing would ever
-                // dispose it.
-                if (!promisesAwaitingResponse.ContainsKey(newId))
-                {
-                    _ = registration.DisposeAsync();
-                }
-            }
-
-            if (timeout != System.Threading.Timeout.InfiniteTimeSpan)
-            {
-                Timer timer = new Timer(timeout.TotalMilliseconds);
-                timer.AutoReset = false;
-                timer.Elapsed += (sender, e) =>
-                {
-                    try
-                    {
-                        this.RejectOwned(newId, taskInfo, new TimeoutException(TimeoutMessage(request, newId), request));
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.WriteLine($"Timer.Elapsed Reject error (already resolved?): {ex.Message}");
-                    }
-                };
-                timer.Start();
-                timeoutsAwaitingResponse.TryAdd(newId, timer);
-
-                // Published only once started: a cancellation that disposed it before Start would
-                // make the request throw instead of returning its already completed promise.
-                taskInfo.TimeoutTimer = timer;
-
-                // Same inline-cancellation case: the request may already be finished, and the
-                // Reject that finished it ran before this timer existed, so it had nothing to
-                // remove. Whatever is registered under this id now belongs to a request that is
-                // already gone.
-                if (!promisesAwaitingResponse.TryGetValue(newId, out TaskInfo registered) || !ReferenceEquals(registered, taskInfo))
-                {
-                    DisposeTimeout(newId, taskInfo);
-                }
-            }
-
-            return new XrplRequest()
-            {
-                Id = newId,
-                Message = outgoingRequest,
-                Promise = task.Task
-            };
+            return CoreRegister(newId, outgoingRequest, CommandOf(request), typeof(Dictionary<string, object>), timeout, cancellationToken);
         }
 
         /// <summary>
@@ -315,12 +258,6 @@ namespace Xrpl.Client
         /// <summary>
         /// Handles a message still in its wire form. This is the socket path.
         /// </summary>
-        /// <remarks>
-        /// The frame is kept rather than sliced away: the envelope records where <c>result</c> sits
-        /// inside it, and both the typed deserialization and <see cref="BaseResponse.RawResult"/>
-        /// are cut from those bounds. The array is the exact-sized one the receive loop already
-        /// allocated, so keeping it costs nothing over what was allocated anyway.
-        /// </remarks>
         /// <param name="frame">
         /// The message bytes. Ownership passes to the returned response: it keeps the array and cuts
         /// <see cref="BaseResponse.RawResult"/> from it, so the caller must not reuse or mutate it —
@@ -328,19 +265,8 @@ namespace Xrpl.Client
         /// </param>
         public (BaseResponse Response, bool Handled) HandleResponse(byte[] frame)
         {
-            ErrorResponse response = JsonSerializer.Deserialize<ErrorResponse>(frame, serializerOptions);
-            // A frame that is the bare JSON literal `null` deserializes to a null ErrorResponse
-            // rather than throwing - System.Text.Json's contract for a reference type. That is a
-            // malformed protocol response (a node or intermediary proxy sending no object at all),
-            // not an internal bug, so it must surface as a typed protocol error instead of an NRE
-            // out of the next line.
-            if (response is null)
-            {
-                throw new XrplException("Response frame did not contain a JSON object (received JSON null).");
-            }
-
-            response.AttachFrame(frame);
-            return HandleResponse(response);
+            (ResponseEnvelope envelope, bool handled) = CoreHandleFrame(frame, sessionId: null);
+            return ((BaseResponse)envelope.Document, handled);
         }
 
         /// <summary>
@@ -382,62 +308,6 @@ namespace Xrpl.Client
             // partial match (e.g. trailing garbage) is not a real id.
             return Utf8Parser.TryParse(content, out id, out int bytesConsumed)
                 && bytesConsumed == content.Length;
-        }
-
-        private (BaseResponse Response, bool Handled) HandleResponse(ErrorResponse response)
-        {
-            if (!TryParseIdAsGuid(response.RawId, out Guid id))
-            {
-                return (response, false);
-            }
-
-            if (!promisesAwaitingResponse.ContainsKey(id))
-            {
-                return (response, false);
-            }
-
-            if (response.Status == null)
-            {
-                if (response.Error is not null || response.ErrorMessage is not null || response.ErrorException is not null)
-                {
-                    string detail = response.ErrorMessage ?? response.ErrorException ?? "Unknown error";
-                    var errMessage = response.Error is null
-                        ? detail
-                        : $"{response.Error} - {detail}";
-                    // The same exception the status-bearing path raises, so Classify() and a
-                    // catch of RippledException see the server's error either way.
-                    RippledException error = new RippledException(errMessage, response);
-                    this.Reject(id, error);
-                    return (response, true);
-                }
-
-                ResponseFormatException responseError = new ResponseFormatException("Response has no status");
-                this.Reject(id, responseError);
-                return (response, true);
-            }
-
-            if (response.Status == "error" )
-            {
-                // The message was already deserialized into an ErrorResponse above, so the error
-                // details are in hand - parsing it a second time only produced an equal copy.
-                string detail = response.ErrorMessage ?? response.ErrorException;
-                var errMessage = response.Error is null
-                    ? detail
-                    : $"{response.Error} - {detail}";
-                var error = new RippledException(errMessage, response);
-                this.Reject(id, error);
-                return (response, true);
-            }
-
-            if (response.Status != "success")
-            {
-                XrplException error = new XrplException($"unrecognized response.status: ${response.Status ?? ""}");
-                this.Reject(id, error);
-                return (response, true);
-            }
-
-            this.Resolve(id, response);
-            return (response, true);
         }
     }
 }

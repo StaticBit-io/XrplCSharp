@@ -44,6 +44,9 @@ Xrpl.Wallet.TextWalletKdf
 Xrpl.Utils.StringConversion
 Xrpl.Utils.DateTimeUtils
 Xrpl.Models.Utils.HexStringHelper
-# split: everything moves to a base class but the members after '!'
-Xrpl.Client.Connection !ws !timer !connectionManager !ConnectionOptions !config !requestManager !.ctor !ChangeServer !Request !GRequest !Base64Encode !Base64Decode !OnServerWarning !OnLedgerClosed !OnTransaction !OnValidationReceived !OnManifestReceived !OnPeerStatusChange !OnConsensusPhase !OnPathFind !OnBookChanges !OnServerStatus !ProcessStreamMessageAsync
-Xrpl.Client.RequestManager !XrplRequest !XrplGRequest !.ctor !Resolve !HandleResponse !DeserializeResult !TryParseIdAsGuid !CreateRequest !CreateGRequest !TimeoutMessage !EmptyResult !serializerOptions
+# base classes of Connection and RequestManager, and what they work with
+Xrpl.Core.LedgerConnection
+Xrpl.Core.LedgerRequestManager
+Xrpl.Core.TransportOptions
+Xrpl.Core.PendingRequest
+Xrpl.Core.ResponseEnvelope
