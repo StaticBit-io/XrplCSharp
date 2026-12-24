@@ -30,7 +30,7 @@ public sealed class AccountSetResponse : XahauTransactionResponse
     /// <summary>The setting to turn off.</summary>
     public AccountSetAsfFlag? ClearFlag { get; init; }
 
-    /// <summary>How many significant digits prices of offers for the account's tokens have, 3 to 15; 0 removes the limit.</summary>
+    /// <summary>How many significant digits prices of offers for the account's tokens have, 3 to 15; 0 or 16 removes the limit.</summary>
     public byte? TickSize { get; init; }
 
     /// <summary>Another account that may mint NFTokens for this one.</summary>
