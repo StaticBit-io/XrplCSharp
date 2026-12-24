@@ -15,7 +15,7 @@ namespace Xahau.Tests
     [TestClass]
     public class TestUHookMetadata
     {
-        private static HookExecution Execution(string members) => VectorFiles.Read<HookExecution>("{" + members + "}");
+        private static HookExecution Execution(string members) => NetworkVectors.Read<HookExecution>("{" + members + "}");
 
         [TestMethod]
         [DataRow("8000000000000005", -5L)]
@@ -78,7 +78,7 @@ namespace Xahau.Tests
         {
             int executions = 0;
             int emissions = 0;
-            foreach (NetworkVector vector in VectorFiles.Metadata)
+            foreach (NetworkVector vector in NetworkVectors.Metadata)
             {
                 List<string> unknown = new();
                 string json = $$"""{"TransactionType":"{{vector.Type}}","meta":{{vector.Json}}}""";
@@ -91,7 +91,7 @@ namespace Xahau.Tests
                 Assert.IsNull(meta.Raw);
                 Assert.IsTrue(meta.AffectedNodes!.All(node => node.Kind != AffectedNodeKind.Unknown
                     && node.LedgerIndex!.Length == 64 && node.LedgerEntryType is not null), vector.ToString());
-                VectorFiles.AssertSameFields(
+                NetworkVectors.AssertSameFields(
                     vector.Json, JsonSerializer.Serialize(meta, XahauJsonOptions.Default), vector.ToString());
                 executions += meta.HookExecutions?.Count ?? 0;
                 emissions += meta.HookEmissions?.Count ?? 0;
@@ -103,7 +103,7 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUVectors_BinaryMetadataSaysTheSame()
         {
-            foreach (NetworkVector vector in VectorFiles.Metadata)
+            foreach (NetworkVector vector in NetworkVectors.Metadata)
             {
                 XahauTransactionMetadata json = Meta(vector.Json);
                 XahauTransactionMetadata bytes = Meta($"\"{vector.Blob}\"");
@@ -117,7 +117,7 @@ namespace Xahau.Tests
             }
 
             static XahauTransactionMetadata Meta(string meta)
-                => VectorFiles.Transaction($$"""{"TransactionType":"Invoke","meta":{{meta}}}""").Meta!;
+                => NetworkVectors.Transaction($$"""{"TransactionType":"Invoke","meta":{{meta}}}""").Meta!;
 
             static List<string> Summary(XahauTransactionMetadata meta)
                 => (meta.HookExecutions ?? []).Select(run =>
@@ -131,12 +131,12 @@ namespace Xahau.Tests
         {
             // The parent's metadata is a vector; the emitted transaction is the answer of a mainnet node.
             const string ParentHash = "A830FE9FC9F1ABC77909268E314A61101132FF7FBD80C39A01951927C57D846A";
-            NetworkVector vector = VectorFiles.Metadata.Single(v => v.Hash == ParentHash);
-            XahauTransactionResponse parent = VectorFiles.Transaction(
+            NetworkVector vector = NetworkVectors.Metadata.Single(v => v.Hash == ParentHash);
+            XahauTransactionResponse parent = NetworkVectors.Transaction(
                 $$"""{"TransactionType":"Payment","hash":"{{ParentHash}}","meta":{{vector.Json}}}""");
             XahauTransactionResponse emitted =
-                VectorFiles.Read<List<XahauTransactionResponse>>(VectorFiles.Response("tx-remit.json"))[0];
-            XahauTransactionResponse other = VectorFiles.Transaction(VectorFiles.Transactions[0].Json);
+                NetworkVectors.Read<List<XahauTransactionResponse>>(NetworkVectors.Response("tx-remit.json"))[0];
+            XahauTransactionResponse other = NetworkVectors.Transaction(NetworkVectors.Transactions[0].Json);
 
             // From either transaction alone, the id of the other one.
             HookEmission emission = parent.Meta!.HookEmissions!.Single(e => e.EmittedTxnId == emitted.Hash);
@@ -155,13 +155,13 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUEmission_OneSideIsEnough()
         {
-            XahauTransactionResponse parentWithoutMetadata = VectorFiles.Transaction("""{"TransactionType":"Payment","hash":"AA"}""");
-            XahauTransactionResponse namesTheParent = VectorFiles.Transaction(
+            XahauTransactionResponse parentWithoutMetadata = NetworkVectors.Transaction("""{"TransactionType":"Payment","hash":"AA"}""");
+            XahauTransactionResponse namesTheParent = NetworkVectors.Transaction(
                 """{"TransactionType":"Remit","hash":"BB","EmitDetails":{"EmitParentTxnID":"aa"}}""");
-            XahauTransactionResponse parentWithEmission = VectorFiles.Transaction(
+            XahauTransactionResponse parentWithEmission = NetworkVectors.Transaction(
                 """{"TransactionType":"Payment","meta":{"HookEmissions":[{"HookEmission":{"EmittedTxnID":"CC"}}]}}""");
-            XahauTransactionResponse onlyAHash = VectorFiles.Transaction("""{"TransactionType":"Remit","hash":"CC"}""");
-            XahauTransactionResponse nothing = VectorFiles.Transaction("""{"TransactionType":"Remit"}""");
+            XahauTransactionResponse onlyAHash = NetworkVectors.Transaction("""{"TransactionType":"Remit","hash":"CC"}""");
+            XahauTransactionResponse nothing = NetworkVectors.Transaction("""{"TransactionType":"Remit"}""");
 
             Assert.IsTrue(namesTheParent.IsEmittedBy(parentWithoutMetadata));
             Assert.IsTrue(onlyAHash.IsEmittedBy(parentWithEmission));
@@ -174,7 +174,7 @@ namespace Xahau.Tests
         public void TestUNodes_GiveTheirFields()
         {
             XahauTransactionResponse remit =
-                VectorFiles.Read<List<XahauTransactionResponse>>(VectorFiles.Response("tx-remit.json"))[0];
+                NetworkVectors.Read<List<XahauTransactionResponse>>(NetworkVectors.Response("tx-remit.json"))[0];
 
             AffectedNode node = remit.Meta!.AffectedNodes![0];
             Assert.AreEqual(AffectedNodeKind.Modified, node.Kind);

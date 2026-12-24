@@ -19,7 +19,7 @@ namespace Xahau.Tests
         public override string ToString() => $"{Kind} {Type} {Ledger} {Hash}";
     }
 
-    internal static class VectorFiles
+    internal static class NetworkVectors
     {
         private static readonly Lazy<IReadOnlyList<NetworkVector>> LazyTransactions = new(() => Read("tx.json"));
 

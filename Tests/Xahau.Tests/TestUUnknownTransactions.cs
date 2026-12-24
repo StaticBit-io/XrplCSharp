@@ -40,7 +40,7 @@ namespace Xahau.Tests
         private static readonly TransactionReader WithTrustSet = new(
             new Dictionary<XahauTransactionType, Type> { [XahauTransactionType.TrustSet] = typeof(TestTrustSet) });
 
-        private static NetworkVector Vector(string type) => VectorFiles.Transactions.First(v => v.Type == type);
+        private static NetworkVector Vector(string type) => NetworkVectors.Transactions.First(v => v.Type == type);
 
         private static XahauTransactionUnknown Unknown(XahauTransactionResponse transaction)
         {
@@ -68,7 +68,7 @@ namespace Xahau.Tests
                  "meta":{"TransactionResult":"tesSUCCESS","TransactionIndex":3,"AffectedNodes":[]}}
                 """;
 
-            XahauTransactionUnknown unknown = Unknown(VectorFiles.Transaction(Json));
+            XahauTransactionUnknown unknown = Unknown(NetworkVectors.Transaction(Json));
 
             Assert.AreEqual(XahauTransactionType.Unknown, unknown.TransactionType);
             Assert.AreEqual("Teleport", unknown.TransactionTypeName);
@@ -101,7 +101,7 @@ namespace Xahau.Tests
             Assert.AreEqual("999", unknown.TransactionTypeName);
             Assert.AreEqual(XahauTransactionType.Unknown, unknown.TransactionType);
             Assert.AreEqual(XahauBinary.TransactionHash(blob), unknown.Hash);
-            Assert.AreEqual(VectorFiles.Transaction(vector.Json).Account, unknown.Account);
+            Assert.AreEqual(NetworkVectors.Transaction(vector.Json).Account, unknown.Account);
             // As the node writes a type that it does not know.
             Assert.AreEqual(999, unknown.Raw!.Value.GetProperty("TransactionType").GetInt32());
         }
@@ -135,7 +135,7 @@ namespace Xahau.Tests
                  {{{good.Json}}}]
                 """;
 
-            List<XahauTransactionResponse> read = VectorFiles.Read<List<XahauTransactionResponse>>(ledger);
+            List<XahauTransactionResponse> read = NetworkVectors.Read<List<XahauTransactionResponse>>(ledger);
 
             Assert.AreEqual(11, read.Count);
             Assert.IsNotNull(read[0].Meta!.DecodeError);
@@ -181,7 +181,7 @@ namespace Xahau.Tests
             string other = new('A', 64);
 
             XahauTransactionUnknown unknown =
-                Unknown(VectorFiles.Transaction($$"""{"tx_blob":"{{vector.Blob}}","hash":"{{other}}"}"""));
+                Unknown(NetworkVectors.Transaction($$"""{"tx_blob":"{{vector.Blob}}","hash":"{{other}}"}"""));
 
             StringAssert.Contains(unknown.DecodeError, vector.Hash);
             Assert.AreEqual(other, unknown.Hash);
@@ -192,7 +192,7 @@ namespace Xahau.Tests
         {
             // The same transaction from mainnet: API version 1 and 2, each as JSON and binary.
             List<XahauTransactionResponse> forms =
-                VectorFiles.Read<List<XahauTransactionResponse>>(VectorFiles.Response("tx-remit.json"));
+                NetworkVectors.Read<List<XahauTransactionResponse>>(NetworkVectors.Response("tx-remit.json"));
 
             Assert.AreEqual(4, forms.Count);
             foreach (XahauTransactionResponse form in forms)
@@ -295,9 +295,9 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUVectors_BytesGiveTheFieldsOfTheJson()
         {
-            foreach (NetworkVector vector in VectorFiles.Transactions)
+            foreach (NetworkVector vector in NetworkVectors.Transactions)
             {
-                XahauTransactionResponse json = VectorFiles.Transaction(vector.Json);
+                XahauTransactionResponse json = NetworkVectors.Transaction(vector.Json);
                 XahauTransactionResponse bytes = XahauBinary.ReadTransaction(vector.Blob);
 
                 Assert.IsNull((bytes as XahauTransactionUnknown)?.DecodeError, vector.ToString());
@@ -321,7 +321,7 @@ namespace Xahau.Tests
             for (int round = 0; round < 4000; round++)
             {
                 bool metadata = round % 4 == 0;
-                IReadOnlyList<NetworkVector> vectors = metadata ? VectorFiles.Metadata : VectorFiles.Transactions;
+                IReadOnlyList<NetworkVector> vectors = metadata ? NetworkVectors.Metadata : NetworkVectors.Transactions;
                 NetworkVector vector = vectors[random.Next(vectors.Count)];
                 // Long metadata would take most of the time and has nothing that short metadata lacks.
                 if (vector.Blob.Length > 6000)
@@ -338,7 +338,7 @@ namespace Xahau.Tests
                     if (metadata)
                     {
                         XahauTransactionResponse holder =
-                            VectorFiles.Transaction($$"""{"tx_blob":"{{Vector("Invoke").Blob}}","meta":"{{blob}}"}""");
+                            NetworkVectors.Transaction($$"""{"tx_blob":"{{Vector("Invoke").Blob}}","meta":"{{blob}}"}""");
                         Assert.AreEqual(blob, holder.Meta!.Blob);
                         continue;
                     }
@@ -369,14 +369,14 @@ namespace Xahau.Tests
 
             Assert.AreEqual(printed, ((TestTrustSet)read).LimitAmount!.Currency);
             Assert.AreEqual(blob, XahauBinary.Encode(read));
-            VectorFiles.AssertSameFields(
+            NetworkVectors.AssertSameFields(
                 TrustSet(printed), JsonSerializer.Serialize(read, XahauJsonOptions.Default), "Default keeps the text.");
         }
 
         [TestMethod]
         public void TestUOutgoing_EveryWayOutWritesTheCurrencyWithAllDigits()
         {
-            XahauAmount amount = VectorFiles.Read<XahauAmount>($$"""{"currency":"1","issuer":"{{Issuer}}","value":"100"}""");
+            XahauAmount amount = NetworkVectors.Read<XahauAmount>($$"""{"currency":"1","issuer":"{{Issuer}}","value":"100"}""");
             Dictionary<string, object> transaction = new()
             {
                 ["TransactionType"] = "TrustSet",
@@ -394,8 +394,8 @@ namespace Xahau.Tests
                 XahauProtocol.Codec.EncodeForMultiSigning(expected, Issuer),
                 XahauBinary.EncodeForMultiSigning(transaction, Issuer));
 
-            XahauIssue issue = VectorFiles.Read<XahauIssue>($$"""{"currency":"1","issuer":"{{Issuer}}"}""");
-            XahauPathStep step = VectorFiles.Read<XahauPathStep>("""{"currency":"1"}""");
+            XahauIssue issue = NetworkVectors.Read<XahauIssue>($$"""{"currency":"1","issuer":"{{Issuer}}"}""");
+            XahauPathStep step = NetworkVectors.Read<XahauPathStep>("""{"currency":"1"}""");
             StringAssert.Contains(JsonSerializer.Serialize(issue, XahauJsonOptions.Outgoing), NoCurrency);
             StringAssert.Contains(JsonSerializer.Serialize(step, XahauJsonOptions.Outgoing), NoCurrency);
             StringAssert.Contains(JsonSerializer.Serialize(step, XahauJsonOptions.Default), "\"1\"");
@@ -404,7 +404,7 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUOutgoing_AnUnknownTransactionIsNotEncoded()
             => Assert.ThrowsExactly<InvalidOperationException>(
-                () => XahauBinary.Encode(VectorFiles.Transaction("""{"TransactionType":"Teleport"}""")));
+                () => XahauBinary.Encode(NetworkVectors.Transaction("""{"TransactionType":"Teleport"}""")));
 
         [TestMethod]
         public void TestUSources_OnlyXahauBinaryWritesThroughTheCodec()
@@ -429,7 +429,7 @@ namespace Xahau.Tests
         [DataRow("EscrowCreate", "tesSUCCESS", "", null)]
         public void TestUDelivered_IsFoundAsTheNodeFindsIt(string type, string result, string more, string? expected)
         {
-            XahauTransactionResponse read = VectorFiles.Transaction(
+            XahauTransactionResponse read = NetworkVectors.Transaction(
                 $$$"""{"TransactionType":"{{{type}}}","Amount":"5","meta":{"TransactionResult":"{{{result}}}"{{{more}}}}}""");
 
             string? delivered = read.DeliveredAmount is null

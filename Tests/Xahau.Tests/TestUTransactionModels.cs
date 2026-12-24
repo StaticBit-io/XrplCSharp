@@ -82,7 +82,7 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUVectors_ReadIntoTheirClassAndWriteBack()
         {
-            foreach (NetworkVector vector in VectorFiles.Transactions)
+            foreach (NetworkVector vector in NetworkVectors.Transactions)
             {
                 List<string> unknownMembers = new();
                 XahauTransactionResponse transaction = JsonSerializer.Deserialize<XahauTransactionResponse>(
@@ -97,7 +97,7 @@ namespace Xahau.Tests
                 Assert.IsNull((transaction as XahauTransactionUnknown)?.DecodeError, vector.ToString());
 
                 string written = JsonSerializer.Serialize(transaction, XahauJsonOptions.Default);
-                VectorFiles.AssertSameFields(vector.Json, written, vector.ToString());
+                NetworkVectors.AssertSameFields(vector.Json, written, vector.ToString());
             }
         }
     }
