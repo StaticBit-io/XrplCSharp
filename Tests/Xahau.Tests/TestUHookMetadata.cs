@@ -1,0 +1,202 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Xahau.Json;
+using Xahau.Models.Common;
+using Xahau.Models.Metadata;
+using Xahau.Models.Transactions;
+
+namespace Xahau.Tests
+{
+    [TestClass]
+    public class TestUHookMetadata
+    {
+        private static HookExecution Execution(string members) => VectorFiles.Read<HookExecution>("{" + members + "}");
+
+        [TestMethod]
+        [DataRow("8000000000000005", -5L)]
+        [DataRow("5", 5L)]
+        [DataRow("0", 0L)]
+        [DataRow("0000000000000028", 40L)]
+        [DataRow("1f5", 501L)]
+        [DataRow("8000000000000001", -1L)]
+        [DataRow("7fffffffffffffff", long.MaxValue)]
+        [DataRow("FFFFFFFFFFFFFFFF", -long.MaxValue)]
+        public void TestUReturnCode_IsASignAndAMagnitude(string json, long expected)
+        {
+            HookExecution execution = Execution($"\"HookReturnCode\":\"{json}\"");
+
+            Assert.AreEqual(expected, execution.ReturnCode);
+            string written = JsonSerializer.SerializeToElement(execution, XahauJsonOptions.Default)
+                .GetProperty("HookReturnCode").GetString()!;
+            Assert.AreEqual(json.TrimStart('0').PadLeft(1, '0').ToLowerInvariant(), written);
+        }
+
+        [TestMethod]
+        [DataRow("\"\"")]
+        [DataRow("\"xyz\"")]
+        [DataRow("\"10000000000000000\"")]
+        [DataRow("\"-5\"")]
+        [DataRow("5")]
+        public void TestUReturnCode_RefusesWhatIsNoHexNumber(string json)
+            => Assert.ThrowsExactly<JsonException>(() => Execution("\"HookReturnCode\":" + json));
+
+        [TestMethod]
+        [DataRow("FFFE", null)]
+        [DataRow("", "")]
+        [DataRow("7462206362616B00", "tb cback")]
+        [DataRow("D0B4D0B0", "да")]
+        [DataRow("610062", "a\0b")]
+        public void TestUReturnData_IsTextOnlyWhenItIsValid(string hex, string? text)
+        {
+            HookExecution execution = Execution($"\"HookReturnString\":\"{hex}\"");
+
+            CollectionAssert.AreEqual(Convert.FromHexString(hex), execution.ReturnData);
+            Assert.AreEqual(text, execution.ReturnText);
+        }
+
+        [TestMethod]
+        [DataRow(0, "UNSET", false)]
+        [DataRow(1, "WASM_ERROR", false)]
+        [DataRow(2, "ROLLBACK", false)]
+        [DataRow(3, "ACCEPT", true)]
+        [DataRow(9, "9", false)]
+        public void TestUResult_HasTheNameOfTheNode(int code, string name, bool accepted)
+        {
+            HookExecution execution = Execution($"\"HookResult\":{code}");
+
+            Assert.AreEqual(name, execution.Result);
+            Assert.AreEqual(accepted, execution.IsAccepted);
+        }
+
+        [TestMethod]
+        public void TestUVectors_MetadataReadsInStrictModeAndWritesBack()
+        {
+            int executions = 0;
+            int emissions = 0;
+            foreach (NetworkVector vector in VectorFiles.Metadata)
+            {
+                List<string> unknown = new();
+                string json = $$"""{"TransactionType":"{{vector.Type}}","meta":{{vector.Json}}}""";
+                XahauTransactionMetadata meta = JsonSerializer
+                    .Deserialize<XahauTransactionResponse>(json, XahauJsonOptions.CreateStrict(unknown))!.Meta!;
+
+                Assert.IsFalse(unknown.Any(place => place.StartsWith("meta", StringComparison.Ordinal)),
+                    vector + ": " + string.Join(", ", unknown));
+                Assert.IsNull(meta.DecodeError, vector.ToString());
+                Assert.IsNull(meta.Raw);
+                Assert.IsTrue(meta.AffectedNodes!.All(node => node.Kind != AffectedNodeKind.Unknown
+                    && node.LedgerIndex!.Length == 64 && node.LedgerEntryType is not null), vector.ToString());
+                VectorFiles.AssertSameFields(
+                    vector.Json, JsonSerializer.Serialize(meta, XahauJsonOptions.Default), vector.ToString());
+                executions += meta.HookExecutions?.Count ?? 0;
+                emissions += meta.HookEmissions?.Count ?? 0;
+            }
+            Assert.AreEqual(55, executions);
+            Assert.AreEqual(19, emissions);
+        }
+
+        [TestMethod]
+        public void TestUVectors_BinaryMetadataSaysTheSame()
+        {
+            foreach (NetworkVector vector in VectorFiles.Metadata)
+            {
+                XahauTransactionMetadata json = Meta(vector.Json);
+                XahauTransactionMetadata bytes = Meta($"\"{vector.Blob}\"");
+
+                Assert.IsNull(bytes.DecodeError, vector.ToString());
+                Assert.AreEqual(vector.Blob, bytes.Blob);
+                Assert.AreEqual(json.TransactionResult, bytes.TransactionResult, vector.ToString());
+                Assert.AreEqual(json.TransactionIndex, bytes.TransactionIndex, vector.ToString());
+                Assert.AreEqual(json.AffectedNodes!.Count, bytes.AffectedNodes!.Count, vector.ToString());
+                CollectionAssert.AreEqual(Summary(json), Summary(bytes), vector.ToString());
+            }
+
+            static XahauTransactionMetadata Meta(string meta)
+                => VectorFiles.Transaction($$"""{"TransactionType":"Invoke","meta":{{meta}}}""").Meta!;
+
+            static List<string> Summary(XahauTransactionMetadata meta)
+                => (meta.HookExecutions ?? []).Select(run =>
+                        $"{run.Result} {run.ReturnCode} {run.ReturnText} {run.Instructions} {run.Flags} {run.HookAccount}")
+                    .Concat((meta.HookEmissions ?? []).Select(emission => emission.EmittedTxnId))
+                    .ToList();
+        }
+
+        [TestMethod]
+        public void TestUEmission_IsLinkedToItsTransaction()
+        {
+            // The parent's metadata is a vector; the emitted transaction is the answer of a mainnet node.
+            const string ParentHash = "A830FE9FC9F1ABC77909268E314A61101132FF7FBD80C39A01951927C57D846A";
+            NetworkVector vector = VectorFiles.Metadata.Single(v => v.Hash == ParentHash);
+            XahauTransactionResponse parent = VectorFiles.Transaction(
+                $$"""{"TransactionType":"Payment","hash":"{{ParentHash}}","meta":{{vector.Json}}}""");
+            XahauTransactionResponse emitted =
+                VectorFiles.Read<List<XahauTransactionResponse>>(VectorFiles.Response("tx-remit.json"))[0];
+            XahauTransactionResponse other = VectorFiles.Transaction(VectorFiles.Transactions[0].Json);
+
+            // From either transaction alone, the id of the other one.
+            HookEmission emission = parent.Meta!.HookEmissions!.Single(e => e.EmittedTxnId == emitted.Hash);
+            Assert.AreEqual(ParentHash, emitted.EmitDetails!.EmitParentTxnId);
+            Assert.AreEqual(emission.EmitNonce, emitted.EmitDetails.EmitNonce);
+            Assert.AreEqual(emission.HookHash, emitted.EmitDetails.EmitHookHash);
+            Assert.IsTrue(emitted.IsEmitted);
+            Assert.IsFalse(parent.IsEmitted);
+
+            Assert.IsTrue(emitted.IsEmittedBy(parent));
+            Assert.IsFalse(parent.IsEmittedBy(emitted));
+            Assert.IsFalse(other.IsEmittedBy(parent));
+            Assert.AreSame(emitted, parent.FindEmitted(new[] { other, parent, emitted }).Single());
+        }
+
+        [TestMethod]
+        public void TestUEmission_OneSideIsEnough()
+        {
+            XahauTransactionResponse parentWithoutMetadata = VectorFiles.Transaction("""{"TransactionType":"Payment","hash":"AA"}""");
+            XahauTransactionResponse namesTheParent = VectorFiles.Transaction(
+                """{"TransactionType":"Remit","hash":"BB","EmitDetails":{"EmitParentTxnID":"aa"}}""");
+            XahauTransactionResponse parentWithEmission = VectorFiles.Transaction(
+                """{"TransactionType":"Payment","meta":{"HookEmissions":[{"HookEmission":{"EmittedTxnID":"CC"}}]}}""");
+            XahauTransactionResponse onlyAHash = VectorFiles.Transaction("""{"TransactionType":"Remit","hash":"CC"}""");
+            XahauTransactionResponse nothing = VectorFiles.Transaction("""{"TransactionType":"Remit"}""");
+
+            Assert.IsTrue(namesTheParent.IsEmittedBy(parentWithoutMetadata));
+            Assert.IsTrue(onlyAHash.IsEmittedBy(parentWithEmission));
+            Assert.IsFalse(onlyAHash.IsEmittedBy(parentWithoutMetadata));
+            // Two missing ids are not the same id.
+            Assert.IsFalse(nothing.IsEmittedBy(nothing));
+        }
+
+        [TestMethod]
+        public void TestUNodes_GiveTheirFields()
+        {
+            XahauTransactionResponse remit =
+                VectorFiles.Read<List<XahauTransactionResponse>>(VectorFiles.Response("tx-remit.json"))[0];
+
+            AffectedNode node = remit.Meta!.AffectedNodes![0];
+            Assert.AreEqual(AffectedNodeKind.Modified, node.Kind);
+            Assert.AreEqual("AccountRoot", node.LedgerEntryType);
+            Assert.AreEqual(28029397u, node.PreviousTxnLgrSeq);
+            Assert.IsNull(node.NewFields);
+            Assert.AreEqual(XahauAmount.Native(2389950939686), node.FinalFields!.Get<XahauAmount>("Balance"));
+            Assert.AreEqual(XahauAmount.Native(2389951539833), node.PreviousFields!.Get<XahauAmount>("Balance"));
+            Assert.IsFalse(node.PreviousFields.Contains("OwnerCount"));
+            Assert.IsNull(node.PreviousFields.Get<uint?>("OwnerCount"));
+        }
+
+        [TestMethod]
+        public void TestUNodes_AnUnknownKindIsReadAndReported()
+        {
+            List<string> unknown = new();
+            XahauTransactionMetadata meta = JsonSerializer.Deserialize<XahauTransactionMetadata>(
+                """{"AffectedNodes":[{"MovedNode":{}}],"TransactionResult":999}""", XahauJsonOptions.CreateStrict(unknown))!;
+
+            Assert.AreEqual(AffectedNodeKind.Unknown, meta.AffectedNodes![0].Kind);
+            Assert.AreEqual("999", meta.TransactionResult);
+            Assert.AreEqual("AffectedNodes[0].MovedNode", unknown.Single());
+        }
+    }
+}
