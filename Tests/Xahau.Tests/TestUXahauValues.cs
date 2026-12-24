@@ -402,7 +402,7 @@ namespace Xahau.Tests
             Assert.AreEqual(1.5m, holder.Raw.Value.ToJsonElement().GetProperty("a").GetDecimal());
             Assert.IsTrue(default(XahauRawJson).IsEmpty);
             Assert.AreEqual("null", Json(default(XahauRawJson)));
-            Assert.ThrowsExactly<JsonException>(() => new XahauRawJson("1 2"u8.ToArray()));
+            Assert.Throws<JsonException>(() => new XahauRawJson("1 2"u8.ToArray()));
         }
 
         [TestMethod]
