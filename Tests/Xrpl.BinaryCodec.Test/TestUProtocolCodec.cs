@@ -9,8 +9,14 @@ using System.Threading;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using Xrpl.AddressCodec;
 using Xrpl.BinaryCodec;
+using Xrpl.BinaryCodec.Binary;
+using Xrpl.BinaryCodec.Enums;
 using Xrpl.BinaryCodec.Hashing;
+using Xrpl.BinaryCodec.Types;
+
+using PaymentPath = Xrpl.BinaryCodec.Types.Path;
 
 namespace XrplTests.BinaryCodecLib
 {
@@ -21,6 +27,7 @@ namespace XrplTests.BinaryCodecLib
         private const string Account = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
         private const string Destination = "r9LqNeG6qHxjeUocjvVki2XR35weJ9mZgQ";
         private const string Signer = "rJZdUusLDtY9NEsGea7ijqhVrXv98rYBYN";
+        private const string Channel = "43904CBFCDCEC530B4037871F86EE90BF799DF8D2E0EA564BC8A3F332E4F5FB1";
         private const string XrpIso = "0000000000000000000000005852500000000000";
         private const string XahIso = "0000000000000000000000005841480000000000";
 
@@ -31,7 +38,7 @@ namespace XrplTests.BinaryCodecLib
         private static readonly ProtocolCodec Xrpl = new ProtocolCodec(ProtocolDefinitions.Xrpl);
 
         private static string ReadFixture(string name)
-            => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
+            => File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
 
         private static string Text(JsonNode node, string member) => node[member]!.GetValue<string>();
 
@@ -83,8 +90,11 @@ namespace XrplTests.BinaryCodecLib
             }
         }
 
+        /// <summary>
+        /// Shows only that one calls the other. That neither changed is shown by the fixed values below.
+        /// </summary>
         [TestMethod]
-        public void TestUXrplInstance_IsTheStaticCodec()
+        public void TestUStaticCodec_DelegatesToTheXrplInstance()
         {
             JsonObject payment = Payment("XRP", "XAH");
             string blob = XrplBinaryCodec.Encode(payment);
@@ -93,6 +103,140 @@ namespace XrplTests.BinaryCodecLib
             Assert.AreEqual(XrplBinaryCodec.EncodeForSigning(payment), Xrpl.EncodeForSigning(payment));
             Assert.AreEqual(XrplBinaryCodec.EncodeForMultiSigning(payment, Signer), Xrpl.EncodeForMultiSigning(payment, Signer));
             Assert.AreEqual(XrplBinaryCodec.Decode(blob).ToJsonString(), Xrpl.Decode(blob).ToJsonString());
+        }
+
+        /// <summary>The values are what commit 33405a1d gave, before the static codec called this one.</summary>
+        [TestMethod]
+        public void TestUStaticCodec_KeepsItsOutput()
+        {
+            const string BeforeSignature = "120000220000000024000000076140000000000F424068400000000000000C69D485543DF729C00000000000000000000000000058414800000000005B812C9D57731E27A2DA8B1830195F88EF32A3B67300";
+            const string AfterSignature = "8114B5F762798A53D543A014CAF8B297CFF8F2F937E883145B812C9D57731E27A2DA8B1830195F88EF32A3B6F9EA7D01ABE1F101121000000000000000000000000000000000000000003000000000000000000000000058414800000000005B812C9D57731E27A2DA8B1830195F88EF32A3B600";
+            JsonObject payment = Payment("XRP", "XAH");
+            string blob = BeforeSignature + "7402ABCD" + AfterSignature;
+
+            Assert.AreEqual(blob, XrplBinaryCodec.Encode(payment));
+            Assert.AreEqual("53545800" + BeforeSignature + AfterSignature, XrplBinaryCodec.EncodeForSigning(payment));
+            Assert.AreEqual(
+                "534D5400" + BeforeSignature + AfterSignature + "C0A5ABEF242802EFED4B041E8F2D4A8CC86AE3D1",
+                XrplBinaryCodec.EncodeForMultiSigning(payment, Signer));
+            Assert.AreEqual(
+                "{\"TransactionType\":\"Payment\",\"Flags\":0,\"Sequence\":7,\"Amount\":\"1000000\",\"Fee\":\"12\",\"SendMax\":{\"value\":\"1.5\",\"currency\":\"XAH\",\"issuer\":\"r9LqNeG6qHxjeUocjvVki2XR35weJ9mZgQ\"},\"SigningPubKey\":\"\",\"TxnSignature\":\"ABCD\",\"Account\":\"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh\",\"Destination\":\"r9LqNeG6qHxjeUocjvVki2XR35weJ9mZgQ\",\"Memos\":[{\"Memo\":{\"MemoData\":\"AB\"}}],\"Paths\":[[{\"type\":16,\"currency\":\"XRP\"},{\"type\":48,\"currency\":\"XAH\",\"issuer\":\"r9LqNeG6qHxjeUocjvVki2XR35weJ9mZgQ\"}]]}",
+                XrplBinaryCodec.Decode(blob).ToJsonString());
+            Assert.AreEqual(
+                "434C4D00" + Channel + "00000000000003E8",
+                XrplBinaryCodec.EncodeForSigningClaim(new JsonObject { ["channel"] = Channel, ["amount"] = "1000" }));
+        }
+
+        /// <summary>The types and their order are those of commit 33405a1d too.</summary>
+        [TestMethod]
+        public void TestUStaticCodec_KeepsItsExceptions()
+        {
+            Assert.ThrowsExactly<NullReferenceException>(() => XrplBinaryCodec.Decode(null));
+            Assert.ThrowsExactly<NullReferenceException>(() => XrplBinaryCodec.Encode((JsonNode)null));
+            Assert.ThrowsExactly<NullReferenceException>(() => XrplBinaryCodec.EncodeForSigning(null));
+            Assert.ThrowsExactly<NullReferenceException>(() => XrplBinaryCodec.EncodeForMultiSigning(null, Signer));
+            Assert.ThrowsExactly<NullReferenceException>(() => XrplBinaryCodec.EncodeForMultiSigning(Payment("XRP", "XAH"), null));
+            Assert.ThrowsExactly<NullReferenceException>(() => XrplBinaryCodec.SerializeJson(null));
+
+            Assert.AreEqual("The hex string is invalid because it has an odd length", ClaimError<FormatException>("\"ABC\"", "\"-1\""));
+            Assert.AreEqual("buffer should be 32 bytes (Parameter 'buffer')", ClaimError<ArgumentException>("\"AB\"", "\"-1\""));
+            Assert.AreEqual("Could not find any recognizable digits.", ClaimError<FormatException>("\"ZZ\"", "\"1.5\""));
+            ClaimError<InvalidOperationException>("5", "\"-1\"");
+            Assert.AreEqual("Missing 'channel' property", ClaimError<ArgumentException>("null", "null"));
+            Assert.AreEqual("Missing 'amount' property", ClaimError<ArgumentException>("\"ABC\"", "null"));
+            Assert.AreEqual(
+                "'amount' must be a non-negative integer number of drops, as a string or a number: \"-1\"",
+                ClaimError<ArgumentException>("\"" + Channel + "\"", "\"-1\""));
+
+            // An empty path is reported before a missing step of a later one.
+            var obj = new StObject();
+            obj[Field.Paths] = new PathSet(new[] { new PaymentPath(), new PaymentPath { null } });
+            BinaryCodecException error = Assert.ThrowsExactly<BinaryCodecException>(() => obj.ToBytes());
+            Assert.AreEqual("Empty path in pathset", error.Message);
+
+            static string ClaimError<T>(string channel, string amount) where T : Exception
+                => Assert.ThrowsExactly<T>(() => XrplBinaryCodec.EncodeForSigningClaim(
+                    JsonNode.Parse("{\"channel\":" + channel + ",\"amount\":" + amount + "}"))).Message;
+        }
+
+        /// <summary>
+        /// The table is public and shared by the process, so this test must not run beside others.
+        /// </summary>
+        [TestMethod]
+        [DoNotParallelize]
+        public void TestUPublicHexTable_DoesNotReachSignedBytes()
+        {
+            JsonObject payment = Payment("XAH", "XRP");
+            string blob = Xahau.Encode(payment);
+            string signing = Xahau.EncodeForSigning(payment);
+            string decoded = Xahau.Decode(blob).ToJsonString();
+            string[] table = (string[])BytesList.HexLookup.Clone();
+            try
+            {
+                Array.Fill(BytesList.HexLookup, "00");
+                Assert.AreEqual(blob, Xahau.Encode(payment));
+                Assert.AreEqual(signing, Xahau.EncodeForSigning(payment));
+                Assert.AreEqual(decoded, Xahau.Decode(blob).ToJsonString());
+
+                const string Claim = "434C4D00" + Channel + "00000000000003E8";
+                Assert.AreEqual(Claim, Xahau.EncodeForSigningClaim(Channel, 1000));
+                Assert.AreEqual(Claim, Xrpl.EncodeForSigningClaim(Channel, 1000));
+                Assert.AreEqual(
+                    Claim,
+                    XrplBinaryCodec.EncodeForSigningClaim(new JsonObject { ["channel"] = Channel, ["amount"] = "1000" }));
+
+                // The other output of the XRP Ledger's side has always gone through the table.
+                Assert.AreEqual("000000", XrplBinaryCodec.Encode(new JsonObject { ["MemoData"] = "43" }));
+            }
+            finally
+            {
+                table.CopyTo(BytesList.HexLookup, 0);
+            }
+        }
+
+        /// <summary>The exceptions that the documentation of the codec names.</summary>
+        [TestMethod]
+        public void TestUDocumentedExceptions_OfEncoding()
+        {
+            foreach (Func<JsonNode, string> encode in new Func<JsonNode, string>[]
+            {
+                Xahau.Encode, Xahau.EncodeForSigning, json => Xahau.EncodeForMultiSigning(json, Signer),
+            })
+            {
+                Refused<InvalidJsonException>("[]");
+                Refused<InvalidJsonException>("{\"Account\":\"nonsense\"}");
+                Refused<InvalidJsonException>("{\"Amount\":\"abc\"}");
+                Refused<KeyNotFoundException>("{\"TransactionType\":\"NoSuch\"}");
+                Refused<ArgumentException>("{\"AccountTxnID\":\"AB\"}");
+                Refused<InvalidAmountValueException>(
+                    "{\"Amount\":{\"value\":\"abc\",\"currency\":\"USD\",\"issuer\":\"" + Account + "\"}}");
+                Refused<BinaryCodecException>("{\"Amount\":\"1.5\"}");
+                Refused<BinaryCodecException>("{\"Paths\":[[{\"issuer\":\"\"}]]}");
+                Refused<NullReferenceException>("{\"Account\":null}");
+
+                void Refused<T>(string json) where T : Exception
+                    => Assert.ThrowsExactly<T>(() => encode(JsonNode.Parse(json)), json);
+            }
+
+            Assert.ThrowsExactly<EncodingFormatException>(() => Xahau.EncodeForMultiSigning(Payment("XAH", "XRP"), "nonsense"));
+            Assert.ThrowsExactly<EncodingFormatException>(() => Xahau.EncodeForMultiSigning(Payment("XAH", "XRP"), ""));
+            Assert.ThrowsExactly<ArgumentNullException>(() => Xahau.EncodeForMultiSigning(Payment("XAH", "XRP"), null));
+            Assert.ThrowsExactly<FormatException>(() => Xahau.EncodeForSigningClaim("ABC", 1));
+            Assert.ThrowsExactly<ArgumentNullException>(() => Xahau.EncodeForSigningClaim(null, 1));
+        }
+
+        [TestMethod]
+        public void TestUDocumentedExceptions_OfDecoding()
+        {
+            Assert.ThrowsExactly<FormatException>(() => Xahau.Decode("ABC"));
+            Assert.ThrowsExactly<FormatException>(() => Xahau.Decode("ZZ"));
+            Assert.ThrowsExactly<FormatException>(() => Xahau.Decode("8105AABBCCDDEE"));
+            Assert.ThrowsExactly<ArgumentException>(() => Xahau.Decode("2200"));
+            Assert.ThrowsExactly<InvalidOperationException>(() => Xahau.Decode("61"));
+            Assert.ThrowsExactly<InvalidOperationException>(() => Xahau.Decode("81FF"));
+            Assert.ThrowsExactly<KeyNotFoundException>(() => Xahau.Decode("12FFFE"));
+            Assert.ThrowsExactly<KeyNotFoundException>(() => Xahau.Decode("10EE01"));
+            Assert.ThrowsExactly<BinaryCodecException>(() => Xahau.Decode(string.Concat(Enumerable.Repeat("EA", 40))));
         }
 
         [TestMethod]
@@ -140,23 +284,31 @@ namespace XrplTests.BinaryCodecLib
         {
             JsonObject payment = Payment("XAH", "XRP");
             string expected = Xahau.Encode(payment);
-            payment["Memos"]![0]!["Memo"]!["MemoDtaa"] = "CD";
-            payment["hash"] = new string('0', 64);
-            payment["ledger_index"] = 5;
+            foreach ((Action<JsonObject> add, string path) in new (Action<JsonObject>, string)[]
+            {
+                (json => json["Memos"]![0]!["Memo"]!["MemoDtaa"] = "CD", "Memos[0].Memo.MemoDtaa"),
+                (json => json["ledger_index"] = 5, "ledger_index"),
+            })
+            {
+                JsonObject changed = payment.DeepClone().AsObject();
+                add(changed);
+                Assert.AreEqual(expected, Xahau.Encode(changed), path);
+                InvalidJsonException error = Assert.ThrowsExactly<InvalidJsonException>(() => Xahau.EncodeForSigning(changed));
+                Assert.AreEqual("unknown field " + path, error.Message);
+                error = Assert.ThrowsExactly<InvalidJsonException>(() => Xahau.EncodeForMultiSigning(changed, Signer));
+                Assert.AreEqual("unknown field " + path, error.Message);
+            }
 
-            // "hash" is a known name that is never written.
+            // "hash" is a known name that is never written, so it is no error for signing either.
+            string signing = Xahau.EncodeForSigning(payment);
+            payment["hash"] = new string('0', 64);
             Assert.AreEqual(expected, Xahau.Encode(payment));
-            Assert.ThrowsExactly<InvalidJsonException>(() => Xahau.EncodeForSigning(payment));
-            payment.Remove("ledger_index");
-            InvalidJsonException error = Assert.ThrowsExactly<InvalidJsonException>(() => Xahau.EncodeForSigning(payment));
-            Assert.AreEqual("unknown field Memos[0].Memo.MemoDtaa", error.Message);
-            Assert.ThrowsExactly<InvalidJsonException>(() => Xahau.EncodeForMultiSigning(payment, Signer));
+            Assert.AreEqual(signing, Xahau.EncodeForSigning(payment));
         }
 
         [TestMethod]
         public void TestUClaim_HasOneLayoutForNativeAmounts()
         {
-            const string Channel = "43904CBFCDCEC530B4037871F86EE90BF799DF8D2E0EA564BC8A3F332E4F5FB1";
             foreach (ProtocolCodec codec in new[] { Xahau, Xrpl })
             {
                 Assert.AreEqual("434C4D00" + Channel + "00000000000003E8", codec.EncodeForSigningClaim(Channel, 1000));
