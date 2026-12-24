@@ -1,0 +1,7 @@
+# What the CI job integration-xahau expects of a run, read by check-xahau-tests.py.
+#
+#   minimum <n>                      at least n tests ran, that is, passed or failed.
+#                                    Each row of a data-driven test counts. Raise it with every new test.
+#   inconclusive <test>  # <reason>  this test may be skipped or inconclusive. The name is the full one,
+#                                    Xahau.Tests.Integration.<Class>.<Method>.
+minimum 6
