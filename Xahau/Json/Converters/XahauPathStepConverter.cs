@@ -41,7 +41,7 @@ internal sealed class XahauPathStepConverter : ValueConverter<XahauPathStep>
         if (value.Account is not null)
             writer.WriteString("account", value.Account);
         if (value.Currency is not null)
-            writer.WriteString("currency", value.Currency);
+            writer.WriteString("currency", Code(value.Currency));
         if (value.Issuer is not null)
             writer.WriteString("issuer", value.Issuer);
         if (value.WritesType)

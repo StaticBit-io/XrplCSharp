@@ -36,7 +36,22 @@ internal sealed class UnknownMemberWalker
         _unknown = unknown;
     }
 
+    /// <summary>The options the models are read with.</summary>
+    internal JsonSerializerOptions Options => _options;
+
     internal void Unknown(string path, string member) => _unknown.Add(Join(path, member));
+
+    /// <summary>
+    /// Records a value that a converter keeps unread instead of failing, with the reason after its path.
+    /// </summary>
+    internal void Unreadable(string path, string reason)
+        => _unknown.Add(path.Length == 0 ? reason : $"{path}: {reason}");
+
+    /// <summary>
+    /// Looks inside the members that a type has a contract for, and passes over the others without a report.
+    /// </summary>
+    internal void WalkKnown(JsonElement element, Type type, string path)
+        => WalkObject(element, _options.GetTypeInfo(type), path, reportUnknown: false);
 
     internal void Walk(JsonElement element, Type type, string path)
     {
@@ -79,7 +94,7 @@ internal sealed class UnknownMemberWalker
         }
     }
 
-    private void WalkObject(JsonElement element, JsonTypeInfo info, string path)
+    private void WalkObject(JsonElement element, JsonTypeInfo info, string path, bool reportUnknown = true)
     {
         Dictionary<string, JsonPropertyInfo> properties = new(StringComparer.Ordinal);
         foreach (JsonPropertyInfo property in info.Properties)
@@ -92,7 +107,10 @@ internal sealed class UnknownMemberWalker
         foreach (JsonProperty member in element.EnumerateObject())
         {
             if (!properties.TryGetValue(member.Name, out JsonPropertyInfo? property))
-                Unknown(path, member.Name);
+            {
+                if (reportUnknown)
+                    Unknown(path, member.Name);
+            }
             else if (member.Value.ValueKind != JsonValueKind.Null)
                 WalkProperty(member.Value, property, Join(path, member.Name));
         }
@@ -106,16 +124,17 @@ internal sealed class UnknownMemberWalker
             Walk(element, property.PropertyType, path);
             return;
         }
-        if (element.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
-            return;
 
         if (converter is JsonConverterFactory factory)
             converter = factory.CreateConverter(property.PropertyType, _options)!;
+        // Before the check for scalars: a string can hold an object in hex.
         if (converter is IStrictShape shape)
         {
             shape.Walk(element, path, this);
             return;
         }
+        if (element.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array))
+            return;
         // For a nullable value type the serializer wraps the converter that the attribute names.
         object[]? named = property.AttributeProvider?.GetCustomAttributes(typeof(JsonConverterAttribute), inherit: false);
         Type? declared = named is [JsonConverterAttribute attribute, ..] ? attribute.ConverterType : null;

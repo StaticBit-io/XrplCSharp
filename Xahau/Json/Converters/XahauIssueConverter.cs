@@ -32,7 +32,7 @@ internal sealed class XahauIssueConverter : ValueConverter<XahauIssue>
     public override void Write(Utf8JsonWriter writer, XahauIssue value, JsonSerializerOptions options)
     {
         writer.WriteStartObject();
-        writer.WriteString("currency", value.Currency);
+        writer.WriteString("currency", Code(value.Currency));
         if (value.Issuer is not null)
             writer.WriteString("issuer", value.Issuer);
         writer.WriteEndObject();

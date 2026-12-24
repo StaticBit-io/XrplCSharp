@@ -40,8 +40,13 @@ namespace Xrpl.BinaryCodec
         /// <exception cref="InvalidOperationException">The bytes end before an amount, or a length prefix is not valid.</exception>
         /// <exception cref="KeyNotFoundException">The definitions have no field, type or result with a code in the bytes.</exception>
         /// <exception cref="BinaryCodecException">
-        /// A field header, an amount or a path is not valid, or objects are nested too deeply.
+        /// A field header, an amount or a path is not valid, or objects are nested too deeply. For a network other than the
+        /// XRP Ledger also: an end marker is missing or out of place, there are bytes after the end, or a field is there
+        /// twice. The message then has the place, such as <c>Memos[0].Memo</c>.
         /// </exception>
+        /// <remarks>
+        /// The codec of the XRP Ledger reads the bytes named last without an error, as it always has.
+        /// </remarks>
         public JsonNode Decode(string hex)
             => Read(hex ?? throw new ArgumentNullException(nameof(hex)));
 

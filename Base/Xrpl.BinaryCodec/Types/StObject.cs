@@ -43,6 +43,9 @@ namespace Xrpl.BinaryCodec.Types
         /// <param name="hint"></param>
         /// <returns></returns>
         /// <exception cref="InvalidOperationException">has field as null</exception>
+        /// <exception cref="BinaryCodecException">
+        /// For a network other than the XRP Ledger: the bytes are not exactly one object.
+        /// </exception>
         public static StObject FromParser(BinaryParser parser, int? hint = null)
         {
             var so = new StObject(parser.Definitions);
@@ -50,16 +53,22 @@ namespace Xrpl.BinaryCodec.Types
             {
                 hint = parser.Pos() + hint;
             }
+            bool ended = false;
             while (!parser.End(hint))
             {
                 var field = parser.ReadField();
                 if (field.Ordinal == BinarySerializer.ObjectEndMarkerCode)
                 {
+                    ended = true;
                     break;
+                }
+                if (parser.RequiresWholeObject)
+                {
+                    RequireNewField(parser, so, field);
                 }
                 var sizeHint = field.IsVlEncoded ? parser.ReadVlLength() : (int?)null;
                 ISerializedType st;
-                parser.EnterNested();
+                parser.EnterNested(field);
                 try
                 {
                     st = parser.Definitions.ReadValue(field, parser, sizeHint);
@@ -70,8 +79,30 @@ namespace Xrpl.BinaryCodec.Types
                 }
                 so.Fields[field] = st ?? throw new InvalidOperationException("Parsed " + field + " as null");
             }
+            // An object inside another one has an end marker, and the outermost one has none.
+            if (parser.RequiresWholeObject && ended == parser.IsOutermost)
+            {
+                throw new BinaryCodecException(ended
+                    ? $"There is an end marker in {parser.Place()}, which has none."
+                    : $"{parser.Place()} ends without its end marker.");
+            }
             return so;
         }
+
+        private static void RequireNewField(BinaryParser parser, StObject so, Field field)
+        {
+            if (field.Ordinal == BinarySerializer.ArrayEndMarkerCode)
+            {
+                throw new BinaryCodecException($"The end marker of an array is in {parser.Place()}, which is an object.");
+            }
+            if (so.Fields.ContainsKey(field))
+            {
+                throw new BinaryCodecException(parser.IsOutermost
+                    ? $"{field.Name} is there twice."
+                    : $"{parser.Place()}.{field.Name} is there twice.");
+            }
+        }
+
         /// <summary>
         /// Construct a STObject from a JSON object
         /// </summary>

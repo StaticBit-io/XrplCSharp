@@ -448,7 +448,7 @@ jobs:
           git config user.name "${{ github.actor }}"
           git config user.email "${{ github.actor }}@users.noreply.github.com"
           git checkout -b "$BRANCH"
-          git add .ci-config/Dockerfile.xahaud .ci-config/xahau-genesis.json Xahau/Protocol/definitions.json Xahau/Protocol/source.json
+          git add .ci-config/Dockerfile.xahaud .ci-config/xahau-genesis.json Xahau/Protocol
           git commit -m "ci(xahau): move to xahaud $NEW_RELEASE"
           git push -u origin "$BRANCH" --force
           body_file=$(mktemp)
@@ -457,6 +457,7 @@ jobs:
             printf 'Automated by the release-watch workflow: xahaud %s -> %s.\n\n' "$OLD_RELEASE" "$NEW_RELEASE"
             printf -- '- `.ci-config/Dockerfile.xahaud`: release and SHA-256 of the binary\n'
             printf -- '- `Xahau/Protocol/definitions.json`, `source.json`: read by `XahauProtocol update` from the stand of the new binary\n'
+            printf -- '- `Xahau/Protocol/transactions.json` and `xahaud/`: the table of transaction fields and the sources it is made from\n'
             printf -- '- `.ci-config/xahau-genesis.json`: regenerated from the new `source.json`\n\n'
             printf 'The amendment state and `ledgerIndex` in `source.json` come from the stand, which started from the last known mainnet amendments. definitions-watch reports how mainnet differs.\n\n'
             printf '## Verification\n\n'
