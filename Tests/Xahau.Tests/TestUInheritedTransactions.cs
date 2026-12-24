@@ -25,82 +25,82 @@ namespace Xahau.Tests
         private const string Two = "r9AD4Yzwwc5SnTV3FNfabXMJfC9eBqkqLf";
         private const string Hash = "987BF468FD2F2DC8BD69C76F58A77BFD830D71370410B65A8089FBF61573FC96";
         private const string Key = "ED63863231670C47D1E073127157F68282A908FEF376D44126961D3472B429F2F7";
-        private const string Token = $$"""{"currency":"USD","issuer":"{{One}}","value":"1.5"}""";
-        private const string Ids = $$"""["{{Hash}}"]""";
-        private const string Credentials = $$"""[{"Credential":{"Issuer":"{{One}}","CredentialType":"4B5943"}}]""";
+        private const string Token = $$$"""{"currency":"USD","issuer":"{{{One}}}","value":"1.5"}""";
+        private const string Ids = $$$"""["{{{Hash}}}"]""";
+        private const string Credentials = $$$"""[{"Credential":{"Issuer":"{{{One}}}","CredentialType":"4B5943"}}]""";
 
         /// <summary>The fields of each type, without those that every transaction has.</summary>
         private static readonly Dictionary<XahauTransactionType, string> Fields = new()
         {
-            [XahauTransactionType.Payment] = $$"""
-                "Destination":"{{One}}","Amount":{{Token}},"SendMax":"100",
-                "Paths":[[{"account":"{{Two}}","type":1},{"currency":"USD","issuer":"{{One}}","type":48}]],
-                "InvoiceID":"{{Hash}}","DestinationTag":7,"DeliverMin":{{Token}},"CredentialIDs":{{Ids}}
+            [XahauTransactionType.Payment] = $$$"""
+                "Destination":"{{{One}}}","Amount":{{{Token}}},"SendMax":"100",
+                "Paths":[[{"account":"{{{Two}}}","type":1},{"currency":"USD","issuer":"{{{One}}}","type":48}]],
+                "InvoiceID":"{{{Hash}}}","DestinationTag":7,"DeliverMin":{{{Token}}},"CredentialIDs":{{{Ids}}}
                 """,
-            [XahauTransactionType.EscrowCreate] = $$"""
-                "Destination":"{{One}}","Amount":{{Token}},"Condition":"A0258020","CancelAfter":900,"FinishAfter":800,
+            [XahauTransactionType.EscrowCreate] = $$$"""
+                "Destination":"{{{One}}}","Amount":{{{Token}}},"Condition":"A0258020","CancelAfter":900,"FinishAfter":800,
                 "DestinationTag":7
                 """,
-            [XahauTransactionType.EscrowFinish] = $$"""
-                "Owner":"{{One}}","OfferSequence":5,"EscrowID":"{{Hash}}","Fulfillment":"A0028000","Condition":"A0258020",
-                "CredentialIDs":{{Ids}}
+            [XahauTransactionType.EscrowFinish] = $$$"""
+                "Owner":"{{{One}}}","OfferSequence":5,"EscrowID":"{{{Hash}}}","Fulfillment":"A0028000","Condition":"A0258020",
+                "CredentialIDs":{{{Ids}}}
                 """,
-            [XahauTransactionType.AccountSet] = $$"""
-                "EmailHash":"98B4375E4D753221D2C6E8AAB7BD3F24","WalletLocator":"{{Hash}}","WalletSize":1,
-                "MessageKey":"{{Key}}","Domain":"6578616D706C652E636F6D","TransferRate":1005000000,"SetFlag":8,
-                "ClearFlag":3,"TickSize":5,"NFTokenMinter":"{{One}}","HookStateScale":4,"AppLoader":"7B7D"
+            [XahauTransactionType.AccountSet] = $$$"""
+                "EmailHash":"98B4375E4D753221D2C6E8AAB7BD3F24","WalletLocator":"{{{Hash}}}","WalletSize":1,
+                "MessageKey":"{{{Key}}}","Domain":"6578616D706C652E636F6D","TransferRate":1005000000,"SetFlag":8,
+                "ClearFlag":3,"TickSize":5,"NFTokenMinter":"{{{One}}}","HookStateScale":4,"AppLoader":"7B7D"
                 """,
-            [XahauTransactionType.EscrowCancel] = $$"""
-                "Owner":"{{One}}","OfferSequence":5,"EscrowID":"{{Hash}}"
+            [XahauTransactionType.EscrowCancel] = $$$"""
+                "Owner":"{{{One}}}","OfferSequence":5,"EscrowID":"{{{Hash}}}"
                 """,
-            [XahauTransactionType.SetRegularKey] = $$"""
-                "RegularKey":"{{One}}"
+            [XahauTransactionType.SetRegularKey] = $$$"""
+                "RegularKey":"{{{One}}}"
                 """,
-            [XahauTransactionType.OfferCreate] = $$"""
-                "TakerPays":"100","TakerGets":{{Token}},"Expiration":900,"OfferSequence":5,"OfferID":"{{Hash}}"
+            [XahauTransactionType.OfferCreate] = $$$"""
+                "TakerPays":"100","TakerGets":{{{Token}}},"Expiration":900,"OfferSequence":5,"OfferID":"{{{Hash}}}"
                 """,
-            [XahauTransactionType.OfferCancel] = $$"""
-                "OfferSequence":5,"OfferID":"{{Hash}}"
+            [XahauTransactionType.OfferCancel] = $$$"""
+                "OfferSequence":5,"OfferID":"{{{Hash}}}"
                 """,
             [XahauTransactionType.TicketCreate] = """
                 "TicketCount":3
                 """,
-            [XahauTransactionType.SignerListSet] = $$"""
+            [XahauTransactionType.SignerListSet] = $$$"""
                 "SignerQuorum":2,
-                "SignerEntries":[{"SignerEntry":{"Account":"{{One}}","SignerWeight":2,"WalletLocator":"{{Hash}}"}}]
+                "SignerEntries":[{"SignerEntry":{"Account":"{{{One}}}","SignerWeight":2,"WalletLocator":"{{{Hash}}}"}}]
                 """,
-            [XahauTransactionType.PaymentChannelCreate] = $$"""
-                "Destination":"{{One}}","Amount":{{Token}},"SettleDelay":60,"PublicKey":"{{Key}}","CancelAfter":900,
+            [XahauTransactionType.PaymentChannelCreate] = $$$"""
+                "Destination":"{{{One}}}","Amount":{{{Token}}},"SettleDelay":60,"PublicKey":"{{{Key}}}","CancelAfter":900,
                 "DestinationTag":7
                 """,
-            [XahauTransactionType.PaymentChannelFund] = $$"""
-                "Channel":"{{Hash}}","Amount":{{Token}},"Expiration":900
+            [XahauTransactionType.PaymentChannelFund] = $$$"""
+                "Channel":"{{{Hash}}}","Amount":{{{Token}}},"Expiration":900
                 """,
-            [XahauTransactionType.PaymentChannelClaim] = $$"""
-                "Channel":"{{Hash}}","Amount":{{Token}},"Balance":{{Token}},"Signature":"30440220","PublicKey":"{{Key}}",
-                "CredentialIDs":{{Ids}}
+            [XahauTransactionType.PaymentChannelClaim] = $$$"""
+                "Channel":"{{{Hash}}}","Amount":{{{Token}}},"Balance":{{{Token}}},"Signature":"30440220","PublicKey":"{{{Key}}}",
+                "CredentialIDs":{{{Ids}}}
                 """,
-            [XahauTransactionType.CheckCreate] = $$"""
-                "Destination":"{{One}}","SendMax":{{Token}},"Expiration":900,"DestinationTag":7,"InvoiceID":"{{Hash}}"
+            [XahauTransactionType.CheckCreate] = $$$"""
+                "Destination":"{{{One}}}","SendMax":{{{Token}}},"Expiration":900,"DestinationTag":7,"InvoiceID":"{{{Hash}}}"
                 """,
-            [XahauTransactionType.CheckCash] = $$"""
-                "CheckID":"{{Hash}}","Amount":{{Token}},"DeliverMin":"5"
+            [XahauTransactionType.CheckCash] = $$$"""
+                "CheckID":"{{{Hash}}}","Amount":{{{Token}}},"DeliverMin":"5"
                 """,
-            [XahauTransactionType.CheckCancel] = $$"""
-                "CheckID":"{{Hash}}"
+            [XahauTransactionType.CheckCancel] = $$$"""
+                "CheckID":"{{{Hash}}}"
                 """,
-            [XahauTransactionType.DepositPreauth] = $$"""
-                "Authorize":"{{One}}","Unauthorize":"{{Two}}","AuthorizeCredentials":{{Credentials}},
-                "UnauthorizeCredentials":{{Credentials}}
+            [XahauTransactionType.DepositPreauth] = $$$"""
+                "Authorize":"{{{One}}}","Unauthorize":"{{{Two}}}","AuthorizeCredentials":{{{Credentials}}},
+                "UnauthorizeCredentials":{{{Credentials}}}
                 """,
-            [XahauTransactionType.TrustSet] = $$"""
-                "LimitAmount":{{Token}},"QualityIn":1000000000,"QualityOut":990000000
+            [XahauTransactionType.TrustSet] = $$$"""
+                "LimitAmount":{{{Token}}},"QualityIn":1000000000,"QualityOut":990000000
                 """,
-            [XahauTransactionType.AccountDelete] = $$"""
-                "Destination":"{{One}}","DestinationTag":7,"CredentialIDs":{{Ids}}
+            [XahauTransactionType.AccountDelete] = $$$"""
+                "Destination":"{{{One}}}","DestinationTag":7,"CredentialIDs":{{{Ids}}}
                 """,
-            [XahauTransactionType.Clawback] = $$"""
-                "Amount":{{Token}},"Holder":"{{Two}}"
+            [XahauTransactionType.Clawback] = $$$"""
+                "Amount":{{{Token}}},"Holder":"{{{Two}}}"
                 """,
             [XahauTransactionType.OracleSet] = """
                 "OracleDocumentID":1,"Provider":"6F6E65","URI":"6F6E65","AssetClass":"63757272656E6379",
@@ -111,24 +111,24 @@ namespace Xahau.Tests
             [XahauTransactionType.OracleDelete] = """
                 "OracleDocumentID":1
                 """,
-            [XahauTransactionType.EnableAmendment] = $$"""
-                "LedgerSequence":3,"Amendment":"{{Hash}}"
+            [XahauTransactionType.EnableAmendment] = $$$"""
+                "LedgerSequence":3,"Amendment":"{{{Hash}}}"
                 """,
             [XahauTransactionType.SetFee] = """
                 "LedgerSequence":3,"BaseFee":"a","ReferenceFeeUnits":10,"ReserveBase":1000000,"ReserveIncrement":200000,
                 "BaseFeeDrops":"10","ReserveBaseDrops":"1000000","ReserveIncrementDrops":"200000"
                 """,
-            [XahauTransactionType.UNLModify] = $$"""
-                "UNLModifyDisabling":1,"LedgerSequence":3,"UNLModifyValidator":"{{Key}}"
+            [XahauTransactionType.UNLModify] = $$$"""
+                "UNLModifyDisabling":1,"LedgerSequence":3,"UNLModifyValidator":"{{{Key}}}"
                 """,
         };
 
         private static IEnumerable<object[]> Types => Fields.Keys.Select(type => new object[] { type });
 
         private static string Json(XahauTransactionType type, string fields, string more = "")
-            => $$"""
-                {"TransactionType":"{{type}}","Account":"{{Two}}","Fee":"10","Sequence":5,"SigningPubKey":"{{Key}}",
-                 {{fields}}{{more}}}
+            => $$$"""
+                {"TransactionType":"{{{type}}}","Account":"{{{Two}}}","Fee":"10","Sequence":5,"SigningPubKey":"{{{Key}}}",
+                 {{{fields}}}{{{more}}}}
                 """;
 
         [TestMethod]
@@ -162,11 +162,11 @@ namespace Xahau.Tests
         [DynamicData(nameof(Types))]
         public void TestURead_DoesNotNeedAnyFieldOfTheType(XahauTransactionType type)
         {
-            XahauTransactionResponse read = NetworkVectors.Transaction($$"""{"TransactionType":"{{type}}"}""");
+            XahauTransactionResponse read = NetworkVectors.Transaction($$$"""{"TransactionType":"{{{type}}}"}""");
 
             Assert.AreEqual($"{type}Response", read.GetType().Name, (read as XahauTransactionUnknown)?.DecodeError);
             Assert.AreEqual(
-                $$"""{"TransactionType":"{{type}}"}""", JsonSerializer.Serialize(read, XahauJsonOptions.Default));
+                $$$"""{"TransactionType":"{{{type}}}"}""", JsonSerializer.Serialize(read, XahauJsonOptions.Default));
         }
 
         [TestMethod]
@@ -216,10 +216,10 @@ namespace Xahau.Tests
         [DataRow(2, "tecPATH_PARTIAL", "", null)]
         public void TestUPayment_Delivered(int version, string result, string more, string? expected)
         {
-            string meta = $$"""{"TransactionIndex":1,"TransactionResult":"{{result}}","AffectedNodes":[]{{more}}}""";
+            string meta = $$$"""{"TransactionIndex":1,"TransactionResult":"{{{result}}}","AffectedNodes":[]{{{more}}}}""";
             string json = version == 1
-                ? $$"""{"TransactionType":"Payment","Amount":"5","meta":{{meta}}}"""
-                : $$"""{"tx_json":{"TransactionType":"Payment","DeliverMax":"5"},"meta":{{meta}}}""";
+                ? $$$"""{"TransactionType":"Payment","Amount":"5","meta":{{{meta}}}}"""
+                : $$$"""{"tx_json":{"TransactionType":"Payment","DeliverMax":"5"},"meta":{{{meta}}}}""";
 
             Assert.AreEqual(expected, Delivered(NetworkVectors.Transaction(json)));
         }
@@ -247,7 +247,7 @@ namespace Xahau.Tests
                 """{"TransactionIndex":1,"TransactionResult":"tesSUCCESS","AffectedNodes":[]}""")!);
 
             XahauTransactionResponse read =
-                NetworkVectors.Transaction($$"""{"tx_blob":"{{blob}}","meta":"{{meta}}"}""");
+                NetworkVectors.Transaction($$$"""{"tx_blob":"{{{blob}}}","meta":"{{{meta}}}"}""");
 
             Assert.AreEqual("1.5", Delivered(read));
         }
