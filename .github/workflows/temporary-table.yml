@@ -1,0 +1,29 @@
+name: TEMPORARY table of transaction fields
+
+on:
+  pull_request:
+    branches: [ feat/xahau ]
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Generate
+        run: |
+          dotnet build Tools/XahauProtocol
+          dotnet run --no-build --project Tools/XahauProtocol -- table
+          echo "TABLE-BEGIN"
+          gzip -9nc Xahau/Protocol/transactions.json | base64 -w 120
+          echo "TABLE-END"

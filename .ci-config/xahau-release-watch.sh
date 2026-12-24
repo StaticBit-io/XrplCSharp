@@ -10,7 +10,8 @@
 # latter when it is set. It writes old_release, new_release, drift (the two differ) and
 # newer (the new one is ahead) to $GITHUB_OUTPUT, or to stdout without it.
 #
-# bump rewrites Dockerfile.xahaud, Xahau/Protocol/{definitions,source}.json and
+# bump rewrites Dockerfile.xahaud, the files of Xahau/Protocol that `update` writes (definitions,
+# source.json, the table of transaction fields and the sources it is made from) and
 # xahau-genesis.json, which have to move together: TestUStandImage compares the first with
 # source.json. The order follows from `update` refusing a node of another release: the new
 # binary first runs from the current genesis file, `update` reads its protocol, the genesis
@@ -115,7 +116,8 @@ bump() {
   echo "== The new binary on the current genesis file"
   start_stand
 
-  echo "== Definitions and source.json"
+  # A new type or flag stops `update` until Tools/XahauProtocol/TransactionCategories.cs names it.
+  echo "== Definitions, source.json and the table of transaction fields"
   protocol_tool update "$NODE" "$release" 2> "$warnings" || { cat "$warnings" >&2; exit 1; }
   cat "$warnings" >&2
 
