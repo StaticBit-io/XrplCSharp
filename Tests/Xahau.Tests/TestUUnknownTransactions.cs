@@ -192,6 +192,32 @@ namespace Xahau.Tests
             }
         }
 
+        /// <summary>
+        /// An escrow of more drops than exist fails with a <c>tec</c> and stands in the ledger (<c>Escrow.cpp</c>). The codec
+        /// reads such an amount and does not write it.
+        /// </summary>
+        [TestMethod]
+        public void TestUBlob_MoreDropsThanExistAreRead()
+        {
+            string blob = XahauProtocol.Codec.Encode(JsonNode.Parse(
+                $$"""
+                {"TransactionType":"EscrowCreate","Account":"{{Sender}}","Destination":"{{Issuer}}","Amount":"1","Fee":"10",
+                 "Sequence":5,"FinishAfter":9,"SigningPubKey":""}
+                """)!).Replace("614000000000000001", "6142C68AF0BB140000", StringComparison.Ordinal);
+
+            XahauTransactionResponse read = XahauBinary.ReadTransaction(blob);
+
+            Assert.IsNull((read as XahauTransactionUnknown)?.DecodeError);
+            Assert.AreEqual(XahauTransactionType.EscrowCreate, read.TransactionType);
+            Assert.AreEqual("200000000000000000", read.Raw!.Value.GetProperty("Amount").GetString());
+            foreach (string after in new[] { "E1", "00", "E1ABCD", "2400000005" })
+            {
+                XahauTransactionUnknown unknown = Unknown(XahauBinary.ReadTransaction(blob + after));
+                Assert.IsNotNull(unknown.DecodeError, after);
+                Assert.IsNull(unknown.Raw, after);
+            }
+        }
+
         [TestMethod]
         public void TestUBlob_AnotherHashThanTheNodeSaysIsAnError()
         {
