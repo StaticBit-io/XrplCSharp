@@ -417,11 +417,11 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUOptions_StrictModeNamesEveryUnknownMemberWithItsPath()
         {
-            string json = $$"""
+            string json = $$$"""
                 {
                   "top": 1,
-                  "Amount": {"currency":"USD","issuer":"{{Issuer}}","value":"1","inAmount":{"deep":1}},
-                  "Delivered": {"currency":"USD","issuer":"{{Issuer}}","value":"1","inDelivered":1},
+                  "Amount": {"currency":"USD","issuer":"{{{Issuer}}}","value":"1","inAmount":{"deep":1}},
+                  "Delivered": {"currency":"USD","issuer":"{{{Issuer}}}","value":"1","inDelivered":1},
                   "Nested": {"Asset": {"currency":"XAH","inIssue":1}, "inNested": 1},
                   "Items": [ {}, {"inItem": [1]} ],
                   "Named": {"first": {"inNamed": 1}},
