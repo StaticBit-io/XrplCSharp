@@ -1,0 +1,166 @@
+using System;
+using System.Globalization;
+using System.Numerics;
+using System.Text.Json.Serialization;
+
+using Xahau.Json.Converters;
+
+namespace Xahau.Models.Common;
+
+/// <summary>
+/// An amount on Xahau: drops of XAH, the native currency, or a value of a token of an issuer. In JSON the first is a
+/// string and the second an object. Immutable.
+/// </summary>
+/// <remarks>
+/// <para>
+/// What the amount is follows from its form, never from the currency code: a token whose code spells <c>XRP</c> is an
+/// ordinary token here.
+/// </para>
+/// <para>
+/// <see cref="Value"/> and <see cref="Currency"/> keep the text they were made from, so that writing gives the same
+/// JSON. Equality compares what the ledger would store: the number (<c>"1"</c> equals <c>"1.0"</c> and <c>"-0"</c>
+/// equals <c>"0"</c>), the 20 bytes of the currency (three characters equal their hex form) and the issuer.
+/// </para>
+/// </remarks>
+[JsonConverter(typeof(XahauAmountConverter))]
+public sealed class XahauAmount : IEquatable<XahauAmount>
+{
+    private readonly LedgerNumber _number;
+    private readonly string _currencyBytes;
+
+    private XahauAmount(string currency, string currencyBytes, string? issuer, string value, LedgerNumber number)
+    {
+        Currency = currency;
+        _currencyBytes = currencyBytes;
+        Issuer = issuer;
+        Value = value;
+        _number = number;
+    }
+
+    /// <summary>Whether this is an amount of XAH.</summary>
+    public bool IsNative => Issuer is null;
+
+    /// <summary><c>XAH</c>, or the currency code of the token: three characters or 40 hex digits.</summary>
+    public string Currency { get; }
+
+    /// <summary>The issuer of the token; <c>null</c> for XAH.</summary>
+    public string? Issuer { get; }
+
+    /// <summary>
+    /// The number as text: whole drops for XAH, otherwise the value of the token, which may be in scientific form.
+    /// Either may be negative, as in metadata.
+    /// </summary>
+    public string Value { get; }
+
+    /// <summary>An amount of XAH.</summary>
+    /// <param name="drops">Drops, one XAH being 1,000,000 of them.</param>
+    /// <exception cref="ArgumentOutOfRangeException">More than 100,000,000,000,000,000 drops either way.</exception>
+    public static XahauAmount Native(long drops)
+    {
+        if (drops is > LedgerText.MaxDrops or < -LedgerText.MaxDrops)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(drops), drops, $"There are at most {LedgerText.MaxDrops} drops either way.");
+        }
+        return FromDrops(drops.ToString(CultureInfo.InvariantCulture), drops);
+    }
+
+    /// <summary>An amount of a token.</summary>
+    /// <param name="currency">Three characters or 40 hex digits, and not XAH.</param>
+    /// <param name="issuer">The classic address of the issuer.</param>
+    /// <param name="value">
+    /// The number, with at most 16 significant digits. Written with 16 digits its exponent is from -96 to 80.
+    /// </param>
+    /// <exception cref="ArgumentException">
+    /// The currency is XAH or is not a currency code, the issuer is not an account or is the zero account, or the
+    /// value is not a number that a token amount can hold.
+    /// </exception>
+    public static XahauAmount Issued(string currency, string issuer, string value)
+    {
+        string bytes = LedgerText.CurrencyBytes(currency);
+        if (LedgerText.IsNativeCurrency(bytes))
+        {
+            throw new ArgumentException(
+                "XAH is the native currency: an amount of it has no issuer and is a string of drops.", nameof(currency));
+        }
+        LedgerText.CheckIssuer(issuer);
+        return new XahauAmount(currency, bytes, issuer, value, LedgerText.ParseIssued(value));
+    }
+
+    /// <summary>Reads the JSON string form, which is drops of XAH.</summary>
+    internal static XahauAmount Drops(string value)
+    {
+        long drops = LedgerText.ParseDrops(value);
+        return FromDrops(value, drops);
+    }
+
+    private static XahauAmount FromDrops(string text, long drops)
+    {
+        ulong mantissa = (ulong)Math.Abs(drops);
+        int exponent = 0;
+        while (mantissa != 0 && mantissa % 10 == 0)
+        {
+            mantissa /= 10;
+            exponent++;
+        }
+        LedgerNumber number = new(drops < 0, mantissa, exponent);
+        return new XahauAmount(
+            LedgerText.NativeCode, LedgerText.CurrencyBytes(LedgerText.NativeCode), null, text, number);
+    }
+
+    /// <summary>Gives the drops of an amount of XAH.</summary>
+    /// <returns><c>false</c> for a token, which has no drops.</returns>
+    public bool TryGetDrops(out long drops)
+    {
+        drops = IsNative ? long.Parse(Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture) : 0;
+        return IsNative;
+    }
+
+    /// <summary>Gives the number as a <see cref="decimal"/>: drops for XAH, the value for a token.</summary>
+    /// <remarks>
+    /// Never rounds. A token value reaches about 9.999999999999999e95 and down to 1e-81, while
+    /// <see cref="decimal"/> ends near 7.9e28 and has 28 decimal places.
+    /// </remarks>
+    /// <returns>
+    /// <c>false</c>, with <paramref name="value"/> zero, when the number does not fit without loss. <see cref="Value"/>
+    /// has it then.
+    /// </returns>
+    public bool TryGetDecimal(out decimal value)
+    {
+        value = 0;
+        int scale = Math.Max(0, -_number.Exponent);
+        if (scale > 28 || _number.Exponent > 28)
+            return false;
+
+        BigInteger mantissa = _number.Mantissa * BigInteger.Pow(10, Math.Max(0, _number.Exponent));
+        if (mantissa > (BigInteger)decimal.MaxValue)
+            return false;
+
+        int[] bits = decimal.GetBits((decimal)mantissa);
+        value = new decimal(bits[0], bits[1], bits[2], _number.Negative, (byte)scale);
+        return true;
+    }
+
+    /// <inheritdoc />
+    public bool Equals(XahauAmount? other)
+        => other is not null
+            && IsNative == other.IsNative
+            && Issuer == other.Issuer
+            && _currencyBytes == other._currencyBytes
+            && _number == other._number;
+
+    /// <inheritdoc />
+    public override bool Equals(object? obj) => Equals(obj as XahauAmount);
+
+    /// <inheritdoc />
+    public override int GetHashCode() => HashCode.Combine(Issuer, _currencyBytes, _number);
+
+    /// <summary>Whether two amounts are equal.</summary>
+    public static bool operator ==(XahauAmount? left, XahauAmount? right) => Equals(left, right);
+
+    /// <summary>Whether two amounts differ.</summary>
+    public static bool operator !=(XahauAmount? left, XahauAmount? right) => !Equals(left, right);
+
+    /// <summary>The number and what it counts, with the texts as they are.</summary>
+    public override string ToString() => IsNative ? $"{Value} drops of XAH" : $"{Value} {Currency}/{Issuer}";
+}
