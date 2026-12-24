@@ -270,27 +270,35 @@ namespace Xrpl.Core
             CancellationToken cancellationToken) =>
             Register(id, message, command, resultType, isCoreRequest: false, timeout, cancellationToken);
 
-        // The session the transport prepares a request for, while the library's code for that runs. It is
-        // synchronous, so the thread says which one it is. An entry has to be in the table with its
-        // session from the first moment: a late frame of a retired socket can carry a reused id.
+        // The session the transport prepares a request for, while the library's code for that runs, and the
+        // table it goes into: that code can call an application, which may register a request of its own
+        // elsewhere. The code is synchronous, so the thread says which session it is. An entry has to be in the
+        // table with its session from the first moment: a late frame of a retired socket can carry a
+        // reused id.
         [ThreadStatic]
-        private static long? _preparedFor;
+        private static (LedgerRequestManager Manager, long? SessionId) _preparing;
 
         /// <summary>
-        /// Runs <paramref name="create"/>; what it registers is bound to <paramref name="sessionId"/>.
+        /// Runs <paramref name="create"/>; what it registers here is bound to <paramref name="sessionId"/>.
         /// </summary>
-        internal static PendingRequest PrepareFor(long? sessionId, Func<PendingRequest> create)
+        internal PendingRequest PrepareFor(long? sessionId, Func<PendingRequest> create)
         {
-            long? before = _preparedFor;
-            _preparedFor = sessionId;
+            (LedgerRequestManager, long?) before = _preparing;
+            _preparing = (this, sessionId);
+            PendingRequest request;
             try
             {
-                return create();
+                request = create();
             }
             finally
             {
-                _preparedFor = before;
+                _preparing = before;
             }
+
+            // Registered on another thread, against the contract, or in a table that a user has put in
+            // the place of this one. Late, but before anything is written.
+            request.Entry.SessionId ??= sessionId;
+            return request;
         }
 
         /// <summary>
@@ -353,7 +361,7 @@ namespace Xrpl.Core
             taskInfo.RemoveUponCompletion = true;
             taskInfo.Type = resultType;
             taskInfo.IsCoreRequest = isCoreRequest;
-            taskInfo.SessionId = _preparedFor;
+            taskInfo.SessionId = ReferenceEquals(_preparing.Manager, this) ? _preparing.SessionId : null;
 
             if (!promisesAwaitingResponse.TryAdd(id, taskInfo))
             {

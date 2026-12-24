@@ -1078,19 +1078,19 @@ namespace Xrpl.Tests.ClientLib
             options.HealthCheckInterval = TimeSpan.FromMilliseconds(10);
             AdmittingConnection connection = new AdmittingConnection(node.Url, AskWithFence, options);
             Observed<string> log = Record(connection);
-
-            // Its continuations run inside SetResult, so the client is done with the handler after it.
-            TaskCompletionSource slow = new TaskCompletionSource();
+            TaskCompletionSource slow = NewGate();
             int handled = 0;
             connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? slow.Task : Task.CompletedTask;
             Task connect = connection.Connect(CancellationToken.None);
             await AdmitAsync(await node.SessionAsync(0));
             await Within(connect);
+            ConnectionSession lost = connection.NewestSession;
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession next = await node.SessionAsync(1);
             NodeRequest question = await next.ReceivedAsync("server_info");
 
             slow.SetResult();
+            await Within(lost.Opening);
 
             Assert.IsFalse(connection.IsPingTimerRunning);
             await next.AnswerAsync(question, RightNetwork);
@@ -1303,9 +1303,7 @@ namespace Xrpl.Tests.ClientLib
             AdmittingConnection connection = new AdmittingConnection(node.Url, step: null, options) { requestManager = manager };
             TaskCompletionSource verdict = NewGate();
             TaskCompletionSource handler = NewGate();
-
-            // The rest of the close runs inside SetResult.
-            TaskCompletionSource closing = new TaskCompletionSource();
+            TaskCompletionSource closing = NewGate();
             if (way == "rejected")
             {
                 connection.Step = async (session, token) =>
@@ -1330,6 +1328,7 @@ namespace Xrpl.Tests.ClientLib
             Task connect = connection.Connect(CancellationToken.None);
             _ = connect.ContinueWith(task => task.Exception, TaskScheduler.Default);
             NodeSession first = await node.SessionAsync(0);
+            ConnectionSession opened = connection.NewestSession;
             if (way is not ("rejected" or "handler failed for the last time"))
             {
                 await Within(connect);
@@ -1395,11 +1394,21 @@ namespace Xrpl.Tests.ClientLib
             string[] events = expected.Split(' ');
             string before = way == "disconnect" ? events[^1] : events[^(events[^1].StartsWith("ended", StringComparison.Ordinal) ? 3 : 2)];
             await log.WaitAsync(entry => entry == before, from: from);
+            ConnectionSession last = connection.NewestSession;
+            WebSocketClient[] sockets = { opened.Socket, last.Socket };
             await Within(connection.Disconnect());
             await log.WaitAsync(entry => entry == events[^1], from: from);
             await log.WaitAsync(IsDisconnect, occurrence: disconnects, from: from);
             closing.SetResult();
             manager.Release.TrySetResult();
+
+            // Nothing of either connection is left to announce anything: what followed the opening is done,
+            // and so are the receive loops, which wait for the callbacks of the close.
+            await Within(Task.WhenAll(opened.Opening, last.Opening));
+            foreach (WebSocketClient socket in sockets)
+            {
+                await Within(socket.DisconnectAsync());
+            }
 
             string[] order = log.Items.Skip(from).ToArray();
             CollectionAssert.AreEqual(events, order.Where(entry => !IsDisconnect(entry)).ToArray(), string.Join(" ", order));
@@ -1542,6 +1551,7 @@ namespace Xrpl.Tests.ClientLib
             using ScriptedNode node = new ScriptedNode((session, request) =>
                 session.Index == 0 ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
             AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
+            Observed<string> log = Record(connection);
             await Within(connection.Connect(CancellationToken.None));
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession lost = await node.SessionAsync(1);
@@ -1554,7 +1564,9 @@ namespace Xrpl.Tests.ClientLib
 
             NodeSession next = await node.SessionAsync(2);
             await next.ReceivedAsync("server_info");
-            await TestUReplacedSocket.WaitUntilAsync(() => question is not null);
+
+            // Raised after the close has rejected what it rejects.
+            await log.WaitAsync(entry => entry == "disconnect", occurrence: 2);
             await next.AnswerAsync(question!, RightNetwork);
             await Within(connection.WaitForConnectionAsync());
             Assert.AreEqual(3, node.Sessions.Items.Count);
@@ -1735,18 +1747,18 @@ namespace Xrpl.Tests.ClientLib
             using ScriptedNode node = new ScriptedNode((session, request) =>
                 session.Index == 0 ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
             AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
-
-            // Its continuations run inside SetException, so all that follows the failure is done after it.
-            TaskCompletionSource handler = new TaskCompletionSource();
+            TaskCompletionSource handler = NewGate();
             int handled = 0;
             connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? handler.Task : Task.CompletedTask;
             await Within(connection.Connect(CancellationToken.None));
+            ConnectionSession lost = connection.NewestSession;
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession next = await node.SessionAsync(1);
             NodeRequest question = await next.ReceivedAsync("server_info");
             Task waiter = connection.connectionManager.AwaitConnection();
 
             handler.SetException(new InvalidOperationException("handler"));
+            await Within(lost.Opening);
 
             await next.AnswerAsync(question, RightNetwork);
             await Within(waiter);

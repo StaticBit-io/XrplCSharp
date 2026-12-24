@@ -124,7 +124,7 @@ public abstract partial class LedgerConnection
     /// or with what the operation that ended it told the pending requests.
     /// </remarks>
     /// <param name="create">
-    /// Registers the request. It gets the options as they are after the wait, read once: the admin
+    /// Registers the request, on the thread it is called on. It gets the options as they are after the wait, read once: the admin
     /// credentials and the default timeout have to come from this object, not from
     /// <see cref="CoreOptions"/>, which another thread can replace meanwhile together with the server.
     /// They are the options of the session the request is written on.

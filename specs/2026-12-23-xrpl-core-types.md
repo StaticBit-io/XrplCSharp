@@ -609,12 +609,14 @@ public abstract partial class LedgerConnection
   and writing: the caller is told "failed", and a `submit` still goes out, to the new server.
 - A request of `CoreSendAsync` stands in the table with its session from the first moment, not only after `create` or at the write:
   until then it would count as bound to none, and a late frame of the old socket with the same id could complete it. The core tells
-  the manager for which session `create` runs on this thread. A request registered through public `CreateRequest` stays bound to none. `CoreHandleFrame` looks an id up once
+  the manager for which session `create` runs on this thread, so `create` registers on the thread it is called on. If it does not, the
+  entry is bound after `create`. A request registered through public `CreateRequest` stays bound to none. `CoreHandleFrame` looks an id up once
   and completes or rejects exactly the entry it checked, not whatever stands under the id a moment later.
 - The end of a session makes its socket refuse every message whose write has not begun, in the same critical section. Between the
   look at that mark and the write there are a few instructions without a lock, as before.
 - A close rejects the requests of its own session always, whoever owns the connection by then, and those bound to none only if its
-  session was the newest one.
+  session is the newest one at that moment. A close for good also ends the callers of `AwaitConnection`, with the exception other
+  waiters get.
 - **Two visible changes for XRPL**, both in `CHANGES.md`. A request that passed the check on session A and is registered after a server
   switch has rejected what was pending fails with `DisconnectedException`; before, it was written to session B. A close for good ends a
   reconnect that is still running; before, the client announced `ClosedPermanently` and dialled again.
@@ -629,7 +631,9 @@ public abstract partial class LedgerConnection
 3. A handshake that completes after the attempt timer has given it up is ignored. Before, `OnConnected` was raised for the cancelled socket.
 4. A late close does not touch the requests, the ping timer, the message queue or the state of the next session.
 5. A second `Connect()` between the handshake and the admission starts a new connection, as one during the handshake does. Before, it
-   found the open socket and returned.
+   found the open socket and returned. In the same moment a request does not count the open socket as a connection either: with
+   `RequestFailurePolicy.ImmediateFail` it is refused with `RequestRefusedException`, and with `WaitForConnection` it waits for the
+   admission. Before, it was sent.
 6. The requests of a session that an attempt timer or the reconnect loop has retired are rejected at once. Before, they waited for
    their timeout.
 7. A message that waits behind an earlier write when its session ends is not written any more, and the health check leaves a socket

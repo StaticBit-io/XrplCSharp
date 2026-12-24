@@ -175,10 +175,27 @@ public abstract partial class LedgerConnection
 
     private async Task<object> SendPreparedAsync(Func<TransportOptions, PendingRequest> create, RequestTarget target)
     {
-        PendingRequest request = LedgerRequestManager.PrepareFor(target.Session?.SessionId, () => create(target.Options));
+        PendingRequest request = CoreRequests.PrepareFor(target.Session?.SessionId, () => create(target.Options));
         SendOrReject(request, target);
 
         return await request.Promise;
+    }
+
+    /// <summary>
+    /// Rejects the requests of a session that has ended, and those bound to none if no other session has
+    /// come after it. That is decided here and not when the session ended: the next one may have been
+    /// opened since, and such requests are its own by now.
+    /// </summary>
+    private void RejectRequestsOf(ConnectionSession session, Exception error)
+    {
+        LedgerRequestManager requests = CoreRequests;
+        lock (_transitionLock)
+        {
+            requests.RejectSession(
+                session.SessionId,
+                error,
+                andUnbound: Owns(session.Generation) && IsNewestLocked(session));
+        }
     }
 
     /// <summary>

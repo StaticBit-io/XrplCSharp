@@ -247,6 +247,11 @@ namespace Xrpl.Client.Exceptions
     /// <summary>
     /// Exception thrown when xrpl.js has disconnected from rippled server.
     /// </summary>
+    /// <remarks>
+    /// A request that failed with it may have reached the node all the same: the connection can end
+    /// after the write and before the answer. After a <c>submit</c>, look the transaction up by its hash
+    /// before you send another one.
+    /// </remarks>
     public class DisconnectedException : XrplException
     {
         public DisconnectedException(string message) : base(message)

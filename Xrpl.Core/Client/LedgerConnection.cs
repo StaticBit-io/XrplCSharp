@@ -1088,6 +1088,13 @@ public abstract partial class LedgerConnection
                 {
                     _stoppedGeneration = announcingGeneration;
                     _stoppedReason = stopReason;
+
+                    // No session comes after this one, and only a session releases these callers. The other
+                    // endings reject them on their own way.
+                    if (stopReason == ConnectionStopReason.ClosedPermanently)
+                    {
+                        CoreWaiters.RejectAllAwaiting(StoppedBecauseLocked()!);
+                    }
                 }
                 else if (newState == XrpConnectionState.Connected)
                 {
@@ -2052,6 +2059,10 @@ public abstract partial class LedgerConnection
                 catch (Exception ex)
                 {
                     Debug.WriteLine($"{DateTime.Now}OnConnect callback error: {ex.Message}");
+                }
+                finally
+                {
+                    capturedSession.MarkOpeningDone();
                 }
             });
 
@@ -3484,7 +3495,7 @@ public abstract partial class LedgerConnection
         // The handler failed and the client will try again: for the request that died with the
         // connection this is a rebuild, not "the handler is broken" - that answer belongs to the
         // terminal branch above, which gives up.
-        CoreRequests.RejectSession(failedSession.SessionId, SweptBy(ConnectionTransitionKind.Reconnect, url), andUnbound: true);
+        RejectRequestsOf(failedSession, SweptBy(ConnectionTransitionKind.Reconnect, url));
         await AwaitMessageProcessorExitAsync(detachedProcessor.task, detachedProcessor.cts);
         await WaitForPingToFinishAsync();
 
@@ -3654,12 +3665,11 @@ public abstract partial class LedgerConnection
         Exception closed = intentionalDisconnect || isNetworkDrop
             ? new OperationCanceledException("Connection was intentionally closed.")
             : new DisconnectedException($"websocket was closed, code: {code}, reason: {userMessage}");
-        bool owned = Owns(closingGeneration);
         if (closingSession != null)
         {
-            CoreRequests.RejectSession(closingSession.SessionId, closed, andUnbound: owned && wasNewest);
+            RejectRequestsOf(closingSession, closed);
         }
-        else if (owned)
+        else if (Owns(closingGeneration))
         {
             CoreRequests.RejectAll(closed);
         }
@@ -3880,39 +3890,38 @@ public abstract partial class LedgerConnection
             // The health check starts this loop when its own wait is over, and the session it has opened
             // may still wait for its verdict. That attempt is not over, so nothing is counted yet,
             // and above all nothing is declared exhausted.
-            Task verdict = WaitForVerdictAsync(ct);
-            if (!verdict.IsCompletedSuccessfully)
+            try
             {
-                try
-                {
-                    await verdict;
-                }
-                catch (OperationCanceledException)
+                await WaitForVerdictAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+
+            // Asked whether there was something to wait for or not: the verdict can have come before this
+            // loop got to run, and counting on over a client that is connected would end in
+            // ReconnectExhausted. A node that has closed the connection for good ends the loop too.
+            CancellationTokenSource? notNeeded = null;
+            bool over;
+            lock (_transitionLock)
+            {
+                if (!Owns(generation))
                 {
                     break;
                 }
 
-                CancellationTokenSource? notNeeded = null;
-                bool over;
-                lock (_transitionLock)
-                {
-                    if (!Owns(generation))
-                    {
-                        break;
-                    }
-
-                    over = ShouldBeConnected() || _closedForGoodGeneration == generation;
-                    if (over)
-                    {
-                        notNeeded = ReleaseReconnectLoopLocked(ownCts);
-                    }
-                }
-
+                over = ShouldBeConnected() || _closedForGoodGeneration == generation;
                 if (over)
                 {
-                    notNeeded?.Dispose();
-                    return;
+                    notNeeded = ReleaseReconnectLoopLocked(ownCts);
                 }
+            }
+
+            if (over)
+            {
+                notNeeded?.Dispose();
+                return;
             }
 
             _reconnectAttempts++;
@@ -4046,10 +4055,10 @@ public abstract partial class LedgerConnection
 
                 await ConnectCoreAsync(generation, ct);
 
-                // An open socket is not a success yet. Releasing the claim here would make every
-                // attempt the first one, and a node that never answers would be tried forever.
-                await WaitForVerdictAsync(ct);
-
+                // An open socket is not a success yet: the head of the loop waits for the verdict. Releasing
+                // the claim here would make every attempt the first one, and a node that never answers
+                // would be tried forever.
+                //
                 // Release under the lock, with the socket re-checked under the same lock. This is
                 // the window OnceClose used to fall into: the loop saw an open socket, broke out,
                 // and a close processed before its task completed saw a running loop that was

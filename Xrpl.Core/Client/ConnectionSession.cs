@@ -59,6 +59,9 @@ namespace Xrpl.Client
         private readonly TaskCompletionSource<bool> _settled =
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        private readonly TaskCompletionSource<bool> _opening =
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly TaskCompletionSource<bool> _ended =
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -89,6 +92,15 @@ namespace Xrpl.Client
         /// and what had to be announced before the next attempt is announced.
         /// </summary>
         public Task Settled => _settled.Task;
+
+        /// <summary>
+        /// Completes when all that follows the opening of the socket is done, the <c>OnConnected</c>
+        /// handler and what comes after it included. For tests.
+        /// </summary>
+        public Task Opening => _opening.Task;
+
+        /// <summary>Records that.</summary>
+        public void MarkOpeningDone() => _opening.TrySetResult(true);
 
         /// <summary>Completes when the session ends.</summary>
         public Task Ended => _ended.Task;
