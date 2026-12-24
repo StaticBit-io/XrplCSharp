@@ -21,6 +21,7 @@ rm -rf "$work"
 dotnet publish Xrpl/Xrpl.csproj -c Release -f net10.0 -o "$repo" "$@"
 dotnet build Tests/PublishedConsumer/PublishedConsumer.csproj -c Release -o "$app" "$@"
 
+dotnet "$app/PublishedConsumer.dll" || true
 echo "Published assemblies, before the swap:"
 (cd "$app" && sha256sum Xrpl*.dll)
 
