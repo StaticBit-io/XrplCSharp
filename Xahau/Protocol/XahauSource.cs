@@ -15,7 +15,10 @@ namespace Xahau.Protocol;
 /// <param name="BinarySha256">SHA-256 of the release binary.</param>
 /// <param name="DefinitionsSha256">SHA-256 of <c>definitions.json</c> in the form of <see cref="Canonical"/>.</param>
 /// <param name="NodeHash">The <c>hash</c> of the node's <c>server_definitions</c> answer. It covers the amendments too.</param>
-/// <param name="LedgerIndex">Validated ledger the amendments were read at.</param>
+/// <param name="LedgerIndex">
+/// Validated ledger of the node that answered, at which the amendments were read. It is a mainnet index only when
+/// <c>update</c> ran against mainnet; the release watch runs it against the stand.
+/// </param>
 /// <param name="Amendments">Every amendment the node listed.</param>
 internal sealed record XahauSource(string Release, string Commit, string BinarySha256, string DefinitionsSha256,
     string NodeHash, uint LedgerIndex, IReadOnlyList<XahauAmendment> Amendments)

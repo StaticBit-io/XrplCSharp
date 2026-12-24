@@ -28,6 +28,26 @@ For a stand on other ports, set both variables. They must point to the same node
 - Do not take every refusal as final. The node tries a transaction it refused with a `ter`, `tef` or `tel` code again in the next five ledgers.
 - Raise the number in `.ci-config/xahau-expected-tests.txt`. The CI job fails until it matches.
 
+### Hooks
+
+`HookFixtures.InstallAsync` puts one of the hooks in `Fixtures/Hooks` on an account: `HookFixture.Accept`, `Reject` or `State`. See [their README](../Fixtures/Hooks/README.md) for what they do and how they are built.
+
+### Proofs for Import
+
+`XpopFixtures.Create` makes a proof (XPOP) at the time of the test, so nothing in the repository expires. Pass it a signed XRP Ledger transaction from `XpopFixtures.Sign`, and use the result as the `Blob` of an `Import`:
+
+- `OperationLimit` must be the network ID of the stand, 21337. The transaction must not have a `NetworkID`, because that of the XRP Ledger is 0.
+- The same key must sign the transaction and the `Import`.
+- `Fee` must be above zero, and `Sequence` above that of the account's previous import.
+
+The validators and the publisher of their list are invented. Their keys are public test keys, derived in `Tools/XahauXpop/TestKeys.cs`. Only the stand trusts the publisher, through `.ci-config/xahaud-validators.txt`. Never add this key to another node.
+
+To get a proof as a file, run `dotnet run --project Tools/XahauXpop -- create <transaction.json> tesSUCCESS --seed <seed>`.
+
+Sign only with throwaway seeds of the stand, both here and with `XpopFixtures.Sign`. The inner transaction is a real XRP Ledger transaction, and anyone who has the proof can read it. If the account exists on XRPL mainnet, the transaction is valid there too.
+
+Almost every fault in a proof gives `temMALFORMED`. To test for one of them, look for its message with `XahauStand.LogAsync` as well. It returns `null` when `XAHAU_TEST_NODE_URL` is set.
+
 ## Expected tests
 
 The CI job `integration-xahau` compares its results with `.ci-config/xahau-expected-tests.txt`. The number of tests that ran must be exactly the one in the file: fewer means that tests got lost, and more means that the number has to be raised. A test that is skipped or inconclusive must be listed there with a reason, and its line must be removed when the test runs again. Without this check, a filter that matches nothing or a stand without an amendment would pass.

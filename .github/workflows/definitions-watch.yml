@@ -1,5 +1,21 @@
 name: Definitions Watch
 
+# Two watchers, one job each, so that a failure of one neither hides nor stops the other:
+# `watch` for rippled (described below) and `xahau` for xahaud.
+#
+# `xahau` compares Xahau/Protocol with https://xahau.network and with the stand of the
+# pinned release: every section of server_definitions, and the amendments by id. A
+# difference makes the job red and opens or comments the issue labelled xahau-definitions.
+# The testnet is not watched: it runs another build.
+#
+# Inputs of a run started by hand:
+#   target     which of the two runs
+#   dry_run    no issue, comment or label
+#   xrpl_without_field, xahau_without_field
+#              a field removed from the definitions file before the comparison
+#   xahau_without_amendment
+#              an amendment removed from source.json before the comparison
+# Any of the last three forces a dry run: an altered file must never be reported.
 # Weekly check that the SDK's definitions.json matches a rippled DEVELOP node's
 # server_definitions. Public networks (devnet/testnet/mainnet) all lag develop,
 # so this queries the nightly stand — a pinned xrpld `develop` build — where a
@@ -15,6 +31,25 @@ on:
   schedule:
     - cron: '0 7 * * 1' # Mondays 07:00 UTC (one hour after protocol-watch)
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which watcher to run'
+        type: choice
+        options: [all, xrpl, xahau]
+        default: all
+      dry_run:
+        description: 'Write no issue'
+        type: boolean
+        default: false
+      xrpl_without_field:
+        description: 'XRPL: compare a definitions file without this field (forces a dry run)'
+        type: string
+      xahau_without_field:
+        description: 'Xahau: compare a definitions file without this field (forces a dry run)'
+        type: string
+      xahau_without_amendment:
+        description: 'Xahau: compare a source.json without this amendment (forces a dry run)'
+        type: string
 
 permissions:
   contents: read
@@ -25,6 +60,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # A scheduled run has no inputs, so this is false there.
+  DRY_RUN: >-
+    ${{ inputs.dry_run == true || inputs.xrpl_without_field != ''
+    || inputs.xahau_without_field != '' || inputs.xahau_without_amendment != '' }}
+  XAHAU_ISSUE_TITLE: 'Definitions watch: xahaud'
+  XAHAU_ISSUE_LABEL: xahau-definitions
   # SDK 11 builds the net11.0 target; SDK 10 brings the runtime the net10.0 tests run on.
   DOTNET_VERSION: |
     10.0.x
@@ -32,6 +73,8 @@ env:
 
 jobs:
   watch:
+    # True on schedule too, where there is no target.
+    if: inputs.target != 'xahau'
     runs-on: ubuntu-latest
     # Cold nightly image build + readiness wait + diff finishes in minutes;
     # cap well under the 360-min default so a hung build can't hold a runner.
@@ -70,8 +113,146 @@ jobs:
       # develop (red); 2 tool error, e.g. stand not reachable (red). The diff
       # table is printed to this step's log so the cause is visible.
       - name: Diff definitions.json against develop
-        run: dotnet run --project Tools/GenerateEnums -- diff http://localhost:5005
+        env:
+          WITHOUT_FIELD: ${{ inputs.xrpl_without_field }}
+        run: |
+          set -euo pipefail
+          altered=()
+          if [ -n "$WITHOUT_FIELD" ]; then
+            python3 .ci-config/remove-definitions-entry.py field "$WITHOUT_FIELD" \
+              Base/Xrpl.BinaryCodec/Enums/definitions.json "$RUNNER_TEMP/definitions.json"
+            altered=(--definitions "$RUNNER_TEMP/definitions.json")
+          fi
+          dotnet run --project Tools/GenerateEnums -- diff http://localhost:5005 "${altered[@]}"
 
       - name: Stop rippled develop stand
         if: always()
         run: docker compose -f .ci-config/docker-compose.batchv11.yml down
+
+  xahau:
+    if: inputs.target != 'xrpl'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          persist-credentials: false
+
+      # In place: this checkout is thrown away with the runner, and never pushed.
+      - name: Alter the files to compare (dry run)
+        id: alter
+        if: inputs.xahau_without_field != '' || inputs.xahau_without_amendment != ''
+        env:
+          WITHOUT_FIELD: ${{ inputs.xahau_without_field }}
+          WITHOUT_AMENDMENT: ${{ inputs.xahau_without_amendment }}
+        run: |
+          set -euo pipefail
+          if [ -n "$WITHOUT_FIELD" ]; then
+            python3 .ci-config/remove-definitions-entry.py field "$WITHOUT_FIELD" \
+              Xahau/Protocol/definitions.json Xahau/Protocol/definitions.json
+          fi
+          if [ -n "$WITHOUT_AMENDMENT" ]; then
+            python3 .ci-config/remove-definitions-entry.py amendment "$WITHOUT_AMENDMENT" \
+              Xahau/Protocol/source.json Xahau/Protocol/source.json
+          fi
+
+      # The steps that can hang have limits below the job's: a step that times out fails and is
+      # reported, a job that times out is cancelled and says nothing.
+      - name: Use .NET ${{ env.DOTNET_VERSION }}
+        id: dotnet
+        timeout-minutes: 3
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Build the protocol tool
+        id: build
+        timeout-minutes: 6
+        run: dotnet build Tools/XahauProtocol
+
+      # server_definitions is the same from the first ledger on, so answering is enough.
+      - name: Start xahaud stand
+        id: stand
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          docker compose -f .ci-config/docker-compose.xahau.yml up -d --build
+          for i in $(seq 1 30); do
+            if curl -sf --max-time 5 http://127.0.0.1:5105/ -d '{"method":"server_info"}' > /dev/null 2>&1; then
+              echo "xahaud stand is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::xahaud stand did not become ready"
+          docker compose -f .ci-config/docker-compose.xahau.yml logs --no-color --tail 200 xahaud
+          exit 1
+
+      # diff exit codes: 0 in sync; 1 difference; 2 tool error. Both nodes are compared even
+      # when one of them differs or does not answer, the stand failing to start included.
+      - name: Diff against mainnet and the stand
+        id: diff
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 4
+        run: |
+          report="$RUNNER_TEMP/xahau-diff.txt"
+          status=0
+          for url in https://xahau.network http://127.0.0.1:5105; do
+            code=0
+            out=$(dotnet run --no-build --project Tools/XahauProtocol -- diff "$url" 2>&1) || code=$?
+            printf '== %s (exit %s)\n%s\n' "$url" "$code" "$out" | tee -a "$report"
+            if [ "$code" -gt "$status" ]; then status=$code; fi
+          done
+          exit "$status"
+
+      - name: Notify on tracking issue
+        if: failure() && env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/xahau-diff.txt"
+          step=$(jq -r '[to_entries[] | select(.value.outcome == "failure") | .key][0] // "unknown"' <<< "$STEPS")
+          if [ ! -s "$report" ]; then
+            echo "The run failed before the comparison, at step $step." > "$report"
+          fi
+          number=$(gh issue list --repo "$REPO" --label "$XAHAU_ISSUE_LABEL" --state open \
+            --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            gh label create "$XAHAU_ISSUE_LABEL" --repo "$REPO" \
+              --description "xahaud protocol definitions and amendments tracking" --color 5319e7 2>/dev/null || true
+            number=$(gh issue create --repo "$REPO" --title "$XAHAU_ISSUE_TITLE" --label "$XAHAU_ISSUE_LABEL" \
+              --body "Automated notifications from the definitions-watch workflow (.github/workflows/definitions-watch.yml)." \
+              | grep -oE '[0-9]+$')
+          fi
+          # A report equal to the latest comment is not repeated, so a drift that waits for a
+          # release does not post weekly; one that returns after another report is posted again.
+          marker="<!-- xahau-definitions:$(sha256sum "$report" | cut -c1-16) -->"
+          last_id=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].id' | tail -1)
+          last=""
+          if [ -n "$last_id" ]; then
+            last=$(gh api "repos/$REPO/issues/comments/$last_id" --jq .body)
+          fi
+          if grep -qF "$marker" <<< "$last"; then
+            echo "The latest comment is this report already."
+            exit 0
+          fi
+          body="$RUNNER_TEMP/comment.md"
+          {
+            printf '%s\nXahau definitions watch failed: %s\n\n```\n' "$marker" "$RUN_URL"
+            # Names come from a public node: kept inside the code block.
+            head -c 50000 "$report" | tr -d '`'
+            printf '\n```\n'
+          } > "$body"
+          gh issue comment "$number" --repo "$REPO" --body-file "$body"
+
+      - name: Stop xahaud stand
+        if: always()
+        run: docker compose -f .ci-config/docker-compose.xahau.yml down
