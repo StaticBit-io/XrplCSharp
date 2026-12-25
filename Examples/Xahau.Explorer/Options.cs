@@ -9,7 +9,7 @@ namespace Xahau.Examples.Explorer;
 internal sealed record Options
 {
     internal const string Usage = """
-        Reads ledgers of Xahau and reports everything the library could not read.
+        Reads ledgers of Xahau in strict mode and reports what the library does not know or cannot read in them.
 
         Usage: dotnet run --project Examples/Xahau.Explorer -- [options]
 
