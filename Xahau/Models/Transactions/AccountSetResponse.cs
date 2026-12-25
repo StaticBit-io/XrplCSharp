@@ -12,7 +12,7 @@ public sealed class AccountSetResponse : XahauTransactionResponse
     /// <summary>A 256-bit number in hex that the account may use as it likes.</summary>
     public string? WalletLocator { get; init; }
 
-    /// <summary>Stored with the account and without effect.</summary>
+    /// <summary>A number without effect: the node takes it and does not store it.</summary>
     public uint? WalletSize { get; init; }
 
     /// <summary>A public key in hex for sending the account encrypted messages; empty removes it.</summary>
@@ -27,7 +27,11 @@ public sealed class AccountSetResponse : XahauTransactionResponse
     /// <summary>The setting to turn on.</summary>
     public AccountSetAsfFlag? SetFlag { get; init; }
 
-    /// <summary>The setting to turn off.</summary>
+    /// <summary>
+    /// The setting to turn off. A success does not mean that it is off: the node ignores the attempt for
+    /// <see cref="AccountSetAsfFlag.asfNoFreeze"/>, for <see cref="AccountSetAsfFlag.asfAllowTrustLineClawback"/>, and for
+    /// <see cref="AccountSetAsfFlag.asfGlobalFreeze"/> of an account that gave up freezing.
+    /// </summary>
     public AccountSetAsfFlag? ClearFlag { get; init; }
 
     /// <summary>How many significant digits prices of offers for the account's tokens have, 3 to 15; 0 or 16 removes the limit.</summary>
@@ -94,10 +98,16 @@ public enum AccountSetAsfFlag : uint
     /// <summary>The ledger keeps the id of the account's latest transaction.</summary>
     asfAccountTxnID = 5,
 
-    /// <summary>The account gives up freezing its trust lines; it cannot be undone.</summary>
+    /// <summary>
+    /// The account gives up freezing its trust lines; it cannot be undone. A global freeze that is there, or is set later, can then
+    /// never be lifted.
+    /// </summary>
     asfNoFreeze = 6,
 
-    /// <summary>All tokens of the account are frozen.</summary>
+    /// <summary>
+    /// All tokens of the account are frozen. With <see cref="asfNoFreeze"/> this is final: clearing it gives <c>tesSUCCESS</c> and
+    /// changes nothing.
+    /// </summary>
     asfGlobalFreeze = 7,
 
     /// <summary>Payments may pass through the account's new trust lines.</summary>
@@ -127,6 +137,6 @@ public enum AccountSetAsfFlag : uint
     /// <summary>Others cannot send the account a <c>Remit</c>.</summary>
     asfDisallowIncomingRemit = 16,
 
-    /// <summary>The account may take back its tokens from holders.</summary>
+    /// <summary>The account may take back its tokens from holders; it cannot be undone.</summary>
     asfAllowTrustLineClawback = 17,
 }
