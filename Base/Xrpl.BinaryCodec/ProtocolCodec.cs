@@ -117,7 +117,7 @@ namespace Xrpl.BinaryCodec
 
         /// <summary>
         /// Gives the bytes to sign for a payment channel claim in the native currency. A claim in tokens has another
-        /// layout and cannot be made here.
+        /// layout, see <see cref="EncodeForSigningClaim(string, string, string, string)"/>.
         /// </summary>
         /// <param name="channelId">The id of the channel, 64 hex digits.</param>
         /// <param name="drops">The amount in drops.</param>
@@ -127,6 +127,61 @@ namespace Xrpl.BinaryCodec
         /// <exception cref="ArgumentException"><paramref name="channelId"/> does not have 32 bytes.</exception>
         public string EncodeForSigningClaim(string channelId, ulong drops)
             => ClaimBytes(Hash256.FromHex(channelId ?? throw new ArgumentNullException(nameof(channelId))), drops);
+
+        /// <summary>
+        /// Gives the bytes to sign for a claim on a payment channel that holds a token: the prefix, the id of the channel
+        /// and the amount as a transaction has it, which is the value in 8 bytes, the currency and the issuer. For a
+        /// network with token channels, such as Xahau.
+        /// </summary>
+        /// <param name="channelId">The id of the channel, 64 hex digits.</param>
+        /// <param name="value">The total the claim allows, such as <c>12.5</c>.</param>
+        /// <param name="currency">The currency of the channel: three characters or 40 hex digits.</param>
+        /// <param name="issuer">The classic address of the issuer.</param>
+        /// <returns>The bytes in hex.</returns>
+        /// <remarks>
+        /// Nothing is compared with a channel: what a signature over the bytes gives away is for the caller to check.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
+        /// <exception cref="NotSupportedException">
+        /// The codec is one of the XRP Ledger, where a channel holds XRP only.
+        /// </exception>
+        /// <exception cref="FormatException"><paramref name="channelId"/> is not hex.</exception>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="channelId"/> does not have 32 bytes, or the value is negative.
+        /// </exception>
+        /// <exception cref="InvalidJsonException">The currency or the issuer is one a token cannot have.</exception>
+        /// <exception cref="InvalidAmountValueException">The value is not a number.</exception>
+        /// <exception cref="BinaryCodecException">The value is out of range.</exception>
+        /// <exception cref="Xrpl.AddressCodec.EncodingFormatException"><paramref name="issuer"/> is not an address.</exception>
+        public string EncodeForSigningClaim(string channelId, string value, string currency, string issuer)
+        {
+            // The same bytes would be signed for an amount that the XRP Ledger has no channel for.
+            if (string.Equals(Definitions.NativeCurrencyCode, ProtocolDefinitions.XrplNativeCurrencyCode, StringComparison.Ordinal))
+            {
+                throw new NotSupportedException(
+                    $"A payment channel of the XRP Ledger holds {ProtocolDefinitions.XrplNativeCurrencyCode} only, so there is no claim in a token.");
+            }
+
+            Hash256 channel = Hash256.FromHex(channelId ?? throw new ArgumentNullException(nameof(channelId)));
+            Amount amount = Amount.FromJson(
+                new JsonObject
+                {
+                    ["value"] = value ?? throw new ArgumentNullException(nameof(value)),
+                    ["currency"] = currency ?? throw new ArgumentNullException(nameof(currency)),
+                    ["issuer"] = issuer ?? throw new ArgumentNullException(nameof(issuer)),
+                },
+                Definitions);
+            // A claim allows a total to be taken. A signature over less than nothing is of no use to anybody who asks for one.
+            if (amount.Value is IouValue { IsNegative: true, IsZero: false })
+                throw new ArgumentException("The value of a claim is not negative.", nameof(value));
+
+            // PayChan.h of xahaud, serializePayChanAuthorization.
+            var list = new BytesList();
+            list.Put(HashPrefix.PaymentChannelClaim.Bytes());
+            list.Put(channel.Buffer);
+            amount.ToBytes(list);
+            return B16.Encode(list.ToBytes());
+        }
 
         /// <summary>The preimage of a claim in the native currency, in hex. Every network has the same one.</summary>
         internal static string ClaimBytes(Hash256 channel, ulong drops)

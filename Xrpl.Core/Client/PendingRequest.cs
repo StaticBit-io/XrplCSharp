@@ -33,6 +33,11 @@ public sealed class PendingRequest
     /// </summary>
     public Task<object> Promise { get; }
 
+    /// <summary>
+    /// The session the request was prepared for: only that one is written on and can answer. Null without one.
+    /// </summary>
+    public long? SessionId => Entry.SessionId;
+
     // The manager and the very entry, because another request can stand under the same id later and
     // a user can replace the manager of a connection.
     internal LedgerRequestManager Manager { get; }

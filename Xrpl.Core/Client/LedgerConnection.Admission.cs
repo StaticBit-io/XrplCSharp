@@ -92,6 +92,35 @@ public abstract partial class LedgerConnection
     }
 
     /// <summary>
+    /// The id of the present session if it is admitted and its socket open, as <see cref="CoreIsAdmitted"/>
+    /// says; otherwise null.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected long? CoreAdmittedSessionId
+    {
+        get
+        {
+            lock (_transitionLock)
+            {
+                return TryGetTargetLocked(out RequestTarget target) ? target.Session?.SessionId : null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Waits for the connection by the policy, as sending a request does, and returns the id of the
+    /// session a request would be written on. Null when the socket is not the one of a session.
+    /// </summary>
+    /// <param name="policyOverride">Used instead of <see cref="TransportOptions.RequestPolicy"/>.</param>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected async Task<long?> CoreWaitForSessionAsync(RequestFailurePolicy? policyOverride, CancellationToken cancellationToken)
+    {
+        RequestTarget target = await EnsureConnectionForRequest(policyOverride, cancellationToken);
+        return target.Session?.SessionId;
+    }
+
+    /// <summary>
     /// Registers a request, writes it on one certain session and returns its result.
     /// </summary>
     /// <param name="sessionId">The <see cref="ISessionRequests.SessionId"/> of the session.</param>
