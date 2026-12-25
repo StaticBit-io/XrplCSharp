@@ -12,7 +12,7 @@ public sealed class AccountSetResponse : XahauTransactionResponse
     /// <summary>A 256-bit number in hex that the account may use as it likes.</summary>
     public string? WalletLocator { get; init; }
 
-    /// <summary>Stored with the account and without effect.</summary>
+    /// <summary>A number without effect: the node takes it and does not store it.</summary>
     public uint? WalletSize { get; init; }
 
     /// <summary>A public key in hex for sending the account encrypted messages; empty removes it.</summary>

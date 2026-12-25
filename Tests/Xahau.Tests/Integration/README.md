@@ -25,6 +25,7 @@ For a stand on other ports, set both variables. They must point to the same node
 - Connect a `XahauClient` with `XahauStand.WebSocketUrl` and `XahauNetwork.Mainnet`: the stand has the id of mainnet.
 - Create accounts with `XahauStand.FundAsync`. Every call makes a new one, and calls from classes that run in parallel are safe. Do not send transactions from the genesis account yourself: they would compete with the funding for its `Sequence`.
 - Send transactions with `XahauStand.SubmitAsync`. The node fills in the missing fields and signs, and the call returns after the ledger is validated.
+- For a type that has a class in the library, make the transaction with the class and send it with `RequestStand.SendAsync`. It fills in and signs with the library, waits for the ledger, compares the result with the expected one and reads the transaction back in strict mode. `RequestStand.EntryAsync` reads a ledger object.
 - Do not call `SubmitAsync` for one sender in parallel: the node would give the transactions the same `Sequence`. Calls for different senders are safe.
 - Do not take every refusal as final. The node tries a transaction it refused with a `ter`, `tef` or `tel` code again in the next five ledgers.
 - Raise the number in `.ci-config/xahau-expected-tests.txt`. The CI job fails until it matches.

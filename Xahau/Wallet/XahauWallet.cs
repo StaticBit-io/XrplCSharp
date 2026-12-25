@@ -182,6 +182,26 @@ public sealed class XahauWallet
         return Finish(whole);
     }
 
+    /// <summary>Applies the rules that <see cref="Sign(IXahauTransaction)"/> has for the transaction, without a key.</summary>
+    /// <remarks>
+    /// For telling a user of a mistake early. <c>NetworkID</c>, <c>Sequence</c>, <c>LastLedgerSequence</c> and <c>Fee</c>, which
+    /// autofill fills in, may be missing; what is there is checked. The first problem is reported. That a transaction passes does
+    /// not mean that it will succeed: the balance, for example, is known to the ledger only.
+    /// </remarks>
+    /// <param name="transaction">The transaction, without a signature.</param>
+    /// <param name="network">The network it is for.</param>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="XahauTransactionException">The wallet would refuse the transaction.</exception>
+    public static void Check(IXahauTransaction transaction, XahauNetwork network) => CheckUnsigned(Json(transaction), network);
+
+    /// <inheritdoc cref="Check(IXahauTransaction, XahauNetwork)" />
+    public static void Check(JsonObject transaction, XahauNetwork network)
+        => CheckUnsigned(TransactionInput.Copy(transaction), network);
+
+    /// <inheritdoc cref="Check(IXahauTransaction, XahauNetwork)" />
+    public static void Check(IReadOnlyDictionary<string, object> transaction, XahauNetwork network)
+        => CheckUnsigned(TransactionInput.Copy(transaction), network);
+
     /// <summary>The account and the network; never a secret.</summary>
     public override string ToString() => $"{nameof(XahauWallet)} {Account} on {Network}";
 
@@ -200,6 +220,29 @@ public sealed class XahauWallet
                 "TransactionType", $"{transaction.GetType().Name} says it is {expected}, and its JSON says something else.");
         }
         return copy;
+    }
+
+    /// <summary>
+    /// Adds the fields that every transaction needs and that autofill can supply, where they are missing, with values that break
+    /// no rule. The rest can then be checked before the real ones are known.
+    /// </summary>
+    internal static void AddMissing(JsonObject json, XahauNetwork network)
+    {
+        if (!json.ContainsKey("NetworkID"))
+            json["NetworkID"] = (long)network.Id;
+        if (!json.ContainsKey("Sequence"))
+            json["Sequence"] = 0L;
+        if (!json.ContainsKey("Fee"))
+            json["Fee"] = "0";
+    }
+
+    private static void CheckUnsigned(JsonObject copy, XahauNetwork network)
+    {
+        ArgumentNullException.ThrowIfNull(network);
+        AddMissing(copy, network);
+        // Nobody signs here, so a key that the transaction names is no other one than expected. The rules look at its form.
+        string key = copy["SigningPubKey"] is JsonValue given && given.TryGetValue(out string? named) ? named : string.Empty;
+        Prepare(copy, key, network);
     }
 
     private XahauSignature SignAlone(JsonObject copy)

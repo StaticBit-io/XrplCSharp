@@ -162,12 +162,7 @@ public static class XahauAutofill
         bool needsSequence = !json.ContainsKey("Sequence");
         bool needsLastLedger = !json.ContainsKey("LastLedgerSequence");
         bool needsFee = !json.ContainsKey("Fee");
-        if (!json.ContainsKey("NetworkID"))
-            json["NetworkID"] = (long)client.Network.Id;
-        if (needsSequence)
-            json["Sequence"] = 0L;
-        if (needsFee)
-            json["Fee"] = "0";
+        XahauWallet.AddMissing(json, client.Network);
 
         // Before the first request, so that a transaction that cannot be signed costs nobody anything.
         JsonObject transaction = Checked(client, json, options);
