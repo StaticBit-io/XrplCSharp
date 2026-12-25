@@ -33,8 +33,7 @@ namespace Xahau.Tests
         private const string WithoutClass =
             """
             OfferCreate OfferCancel OracleSet OracleDelete
-            EscrowCreate EscrowFinish EscrowCancel PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
-            CheckCreate CheckCash CheckCancel
+            PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
             SetHook Invoke Remit Import ClaimReward CronSet SetRemarks
             URITokenMint URITokenBurn URITokenBuy URITokenCreateSellOffer URITokenCancelSellOffer
             """;
@@ -61,6 +60,7 @@ namespace Xahau.Tests
         private static readonly Dictionary<string, string> NotOffered = new()
         {
             ["Payment.CredentialIDs"] = "amendment Credentials",
+            ["EscrowFinish.CredentialIDs"] = "amendment Credentials",
             ["DepositPreauth.AuthorizeCredentials"] = "amendment Credentials",
             ["DepositPreauth.UnauthorizeCredentials"] = "amendment Credentials",
             ["Clawback.Holder"] = "amendment MPTokensV1",

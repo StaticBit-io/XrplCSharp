@@ -39,11 +39,11 @@ namespace Xahau.Tests
                 "InvoiceID":"{{{Hash}}}","DestinationTag":7,"DeliverMin":{{{Token}}},"CredentialIDs":{{{Ids}}}
                 """,
             [XahauTransactionType.EscrowCreate] = $$$"""
-                "Destination":"{{{One}}}","Amount":{{{Token}}},"Condition":"A0258020","CancelAfter":900,"FinishAfter":800,
+                "Destination":"{{{One}}}","Amount":{{{Token}}},"Condition":"A0258020E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855810100","CancelAfter":900,"FinishAfter":800,
                 "DestinationTag":7
                 """,
             [XahauTransactionType.EscrowFinish] = $$$"""
-                "Owner":"{{{One}}}","OfferSequence":5,"EscrowID":"{{{Hash}}}","Fulfillment":"A0028000","Condition":"A0258020",
+                "Owner":"{{{One}}}","OfferSequence":5,"EscrowID":"{{{Hash}}}","Fulfillment":"A0028000","Condition":"A0258020E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855810100",
                 "CredentialIDs":{{{Ids}}}
                 """,
             [XahauTransactionType.AccountSet] = $$$"""
