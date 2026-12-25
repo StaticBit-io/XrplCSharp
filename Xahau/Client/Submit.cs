@@ -430,7 +430,7 @@ public static class XahauSubmit
         string? answer = sent.Result?.EngineResult;
         OutcomeWait wait = new(client, sent.Pending, answer, sent.Cause, sent.Next, interval, cancellationToken);
         bool isMalformed = answer is not null && IsMalformedForGood(answer, sent.Type, failHard);
-        if (answer is null || !(isMalformed || (IsDropped(answer) && !answer.StartsWith("tec", StringComparison.Ordinal))))
+        if (answer is null || !(isMalformed || (failHard && IsDropped(answer))))
             return await wait.RunAsync().ConfigureAwait(false);
 
         // What was dropped now can have been applied after an earlier submission of the same bytes.
@@ -474,7 +474,7 @@ public static class XahauSubmit
         ArgumentNullException.ThrowIfNull(blob);
         // OutgoingRequest.Check, which nothing gets past, does it once more. It is done here too so that the node is not even
         // asked for its ledger.
-        JsonObject transaction = TransactionInput.Copy(XahauBinary.Decode(blob, out _)!);
+        JsonObject transaction = OutgoingCheck.VerifyBlob(blob, client.Network);
         string hash = XahauBinary.TransactionHash(blob)!;
         uint? last = transaction["LastLedgerSequence"] is JsonNode given ? (uint)given.GetValue<long>() : null;
         if (needsEnd && last is null)
@@ -566,10 +566,10 @@ public static class XahauSubmit
         long sequence = transaction["Sequence"]!.GetValue<long>();
         // A number that the account has not reached in that ledger has not been used in it.
         if (sequence != 0 && next is uint expected)
-            return false;
+            return expected > sequence;
         // A ticket, a first import or a SetManifest. The node looks for the ticket before anything that depends on the ledger
         // (TxQ.cpp:800-812), so any answer but these says that it is still there.
-        return false;
+        return answer is null || MayBeAboutAnEarlierOne(answer);
     }
 
     /// <summary>
