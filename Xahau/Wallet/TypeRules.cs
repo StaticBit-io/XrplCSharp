@@ -41,7 +41,7 @@ internal static class TypeRules
         ["EscrowCancel"] = tx => ExactlyOne(tx, "EscrowID", "OfferSequence"),       // Escrow.cpp:736
         ["SetRegularKey"] = tx => NotSelf(tx, "RegularKey"),                        // SetRegularKey.cpp:53
         ["OfferCreate"] = OfferCreate,
-        ["OfferCancel"] = tx => ExactlyOne(tx, "OfferSequence", "OfferID"),         // CancelOffer.cpp:36
+        ["OfferCancel"] = OfferCancel,
         ["TicketCreate"] = TicketCreate,
         ["SignerListSet"] = SignerListSet,
         ["PaymentChannelCreate"] = PaymentChannelCreate,
@@ -215,6 +215,12 @@ internal static class TypeRules
                 throw tx.Refuse(field, $"The amendment {TransactionShape.NonFungibleTokens} is not enabled, so the node ignores the setting.");
             }
         }
+        // SetAccount.cpp:685-692: the field has no effect without the amendment either.
+        if (tx.Has("NFTokenMinter") && tx.Number("NetworkID") == XahauNetwork.Mainnet.Id)
+        {
+            throw tx.Refuse(
+                "NFTokenMinter", $"The amendment {TransactionShape.NonFungibleTokens} is not enabled, so the node ignores the field.");
+        }
         if (set != 0 && set == clear)
             throw tx.Refuse("ClearFlag", "It is the flag that SetFlag sets.");
 
@@ -263,6 +269,14 @@ internal static class TypeRules
         Positive(tx, "TakerGets");
         if (tx.Amount("TakerPays").IsSameAsset(tx.Amount("TakerGets")))
             throw tx.Refuse("TakerGets", "Both sides of the offer are the same.");
+    }
+
+    /// <summary><c>CancelOffer.cpp:36-44</c>.</summary>
+    private static void OfferCancel(TransactionFields tx)
+    {
+        ExactlyOne(tx, "OfferSequence", "OfferID");
+        // Stricter than the node on purpose: no offer has the number 0, and CancelOffer.cpp:144 answers tesSUCCESS.
+        NotZero(tx, "OfferSequence");
     }
 
     /// <summary><c>CreateTicket.cpp:40</c>.</summary>
@@ -602,6 +616,10 @@ internal static class TypeRules
                 throw price.Refuse("BaseAsset", "The pair is there twice.");
             if (price.Number("Scale") > 20)
                 throw price.Refuse("Scale", "It is at most 20.");
+            // Stricter than the node on purpose. SetOracle.cpp:220-224 removes the pair and ignores the scale, so an entry
+            // whose price was forgotten would delete the pair.
+            if (price.Has("Scale") && !price.Has("AssetPrice"))
+                throw price.Refuse("Scale", "An entry without AssetPrice removes its pair and takes no Scale.");
         }
     }
 
