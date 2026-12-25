@@ -75,7 +75,7 @@ internal sealed class TransactionShape
     private const string MultiPurposeTokens = "MPTokensV1";
     private const string DeletableAccounts = "DeletableAccounts";
 
-    /// <summary><c>MaxPathSize</c> and <c>MaxPathLength</c>, <c>Payment.h:30-34</c>.</summary>
+    /// <summary><c>MaxPathSize</c> and <c>MaxPathLength</c>, <c>Payment.h:32-36</c>.</summary>
     private const int MaxPaths = 6;
     private const int MaxSteps = 8;
 
