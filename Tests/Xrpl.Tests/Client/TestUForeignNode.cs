@@ -195,6 +195,8 @@ namespace Xrpl.Tests.ClientLib
             ["Request submit, blob"] = (client, id) => client.Request(Command("submit", "tx_blob", Blob(id))),
             ["Request submit, dictionary"] = (client, id) => client.Request(Command("submit", "tx_json", Complete(id))),
             ["Request submit_multisigned, typed"] = (client, id) => client.Request(Command("submit_multisigned", "tx_json", Typed(id))),
+            ["Request, command under another name"] = (client, id) =>
+                client.Request(new Dictionary<string, object> { ["method"] = "submit", ["tx_blob"] = Blob(id) }),
             ["connection.Request"] = (client, id) => client.connection.Request(Command("submit", "tx_blob", Blob(id))),
             ["connection.GRequest"] = (client, id) =>
                 client.connection.GRequest<Submit, SubmitRequest>(new SubmitRequest { TxBlob = Blob(id) }),
