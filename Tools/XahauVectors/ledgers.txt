@@ -66,6 +66,7 @@ testnet 13797765    # CronSet
 testnet 13797766    # Cron
 testnet 13797787    # EscrowFinish
 testnet 13797860    # EscrowCancel
+testnet 13960362    # SetManifest, the first Manifest objects
 testnet 14231180    # SignerListSet
 testnet 14325355    # Clawback
 testnet 14543471    # TicketCreate

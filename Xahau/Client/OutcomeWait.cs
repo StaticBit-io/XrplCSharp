@@ -138,7 +138,24 @@ internal sealed class OutcomeWait
     private XahauPendingTransaction Pending => _pending with { WasSeen = _wasSeen, SeenInLedger = _seenIn };
 
     /// <summary>Waits until the outcome is certain, or it is certain that it cannot be told.</summary>
+    /// <remarks>
+    /// It ends in no other exception than a <see cref="XahauSubmittedException"/>: any other one tells the caller of
+    /// <c>SubmitAndWait</c> that nothing was submitted. That includes an error after which there is no point in going on, such as an
+    /// <see cref="OutOfMemoryException"/>.
+    /// </remarks>
     internal async Task<XahauTransactionOutcome> RunAsync()
+    {
+        try
+        {
+            return await PollAsync().ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not XahauSubmittedException)
+        {
+            throw Unknown($"The wait for it failed: {error.Message}", error);
+        }
+    }
+
+    private async Task<XahauTransactionOutcome> PollAsync()
     {
         int stalled = 0;
         int late = 0;
@@ -167,7 +184,7 @@ internal sealed class OutcomeWait
             }
             catch (OperationCanceledException error) when (_cancellationToken.IsCancellationRequested)
             {
-                throw new XahauWaitCanceledException(Pending, _preliminary, error, _cancellationToken);
+                throw XahauOutcomeUnknownException.Canceled(Pending, _preliminary, error);
             }
             catch (XahauNodeException error) when (error.Error is not null && Busy.Contains(error.Error))
             {
@@ -436,9 +453,11 @@ internal sealed class OutcomeWait
                 string hooks = found.Meta?.HookExecutions is { Count: > 0 }
                     ? $" What the hooks said is in {nameof(XahauTransactionFailedException.HookExecutions)}."
                     : string.Empty;
+                // A SetManifest uses up no Sequence (Transactor.cpp:948).
+                string used = found is SetManifestResponse ? string.Empty : $" and {number} is used up";
                 throw new XahauTransactionFailedException(
                     $"Transaction {_pending.Hash} failed with {found.Result} in ledger {found.LedgerIndex}. Its fee of {found.Fee} is "
-                    + $"taken and {number} is used up.{hooks}",
+                    + $"taken{used}.{hooks}",
                     _pending.Hash,
                     found.Result!,
                     found);

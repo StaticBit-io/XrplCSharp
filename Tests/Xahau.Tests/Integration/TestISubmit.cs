@@ -26,8 +26,8 @@ namespace Xahau.Tests.Integration
         {
             await using Setup setup = await Setup.CreateAsync();
 
-            XahauTransactionOutcome outcome = await setup.Client.SubmitAndWait(setup.Payment(), setup.Wallet).WaitAsync(Limit);
-            XahauSubmitResult next = await setup.Client.Submit(setup.Payment(), setup.Wallet).WaitAsync(Limit);
+            XahauTransactionOutcome outcome = await setup.Client.SubmitAndWait(setup.Payment(), setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
+            XahauSubmitResult next = await setup.Client.Submit(setup.Payment(), setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
             XahauResponse<SubmitResponse> raw = await setup.Client.Request<SubmitResponse>(
                 new SubmitRequest { TxBlob = (await setup.SignedAsync()).Blob }).WaitAsync(Limit);
 
@@ -46,9 +46,9 @@ namespace Xahau.Tests.Integration
             await using Setup setup = await Setup.CreateAsync();
             await HookFixtures.InstallAsync(setup.Receiver.Address, setup.Receiver.Secret, HookFixture.Reject);
 
-            XahauSubmitResult submitted = await setup.Client.Submit(setup.Payment(), setup.Wallet).WaitAsync(Limit);
+            XahauSubmitResult submitted = await setup.Client.Submit(setup.Payment(), setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
             XahauTransactionFailedException failed = await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(
-                () => setup.Client.SubmitAndWait(setup.Payment(), setup.Wallet).WaitAsync(Limit));
+                () => setup.Client.SubmitAndWait(setup.Payment(), setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit));
 
             Assert.AreEqual("tecHOOK_REJECTED", submitted.EngineResult);
             Assert.AreEqual("tecHOOK_REJECTED", failed.EngineResult);
@@ -79,8 +79,8 @@ namespace Xahau.Tests.Integration
                 }),
             };
 
-            XahauTransactionOutcome first = await client.SubmitAndWait(clear, wallet).WaitAsync(Limit);
-            XahauTransactionOutcome second = await client.SubmitAndWait(clear, wallet).WaitAsync(Limit);
+            XahauTransactionOutcome first = await client.SubmitAndWait(clear, wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
+            XahauTransactionOutcome second = await client.SubmitAndWait(clear, wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
 
             Assert.AreEqual(SubmitOutcome.AppliedPartially, first.Outcome);
             Assert.AreEqual("tesPARTIAL", first.Transaction.Result);
@@ -102,10 +102,10 @@ namespace Xahau.Tests.Integration
             filled["Sequence"] = filled["Sequence"]!.GetValue<uint>() + 1;
             XahauSignature tooEarly = setup.Wallet.Sign(filled);
 
-            XahauSubmitResult refused = await setup.Client.Submit(tooEarly, failHard).WaitAsync(Limit);
+            XahauSubmitResult refused = await setup.Client.Submit(tooEarly, XahauSubmitOptions.WithoutRecord with { FailHard = failHard }).WaitAsync(Limit);
             Assert.AreEqual("terPRE_SEQ", refused.EngineResult);
             Assert.AreEqual(!failHard, refused.Response.Kept);
-            await setup.Client.SubmitAndWait(before).WaitAsync(Limit);
+            await setup.Client.SubmitAndWait(before, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
 
             // 20 ledgers of four seconds.
             Task<XahauTransactionOutcome> waiting = setup.Client.WaitForOutcome(refused.Pending).WaitAsync(TimeSpan.FromMinutes(3));
@@ -129,7 +129,7 @@ namespace Xahau.Tests.Integration
             JsonObject cheap = setup.Payment();
             cheap["Fee"] = "9";
 
-            XahauSubmitResult refused = await setup.Client.Submit(cheap, setup.Wallet, failHard: true).WaitAsync(Limit);
+            XahauSubmitResult refused = await setup.Client.Submit(cheap, setup.Wallet, XahauSubmitOptions.WithoutRecord with { FailHard = true }).WaitAsync(Limit);
 
             Assert.AreEqual("telINSUF_FEE_P", refused.EngineResult);
             Assert.IsFalse(refused.Response.Kept);
@@ -160,7 +160,7 @@ namespace Xahau.Tests.Integration
                         ["Account"] = setup.Sender.Address,
                         ["TicketCount"] = 1,
                     },
-                    setup.Wallet).WaitAsync(Limit);
+                    setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
                 payment["TicketSequence"] = created.Transaction.Sequence + 1;
             }
             JsonObject filled = await setup.Client.Autofill(payment, AutofillOptions.SignedBy(setup.Wallet.PublicKey));
@@ -168,10 +168,10 @@ namespace Xahau.Tests.Integration
             cheap["Fee"] = "9";
             cheap["LastLedgerSequence"] = filled["LastLedgerSequence"]!.GetValue<uint>() - 17;
 
-            XahauSubmitResult refused = await setup.Client.Submit(setup.Wallet.Sign(cheap), failHard: true).WaitAsync(Limit);
+            XahauSubmitResult refused = await setup.Client.Submit(setup.Wallet.Sign(cheap), XahauSubmitOptions.WithoutRecord with { FailHard = true }).WaitAsync(Limit);
             Assert.AreEqual("telINSUF_FEE_P", refused.EngineResult);
             if (isUsed)
-                await setup.Client.SubmitAndWait(setup.Wallet.Sign(filled)).WaitAsync(Limit);
+                await setup.Client.SubmitAndWait(setup.Wallet.Sign(filled), XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
 
             Task<XahauTransactionOutcome> waiting = setup.Client.WaitForOutcome(refused.Pending).WaitAsync(Limit);
             if (withTicket && isUsed)
@@ -205,9 +205,9 @@ namespace Xahau.Tests.Integration
                         ["SignerEntry"] = new JsonObject { ["Account"] = signer.Account, ["SignerWeight"] = 1 },
                     }).ToArray()),
                 },
-                setup.Wallet).WaitAsync(Limit);
+                setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
 
-            XahauSubmitResult submitted = await setup.Client.SubmitMultisigned(setup.Payment(), signers).WaitAsync(Limit);
+            XahauSubmitResult submitted = await setup.Client.SubmitMultisigned(setup.Payment(), signers, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
             JsonObject filled = await setup.Client.Autofill(setup.Payment(), AutofillOptions.MultisignedBy(2));
             string blob = XahauWallet.Combine(signers.Select(signer => signer.SignFor(filled).Blob).ToArray()).Blob;
             JsonElement asJson = (await setup.Client.Request<JsonElement>(

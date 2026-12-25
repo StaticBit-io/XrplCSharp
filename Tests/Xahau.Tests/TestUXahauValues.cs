@@ -155,6 +155,49 @@ namespace Xahau.Tests
             => Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => XahauAmount.Native(drops));
 
         [TestMethod]
+        [DataRow("0", 0L)]
+        [DataRow("1", 1_000_000L)]
+        [DataRow("12.5", 12_500_000L)]
+        [DataRow("0.000001", 1L)]
+        [DataRow("0.1000000000000000", 100_000L)]
+        [DataRow("99999999999.999999", 99_999_999_999_999_999L)]
+        [DataRow("100000000000", 100_000_000_000_000_000L)]
+        public void TestUAmount_FromXahAndBack(string xah, long drops)
+        {
+            decimal value = decimal.Parse(xah, System.Globalization.CultureInfo.InvariantCulture);
+
+            XahauAmount amount = XahauAmount.Xah(value);
+
+            Assert.AreEqual(XahauAmount.Native(drops), amount);
+            Assert.AreEqual(XahauAmount.Native(drops).Value, amount.Value);
+            Assert.IsTrue(amount.TryGetXah(out decimal back));
+            Assert.AreEqual(value, back);
+        }
+
+        [TestMethod]
+        [DataRow("0.0000001")]
+        [DataRow("1.0000005")]
+        [DataRow("99999999999.9999999")]
+        [DataRow("0.0000000000000000000000000001")]
+        [DataRow("-1")]
+        [DataRow("-0.000001")]
+        [DataRow("100000000000.000001")]
+        [DataRow("79228162514264337593543950335")]
+        public void TestUAmount_FromXahIsNeverRounded(string xah)
+            => Assert.ThrowsExactly<ArgumentOutOfRangeException>(
+                () => XahauAmount.Xah(decimal.Parse(xah, System.Globalization.CultureInfo.InvariantCulture)));
+
+        [TestMethod]
+        public void TestUAmount_InXah()
+        {
+            // As in metadata.
+            Assert.IsTrue(XahauAmount.Native(-1_500_000).TryGetXah(out decimal owed));
+            Assert.AreEqual(-1.5m, owed);
+            Assert.IsFalse(XahauAmount.Issued("USD", Issuer, "1").TryGetXah(out decimal token));
+            Assert.AreEqual(0m, token);
+        }
+
+        [TestMethod]
         public void TestUAmount_NativeMayBeNegative()
         {
             XahauAmount amount = Read<XahauAmount>("\"-12\"");
@@ -898,7 +941,7 @@ namespace Xahau.Tests
 
             Assert.AreEqual(0, failures.Count, $"{failures.Count} fail:\n{string.Join('\n', failures.Take(30))}");
             // No vector holds an Issue field, so those are covered by hand above.
-            Assert.AreEqual(1636, found["Amount"]);
+            Assert.AreEqual(1648, found["Amount"]);
             Assert.AreEqual(3, found["PathSet"]);
             Assert.AreEqual(0, found["Issue"]);
             Assert.AreEqual(14, found["delivered_amount"]);

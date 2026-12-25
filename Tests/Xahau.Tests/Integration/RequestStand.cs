@@ -91,7 +91,7 @@ namespace Xahau.Tests.Integration
         internal static async Task<XahauTransactionResponse?> SubmitAsync(
             IXahauClient client, XahauSignature signed, string expected)
         {
-            XahauSubmitResult sent = await client.Submit(signed).WaitAsync(RpcStand.Limit);
+            XahauSubmitResult sent = await client.Submit(signed, XahauSubmitOptions.WithoutRecord).WaitAsync(RpcStand.Limit);
             if (!sent.EngineResult.StartsWith("tes", StringComparison.Ordinal)
                 && !sent.EngineResult.StartsWith("tec", StringComparison.Ordinal)
                 && sent.EngineResult != "terQUEUED")
@@ -124,7 +124,7 @@ namespace Xahau.Tests.Integration
             foreach (XahauTransaction transaction in transactions[..^1])
             {
                 XahauSignature signed = await SignAsync(client, sender.Key, transaction);
-                XahauSubmitResult sent = await client.Submit(signed).WaitAsync(RpcStand.Limit);
+                XahauSubmitResult sent = await client.Submit(signed, XahauSubmitOptions.WithoutRecord).WaitAsync(RpcStand.Limit);
                 Assert.AreEqual("tesSUCCESS", sent.EngineResult, sent.Advice);
             }
             await SendAsync(client, sender, transactions[^1]);

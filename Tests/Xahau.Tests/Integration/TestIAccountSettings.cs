@@ -232,6 +232,40 @@ namespace Xahau.Tests.Integration
             await SendAsync(client, party, new AccountSet { Account = party.Address, AccountTxnId = previous });
         }
 
+        /// <summary>
+        /// The state hook refuses a transaction without its parameter, so every setting carries it. It writes one entry, under
+        /// the same key every time.
+        /// </summary>
+        [TestMethod]
+        public async Task TestIHookStateScale_CountsForEveryEntryAndCannotBeLoweredWhileThereIsOne()
+        {
+            TestAccount account = await XahauStand.FundAsync(3_000_000);
+            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.State);
+            using Party party = new(account);
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            AccountSet scale = new()
+            {
+                Account = party.Address,
+                HookParameters =
+                [
+                    new HookParameter { HookParameterName = RpcStand.Hex("K"), HookParameterValue = RpcStand.Hex("k") },
+                ],
+            };
+            await SendAsync(client, party, scale);
+            uint before = (await AccountAsync(client, party)).OwnerCount!.Value;
+
+            // 16 units for the entry need more reserve than the account has.
+            await SendAsync(client, party, scale with { HookStateScale = 16 }, "tecINSUFFICIENT_RESERVE");
+            await SendAsync(client, party, scale with { HookStateScale = 2 });
+
+            AccountRootEntry raised = await AccountAsync(client, party);
+            Assert.AreEqual((ushort)2, raised.HookStateScale);
+            Assert.AreEqual(before + 1, raised.OwnerCount, "The entry counts twice.");
+
+            await SendAsync(client, party, scale with { HookStateScale = 1 }, "tecHAS_HOOK_STATE");
+            Assert.AreEqual((ushort)2, (await AccountAsync(client, party)).HookStateScale);
+        }
+
         [TestMethod]
         public async Task TestIAccountSet_WritesAndRemovesTheAppLoader()
         {

@@ -1,5 +1,9 @@
 [
-  {"amendment": "BalanceRewards", "applies": null, "reason": "", "operations": []},
+  {"amendment": "BalanceRewards", "applies": true, "reason": "", "partial": "a payout, which needs the waiting time of the reward hook. The stand has no such hook; on the public test network TestITestnetReward showed on 2026-12-25 (https://github.com/StaticBit-io/XrplCSharp/actions/runs/51847824703) that a claim of XAH reaches the hook of the genesis account and is accepted, the count starts, an early second claim gives tecHOOK_REJECTED and tfOptOut clears the fields", "operations": [
+    {"name": "ClaimReward of XAH and tfOptOut",
+     "succeeds": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfXahNeedsTheHookOfTheGenesisAccount",
+     "refused": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfXahTakesNoOtherIssuer",
+     "effect": "On the stand only the opt-out succeeds and it has nothing to remove; tecNO_TARGET without a reward hook, temBAD_ISSUER"}]},
   {"amendment": "CheckCashMakesTrustLine", "applies": true, "reason": "", "operations": [
     {"name": "CheckCash of a token without a trust line",
      "succeeds": "Xahau.Tests.Integration.TestIChecks.TestICheck_OfATokenPaysTheFeeOfTheIssuerOutOfSendMax",
@@ -27,7 +31,15 @@
      "succeeds": "Xahau.Tests.Integration.TestIPayments.TestIClawback_TakesTokensBackIfTheIssuerSaidSoBefore",
      "refused": "Xahau.Tests.Integration.TestIPayments.TestIClawback_IsRefusedWithoutTheSettingAndTheSettingComesFirst",
      "effect": "AccountRoot allows Clawback; tecOWNERS when the account owns something"}]},
-  {"amendment": "Cron", "applies": null, "reason": "", "operations": []},
+  {"amendment": "Cron", "applies": true, "reason": "", "operations": [
+    {"name": "CronSet with StartTime, DelaySeconds, RepeatCount and tfCronUnset",
+     "succeeds": "Xahau.Tests.Integration.TestICron.TestICronSet_IsPaidInAdvanceReplacedAndRemoved",
+     "refused": "Xahau.Tests.Integration.TestICron.TestICronSet_IsPaidInAdvanceReplacedAndRemoved",
+     "effect": "Cron object made, replaced and removed; tecEXPIRED"},
+    {"name": "Cron",
+     "succeeds": "Xahau.Tests.Integration.TestICron.TestICron_RunsTheCollectHooksOfTheAccountAndTakesTheirFees",
+     "refused": "Xahau.Tests.Integration.TestICron.TestICron_WithoutTshCollectRunsNothing",
+     "effect": "The collect hook of the owner runs and its fee is taken. Nothing is refused: without asfTshCollect or hsfCOLLECT the run succeeds and runs nothing, and so it does without the balance (Xahau.Tests.Integration.TestICron.TestICron_SkipsTheHooksOfAnAccountThatCannotPay)"}]},
   {"amendment": "CryptoConditions", "applies": true, "reason": "", "operations": [
     {"name": "EscrowCreate and EscrowFinish with a PREIMAGE-SHA-256 pair",
      "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_WithAConditionNeedsItsFulfillment",
@@ -89,11 +101,15 @@
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestISignerListSet_Takes32Signers",
      "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIWhatTheWalletRefuses_TheNodeRefusesToo",
      "effect": "SignerList with 32 entries, SignerEntry.WalletLocator; temMALFORMED with 33"}]},
-  {"amendment": "ExtendedHookState", "applies": true, "reason": "", "partial": "state entries above 256 bytes, their reserve, and tecHAS_HOOK_STATE (6.1)", "operations": [
+  {"amendment": "ExtendedHookState", "applies": true, "reason": "", "partial": "state entries above 256 bytes (6.1)", "operations": [
     {"name": "AccountSet with HookStateScale",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_WritesAndRemovesEachField",
      "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIWhatTheWalletRefuses_TheNodeRefusesToo",
-     "effect": "AccountRoot.HookStateScale; temMALFORMED above 16"}]},
+     "effect": "AccountRoot.HookStateScale; temMALFORMED above 16"},
+    {"name": "AccountSet with HookStateScale on an account with hook state",
+     "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIHookStateScale_CountsForEveryEntryAndCannotBeLoweredWhileThereIsOne",
+     "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIHookStateScale_CountsForEveryEntryAndCannotBeLoweredWhileThereIsOne",
+     "effect": "OwnerCount rises with the scale; tecINSUFFICIENT_RESERVE, tecHAS_HOOK_STATE"}]},
   {"amendment": "FeeEscalation", "applies": null, "reason": "", "operations": []},
   {"amendment": "Flow", "applies": null, "reason": "", "operations": []},
   {"amendment": "FlowCross", "applies": true, "reason": "", "partial": "bridging two tokens through XAH", "operations": [
@@ -122,7 +138,11 @@
   {"amendment": "HooksUpdate1", "applies": null, "reason": "", "operations": []},
   {"amendment": "HooksUpdate2", "applies": null, "reason": "", "operations": []},
   {"amendment": "IOUIssuerWeakTSH", "applies": null, "reason": "", "operations": []},
-  {"amendment": "IOURewardClaim", "applies": null, "reason": "", "operations": []},
+  {"amendment": "IOURewardClaim", "applies": true, "reason": "", "partial": "a hook that pays a reward", "operations": [
+    {"name": "ClaimReward with ClaimCurrency and tfOptOut",
+     "succeeds": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfATokenStartsTheCountAndReachesTheHookOfTheIssuer",
+     "refused": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_IsRefusedByTheHookOfTheIssuer",
+     "effect": "RippleState reward object made, counting, reset and removed; the hook of the Issuer runs; tecNO_TARGET, tecHOOK_REJECTED"}]},
   {"amendment": "ImmediateOfferKilled", "applies": true, "reason": "", "operations": [
     {"name": "OfferCreate with tfImmediateOrCancel",
      "succeeds": "Xahau.Tests.Integration.TestIOffers.TestIFillOrKillAndImmediateOrCancel_PlaceNothing",
@@ -136,7 +156,15 @@
      "effect": "SignerList made and removed; tefBAD_QUORUM, tecNO_ALTERNATIVE_KEY"}]},
   {"amendment": "MultiSignReserve", "applies": null, "reason": "", "operations": []},
   {"amendment": "NegativeUNL", "applies": null, "reason": "", "operations": []},
-  {"amendment": "OnChainManifests", "applies": null, "reason": "", "operations": []},
+  {"amendment": "OnChainManifests", "applies": true, "reason": "", "operations": [
+    {"name": "SetManifest",
+     "succeeds": "Xahau.Tests.Integration.TestISetManifest.TestISetManifest_PutsTheManifestOnTheLedger",
+     "refused": "Xahau.Tests.Integration.TestISetManifest.TestISetManifest_InAnotherFormIsRefused",
+     "effect": "Manifest objects under both keys and AccountRoot.ManifestID; invalidTransaction with one more field, a bad signature or another fee"},
+    {"name": "SetManifest that replaces one, and a revocation",
+     "succeeds": "Xahau.Tests.Integration.TestISetManifest.TestISetManifest_TakesOnlyAHigherNumberAndNothingAfterARevocation",
+     "refused": "Xahau.Tests.Integration.TestISetManifest.TestISetManifest_TakesOnlyAHigherNumberAndNothingAfterARevocation",
+     "effect": "The old copy is gone; tefPAST_MANIFEST_SEQ, tefREVOKED_MANIFEST"}]},
   {"amendment": "PWALoader", "applies": true, "reason": "", "operations": [
     {"name": "AccountSet with AppLoader",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_WritesAndRemovesTheAppLoader",
@@ -174,7 +202,11 @@
      "refused": "Xahau.Tests.Integration.TestIOracles.TestIOracleDelete_RemovesTheOracleAndFreesTheReserve",
      "effect": "Oracle object removed; tecNO_ENTRY"}]},
   {"amendment": "RNG", "applies": null, "reason": "", "operations": []},
-  {"amendment": "Remarks", "applies": null, "reason": "", "operations": []},
+  {"amendment": "Remarks", "applies": true, "reason": "", "partial": "the other kinds of object and tecTOO_MANY_REMARKS", "operations": [
+    {"name": "SetRemarks on an account, a URI token and a trust line",
+     "succeeds": "Xahau.Tests.Integration.TestIRemarks.TestISetRemarks_OnAnAccountKeepsAnImmutableOne",
+     "refused": "Xahau.Tests.Integration.TestIRemarks.TestISetRemarks_OnAnAccountKeepsAnImmutableOne",
+     "effect": "Remarks on the objects; tecIMMUTABLE, tecNO_PERMISSION, tecNO_TARGET"}]},
   {"amendment": "Remit", "applies": true, "reason": "", "operations": [
     {"name": "Remit with amounts, a URI token, a minted one and Inform to a new account",
      "succeeds": "Xahau.Tests.Integration.TestIRemit.TestIRemit_CreatesTheReceiverAndTheSenderPaysEveryReserve",
