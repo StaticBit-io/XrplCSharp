@@ -67,8 +67,8 @@ jobs:
   compatibility:
     # The three published packages must stay compatible with their published versions: pack
     # validates the public API, and the script runs an application compiled against the published
-    # package on the assemblies built here. Xrpl.Core has no published version yet, so packing it
-    # only compares its target frameworks with each other.
+    # package on the assemblies built here. Xrpl.Core and Xahau have no published version yet, so
+    # packing them only compares their target frameworks with each other.
     runs-on: ubuntu-latest
 
     steps:
@@ -96,6 +96,8 @@ jobs:
         dotnet pack Xrpl.Core/Xrpl.Core.csproj -c Release --no-build || status=1
         dotnet pack Base/Xrpl.BinaryCodec/Xrpl.BinaryCodec.csproj -c Release --no-build || status=1
         dotnet pack Base/Xrpl.Keypairs/Xrpl.Keypairs.csproj -c Release --no-build || status=1
+        dotnet build Xahau/Xahau.csproj -c Release || status=1
+        dotnet pack Xahau/Xahau.csproj -c Release --no-build || status=1
         exit $status
     # Runs after a failed validation too: the two checks see different breaks.
     - name: Run the published consumer on these assemblies
@@ -283,19 +285,52 @@ jobs:
       if: always()
       run: docker compose -f .ci-config/docker-compose.xahau.yml down
 
+  release-dry-run:
+    # What the release would hand to users: every package packed, the ones nuget.org does not
+    # have yet put into a local feed, and applications restored, built and run against it.
+    # Under the conditions of the integration jobs, so PRs into dev do not pay for it while the
+    # merge queue, the PRs into release and the push that publishes do; nuget.release.yml waits
+    # for this run. Nothing is pushed anywhere and no key is used.
+    if: >-
+      (github.event_name != 'pull_request' || contains(fromJSON('["release", "feat/xahau"]'), github.base_ref)) &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+
+    steps:
+    # With the tags: the dry run compares sources with the last release.
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    # For the repository's own build; the applications restore into a folder of their own.
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: dry-run-nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: dry-run-nuget-${{ runner.os }}-
+    - name: Release dry run
+      run: bash .ci-config/release-dry-run.sh
+
   integration:
-    # The required check the branch rules name: green when every shard and the Xahau job
-    # are. It skips exactly when they do, and a skipped required check counts as satisfied.
-    needs: [integration-shard, integration-xahau]
+    # The required check the branch rules name: green when every shard, the Xahau job and the
+    # release dry run are. It skips exactly when they do, and a skipped required check counts as
+    # satisfied.
+    needs: [integration-shard, integration-xahau, release-dry-run]
     if: >-
       always() &&
       (github.event_name != 'pull_request' || contains(fromJSON('["release", "feat/xahau"]'), github.base_ref)) &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     steps:
-    - name: All shards and the Xahau job passed
+    - name: All shards, the Xahau job and the release dry run passed
       run: |
         echo "integration-shard: ${{ needs.integration-shard.result }}"
         echo "integration-xahau: ${{ needs.integration-xahau.result }}"
         test "${{ needs.integration-shard.result }}" = "success"
         test "${{ needs.integration-xahau.result }}" = "success"
+        echo "release-dry-run: ${{ needs.release-dry-run.result }}"
+        test "${{ needs.release-dry-run.result }}" = "success"

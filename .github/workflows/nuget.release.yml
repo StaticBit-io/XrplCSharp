@@ -138,29 +138,29 @@ jobs:
     - name: Test
       run: dotnet test --no-build -c Release --verbosity normal --settings test.runsettings --filter "TestU"
 
+    # .ci-config/packages.txt names the packages; .NET CI tries the same list against a
+    # local feed (release-dry-run.sh).
     - name: Pack all projects
-      run: |
-        dotnet pack Xrpl/Xrpl.csproj -c Release --no-build
-        dotnet pack Base/Xrpl.AddressCodec/Xrpl.AddressCodec.csproj -c Release --no-build
-        dotnet pack Base/Xrpl.BinaryCodec/Xrpl.BinaryCodec.csproj -c Release --no-build
-        dotnet pack Base/Xrpl.Keypairs/Xrpl.Keypairs.csproj -c Release --no-build
-        dotnet pack Xrpl.X402/Xrpl.X402.csproj -c Release --no-build
-        dotnet pack Xrpl.X402.AspNetCore/Xrpl.X402.AspNetCore.csproj -c Release --no-build
-
-    - name: Push to GitHub Packages
-      run: dotnet nuget push "**/*.nupkg" --skip-duplicate --source https://nuget.pkg.github.com/StaticBit-io/index.json -k ${{ secrets.GITHUB_TOKEN }}
+      run: bash .ci-config/pack-packages.sh artifacts/packages --no-build
 
     # Trusted Publishing: exchange the GitHub OIDC token for a short-lived
-    # nuget.org API key. The key is valid for 1 hour, so this must stay
-    # immediately before the push step.
+    # nuget.org API key. It stands before the first push of any kind, so that a
+    # policy that does not match this workflow stops the run with nothing published.
+    # The key is valid for 1 hour, which the waits of the push to nuget.org count against.
     - name: NuGet login (OIDC)
       uses: NuGet/login@v1
       id: nuget-login
       with:
         user: ${{ secrets.NUGET_USER }}
 
+    # One package at a time in the order of packages.txt, the new ids before Xrpl, and a
+    # dependent only once nuget.org serves what it depends on. A run that stops half way is
+    # repeated as it is: what is there already is skipped.
     - name: Publish to NuGet.org
-      run: dotnet nuget push "**/*.nupkg" --skip-duplicate -s https://api.nuget.org/v3/index.json -k ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+      run: bash .ci-config/publish-packages.sh artifacts/packages https://api.nuget.org/v3/index.json "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --wait-for-nuget-org
+
+    - name: Push to GitHub Packages
+      run: bash .ci-config/publish-packages.sh artifacts/packages https://nuget.pkg.github.com/StaticBit-io/index.json "${{ secrets.GITHUB_TOKEN }}"
 
     # Last, so a release only ever appears for packages that actually shipped.
     # Skips an existing tag rather than failing: a re-run of this workflow

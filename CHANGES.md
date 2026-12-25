@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* New packages: `Xahau` 1.0.0, the client library of the Xahau network, and `Xrpl.Core` 1.0.0, the transport and helpers that `Xahau` and `Xrpl` share. Both target .NET 10 and .NET 11. The types that moved from `Xrpl` to `Xrpl.Core` keep their namespaces and are forwarded
+* Update an application through its package or its `.deps.json`: new DLLs beside an old manifest fail with `FileNotFoundException` for `Xrpl.Core`
+* The lowest `Xrpl` version that can stand next to `Xahau` or `Xrpl.Core` is 11.34.0. With an earlier one, code that uses a moved type does not compile (`CS0433`, or `CS0121` for an extension method)
+* `Xrpl` is 11.34.0.0, `Xrpl.BinaryCodec` is 11.29.0.0, `Xrpl.X402` is 1.1.1, `Xrpl.X402.AspNetCore` is 1.2.1
 * **Breaking**: `Xrpl` neither signs nor submits for Xahau (network ids 21337 and 21338). It throws the new `ForeignNetworkException` before anything is sent
   * `XrplWallet`, `XrplSigningKey`, `Signer.Multisign`, `SignatureComposer`, `SponsorSigningHelper` and `LoanSigningHelper`: a transaction whose `NetworkID`, or that of an inner transaction of a `Batch`, is one of the two. It used to be signed with the field codes of the XRP Ledger, which Xahau reads differently
   * `XrplClient`: `Autofill`, every `Submit*` method, and `submit` and `submit_multisigned` through `GRequest`, `AnyRequest` and `Request`, for such a transaction, blobs included, and for any transaction while the node is one of Xahau: it reports one of the two ids, or `XAH` as its `native_currency_code`. `Submit` used to replace the `NetworkID` of the transaction with the one of the node
@@ -13,15 +17,13 @@
 * `SubmitAndWait` and `WaitForTransactionOutcome`: when the client reconnects to a node of Xahau while it waits, the outcome is a `TransactionOutcomeUnknownException` with the `ForeignNetworkException` inside. A "not found" of such a node used to count as proof that the transaction has expired. A "not found" counts only if the client was on one node before and after it
 * `LedgerConnection.CoreAdmittedSessionId`, `CoreWaitForSessionAsync`, `PendingRequest.SessionId` (new, for client libraries)
 * Tests: `TestUForeignNetwork`, `TestUForeignNode`, `WalletSignerTests`
-* `Xahau`, submitting (not released yet, so nothing published breaks):
-  * `XahauSubmitOptions` (new) is a required argument of `Submit`, `SubmitAndWait` and `SubmitMultisigned`, in place of `failHard` and `maxFeeDrops`. `RecordWith(store)` gives the caller the `XahauPendingTransaction` of the signed transaction before anything is sent, and an exception of the step means that nothing was sent; `WithoutRecord` says that there is no record. `FailHard`, `MaxFeeDrops`, `LastLedgerDistance`
-  * `AutofillOptions.LastLedgerDistance` (new): how many ledgers after the open one the transaction can be applied, from 4 to 200, 20 by default
-  * `XahauPendingTransaction.Blob` (new): the signed transaction. `ToString` leaves it out
-  * `XahauSubmittedException` (new): the base of `XahauTransactionFailedException`, `XahauTransactionExpiredException` and `XahauOutcomeUnknownException`. Every other exception says that the call submitted nothing
-  * `XahauWaitCanceledException` is gone: a cancellation after the submission may have begun is an `XahauOutcomeUnknownException` with the `OperationCanceledException` inside
+* `Xahau`, what the first version offers for submitting and funding:
+  * `Submit`, `SubmitAndWait` and `SubmitMultisigned` take `XahauSubmitOptions`: `RecordWith(store)` gives the caller the `XahauPendingTransaction` of the signed transaction, its `Blob` included, before anything is sent, and an exception of that step means that nothing was sent; `WithoutRecord` says that there is no record. `FailHard`, `MaxFeeDrops`, `LastLedgerDistance`
+  * `AutofillOptions.LastLedgerDistance`: how many ledgers after the open one the transaction can be applied, from 4 to 200, 20 by default
+  * `XahauSubmittedException` is the base of `XahauTransactionFailedException`, `XahauTransactionExpiredException` and `XahauOutcomeUnknownException`; every other exception says that the call submitted nothing. A cancellation after the submission may have begun is an `XahauOutcomeUnknownException` with the `OperationCanceledException` inside
+  * `XahauAmount.Xah(decimal)` and `XahauAmount.TryGetXah`: an amount in XAH, never rounded
+  * `XahauFaucet.FundAsync`: test XAH from the faucet of the Xahau test network
   * Tests: `TestUSubmitRecord`
-* `Xahau`: `XahauAmount.Xah(decimal)` and `XahauAmount.TryGetXah` (new): an amount in XAH, never rounded
-* `Xahau`: `XahauFaucet.FundAsync`, `XahauFaucetResult` and `XahauFaucetException` (new): test XAH from the faucet of the Xahau test network
 * `Field.FromJson` and `Field.FromParser`: assigning only one of them keeps it. Reading the other one used to put the codec's own delegate back over it
 * `Xrpl.BinaryCodec`: a currency whose bytes hold `XRP` in the ISO position (`0000000000000000000000005852500000000000`) decodes to its 40 hex digits, as rippled writes it (`UintTypes.cpp`, `to_string`). It decoded to `XRP`, and encoding that text again gave the native currency. This covers amounts, issues, path steps and currency fields, `Currency.ToString`, and `Currency.IsoCode` and `Currency.GetCurrencyCodeFromTlcBytes`, which are now `null` for it. The bytes such a value encodes to are the same
 * `ProtocolCodec` (new): `Decode`, `Encode`, `EncodeForSigning`, `EncodeForMultiSigning` and `EncodeForSigningClaim` (XRP or XAH, and a token on a network with token channels) for the network of a `ProtocolDefinitions`. `XrplBinaryCodec` calls the one for `ProtocolDefinitions.Xrpl`. For a parsed set `Decode` refuses bytes that are not exactly one object: a missing or misplaced end marker, bytes after the end, a field given twice

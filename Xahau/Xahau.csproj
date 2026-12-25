@@ -4,9 +4,23 @@
     <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- Not released yet: no workflow may pack or push it until the whole feature is done. -->
-    <IsPackable>false</IsPackable>
+    <Authors>Chris Will, Denis Angell, Aleksandr Platonenkov, StaticBit-io</Authors>
+    <Owners>StaticBit-io</Owners>
+    <Title>Xahau</Title>
+    <Description>A C# library to interact with the Xahau network</Description>
+    <NeutralLanguage>en-US</NeutralLanguage>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/StaticBit-io/XrplCSharp</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>xahau;xah;hooks;ledger</PackageTags>
+    <PackageVersion>1.0.0</PackageVersion>
+    <!-- No baseline until the first version is published. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Protocol\definitions.json" LogicalName="Xahau.Protocol.definitions.json" />
