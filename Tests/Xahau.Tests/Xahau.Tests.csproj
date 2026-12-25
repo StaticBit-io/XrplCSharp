@@ -33,5 +33,7 @@
     <ProjectReference Include="..\..\Tools\XahauVectors\XahauVectors.csproj" />
     <!-- Only so that the two libraries can be checked for not referencing each other. -->
     <ProjectReference Include="..\..\Xrpl\Xrpl.csproj" />
+    <!-- TestUExplorer runs the example against a scripted node. -->
+    <ProjectReference Include="..\..\Examples\Xahau.Explorer\Xahau.Explorer.csproj" />
   </ItemGroup>
 </Project>

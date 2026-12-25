@@ -214,6 +214,31 @@ namespace Xahau.Tests
             Assert.AreEqual("AffectedNodes[0].MovedNode", unknown.Single());
         }
 
+        /// <summary>A node that was only touched has no fields, and its type is all there is to know it by.</summary>
+        [TestMethod]
+        public void TestUNodes_AnUnknownTypeWithoutFieldsIsReported()
+        {
+            List<string> unknown = new();
+            JsonSerializer.Deserialize<XahauTransactionMetadata>(
+                """
+                {"AffectedNodes":[{"ModifiedNode":{"LedgerEntryType":"DID","LedgerIndex":"AA"}},
+                                  {"ModifiedNode":{"LedgerEntryType":"AccountRoot","LedgerIndex":"BB"}},
+                                  {"DeletedNode":{"LedgerEntryType":4660,"LedgerIndex":"CC"}},
+                                  {"CreatedNode":{"LedgerIndex":"DD"}}],
+                 "TransactionIndex":0,"TransactionResult":"tesSUCCESS"}
+                """,
+                XahauJsonOptions.CreateStrict(unknown));
+
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    "AffectedNodes[0].ModifiedNode.LedgerEntryType=DID",
+                    "AffectedNodes[2].DeletedNode.LedgerEntryType=4660",
+                    "AffectedNodes[3].CreatedNode: There is no ledger entry type.",
+                },
+                unknown);
+        }
+
         private const string WholeExecution =
             """
             {"HookResult":3,"HookHash":"AA","HookAccount":"r","HookReturnCode":"0","HookReturnString":"",

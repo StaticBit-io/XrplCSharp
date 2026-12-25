@@ -32,6 +32,9 @@ internal sealed class LedgerEntryReader
     /// <summary>The reader with the classes of this library.</summary>
     internal static LedgerEntryReader Default { get; } = new(LedgerEntryModels.All);
 
+    /// <summary>Whether objects of the type with this name are read into a class of their own.</summary>
+    internal bool HasClass(string typeName) => _models.ContainsKey(XahauLedgerEntryTypes.Parse(typeName));
+
     internal XahauLedgerEntry Read(JsonElement received, JsonSerializerOptions options)
     {
         try
