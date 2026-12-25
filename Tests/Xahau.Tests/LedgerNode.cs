@@ -10,7 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xahau.Client;
 using Xahau.Utils;
 
-using Xrpl.Client;
+using Xrpl.Core;
 using Xrpl.Tests;
 
 namespace Xahau.Tests
