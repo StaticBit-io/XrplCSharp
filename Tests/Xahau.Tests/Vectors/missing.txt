@@ -6,8 +6,6 @@ tx PaymentChannelFund task-5.5 none found in the history that was searched
 entry PayChannel task-5.5 the channels that were found had failed to be created
 tx OracleDelete task-5.4 none found in the history that was searched
 entry ImportVLSequence task-6.2 no listed Import changes one
-tx SetManifest task-6.3 none found in the history that was searched
-entry Manifest task-6.3 none found in the history that was searched
 entry AppLoader task-6.4 none found in the history that was searched
 tx EmitFailure task-6.5 pseudo-transaction, none found in the history that was searched
 tx SetFee task-6.5 pseudo-transaction, none found in the history that was searched

@@ -158,7 +158,7 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUEntryVectors_ReadInStrictModeIntoTheirClassAndWriteBack()
         {
-            Assert.AreEqual(182, Entries.Value.Count);
+            Assert.AreEqual(190, Entries.Value.Count);
             foreach ((string type, string index, _, string json) in Entries.Value)
             {
                 string what = $"{type} {index}";
