@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -7,6 +8,8 @@ using System.Threading.Tasks;
 
 using Xahau.Json;
 using Xahau.Models.Common;
+using Xahau.Models.Methods;
+using Xahau.Models.Subscriptions;
 
 using Xrpl.Client;
 using Xrpl.Core;
@@ -37,6 +40,30 @@ internal sealed class XahauConnection : LedgerConnection
         _network = network;
         _admissionTimeout = admissionTimeout;
     }
+
+    internal event Func<IReadOnlyList<XahauWarning>, string, Task>? OnServerWarning;
+
+    internal event Func<LedgerStream, Task>? OnLedgerClosed;
+
+    internal event Func<TransactionStream, Task>? OnTransaction;
+
+    internal event Func<ProposedTransactionStream, Task>? OnProposedTransaction;
+
+    internal event Func<ServerStatusStream, Task>? OnServerStatus;
+
+    internal event Func<ValidationStream, Task>? OnValidationReceived;
+
+    internal event Func<ManifestStream, Task>? OnManifestReceived;
+
+    internal event Func<ConsensusStream, Task>? OnConsensusPhase;
+
+    internal event Func<PeerStatusStream, Task>? OnPeerStatusChange;
+
+    internal event Func<BookChangesResponse, Task>? OnBookChanges;
+
+    internal event Func<XahauPathFindUpdate, Task>? OnPathFind;
+
+    internal event Func<UnknownStream, Task>? OnUnknownStream;
 
     /// <summary>
     /// Whether the socket is open and its node has been admitted. <see cref="LedgerConnection.IsConnected"/> is true
@@ -117,12 +144,13 @@ internal sealed class XahauConnection : LedgerConnection
     protected override string CoreDescribeError(Exception error) => error.Message;
 
     /// <inheritdoc/>
-    /// <remarks>
-    /// Only <c>warning</c> has an event. The entries of <c>warnings</c> are in the response the caller gets.
-    /// </remarks>
-    protected override Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame) => RaiseWarningAsync(frame);
+    protected override Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame) => RaiseWarningsAsync(frame);
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// The one place that decides by <c>type</c>. The base class calls it for one message after another, in the order they
+    /// came. Nothing that one message or its handlers do keeps the next one from being dispatched.
+    /// </remarks>
     protected override async Task CoreDispatchStreamAsync(byte[]? frame)
     {
         ResponseEnvelope envelope;
@@ -132,27 +160,146 @@ internal sealed class XahauConnection : LedgerConnection
         }
         catch (Exception error)
         {
-            string? text = frame is null ? null : Encoding.UTF8.GetString(frame);
-            await CoreRaiseErrorAsync("error", "badMessage", error.Message, text).ConfigureAwait(false);
+            await ReportAsync("badMessage", error, frame).ConfigureAwait(false);
             return;
         }
 
         if (envelope.HasWarnings)
-            await RaiseWarningAsync(frame!).ConfigureAwait(false);
+            await RaiseWarningsAsync(frame!).ConfigureAwait(false);
 
-        // The typed streams join here, by envelope.Type. What is left with an error goes to OnError, not only
-        // "type":"error": a gateway has shapes of its own. The late answer to a request that was given up has an id
-        // and is nobody's error any more.
-        if (envelope.HasError && envelope.Id is null && CoreHasErrorHandler)
+        await (envelope.Type switch
         {
-            XahauNodeException report = new(XahauRawJson.Own(frame!));
-            await CoreRaiseErrorAsync(report.Error, report.ErrorMessage, report.ErrorCode?.ToString(), report.Answer.ToString())
-                .ConfigureAwait(false);
+            StreamTypes.LedgerClosed => RaiseAsync(OnLedgerClosed, frame!),
+            StreamTypes.Transaction => RaiseTransactionAsync(frame!),
+            StreamTypes.ServerStatus => RaiseAsync(OnServerStatus, frame!),
+            StreamTypes.ValidationReceived => RaiseAsync(OnValidationReceived, frame!),
+            StreamTypes.ManifestReceived => RaiseAsync(OnManifestReceived, frame!),
+            StreamTypes.ConsensusPhase => RaiseAsync(OnConsensusPhase, frame!),
+            StreamTypes.PeerStatusChange => RaiseAsync(OnPeerStatusChange, frame!),
+            StreamTypes.BookChanges => RaiseAsync(OnBookChanges, frame!),
+            // Its errors as well: they are about the search and not about the connection.
+            StreamTypes.PathFind => RaiseAsync(OnPathFind, frame!),
+            _ => DispatchOtherAsync(envelope, frame!),
+        }).ConfigureAwait(false);
+    }
+
+    /// <summary>What is no stream message this library knows: errors, late answers and what is new.</summary>
+    private async Task DispatchOtherAsync(ResponseEnvelope envelope, byte[] frame)
+    {
+        if (envelope.HasError)
+        {
+            // Not only "type":"error": a gateway has shapes of its own. The late answer to a request that was given up
+            // has an id and is nobody's error any more.
+            if (envelope.Id is null && CoreHasErrorHandler)
+            {
+                XahauNodeException report = new(XahauRawJson.Own(frame));
+                await CoreRaiseErrorAsync(
+                    report.Error, report.ErrorMessage, report.ErrorCode?.ToString(), report.Answer.ToString()).ConfigureAwait(false);
+            }
+            return;
+        }
+
+        bool isLateAnswer = envelope.Id is not null && envelope.Type is null or "response";
+        if (!isLateAnswer)
+        {
+            UnknownStream message = new() { Type = envelope.Type, Raw = XahauRawJson.Own(frame) };
+            await InvokeAsync(OnUnknownStream, handler => handler(message), frame).ConfigureAwait(false);
         }
     }
 
-    private Task RaiseWarningAsync(byte[] frame) =>
-        CoreHasWarningHandler && XahauAnswer.ReadWarnings(frame).Warning is string warning
-            ? CoreRaiseWarningAsync(warning, Secrets.Mask(Encoding.UTF8.GetString(frame)))
-            : Task.CompletedTask;
+    private async Task RaiseTransactionAsync(byte[] frame)
+    {
+        if (OnTransaction is null && OnProposedTransaction is null)
+            return;
+
+        TransactionStreamBase message;
+        try
+        {
+            message = TransactionStreamReader.Read(frame);
+        }
+        catch (Exception error) when (MemberReader.IsContent(error))
+        {
+            await ReportAsync("badMessage", error, frame).ConfigureAwait(false);
+            return;
+        }
+
+        await (message switch
+        {
+            TransactionStream validated => InvokeAsync(OnTransaction, handler => handler(validated), frame),
+            ProposedTransactionStream proposed => InvokeAsync(OnProposedTransaction, handler => handler(proposed), frame),
+            _ => Task.CompletedTask,
+        }).ConfigureAwait(false);
+    }
+
+    private async Task RaiseAsync<T>(Func<T, Task>? handlers, byte[] frame)
+        where T : class
+    {
+        if (handlers is null)
+            return;
+
+        T message;
+        try
+        {
+            message = JsonSerializer.Deserialize<T>(frame, XahauJsonOptions.Default)!;
+        }
+        catch (Exception error) when (MemberReader.IsContent(error))
+        {
+            await ReportAsync("badMessage", error, frame).ConfigureAwait(false);
+            return;
+        }
+
+        if (message is XahauStreamMessage stream)
+            stream.Raw = XahauRawJson.Own(frame);
+        await InvokeAsync(handlers, handler => handler(message), frame).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Calls the handlers of an event one after another. The base class would await only the last of several, and says
+    /// nothing about one that ends with a cancellation, as a request that ran out of time does.
+    /// </summary>
+    private async Task InvokeAsync<THandler>(THandler? handlers, Func<THandler, Task> call, byte[] frame)
+        where THandler : Delegate
+    {
+        if (handlers is not null)
+            await call(handlers).ConfigureAwait(false);
+    }
+
+    private async Task RaiseWarningsAsync(byte[] frame)
+    {
+        if (!CoreHasWarningHandler && OnServerWarning is null)
+            return;
+
+        string? warning;
+        IReadOnlyList<XahauWarning> warnings;
+        string text;
+        try
+        {
+            (warning, warnings) = XahauAnswer.ReadWarnings(frame);
+            text = Secrets.Mask(Encoding.UTF8.GetString(frame));
+        }
+        catch (Exception error) when (MemberReader.IsContent(error))
+        {
+            await ReportAsync("badMessage", error, frame).ConfigureAwait(false);
+            return;
+        }
+
+        if (warning is not null)
+            await CoreRaiseWarningAsync(warning, text).ConfigureAwait(false);
+        if (warnings.Count > 0)
+            await InvokeAsync(OnServerWarning, handler => handler(warnings, text), frame).ConfigureAwait(false);
+    }
+
+    /// <summary>Raises <c>OnError</c>. What its handler throws ends here: there is nobody left to tell.</summary>
+    private async Task ReportAsync(string code, Exception error, byte[]? frame)
+    {
+        try
+        {
+            string? text = frame is null ? null : Encoding.UTF8.GetString(frame);
+            await CoreRaiseErrorAsync("error", code, error.Message, text).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The next message has to be dispatched all the same.
+        }
+    }
 }

@@ -418,7 +418,9 @@ on the transaction id, since there is no `LastLedgerSequence`.
 - **RPC.** Every method of the handler table is implemented or listed with a reason. Implemented beyond the usual ones:
   `account_namespace`, `hook_validate`, `simulate`, `random`, `server_definitions`, `pwa_validate`, `fee` with `tx_blob`, new
   `ledger_entry` selectors. Not implemented: `catalogue_*`, `pwa_info`, `pwa_list`, `unl_list` and other admin methods.
-- **Streams:** the same set, with Xahau models.
+- **Streams:** the same set, with Xahau models. Proposed transactions have an event and a class of their own, so that none is
+  taken for a final one. The client does not subscribe again after a reconnect; `IXahauClient` says how to fill the gap.
+  `url` subscriptions and the experimental `account_history_tx_stream` have no model.
 - **X-addresses** say "test" or "not test", not which network. A flag that contradicts the client's network is an error.
 - A **faucet helper** if the testnet has a documented one; phase 5 finds out.
 

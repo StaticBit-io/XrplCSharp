@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+
+using Xahau.Models.Methods;
+using Xahau.Models.Subscriptions;
 
 using Xrpl.Client;
 using Xrpl.Client.Exceptions;
@@ -27,9 +31,32 @@ namespace Xahau.Client;
 /// <see cref="ObjectDisposedException"/>.
 /// </para>
 /// <para>
-/// The events have the names and the delegates they have in the client for the XRP Ledger. A handler must await what it
+/// The events have the names they have in the client for the XRP Ledger, and <see cref="OnProposedTransaction"/> is an event
+/// of its own: there, <c>OnTransaction</c> gives proposed transactions too. A handler must await what it
 /// calls on the client and not block on it: until it has returned, the answer may not be read. What an
 /// <see cref="OnDisconnect"/> handler throws goes to <see cref="OnError"/>, and the client reconnects all the same.
+/// </para>
+/// <para>
+/// <b>Stream events</b>, from <see cref="OnLedgerClosed"/> to <see cref="OnUnknownStream"/>, need a
+/// <see cref="SubscribeRequest"/>. Their messages are handled one after another in the order in which they came: the next one
+/// waits until every handler of the last has finished. The answers to requests do not wait. What a handler throws goes to
+/// <see cref="OnError"/> with the code <c>streamHandlerError</c>, a message that cannot be read with <c>badMessage</c>, and
+/// the next message follows. After a reconnect, a handler that is still busy with a message of the old connection is left
+/// to itself after 2 seconds and can then overlap the next one.
+/// </para>
+/// <para>
+/// <b>Events can be missing.</b> The client does not subscribe again by itself; do it in <see cref="OnConnected"/>, which
+/// comes after each admission. The node does not repeat what happened while there was no connection, and messages that were
+/// still waiting for a handler when the connection ended are discarded. While handlers are slow, messages wait in a queue of
+/// <see cref="TransportOptions.StreamMessageQueueCapacity"/> places; when it is full, the oldest is <b>discarded</b> without
+/// an event, and only <see cref="DroppedStreamMessages"/> tells. So keep handlers short and look at that number.
+/// </para>
+/// <para>
+/// <b>To fill a gap</b> for an account: first subscribe, then read <c>account_tx</c>
+/// (<see cref="AccountTransactionsRequest"/>) from the last ledger of which you have seen anything, that ledger
+/// <b>included</b>, because the connection can have ended in the middle of it. Handle each transaction once, by its hash:
+/// some arrive both ways. The node may lag behind the one before, so if it does not know that ledger yet, ask again. When
+/// <see cref="DroppedStreamMessages"/> has grown, the gap is in the middle: read from the last ledger seen before it grew.
 /// </para>
 /// <para>Every type a member needs can be created in a test.</para>
 /// </remarks>
@@ -44,7 +71,10 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// </summary>
     XrpConnectionState ConnectionState { get; }
 
-    /// <summary>How many stream messages were discarded because handlers were too slow for them.</summary>
+    /// <summary>
+    /// How many stream messages were discarded because handlers were too slow for them, the oldest first. When it has
+    /// grown, events are missing. It counts over all connections of the client.
+    /// </summary>
     long DroppedStreamMessages { get; }
 
     /// <summary>
@@ -60,7 +90,8 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     long FallbackDispatchedStreamMessages { get; }
 
     /// <summary>
-    /// An error that belongs to no request, from the node or from a gateway in front of it. The text of a message from the node has its secrets masked.
+    /// An error that belongs to no request: from the node or a gateway in front of it, a message that cannot be read, or
+    /// what a handler has thrown. The text of a message from the node has its secrets masked.
     /// </summary>
     event OnError? OnError;
 
@@ -102,6 +133,73 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <see cref="ConnectionStopReason.Rejected"/>.
     /// </summary>
     event Action<ConnectionStatusInfo>? OnConnectionStatus;
+
+    /// <summary>
+    /// The node has something to say about itself, such as that it is amendment blocked: the entries of <c>warnings</c> of
+    /// an answer or a stream message, with that message, its secrets masked. The node repeats them, some with each answer.
+    /// For an answer it is raised apart from the stream events, and can overlap them; the entries are in
+    /// <see cref="XahauResponse{T}.Warnings"/> too.
+    /// </summary>
+    event Func<IReadOnlyList<XahauWarning>, string, Task>? OnServerWarning;
+
+    /// <summary>
+    /// A ledger has been validated (stream <c>ledger</c>).
+    /// </summary>
+    event Func<LedgerStream, Task>? OnLedgerClosed;
+
+    /// <summary>
+    /// A transaction is in a validated ledger, applied or failed. From the streams <c>transactions</c> and
+    /// <c>transactions_proposed</c>, for the accounts and for the books that were subscribed to. It can come more than once;
+    /// see <see cref="TransactionStream"/>.
+    /// </summary>
+    event Func<TransactionStream, Task>? OnTransaction;
+
+    /// <summary>
+    /// The node has seen a transaction that is <b>not validated</b> and can still fail or vanish (stream
+    /// <c>transactions_proposed</c> and proposed accounts). When it is validated, it comes with <see cref="OnTransaction"/>.
+    /// </summary>
+    event Func<ProposedTransactionStream, Task>? OnProposedTransaction;
+
+    /// <summary>
+    /// What was traded through the order books in a validated ledger (stream <c>book_changes</c>).
+    /// </summary>
+    event Func<BookChangesResponse, Task>? OnBookChanges;
+
+    /// <summary>
+    /// A new result, or the end, of the search that <see cref="PathFindCreateRequest"/> started.
+    /// </summary>
+    event Func<XahauPathFindUpdate, Task>? OnPathFind;
+
+    /// <summary>
+    /// The state or the load of the node has changed (stream <c>server</c>).
+    /// </summary>
+    event Func<ServerStatusStream, Task>? OnServerStatus;
+
+    /// <summary>
+    /// The node has received the vote of a validator (stream <c>validations</c>).
+    /// </summary>
+    event Func<ValidationStream, Task>? OnValidationReceived;
+
+    /// <summary>
+    /// The node has received the statement of a validator about its keys (stream <c>manifests</c>).
+    /// </summary>
+    event Func<ManifestStream, Task>? OnManifestReceived;
+
+    /// <summary>
+    /// The node has entered another phase of the consensus (stream <c>consensus</c>).
+    /// </summary>
+    event Func<ConsensusStream, Task>? OnConsensusPhase;
+
+    /// <summary>
+    /// A peer of the node has reported its state (stream <c>peer_status</c>, for administrators).
+    /// </summary>
+    event Func<PeerStatusStream, Task>? OnPeerStatusChange;
+
+    /// <summary>
+    /// The node has sent a message that this version of the library does not know. Its JSON is as it came, and secrets in it
+    /// are not masked.
+    /// </summary>
+    event Func<UnknownStream, Task>? OnUnknownStream;
 
     /// <summary>The address of the server.</summary>
     string Url();

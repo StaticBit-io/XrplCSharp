@@ -194,9 +194,10 @@ public sealed class RipplePathFindResponse : XahauPathSearchResult
 /// </summary>
 /// <remarks>
 /// <para>
-/// It is a subscription of the connection. Later results come as stream messages of type <c>path_find</c>, each a
-/// <see cref="XahauPathFindUpdate"/>; this version of the library has no event for them yet. A connection has one search:
-/// a new <c>create</c> ends the previous one, and the search ends with the connection.
+/// It is a subscription of the connection. Later results come through <see cref="IXahauClient.OnPathFind"/>, and the first
+/// of them can come before this answer. They have the same <see cref="XahauPathSearchResult.Id"/> as the answer. A
+/// connection has one search: a new <c>create</c> ends the previous one, whose last result can still arrive, and the search
+/// ends with the connection.
 /// </para>
 /// <para>The members are those of <see cref="RipplePathFindRequest"/>; a ledger cannot be chosen.</para>
 /// </remarks>
@@ -284,7 +285,7 @@ public sealed class PathFindResponse : XahauPathSearchResult
 /// <summary>A stream message of type <c>path_find</c>: a new result of the search.</summary>
 /// <remarks>
 /// When the search cannot go on, such as after the sender's account is deleted, the message has <see cref="Error"/> in
-/// place of a result.
+/// place of a result, and no <see cref="XahauPathSearchResult.Id"/>.
 /// </remarks>
 public sealed class XahauPathFindUpdate : XahauPathSearchResult
 {

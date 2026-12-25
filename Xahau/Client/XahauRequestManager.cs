@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -28,11 +29,24 @@ internal sealed class XahauRequestManager : LedgerRequestManager
     }
 
     /// <summary>
+    /// Reads an envelope. A stream message never has an id in it: an update of <c>path_find</c> repeats the one of the
+    /// request that started the search, and can overtake the answer to it. With the id it would end that request.
+    /// </summary>
+    /// <exception cref="JsonException">
+    /// The frame is not an object, or it has a wrong member and is neither a stream message nor an error, or says
+    /// <c>success</c>.
+    /// </exception>
+    internal static ResponseEnvelope ReadEnvelope(byte[] frame)
+    {
+        ResponseEnvelope envelope = ReadAnyEnvelope(frame);
+        return envelope;
+    }
+
+    /// <summary>
     /// Reads an envelope, also one whose <c>error</c>, <c>error_message</c> or <c>error_exception</c> is not a text, as
     /// a gateway in front of a node may send. Otherwise the request would wait for its timeout with the answer there.
     /// </summary>
-    /// <exception cref="JsonException">The frame is not an object, or it has a wrong member and is not an error or says <c>success</c>.</exception>
-    internal static ResponseEnvelope ReadEnvelope(byte[] frame)
+    private static ResponseEnvelope ReadAnyEnvelope(byte[] frame)
     {
         try
         {
@@ -42,6 +56,11 @@ internal sealed class XahauRequestManager : LedgerRequestManager
         {
             using JsonDocument document = JsonDocument.Parse(frame);
             JsonElement root = document.RootElement;
+
+            // An event must not be lost for a member of the envelope that it does not need.
+            if (root.ValueKind == JsonValueKind.Null && StreamTypes.Of(root) is string stream)
+                return new ResponseEnvelope { Type = stream, HasWarnings = Has(root, "warning") || Has(root, "warnings") };
+
             if (root.ValueKind != JsonValueKind.Object || !(Has(root, "error") || Has(root, "error_message") || Has(root, "error_exception")))
                 throw;
 
