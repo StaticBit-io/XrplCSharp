@@ -29,8 +29,15 @@ dotnet run --project Examples/Xahau.Explorer -- --spread --count 1000 --quiet
 dotnet run --project Examples/Xahau.Explorer -- --from 20000000 --count 100 --binary
 ```
 
-`--help` lists all options. Ctrl+C ends the run with the summary of what was read so far. The exit code is 1 when
-anything was unknown or unreadable, did not match or threw, and 2 for wrong options or no usable node.
+`--help` lists all options. Ctrl+C ends the run with the summary of what was read so far.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | At least one ledger was read and nothing was found; also after Ctrl+C when nothing was found. |
+| 1 | An unknown member or type, something unreadable, an answer without its ledger or transactions, a ledger that was not validated, a difference between JSON and bytes, a broken chain of parent hashes or an exception; or no ledger was read at all. |
+| 2 | Wrong options, or no usable node: no connection, another network, no history. |
+
+Ledgers that the node does not have are listed and are no error while others were read.
 
 The public node limits how much a client may ask for, so long runs take a while.
 
@@ -54,11 +61,17 @@ found: no unknown member or type, nothing unreadable, no mismatch, no exception
 
 | Checked | How |
 | --- | --- |
-| Every member of ledgers, transactions, metadata, affected nodes and hook data is known | strict mode |
-| Every transaction and ledger object in them can be read | strict mode |
+| Every member of the answers to `ledger` and `server_info` is known: ledger header, transactions, metadata, affected nodes, hook data | strict mode |
+| Every transaction, its metadata and the fields of the ledger objects in it can be read, and their types have classes | strict mode |
+| An answer has its ledger and transactions, and the ledger is validated | the program |
 | Consecutive ledgers form a chain | `parent_hash` against the hash of the ledger before (`--step 1`) |
 | The id of each transaction | computed from its bytes (`--binary`) |
 | JSON and bytes say the same | every field of the transaction and its metadata, and what the classes read (`--binary`) |
 
+In that comparison text has to be equal as it is. A 64-bit number is compared as a number (the node writes short hex,
+the codec 16 digits), and so is the value of a token amount, with the exact equality of `XahauAmount`. `DeliverMax` is
+the `Amount` of the bytes, and `delivered_amount` is only in the JSON.
+
 Not checked: the hash of a ledger itself and the trees of its transactions and state, which the library does not
-compute, and the signatures of the transactions.
+compute; the signatures of the transactions; what the node puts around a transaction, such as its date; the other
+methods and the streams; and ledger objects other than those that metadata describes.

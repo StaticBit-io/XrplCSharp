@@ -18,6 +18,7 @@ internal sealed class Summary
     private readonly SortedDictionary<string, long> _types = new(StringComparer.Ordinal);
     private readonly SortedDictionary<string, long> _results = new(StringComparer.Ordinal);
     private readonly SortedDictionary<string, long> _hookResults = new(StringComparer.Ordinal);
+    private readonly SortedDictionary<string, long> _entryTypes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, uint> _announced = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(uint First, uint Last)> _gaps = new();
 
@@ -35,6 +36,8 @@ internal sealed class Summary
         _quiet = quiet;
         _findings = findings;
     }
+
+    internal long LedgersRead => _ledgers;
 
     /// <summary>A ledger that the node does not have.</summary>
     internal void Gap(uint index, uint step)
@@ -75,6 +78,8 @@ internal sealed class Summary
             Console.WriteLine(
                 $"  #{transaction.Meta?.TransactionIndex} {type} {transaction.Account} {result} fee {Text.Amount(transaction.Fee)}{delivered} {transaction.Hash}");
         }
+        foreach (AffectedNode node in transaction.Meta?.AffectedNodes ?? [])
+            Count(_entryTypes, node.LedgerEntryTypeName ?? "(no type)");
         foreach (HookExecution hook in transaction.Meta?.HookExecutions ?? [])
         {
             Count(_hookResults, hook.Result);
@@ -102,10 +107,10 @@ internal sealed class Summary
         }
     }
 
-    internal void Print(Options options, NodeReader node, BinaryCheck binary, bool interrupted)
+    internal void Print(Options options, NodeReader node, BinaryCheck binary, bool completed, bool interrupted)
     {
         Console.WriteLine();
-        Console.WriteLine(interrupted ? "Summary (interrupted)" : "Summary");
+        Console.WriteLine(completed ? "Summary" : interrupted ? "Summary (interrupted)" : "Summary (stopped by an error)");
         Console.WriteLine($"ledgers read: {_ledgers} of {options.Count}");
         if (_first is (uint firstIndex, string firstHash) && _last is (uint lastIndex, string lastHash))
         {
@@ -119,12 +124,17 @@ internal sealed class Summary
         Print("by type", _types);
         Print("by result", _results);
         Print("hook executions by result", _hookResults);
+        Print("ledger entry types in metadata", _entryTypes);
         Console.WriteLine($"emissions announced by hooks: {_emissions}");
         Console.WriteLine($"emitted transactions: {_emitted}, of which {_emittedWithParent} announced in a ledger read before");
         if (options.Binary)
             Console.WriteLine($"transactions compared as JSON and as bytes: {binary.Compared}");
         Console.WriteLine($"requests: {node.Requests}, back-offs: {node.BackOffs}");
-        Console.WriteLine(_findings.Any ? "found:" : "found: no unknown member or type, nothing unreadable, no mismatch, no exception");
+        // Only a run that read something to its end can say that there is nothing.
+        Console.WriteLine(_findings.Any ? "found:"
+            : !completed ? "the run was not completed: nothing was found in what was read"
+            : _ledgers == 0 ? "no ledger was read"
+            : "found: no unknown member or type, nothing unreadable, no mismatch, no exception");
         _findings.Print();
     }
 

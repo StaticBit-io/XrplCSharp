@@ -40,11 +40,12 @@ try
     await client.Connect(stop.Token);
     explorer = new Explorer(options, client);
     await explorer.RunAsync(stop.Token);
-    return explorer.HasFindings ? 1 : 0;
+    return explorer.ExitCode;
 }
 catch (OperationCanceledException) when (stop.IsCancellationRequested)
 {
-    return explorer?.HasFindings == true ? 1 : 0;
+    // Stopped while connecting: nothing has been read and nothing found.
+    return explorer?.ExitCode ?? 0;
 }
 catch (NetworkMismatchException error)
 {
@@ -54,6 +55,6 @@ catch (NetworkMismatchException error)
 catch (Exception error)
 {
     Console.Error.WriteLine(error);
-    // Once it has read, an exception is a finding; before that the node or the options are at fault.
-    return explorer is null ? 2 : 1;
+    // Once the node has said what it has, an exception is a finding; before that there is no usable node.
+    return explorer is { Planned: true } ? 1 : 2;
 }

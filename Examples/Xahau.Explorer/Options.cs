@@ -15,8 +15,10 @@ internal sealed record Options
 
           --server <url>      WebSocket address of the node. Default: wss://xahau.network, or
                               wss://xahau-test.net with --network testnet
-          --network <name>    mainnet (default), testnet, or the network id of a node of your own
-          --from <index>      First ledger. Default: the last --count ledgers up to the validated one
+          --network <name>    mainnet (default), testnet, or the id of a network of your own: above 1024, not
+                              21337 or 21338, with --server; its node has to name XAH as its currency
+          --from <index>      First ledger. Default: such that the last one is the validated ledger, or the
+                              first ledger of the node when its history is shorter than that
           --count <n>         How many ledgers. Default: 10
           --step <n>          Distance between two ledgers. Default: 1
           --spread            Spread --count ledgers evenly over the history the node has; no --from, no --step
@@ -27,8 +29,13 @@ internal sealed record Options
           --help              This text
 
         Ctrl+C stops after the current request and prints the summary so far.
-        Exit code: 0 when everything was read, 1 when there was an unknown member, something unreadable,
-        a mismatch or an exception, 2 for wrong options or no usable node.
+        Exit code:
+          0  at least one ledger was read and nothing was found; also after Ctrl+C when nothing was found
+          1  an unknown member or type, something unreadable, an answer without its ledger or transactions,
+             a ledger that was not validated, a difference between JSON and bytes, a broken chain of parent
+             hashes or an exception; or no ledger was read at all
+          2  wrong options, or no usable node: no connection, another network, no history
+        Ledgers that the node does not have are listed and are no error while others were read.
         """;
 
     private const string MainnetServer = "wss://xahau.network";
@@ -112,6 +119,8 @@ internal sealed record Options
         }
         if (!serverGiven && options.Network == XahauNetwork.Testnet)
             options = options with { Server = TestnetServer };
+        else if (!serverGiven && options.Network != XahauNetwork.Mainnet)
+            throw new ArgumentException("A network of your own needs --server.");
         return options.Spread && (options.From is not null || stepGiven)
             ? throw new ArgumentException("--spread chooses the ledgers itself: give no --from and no --step.")
             : options;

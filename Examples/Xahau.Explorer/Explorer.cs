@@ -37,14 +37,21 @@ internal sealed class Explorer
         _strict = XahauJsonOptions.CreateStrict(_reports);
     }
 
-    internal bool HasFindings => _findings.Any;
+    private bool _interrupted;
+
+    /// <summary>Whether the node answered what it has, so that there is something to read from.</summary>
+    internal bool Planned { get; private set; }
+
+    /// <summary>1 when something was found, or nothing was read although nobody stopped the run.</summary>
+    internal int ExitCode => _findings.Any || (!_interrupted && _summary.LedgersRead == 0) ? 1 : 0;
 
     internal async Task RunAsync(CancellationToken cancellationToken)
     {
-        bool interrupted = false;
+        bool completed = false;
         try
         {
             (uint from, uint step, uint last) = await PlanAsync(cancellationToken);
+            Planned = true;
             for (uint i = 0; i < _options.Count; i++)
             {
                 ulong index = from + (ulong)i * step;
@@ -55,14 +62,15 @@ internal sealed class Explorer
                 }
                 await ReadAsync((uint)index, step, cancellationToken);
             }
+            completed = true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            interrupted = true;
+            _interrupted = true;
         }
         finally
         {
-            _summary.Print(_options, _node, _binary, interrupted);
+            _summary.Print(_options, _node, _binary, completed, _interrupted);
         }
     }
 
@@ -98,12 +106,13 @@ internal sealed class Explorer
     {
         try
         {
-            if (await FetchAsync(index, binary: false, cancellationToken) is not { } json
-                || json.Ledger.Ledger is not { } header)
+            if (await FetchAsync(index, binary: false, cancellationToken) is not { } json)
             {
                 _summary.Gap(index, step);
                 return;
             }
+            if (!json.Whole || json.Ledger.Ledger is not { } header)
+                return;
             if (json.Ledger.Validated != true)
                 _findings.Add("not validated", "validated", $"ledger {index}");
             IReadOnlyList<XahauTransactionResponse> transactions = header.Transactions ?? [];
@@ -115,7 +124,7 @@ internal sealed class Explorer
                 {
                     _findings.Add("JSON and bytes", "ledger", $"ledger {index}: there as JSON and not as bytes");
                 }
-                else
+                else if (bytes.Whole)
                 {
                     // What --binary prints is what was read from the bytes.
                     shown = bytes.Ledger.Ledger?.Transactions ?? [];
@@ -135,7 +144,11 @@ internal sealed class Explorer
         }
     }
 
-    private async Task<(LedgerResponse Ledger, JsonElement Answer)?> FetchAsync(
+    /// <returns>
+    /// <c>null</c> when the node does not have the ledger. <c>Whole</c> is false for an answer that lacks the ledger or
+    /// its transactions, which is reported.
+    /// </returns>
+    private async Task<(LedgerResponse Ledger, JsonElement Answer, bool Whole)?> FetchAsync(
         uint index, bool binary, CancellationToken cancellationToken)
     {
         LedgerRequest request = new()
@@ -151,7 +164,17 @@ internal sealed class Explorer
         _reports.Clear();
         LedgerResponse ledger = JsonSerializer.Deserialize<LedgerResponse>(raw.Utf8.Span, _strict)!;
         JsonElement answer = raw.ToJsonElement();
-        _findings.AddStrict(_reports, binary ? $"ledger {index} (binary)" : $"ledger {index}", answer);
-        return (ledger, answer);
+        string place = binary ? $"ledger {index} (binary)" : $"ledger {index}";
+        _findings.AddStrict(_reports, place, answer);
+
+        // A ledger without transactions has an empty list of them.
+        string? missing = !answer.TryGetProperty("ledger", out JsonElement contents) || contents.ValueKind != JsonValueKind.Object
+            ? "ledger"
+            : !contents.TryGetProperty("transactions", out JsonElement list) || list.ValueKind != JsonValueKind.Array
+                ? "ledger.transactions"
+                : null;
+        if (missing is not null)
+            _findings.Add("incomplete answer", missing, place);
+        return (ledger, answer, missing is null);
     }
 }
