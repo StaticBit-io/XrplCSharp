@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -260,7 +261,8 @@ namespace Xahau.Tests
         {
             // NetworkOPs.cpp casts the offset to an unsigned 32-bit number.
             ServerInfoResponse info = XahauRead<ServerInfoResponse>(
-                $$"""{"info":{"validated_ledger":{"close_time_offset":{{sent}}}}}""");
+                """{"info":{"validated_ledger":{"close_time_offset":SENT}}}"""
+                    .Replace("SENT", sent.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
 
             Assert.AreEqual(expected, info.Info!.ValidatedLedger!.CloseTimeOffset);
         }
@@ -302,10 +304,20 @@ namespace Xahau.Tests
         public void TestUAQueuedTransaction_HasTheHashOfItsEntry()
         {
             string hash = new('A', 64);
+            JsonObject queued = new()
+            {
+                ["hash"] = hash,
+                ["tx_json"] = new JsonObject
+                {
+                    ["TransactionType"] = "AccountSet",
+                    ["Account"] = Genesis,
+                    ["Fee"] = "10",
+                    ["Sequence"] = 1,
+                    ["SigningPubKey"] = "",
+                },
+            };
             LedgerResponse ledger = XahauRead<LedgerResponse>(
-                $$"""
-                {"queue_data":[{"hash":"{{hash}}","tx_json":{"TransactionType":"AccountSet","Account":"{{Genesis}}","Fee":"10","Sequence":1,"SigningPubKey":""}}]}
-                """);
+                new JsonObject { ["queue_data"] = new JsonArray(queued) }.ToJsonString());
 
             XahauTransactionResponse transaction = ledger.QueueData!.Single().Transaction!;
 
