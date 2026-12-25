@@ -29,7 +29,8 @@ namespace Xahau.Tests.Integration
 
         private ExampleProcess(string example, string? seed, string[] arguments)
         {
-            _command = $"{example} {string.Join(' ', arguments)}";
+            // One test gives a seed as an argument, to see it refused.
+            _command = $"{example} {string.Join(' ', arguments.Select(a => a.Length > 25 && a[0] == 's' ? "<seed>" : a))}";
             _seed = seed;
             ProcessStartInfo start = new("dotnet")
             {

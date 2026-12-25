@@ -67,6 +67,21 @@ internal static class Cli
         return (words, options);
     }
 
+    private static bool LooksLikeSeed(string argument)
+    {
+        if (argument.Length is < 25 or > 35 || argument[0] != 's')
+            return false;
+        try
+        {
+            using LedgerKey key = LedgerKey.FromSeed(argument);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     /// <summary>The key, from the environment or typed without being shown. The caller disposes it.</summary>
     /// <exception cref="ArgumentException">There is no seed, or what was given is none.</exception>
     internal static LedgerKey ReadKey()

@@ -11,6 +11,7 @@ using Xahau.Models.Transactions;
 using Xahau.Wallet;
 
 using Xrpl.AddressCodec;
+using Xrpl.Client.Exceptions;
 using Xrpl.Core;
 
 namespace Xahau.Examples.Wallet;
@@ -127,7 +128,7 @@ internal static class Payments
             return await FollowAsync(store, record, () => client.SubmitAndWait(signature, cancellationToken: stop));
         }
         catch (Exception error) when (error is XahauNodeException or XahauTransactionException or UnreadableResultException
-            or OperationCanceledException)
+            or NotConnectedException or OperationCanceledException)
         {
             // What SubmitAndWait documents as "this call submitted nothing". The two ways to an unknown outcome, a cancelled
             // wait among them, were handled in FollowAsync.
