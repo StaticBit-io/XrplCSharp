@@ -40,7 +40,7 @@ public sealed class AccountObjectsRequest : XahauPagedRequest<AccountObjectsResp
     /// </summary>
     /// <remarks>
     /// <b>An empty answer does not mean that the account can be deleted.</b> <c>AccountDelete</c> is also refused, among
-    /// other things, for hook state or installed hooks, for an account that has issued URI tokens, was created by an import
+    /// other things, for hook state or installed hooks, for an account that has issued URI tokens, has ever imported
     /// or has a manifest, and for owned objects that the list of this method leaves out, such as a <c>Cron</c>
     /// (<c>DeleteAccount.cpp</c>). A type this library does not know is refused here: the node would answer with an empty list.
     /// </remarks>
