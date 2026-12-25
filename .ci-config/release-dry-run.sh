@@ -194,7 +194,7 @@ echo "== Application OldXrpl: Xahau beside Xrpl $last_unsplit_xrpl, expected to 
 new_app OldXrpl "Xrpl:$last_unsplit_xrpl" "Xahau:${versions[Xahau]}" <<PROGRAM
 using System;
 using Xrpl.Utils;
-Console.WriteLine("memo".ConvertStringToHex());
+// The type by name: a call of one of its extension methods is CS0121 instead.
 Console.WriteLine(typeof(StringConversion).FullName);
 PROGRAM
 # A restore that fails would not show what the pair does.

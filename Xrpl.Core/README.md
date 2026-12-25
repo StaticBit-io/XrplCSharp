@@ -12,4 +12,5 @@ updated through its package or its `.deps.json`. New DLLs beside an old manifest
 `FileNotFoundException` for `Xrpl.Core`.
 
 The lowest `Xrpl` version that can stand next to this package is 11.34.0. An earlier one declares the same types,
-and code that names one of them does not compile (`CS0433`).
+and code that uses one of them does not compile (`CS0433`, or `CS0121` for an
+extension method).

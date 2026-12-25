@@ -13,8 +13,8 @@ The network is always named: `XahauNetwork.Mainnet` (21337) or `XahauNetwork.Tes
 
 `Xahau` and [`Xrpl`](https://www.nuget.org/packages/Xrpl) do not depend on each other, and one application can use
 both. The lowest `Xrpl` version that can stand next to `Xahau` is **11.34.0**. An earlier one declares types that are
-now in `Xrpl.Core`, and code that names one of them does not compile (`CS0433`). NuGet cannot express this rule, so it
-does not warn: update `Xrpl` together with adding `Xahau`.
+now in `Xrpl.Core`, and code that uses one of them does not compile (`CS0433`, or `CS0121` for an extension method). NuGet
+cannot express this rule, so it does not warn: update `Xrpl` together with adding `Xahau`.
 
 ## Examples
 
