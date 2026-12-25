@@ -227,10 +227,13 @@ namespace Xahau.Tests
 
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(
                 () => node.Client.Autofill(payment, Signed).WaitAsync(Observed<int>.Limit));
-            await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-                () => node.Client.Submit(payment, new XahauWallet(Key, XahauNetwork.Mainnet)).WaitAsync(Observed<int>.Limit));
 
-            Assert.AreEqual(0, node.Count("submit"));
+            // Submit reads the object once, so what it signs is what was priced.
+            string amount = content["Amount"]!.GetValue<string>();
+            await node.Client.Submit(payment, new XahauWallet(Key, XahauNetwork.Mainnet)).WaitAsync(Observed<int>.Limit);
+            string sent = node.Sent("submit")["tx_blob"]!.GetValue<string>();
+            Assert.AreEqual(amount, XahauBinary.Decode(sent, out _)!["Amount"]!.GetValue<string>());
+            Assert.AreEqual(amount + "0", content["Amount"]!.GetValue<string>());
         }
 
         [TestMethod]
