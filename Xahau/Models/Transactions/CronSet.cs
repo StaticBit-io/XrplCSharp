@@ -15,9 +15,11 @@ namespace Xahau.Models.Transactions;
 /// </para>
 /// <para>
 /// <b>Which hooks have <c>hsfCOLLECT</c>.</b> A hook installed with <c>Flags</c> has those. One installed without takes the ones
-/// of its definition, which all accounts with the same code share and which the first installation of the code set. So an
-/// account can have the flag without having asked for it, and pay for runs, or lack it. Give <c>Flags</c> in <c>SetHook</c>, 0
-/// for none.
+/// of its definition, which all accounts with the same code share and which the first installation of the code set, and an
+/// update without <c>Flags</c> goes back to them. So an account can have the flag without having asked for it, and pay for
+/// runs, or lack it. <see cref="Xahau.Hooks.HookOperation.Create"/> and <see cref="Xahau.Hooks.HookOperation.Update"/> always
+/// write the flags from their <c>collect</c>; <see cref="Xahau.Hooks.HookOperation.Install"/> writes them when
+/// <c>collect</c> is given, so give <c>false</c> there for none.
 /// </para>
 /// <para>
 /// <b>What it costs.</b> The fee of the <c>CronSet</c> pays for all runs in advance: its base fee, hooks of the sender on it

@@ -21,9 +21,6 @@ namespace Xahau.Tests.Integration
     [TestClass]
     public class TestICron
     {
-        /// <summary><c>hsfCOLLECT</c>.</summary>
-        private const uint Collect = 4;
-
         private const long ReserveBase = 1_000_000;
         private const long ReserveIncrement = 200_000;
 
@@ -68,7 +65,7 @@ namespace Xahau.Tests.Integration
         public async Task TestICron_RunsTheCollectHooksOfTheAccountAndTakesTheirFees()
         {
             TestAccount account = await XahauStand.FundAsync(50_000_000);
-            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept, Collect);
+            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept, collect: true);
             using Party party = new(account);
             await using XahauClient client = await RpcStand.ConnectAsync();
             await SendAsync(client, party, new AccountSet { Account = party.Address, SetFlag = AccountSetAsfFlag.asfTshCollect });
@@ -91,7 +88,7 @@ namespace Xahau.Tests.Integration
         public async Task TestICron_WithoutTshCollectRunsNothing()
         {
             TestAccount account = await XahauStand.FundAsync(50_000_000);
-            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept, Collect);
+            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept, collect: true);
             using Party party = new(account);
             await using XahauClient client = await RpcStand.ConnectAsync();
 
@@ -109,7 +106,7 @@ namespace Xahau.Tests.Integration
         {
             TestAccount account = await XahauStand.FundAsync(50_000_000);
             // Flags of its own: without any it would take those that another test gave the definition of this code.
-            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept, flags: 0);
+            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept, collect: false);
             using Party party = new(account);
             await using XahauClient client = await RpcStand.ConnectAsync();
             await SendAsync(client, party, new AccountSet { Account = party.Address, SetFlag = AccountSetAsfFlag.asfTshCollect });
@@ -131,7 +128,7 @@ namespace Xahau.Tests.Integration
         public async Task TestICron_SkipsTheHooksOfAnAccountThatCannotPay()
         {
             TestAccount account = await XahauStand.FundAsync(50_000_000);
-            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept, Collect);
+            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept, collect: true);
             using Party party = new(account);
             await using XahauClient client = await RpcStand.ConnectAsync();
             await SendAsync(client, party, new AccountSet { Account = party.Address, SetFlag = AccountSetAsfFlag.asfTshCollect });
