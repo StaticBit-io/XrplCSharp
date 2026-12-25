@@ -236,6 +236,34 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
+        public void TestUSimulate_ChecksWhatWouldBeSent()
+        {
+            JsonObject lower = Payment();
+            lower["txnSignature"] = "DEADBEEF";
+            JsonObject signed = Payment();
+            signed["TxnSignature"] = "DEADBEEF";
+            Dictionary<string, object> wrapped = new() { ["TransactionType"] = "Payment", ["TxnSignature"] = "DEADBEEF" };
+            JsonObject[] refused =
+            {
+                new() { ["tx_json"] = lower },
+                new() { ["tx_json"] = JsonValue.Create(wrapped) },
+                new() { ["tx_json"] = Payment(), ["more"] = JsonValue.Create(new Dictionary<string, string> { ["seed"] = "s" }) },
+                new() { ["tx_json"] = signed.ToJsonString() },
+                new() { ["tx_json"] = new JsonArray(Payment()) },
+                new() { ["tx_json"] = 5 },
+                new() { ["Tx_Blob"] = XahauBinary.Encode(signed.DeepClone()) },
+            };
+            foreach (JsonObject request in refused)
+            {
+                request["command"] = "simulate";
+                Assert.ThrowsExactly<ArgumentException>(() => Check(request), request.ToJsonString());
+            }
+
+            Dictionary<string, object> unsigned = new() { ["TransactionType"] = "Payment", ["TxnSignature"] = "" };
+            Check(new JsonObject { ["command"] = "simulate", ["tx_json"] = JsonValue.Create(unsigned) });
+        }
+
+        [TestMethod]
         public void TestUSimulateAndHookValidate_ReadBinaryAndTheLog()
         {
             SimulateResponse binary = XahauRead<SimulateResponse>(
