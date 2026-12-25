@@ -7,7 +7,8 @@ namespace Xrpl.Client.Exceptions;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Thrown before the transaction is signed and before it is sent. Xahau uses the same keys and addresses, but its
+/// Thrown before the transaction is sent. It is also not signed, unless only the node belongs to Xahau and has not said so
+/// yet. Xahau uses the same keys and addresses, but its
 /// codes for fields and transaction types differ, so a blob made here can mean something else there. Use
 /// <c>XahauWallet</c> and <c>XahauClient</c> of the NuGet package <c>Xahau</c>.
 /// </para>

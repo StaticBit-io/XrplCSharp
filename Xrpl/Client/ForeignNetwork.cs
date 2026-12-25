@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -86,12 +87,20 @@ internal static class ForeignNetwork
         $"are decoded wrongly, and transactions are refused. {WhatToDo}";
 
     /// <summary>
-    /// Refuses the node the client is connected to if it belongs to Xahau. Without a connection there is nothing to
-    /// refuse, and an <see cref="IXrplClient"/> of the application answers for itself.
+    /// Refuses the node the client is connected to if it is known to belong to Xahau. Asks nobody, so a method can begin
+    /// with it. An <see cref="IXrplClient"/> of the application answers for itself.
     /// </summary>
     /// <exception cref="ForeignNetworkException">The node belongs to Xahau.</exception>
-    internal static Task RequireXrplNodeAsync(this IXrplClient client, CancellationToken cancellationToken) =>
-        client is XrplClient known ? known.RequireXrplNodeAsync(wait: false, cancellationToken) : Task.CompletedTask;
+    internal static void ThrowIfKnownForeign(this IXrplClient client) => (client as XrplClient)?.connection.ThrowIfKnownForeign();
+
+    /// <summary>
+    /// The same, and asks the node if it is not known. Without a connection there is nothing to refuse.
+    /// </summary>
+    /// <exception cref="ForeignNetworkException">The node belongs to Xahau.</exception>
+    internal static async Task<long?> RequireXrplNodeAsync(this IXrplClient client, CancellationToken cancellationToken) =>
+        client is XrplClient known
+            ? await known.connection.RequireXrplNodeAsync(wait: false, known.ApiVersion, cancellationToken).ConfigureAwait(false)
+            : null;
 
     /// <summary>
     /// Refuses a transaction whose <c>NetworkID</c>, or that of a transaction inside it, is one of Xahau.
@@ -120,13 +129,20 @@ internal static class ForeignNetwork
             ThrowIfForeignInside(inners);
     }
 
-    /// <summary>The same for a blob. One that cannot be decoded says nothing, and is left to whoever gets it next.</summary>
+    /// <summary>
+    /// The same for a blob. Of one that cannot be decoded only an id in its place near the start counts.
+    /// </summary>
     /// <exception cref="ForeignNetworkException">The blob names Xahau.</exception>
     internal static void ThrowIfForeignBlob(string? blob)
     {
+        if (blob is null)
+            return;
+
+        // First, because the codec of the XRP Ledger can fail on a transaction of Xahau.
+        ThrowIfForeignId(ReadIdInItsPlace(blob));
+
         // Every blob with such an id has these bytes, so a transaction of the XRP Ledger is almost never decoded for this.
-        if (blob is null
-            || (!blob.Contains(MainNetworkBytes, StringComparison.OrdinalIgnoreCase)
+        if ((!blob.Contains(MainNetworkBytes, StringComparison.OrdinalIgnoreCase)
                 && !blob.Contains(TestNetworkBytes, StringComparison.OrdinalIgnoreCase)))
         {
             return;
@@ -155,13 +171,97 @@ internal static class ForeignNetwork
             return;
         }
 
+        if (request is Dictionary<string, object> given)
+        {
+            if (given.TryGetValue("tx_blob", out object? hex) && hex is not null)
+                ThrowIfForeignBlob(hex.ToString());
+            if (given.TryGetValue("tx_json", out object? json) && json is not null)
+            {
+                if (json is IDictionary<string, object> transaction)
+                    ThrowIfForeign(transaction);
+                else
+                    ThrowIfForeign(ToNode(json) as JsonObject);
+            }
+
+            return;
+        }
+
         // By the type the object has: what is declared can be the base class of all requests.
-        if (ToNode(request) is not JsonObject fields)
+        if (ToNode(request) is JsonObject fields)
+            ThrowIfForeignFields(fields);
+    }
+
+    /// <summary>The same for a request as it will be written.</summary>
+    /// <exception cref="ForeignNetworkException">The transaction names Xahau.</exception>
+    internal static void ThrowIfForeignMessage(string json)
+    {
+        // The check of the object came first. This one is for an object that has changed since, and reads
+        // the text only if one of the ids can be in it.
+        if (Contains("21337") || Contains("21338") || Contains(MainNetworkBytes) || Contains(TestNetworkBytes))
+            ThrowIfForeignFields(JsonNode.Parse(json) as JsonObject);
+
+        bool Contains(string text) => json.Contains(text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The name of the command as the node reads it: <c>command</c>, or <c>method</c> when there is none.
+    /// </summary>
+    internal static string? CommandOf<R>(R request)
+    {
+        switch (request)
+        {
+            case null:
+                return null;
+            case BaseRequest known:
+                return known.Command;
+            case Dictionary<string, object> given:
+                return (given.TryGetValue("command", out object? name) || given.TryGetValue("method", out name)) ? name?.ToString() : null;
+        }
+
+        // A type of the application: only what is written says which member is the command.
+        try
+        {
+            JsonObject? fields = JsonSerializer.SerializeToNode(request, XrplJsonOptions.Default) as JsonObject;
+            return (fields?["command"] ?? fields?["method"])?.ToString();
+        }
+        catch (Exception)
+        {
+            // Writing it fails again when it is sent, and is reported there.
+            return null;
+        }
+    }
+
+    private static void ThrowIfForeignFields(JsonObject? fields)
+    {
+        if (fields is null)
             return;
 
         if (fields["tx_blob"] is JsonValue blob && blob.TryGetValue(out string? text))
             ThrowIfForeignBlob(text);
         ThrowIfForeign(fields["tx_json"] as JsonObject);
+    }
+
+    /// <summary>
+    /// Reads the network id from its place: the fields of a transaction are sorted, and before this one there are only
+    /// those of 16 bits, the transaction type first.
+    /// </summary>
+    private static uint? ReadIdInItsPlace(string blob)
+    {
+        if (!blob.StartsWith("12", StringComparison.Ordinal))
+            return null;
+
+        int position = 0;
+        while (position + 1 < blob.Length && blob[position] == '1')
+        {
+            // The number of the field is in the header, or in a byte of its own when it is over 15.
+            position += (blob[position + 1] == '0' ? 4 : 2) + 4;
+        }
+
+        return position + 10 <= blob.Length
+            && blob.AsSpan(position, 2).SequenceEqual("21")
+            && uint.TryParse(blob.AsSpan(position + 2, 8), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint id)
+                ? id
+                : null;
     }
 
     private static void ThrowIfForeignInside(JsonNode? node)

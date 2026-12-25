@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -9,17 +10,21 @@ using Xrpl.Core;
 namespace Xrpl.Client;
 
 /// <summary>
-/// The node one session leads to, and what is known about it. It is asked when somebody needs to know, on that very
-/// session, and once.
+/// The node one session leads to, and what is known about it. It is asked at most once, on that very session, when a
+/// transaction needs to know and no other answer has told yet.
 /// </summary>
 internal sealed class SessionNode
 {
+    /// <summary>
+    /// How long the question may take. After that the node is one that does not say what it is, and gets the transaction:
+    /// a slow answer must not keep anybody from trading.
+    /// </summary>
+    internal static readonly TimeSpan QuestionLimit = TimeSpan.FromSeconds(5);
+
     private readonly ISessionRequests _requests;
     private readonly object _gate = new object();
     private NodeIdentity? _known;
-    private Task<NodeIdentity>? _question;
-    private bool _silent;
-    private bool _usedByConnect;
+    private Task? _question;
     private int _warned;
 
     public SessionNode(ISessionRequests requests)
@@ -42,48 +47,41 @@ internal sealed class SessionNode
         }
     }
 
+    public bool IsForeign => Known is { IsForeign: true };
+
+    /// <summary>Whether there is nothing left to ask: the node has said what it is, or has been asked in vain.</summary>
+    public bool IsSettled
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _known is not null || _question is { IsCompleted: true };
+            }
+        }
+    }
+
     /// <summary>
-    /// Returns what the node is, and asks it if that is not known. Several callers share one question. An error is not
-    /// kept, so the next caller asks again; a node that did not answer in time is not asked twice, because every
-    /// transaction would wait for it.
+    /// Asks the node if there is something to ask. All callers share one question; it does not fail, and
+    /// <see cref="Known"/> says what came of it.
     /// </summary>
     /// <param name="apiVersion">Sent with the question, as with every request; null for none.</param>
-    public Task<NodeIdentity> ReadAsync(uint? apiVersion)
+    public Task AskAsync(uint? apiVersion)
     {
         lock (_gate)
         {
-            if (_known is NodeIdentity known)
-                return Task.FromResult(known);
-            if (_silent)
-                return Task.FromResult(default(NodeIdentity));
-
-            return AskLocked(apiVersion);
+            return _known is not null ? Task.CompletedTask : _question ??= SendQuestionAsync(apiVersion);
         }
     }
 
     /// <summary>
-    /// The question <c>Connect()</c> has always asked. The first call on a session uses an answer that is already there;
-    /// a later one asks again, because it also shows that the node still answers.
-    /// </summary>
-    /// <param name="apiVersion">See <see cref="ReadAsync"/>.</param>
-    public Task<NodeIdentity> ReadForConnectAsync(uint? apiVersion)
-    {
-        lock (_gate)
-        {
-            bool again = _usedByConnect;
-            _usedByConnect = true;
-            return !again && _known is NodeIdentity known ? Task.FromResult(known) : AskLocked(apiVersion);
-        }
-    }
-
-    /// <summary>
-    /// Keeps what an answer says. Nothing takes back that a node belongs to another network.
+    /// Keeps what an answer says. That a node belongs to Xahau is final, and an answer that says nothing changes nothing.
     /// </summary>
     public void Learn(NodeIdentity identity)
     {
         lock (_gate)
         {
-            if (_known is not { IsForeign: true })
+            if (_known is not { IsForeign: true } && (_known is null || identity != default))
                 _known = identity;
         }
     }
@@ -91,40 +89,18 @@ internal sealed class SessionNode
     /// <summary>True for the first caller.</summary>
     public bool TryTakeWarning() => Interlocked.Exchange(ref _warned, 1) == 0;
 
-    private Task<NodeIdentity> AskLocked(uint? apiVersion)
-    {
-        if (_question is not { IsCompleted: false })
-        {
-            _question = AskAsync(apiVersion);
-
-            // Every caller may have given up by the time it fails.
-            _ = _question.ContinueWith(
-                failed => failed.Exception,
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-        }
-
-        return _question;
-    }
-
-    private async Task<NodeIdentity> AskAsync(uint? apiVersion)
+    private async Task SendQuestionAsync(uint? apiVersion)
     {
         JsonObject? parameters = apiVersion is uint version ? new JsonObject { ["api_version"] = version } : null;
+        using CancellationTokenSource limit = new CancellationTokenSource(QuestionLimit);
         try
         {
-            JsonElement answer = await _requests.SendAsync("server_info", parameters, CancellationToken.None).ConfigureAwait(false);
+            JsonElement answer = await _requests.SendAsync("server_info", parameters, limit.Token).ConfigureAwait(false);
             Learn(NodeIdentity.Read(answer));
-            return Known ?? default;
         }
-        catch (Exceptions.TimeoutException)
+        catch (Exception)
         {
-            lock (_gate)
-            {
-                _silent = true;
-            }
-
-            throw;
+            // An error, no answer in time, or the end of the session: the node has not said what it is.
         }
     }
 }

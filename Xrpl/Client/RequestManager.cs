@@ -39,6 +39,9 @@ namespace Xrpl.Client
             public Task<object> Promise { get; set; }
         }
 
+        /// <summary>A request as it will be written, except for the credentials.</summary>
+        internal sealed record ComposedRequest(Guid Id, string Json);
+
         private readonly JsonSerializerOptions serializerOptions = XrplJsonOptions.Default;
 
         /// <summary>
@@ -160,7 +163,7 @@ namespace Xrpl.Client
 
         // For the text of a timeout: the command and id only, never the body. A request can carry a
         // secret or seed (channel_authorize), and an exception message ends up in logs and crash reports.
-        internal static string? CommandOf(object request)
+        private static string? CommandOf(object request)
         {
             return request switch
             {
@@ -191,18 +194,39 @@ namespace Xrpl.Client
             AdminCredentials? adminCredentials)
         {
             CoreValidateTimeout(timeout);
+            return Register<T>(ComposeG(request), request, timeout, cancellationToken, adminCredentials);
+        }
 
+        /// <summary>
+        /// Writes a request as JSON, without the credentials, and gives it its id. What the caller does with the object
+        /// afterwards does not change what is sent.
+        /// </summary>
+        internal ComposedRequest ComposeG<R>(R request)
+        {
             var info = request.GetType().GetProperty("Id");
             object existingId = info.GetValue(request);
             Guid newId = existingId == null ? Guid.NewGuid() : (Guid)existingId;
 
             info.SetValue(request, newId, null);
 
-            string newRequest = JsonSerializer.Serialize(request, serializerOptions);
-            string outgoingRequest = CoreApplyAdminCredentials(newRequest, adminCredentials);
-
-            return CoreRegister(newId, outgoingRequest, () => CommandOf(request), typeof(T), timeout, cancellationToken);
+            return new ComposedRequest(newId, JsonSerializer.Serialize(request, serializerOptions));
         }
+
+        /// <summary>Puts a composed request into the table.</summary>
+        /// <param name="request">Only for the text of a timeout.</param>
+        internal PendingRequest Register<T>(
+            ComposedRequest composed,
+            object request,
+            TimeSpan timeout,
+            CancellationToken cancellationToken,
+            AdminCredentials? adminCredentials) =>
+            CoreRegister(
+                composed.Id,
+                CoreApplyAdminCredentials(composed.Json, adminCredentials),
+                () => CommandOf(request),
+                typeof(T),
+                timeout,
+                cancellationToken);
 
         /// <summary>
         /// </summary>
@@ -228,16 +252,18 @@ namespace Xrpl.Client
             AdminCredentials? adminCredentials)
         {
             CoreValidateTimeout(timeout);
+            return Register<Dictionary<string, object>>(Compose(request), request, timeout, cancellationToken, adminCredentials);
+        }
 
+        /// <inheritdoc cref="ComposeG{R}(R)"/>
+        internal ComposedRequest Compose(Dictionary<string, object> request)
+        {
             var hasId = request.TryGetValue("id", out var id);
             Guid newId = hasId ? (Guid)id : Guid.NewGuid();
 
             request["id"] = newId;
 
-            string newRequest = JsonSerializer.Serialize(request, serializerOptions);
-            string outgoingRequest = CoreApplyAdminCredentials(newRequest, adminCredentials);
-
-            return CoreRegister(newId, outgoingRequest, () => CommandOf(request), typeof(Dictionary<string, object>), timeout, cancellationToken);
+            return new ComposedRequest(newId, JsonSerializer.Serialize(request, serializerOptions));
         }
 
         /// <summary>

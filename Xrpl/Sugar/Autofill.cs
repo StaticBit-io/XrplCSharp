@@ -79,7 +79,7 @@ namespace Xrpl.Sugar
         public static async Task<Dictionary<string, object>> Autofill(this IXrplClient client, Dictionary<string, object> transaction, int? signersCount, CancellationToken cancellationToken = default)
         {
             ForeignNetwork.ThrowIfForeign(transaction);
-            await client.RequireXrplNodeAsync(cancellationToken);
+            client.ThrowIfKnownForeign();
 
             Dictionary<string, object> tx = transaction;
 
@@ -130,6 +130,12 @@ namespace Xrpl.Sugar
                 .ToArray();
             await Task.WhenAll(pending);
 
+            // For the node that answered. The answer for the fee has told what it is, so this rarely asks.
+            if (pending.Length > 0)
+            {
+                await client.RequireXrplNodeAsync(cancellationToken);
+            }
+
             if (sequenceTask != null)
             {
                 tx.TryAdd("Sequence", sequenceTask.Result);
@@ -142,10 +148,6 @@ namespace Xrpl.Sugar
             {
                 tx.TryAdd("LastLedgerSequence", lastLedgerSequenceTask.Result);
             }
-
-            // Again, for the node that answered: without a connection the first look found none, and the
-            // requests above waited for one.
-            await client.RequireXrplNodeAsync(cancellationToken);
             return tx;
         }
 

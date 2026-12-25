@@ -940,7 +940,15 @@ namespace Xrpl.Client
         }
         public double feeCushion { get; set; }
         public string maxFeeXRP { get; set; }
-        public uint? networkID { get; set; }
+        public uint? networkID
+        {
+            get => _networkId;
+            set
+            {
+                _networkId = value;
+                _networkIdIsFromNode = false;
+            }
+        }
 
         /// <summary>
         /// rippled's name for the API version field. Typed requests get it from
@@ -1099,47 +1107,42 @@ namespace Xrpl.Client
 
         private async Task SetNetworkId(CancellationToken cancellationToken)
         {
-            uint? id = await connection.ReadNodeForConnectAsync(ApiVersion, cancellationToken) is NodeIdentity node
-                ? node.NetworkId
-                : (await ServerInfo(new ServerInfoRequest(), cancellationToken)).Result?.Info?.NetworkID;
-            FollowNetworkId(id);
+            var server = await ServerInfo(new ServerInfoRequest(), cancellationToken);
+            FollowNetworkId(server.Result?.Info?.NetworkID);
         }
 
-        // The id that came from a node, while the application has not set another one.
-        private bool _hasReadNetworkId;
-        private uint? _readNetworkId;
+        // Whether the id came from a node, and not from the application.
+        private bool _networkIdIsFromNode;
+        private uint? _networkId;
 
         private void FollowNetworkId(uint? id)
         {
             // A transaction must not name an id up to 1024.
-            _readNetworkId = id > 1024 ? id : null;
-            _hasReadNetworkId = true;
-            SetNetworkId(_readNetworkId);
-        }
-
-        /// <summary>
-        /// Refuses a node of Xahau, if there is a connection, and takes over the network id of a node the client has
-        /// reconnected to since <see cref="Connect"/>.
-        /// </summary>
-        /// <param name="wait">Waits for the connection; otherwise nothing is checked without one.</param>
-        /// <param name="cancellationToken">Gives the wait up.</param>
-        /// <returns>The session that was checked, or null.</returns>
-        /// <exception cref="ForeignNetworkException">The node belongs to Xahau.</exception>
-        internal async Task<long?> RequireXrplNodeAsync(bool wait, CancellationToken cancellationToken)
-        {
-            SessionNode node = await connection.RequireXrplNodeAsync(wait, ApiVersion, policyOverride: null, cancellationToken);
-            if (node?.Known is NodeIdentity identity && _hasReadNetworkId && networkID == _readNetworkId)
-            {
-                FollowNetworkId(identity.NetworkId);
-            }
-
-            return node?.SessionId;
+            _networkId = id > 1024 ? id : null;
+            _networkIdIsFromNode = true;
         }
 
         public void SetNetworkId(uint? networkId)
         {
             this.networkID = networkId;
         }
+
+        /// <summary>
+        /// The id that goes into a transaction: the one the application has set, or the one of the node the client is
+        /// connected to, which can have changed with a reconnect since <see cref="Connect"/>.
+        /// </summary>
+        private uint? NetworkIdForTransaction()
+        {
+            if (_networkIdIsFromNode && connection.PresentNodeIdentity is NodeIdentity node)
+            {
+                FollowNetworkId(node.NetworkId);
+            }
+
+            // Left from a node of Xahau the client is not connected to any more.
+            return HasLeftoverNetworkId ? null : _networkId;
+        }
+
+        private bool HasLeftoverNetworkId => _networkIdIsFromNode && ForeignNetwork.IsForeign(_networkId);
 
         /// <inheritdoc />
         public async Task Disconnect()
@@ -1175,32 +1178,90 @@ namespace Xrpl.Client
         }
 
         /// <inheritdoc />
-        public async Task<Submit> Submit(Dictionary<string, object> tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default)
+        public Task<Submit> Submit(Dictionary<string, object> tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default)
         {
-            // Before the id is replaced: the one the caller gave says which network the transaction is meant for.
-            ForeignNetwork.ThrowIfForeign(tx);
-            await RequireXrplNodeAsync(wait: false, cancellationToken);
-            if (this.networkID is { } network)
-            {
-                tx["NetworkID"] = network;
-            }
-
-            return await this.Submit(tx, autoFill, failHard, wallet, cancellationToken);
+            return SubmitChecked(tx, typed: null, wallet, autoFill, failHard, cancellationToken);
         }
         /// <inheritdoc />
-        public async Task<Submit> Submit(ITransactionRequest tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default)
+        public Task<Submit> Submit(ITransactionRequest tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default)
         {
-            ForeignNetwork.ThrowIfForeign(new Dictionary<string, object> { [nameof(tx.NetworkID)] = tx.NetworkID });
-            await RequireXrplNodeAsync(wait: false, cancellationToken);
-            if (this.networkID is { } network)
-            {
-                tx.NetworkID = network;
-            }
-
             var json = tx.ToJson();
             //var json = JsonConvert.SerializeObject(tx);
             Dictionary<string, object> txJson = JsonSerializer.Deserialize<Dictionary<string, object>>(json, XrplJsonOptions.Default);
-            return await this.Submit(txJson, autoFill, failHard, wallet, cancellationToken);
+            return SubmitChecked(txJson, tx, wallet, autoFill, failHard, cancellationToken);
+        }
+
+        // Not async: what the caller's object holds is read, and the network id written into it, before this returns.
+        private Task<Submit> SubmitChecked(
+            Dictionary<string, object> tx,
+            ITransactionRequest typed,
+            XrplWallet wallet,
+            bool autoFill,
+            bool failHard,
+            CancellationToken cancellationToken)
+        {
+            // Before the id is replaced: the one the caller gave says which network the transaction is meant for.
+            ForeignNetwork.ThrowIfForeign(tx);
+            connection.ThrowIfKnownForeign();
+
+            object given = null;
+            tx?.TryGetValue("NetworkID", out given);
+            uint? network = NetworkIdForTransaction();
+            if (network is { } id)
+            {
+                tx["NetworkID"] = id;
+                if (typed is not null)
+                {
+                    typed.NetworkID = id;
+                }
+            }
+
+            // Without a wallet nothing is signed, and the caller is told so.
+            return wallet is not null && (connection.HasNodeToAsk || HasLeftoverNetworkId)
+                ? SubmitToNewNodeAsync(tx, network is null, given, wallet, autoFill, failHard, cancellationToken)
+                : this.Submit(tx, autoFill, failHard, wallet, cancellationToken);
+        }
+
+        /// <summary>
+        /// Submits to a node that has not said yet what it is, right after a reconnect: its network id has to be known before
+        /// the transaction is signed.
+        /// </summary>
+        /// <param name="hasOwnId">The id in the transaction, if any, is the caller's.</param>
+        /// <param name="given">The id the caller had in the transaction, or null.</param>
+        private async Task<Submit> SubmitToNewNodeAsync(
+            Dictionary<string, object> tx,
+            bool hasOwnId,
+            object given,
+            XrplWallet wallet,
+            bool autoFill,
+            bool failHard,
+            CancellationToken cancellationToken)
+        {
+            // In the caller's object, where the fields it fills in have always been visible.
+            if (autoFill && !SubmitSugar.HasAnySignature(tx))
+            {
+                tx = await Autofill(tx, cancellationToken: cancellationToken);
+            }
+
+            // From here on the transaction used to be signed at once. The caller may change it while the node is asked.
+            string json = JsonSerializer.Serialize(tx, XrplJsonOptions.Default);
+            tx = JsonSerializer.Deserialize<Dictionary<string, object>>(json, XrplJsonOptions.Default);
+
+            await connection.RequireXrplNodeAsync(wait: HasLeftoverNetworkId, ApiVersion, cancellationToken);
+            if (NetworkIdForTransaction() is { } id)
+            {
+                tx["NetworkID"] = id;
+            }
+            else if (!hasOwnId)
+            {
+                tx.Remove("NetworkID");
+                if (given is not null)
+                {
+                    tx["NetworkID"] = given;
+                }
+            }
+
+            return await this.Submit(tx, autofill: false, failHard, wallet, cancellationToken);
         }
 
         /// <inheritdoc />
