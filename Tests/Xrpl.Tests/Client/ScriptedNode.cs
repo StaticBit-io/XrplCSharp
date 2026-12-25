@@ -109,6 +109,12 @@ namespace Xrpl.Tests
         /// <summary>Everything the client sent, in the order of arrival.</summary>
         public Observed<NodeRequest> Requests { get; } = new Observed<NodeRequest>();
 
+        /// <summary>
+        /// The same as text, recorded before it is parsed: a message that is no request is in here and not in
+        /// <see cref="Requests"/>.
+        /// </summary>
+        public Observed<string> Texts { get; } = new Observed<string>();
+
         /// <summary>The client has closed the connection, or it broke.</summary>
         public TaskCompletionSource Left { get; } = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -219,6 +225,7 @@ namespace Xrpl.Tests
                         break;
                     }
 
+                    session.Texts.Add(text);
                     using JsonDocument document = JsonDocument.Parse(text);
                     JsonElement root = document.RootElement;
                     NodeRequest request = new NodeRequest(
