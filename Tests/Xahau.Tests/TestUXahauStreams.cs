@@ -17,7 +17,7 @@ using Xahau.Models.Subscriptions;
 using Xahau.Models.Transactions;
 
 using Xrpl.AddressCodec;
-using Xrpl.Client;
+using Xrpl.Core;
 using Xrpl.Tests;
 
 namespace Xahau.Tests

@@ -220,7 +220,10 @@ public sealed class SubscribeResponse
     [JsonPropertyName("network_id")]
     public uint? NetworkId { get; init; }
 
-    /// <summary>With <c>server</c>: the state of the node, such as <c>full</c>.</summary>
+    /// <summary>
+    /// With <c>server</c>: the state of the node, such as <c>full</c>. An administrator can get <c>proposing</c> or
+    /// <c>validating</c> in place of it.
+    /// </summary>
     [JsonPropertyName("server_status")]
     public string? ServerStatus { get; init; }
 
