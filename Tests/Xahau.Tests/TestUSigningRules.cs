@@ -93,6 +93,7 @@ namespace Xahau.Tests
             ("OfferCreate", "'TakerPays':@usd", "TakerGets"),
             ("OfferCancel", "'OfferSequence':null", "OfferSequence"),
             ("OfferCancel", "'OfferID':'@hash'", "OfferSequence"),
+            ("OfferCancel", "'OfferSequence':0", "OfferSequence"),
             ("TicketCreate", "'TicketCount':0", "TicketCount"),
             ("TicketCreate", "'TicketCount':251", "TicketCount"),
 
@@ -273,6 +274,7 @@ namespace Xahau.Tests
             ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'USD','QuoteAsset':'0000000000000000000000005553440000000000'}}]", "PriceDataSeries[0].PriceData.QuoteAsset"),
             ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','AssetPrice':1}},{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD'}}]", "PriceDataSeries[1].PriceData.BaseAsset"),
             ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','AssetPrice':1,'Scale':21}}]", "PriceDataSeries[0].PriceData.Scale"),
+            ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','Scale':2}}]", "PriceDataSeries[0].PriceData.Scale"),
             ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','AssetPrice':'10\\u0000'}}]", "PriceDataSeries[0].PriceData.AssetPrice"),
             ("CronSet", "'Flags':1,'DelaySeconds':null,'RepeatCount':null", "StartTime"),
             ("CronSet", "'Flags':1,'DelaySeconds':null,'StartTime':null", "RepeatCount"),
@@ -321,7 +323,7 @@ namespace Xahau.Tests
             ("AccountSet", "'SetFlag':0,'ClearFlag':0"),
             ("TrustSet", "'Flags':5242880"),
             ("URITokenMint", "'URI':'F09FBFBE'"),
-            ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','Scale':20}},{'PriceData':{'BaseAsset':'USD','QuoteAsset':'XAH'}}]"),
+            ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','AssetPrice':1,'Scale':20}},{'PriceData':{'BaseAsset':'USD','QuoteAsset':'XAH'}}]"),
             ("OracleSet", "'LastUpdateTime':946684800"),
             ("SetHook", "'Hooks':[{'Hook':{'HookGrants':[{'HookGrant':{'HookHash':'@hash','Flags':0}}],'Flags':4}}]"),
         };
@@ -332,6 +334,7 @@ namespace Xahau.Tests
             ("Invoke", "'HookName':'6E616D65'", "HookName"),
             ("AccountSet", "'SetFlag':10,'NFTokenMinter':'@one'", "SetFlag"),
             ("AccountSet", "'ClearFlag':10", "ClearFlag"),
+            ("AccountSet", "'NFTokenMinter':'@one'", "NFTokenMinter"),
             ("Invoke", "'Time':'00000000000003E8'", "Time"),
             ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','HookName':'6E616D65'}}]", "Hooks[0].Hook.HookName"),
             ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','HookName':''}}]", "Hooks[0].Hook.HookName"),
