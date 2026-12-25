@@ -39,12 +39,20 @@ internal sealed record XahauLedgerEntryTable(
 
     /// <summary><see cref="Types"/> by the name an object has in <c>LedgerEntryType</c>.</summary>
     [JsonIgnore]
-    internal IReadOnlyDictionary<string, XahauLedgerEntryFormat> ByName { get; } =
-        Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
+    internal IReadOnlyDictionary<string, XahauLedgerEntryFormat> ByName { get; } = Types.ByName(type => type.Name);
 
+    /// <summary>Reads the table. No collection in it can be changed.</summary>
     internal static XahauLedgerEntryTable FromJson(string json)
-        => JsonSerializer.Deserialize<XahauLedgerEntryTable>(json, Options)
+    {
+        XahauLedgerEntryTable read = JsonSerializer.Deserialize<XahauLedgerEntryTable>(json, Options)
             ?? throw new InvalidOperationException("ledger-entries.json is empty.");
+        return new XahauLedgerEntryTable(
+            read.CommonFields.Frozen(),
+            read.RemarkFlags.Frozen(),
+            read.Types
+                .Select(type => type with { Fields = type.Fields.Frozen(), Flags = type.Flags.Frozen() })
+                .Frozen());
+    }
 
     internal string ToJson() => JsonSerializer.Serialize(this, Options) + "\n";
 }

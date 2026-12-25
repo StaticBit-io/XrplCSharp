@@ -35,12 +35,16 @@ internal sealed record XahauInnerObjectTable(IReadOnlyList<XahauInnerObjectForma
 
     /// <summary><see cref="Objects"/> by name.</summary>
     [JsonIgnore]
-    internal IReadOnlyDictionary<string, XahauInnerObjectFormat> ByName { get; } =
-        Objects.ToDictionary(format => format.Name, StringComparer.Ordinal);
+    internal IReadOnlyDictionary<string, XahauInnerObjectFormat> ByName { get; } = Objects.ByName(format => format.Name);
 
+    /// <summary>Reads the table. No collection in it can be changed.</summary>
     internal static XahauInnerObjectTable FromJson(string json)
-        => JsonSerializer.Deserialize<XahauInnerObjectTable>(json, Options)
+    {
+        XahauInnerObjectTable read = JsonSerializer.Deserialize<XahauInnerObjectTable>(json, Options)
             ?? throw new InvalidOperationException("inner-objects.json is empty.");
+        return new XahauInnerObjectTable(
+            read.Objects.Select(format => format with { Fields = format.Fields.Frozen() }).Frozen());
+    }
 
     internal string ToJson() => JsonSerializer.Serialize(this, Options) + "\n";
 }

@@ -45,9 +45,13 @@ internal sealed record XahauSource(string Release, string Commit, string BinaryS
     /// <summary>The record embedded in this library.</summary>
     internal static XahauSource Current => LazyCurrent.Value;
 
+    /// <summary>Reads the record. Its list cannot be changed.</summary>
     internal static XahauSource FromJson(string json)
-        => JsonSerializer.Deserialize<XahauSource>(json, Options)
+    {
+        XahauSource read = JsonSerializer.Deserialize<XahauSource>(json, Options)
             ?? throw new InvalidOperationException("source.json is empty.");
+        return read with { Amendments = read.Amendments.Frozen() };
+    }
 
     internal string ToJson() => JsonSerializer.Serialize(this, Options) + "\n";
 
