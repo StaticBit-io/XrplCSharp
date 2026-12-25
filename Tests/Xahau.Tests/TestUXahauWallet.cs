@@ -100,15 +100,19 @@ namespace Xahau.Tests
             {
                 XahauWallet wallet = new(key, XahauNetwork.Mainnet);
                 JsonObject transaction = WalletTransactions.Valid(type, key.DerivedAddress);
-                foreach ((string name, Func<XahauSignature> sign) in Ways(transaction, wallet, Other))
+                // The proof of an Import names who signed it, so one signature and several need one each.
+                JsonObject several = type == "Import" ? ImportProofs.ForSigner(transaction, Other) : transaction;
+                foreach ((string name, Func<XahauSignature> sign) in Ways(transaction, wallet, Other)
+                    .Where(way => !way.Name.EndsWith("several", StringComparison.Ordinal))
+                    .Concat(Ways(several, wallet, Other).Where(way => way.Name.EndsWith("several", StringComparison.Ordinal))))
                 {
                     XahauSignature signed = sign();
                     JsonObject read = XahauBinary.DecodeTransaction(signed.Blob, out string? error)!;
                     Assert.IsNull(error, name);
                     Assert.AreEqual(XahauBinary.TransactionHash(signed.Blob), signed.Hash);
 
-                    JsonObject expected = transaction.DeepClone().AsObject();
                     bool isPart = read.ContainsKey("Signers");
+                    JsonObject expected = (isPart ? several : transaction).DeepClone().AsObject();
                     Assert.AreEqual(name.EndsWith("several", StringComparison.Ordinal), isPart, name);
                     expected["SigningPubKey"] = isPart ? string.Empty : key.PublicKey;
                     JsonObject signer = isPart ? read["Signers"]![0]!["Signer"]!.AsObject() : read;

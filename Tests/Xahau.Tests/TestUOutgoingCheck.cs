@@ -470,7 +470,10 @@ namespace Xahau.Tests
                 OutgoingCheck.Verify(alone, XahauNetwork.Mainnet);
                 OutgoingCheck.Verify(alone.ToLowerInvariant(), XahauNetwork.Mainnet);
 
-                string together = XahauWallet.Combine(second.SignFor(WalletTransactions.Valid(type, Key.DerivedAddress)).Blob).Blob;
+                JsonObject several = WalletTransactions.Valid(type, Key.DerivedAddress);
+                if (type == "Import")
+                    several = ImportProofs.ForSigner(several, second);
+                string together = XahauWallet.Combine(second.SignFor(several).Blob).Blob;
                 OutgoingCheck.Verify(together, XahauNetwork.Mainnet);
                 OutgoingCheck.Verify(Decoded(together).ToJsonString(), XahauNetwork.Mainnet);
             }

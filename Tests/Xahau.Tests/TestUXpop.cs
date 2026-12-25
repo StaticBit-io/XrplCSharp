@@ -15,6 +15,7 @@ using Xahau.Models.Transactions;
 using Xahau.Tests.Integration;
 using Xahau.Wallet;
 
+using Xrpl.AddressCodec;
 using Xrpl.BinaryCodec;
 using Xrpl.Core;
 using Xrpl.Keypairs;
@@ -71,6 +72,13 @@ namespace Xahau.Tests
                 .Select(file => (Path.GetFileNameWithoutExtension(file), File.ReadAllText(file)))
                 .ToList();
 
+        private static readonly HashSet<string> NodeProofsThatLock =
+        [
+            "AccountSet.unl_seq_2_1", "AccountSet.w_regular_key", "AccountSet.w_signers",
+            "SetRegularKey.w_regular_key_empty", "SetRegularKey.w_signers_empty",
+            "SignerListSet.w_regular_key_empty", "SignerListSet.w_signers_empty",
+        ];
+
         [TestMethod]
         public void TestURead_TheProofsOfTheNodeTestsAsTheyAre()
         {
@@ -92,7 +100,16 @@ namespace Xahau.Tests
 
                 Import outer = new() { Account = proof.InnerTransaction["Account"]!.GetValue<string>(), Blob = proof.Blob };
                 ImportAnalysis analysis = ImportAnalysis.For(proof, outer, XahauNetwork.Mainnet, null, false);
-                Assert.IsTrue(analysis.Problems.Any(problem => problem.Contains("expired at")), name);
+                List<string> expected = ["expired at"];
+                // Signed with another key than the master key, and no key copied.
+                if (NodeProofsThatLock.Contains(name))
+                    expected.Add("If there is no account on Xahau yet");
+                // A key or a list is removed, and the account is not at hand.
+                if (name.EndsWith("_empty", StringComparison.Ordinal))
+                    expected.Add("last way to sign");
+                Assert.AreEqual(expected.Count, analysis.Problems.Count, $"{name}: {string.Join('|', analysis.Problems)}");
+                foreach (string part in expected)
+                    Assert.IsTrue(analysis.Problems.Any(problem => problem.Contains(part)), $"{name}: {part}");
             }
         }
 
@@ -265,6 +282,8 @@ namespace Xahau.Tests
             JsonObject proof = Proof();
             byte[] whole = Encoding.UTF8.GetBytes(proof.ToJsonString());
             byte[] inner = member.Length == 0 ? whole : Convert.FromHexString(proof["transaction"]![member]!.GetValue<string>());
+            int read = 0;
+            int refused = 0;
             for (int i = 0; i < 3000; i++)
             {
                 byte[] damaged = (byte[])inner.Clone();
@@ -279,15 +298,19 @@ namespace Xahau.Tests
                 try
                 {
                     Analyze(XpopReader.Read(text));
+                    read++;
                 }
                 catch (XpopException)
                 {
+                    refused++;
                 }
                 catch (Exception e)
                 {
                     Assert.Fail($"{e.GetType().Name} for {text}: {e}");
                 }
             }
+            // Otherwise the damage proves one side only.
+            Assert.IsTrue(read > 0 && refused > 0, $"{read} read, {refused} refused");
         }
 
         // Analysis
@@ -317,14 +340,17 @@ namespace Xahau.Tests
         }
 
         private static AccountRootEntry Root(
-            uint? importSequence = null, AccountRootFlags flags = 0, string? regularKey = null)
+            uint? importSequence = null, AccountRootFlags? flags = 0, string? regularKey = null, long drops = 50_000_000,
+            uint ownerCount = 0)
             => new()
             {
                 Account = Account,
                 Sequence = 12,
-                Flags = (uint)flags,
+                Flags = (uint?)flags,
                 RegularKey = regularKey,
                 ImportSequence = importSequence,
+                Balance = XahauAmount.Native(drops),
+                OwnerCount = ownerCount,
             };
 
         /// <summary>Exactly one problem, and it names the rule.</summary>
@@ -466,9 +492,12 @@ namespace Xahau.Tests
 
         // The wallet
 
-        private static XahauTransactionException? Refusal(Xpop proof, uint sequence = 7)
+        /// <summary>The wallet of the account with the key that signs the proofs here, as its regular key.</summary>
+        private static XahauWallet RegularKeyWallet() => new(LedgerKey.FromSeed(ImportProofs.Seed), XahauNetwork.Mainnet, Account);
+
+        private static XahauTransactionException? Refusal(Xpop proof, uint sequence = 7, XahauWallet? signer = null)
         {
-            XahauWallet wallet = new(Key, XahauNetwork.Mainnet);
+            XahauWallet wallet = signer ?? RegularKeyWallet();
             JsonObject transaction = WalletTransactions.Make(
                 "Import", Account, $"\"Blob\":\"{proof.Blob}\",\"Sequence\":{sequence},\"Fee\":\"{(sequence == 0 ? 0 : 12)}\"");
             try
@@ -524,8 +553,210 @@ namespace Xahau.Tests
                 t["Account"] = Account;
             }, seed: seed);
             Assert.AreEqual(Account, XrplKeypairs.DeriveAddress(byMaster.InnerTransaction["SigningPubKey"]!.GetValue<string>()));
-            Assert.IsNull(Refusal(byMaster, sequence: 0));
+            Assert.IsNull(Refusal(byMaster, sequence: 0, signer: new XahauWallet(Key, XahauNetwork.Mainnet)));
             Assert.AreEqual(false, Analyze(byMaster, isMissing: true).DisablesMasterKey);
+        }
+
+        // Ways to lose control of the account
+
+        private static readonly string[] NobodysKeys = Enumerable.Range(0, 3)
+            .Select(number => XrplCodec.EncodeAccountID([.. new byte[19], (byte)number]))
+            .ToArray();
+
+        private static void SignerList(JsonObject transaction, uint quorum)
+        {
+            transaction["TransactionType"] = "SignerListSet";
+            transaction.Remove("RegularKey");
+            transaction["SignerQuorum"] = quorum;
+            if (quorum > 0)
+            {
+                transaction["SignerEntries"] = new JsonArray(
+                    new JsonObject { ["SignerEntry"] = new JsonObject { ["Account"] = WalletTransactions.One, ["SignerWeight"] = 1 } });
+            }
+        }
+
+        [TestMethod]
+        public void TestUAnalysis_WarnsOfTheRemovalOfTheLastWayToSign()
+        {
+            Xpop removal = Read(t => SignerList(t, 0));
+
+            AssertProblem(Analyze(removal, Root(flags: AccountRootFlags.DisableMaster)), "last way to sign");
+            AssertProblem(
+                Analyze(removal, Root(flags: AccountRootFlags.DisableMaster, regularKey: NobodysKeys[1])), "last way to sign");
+            Assert.AreEqual(
+                0,
+                Analyze(removal, Root(flags: AccountRootFlags.DisableMaster, regularKey: WalletTransactions.Two)).Problems.Count);
+            Assert.AreEqual(0, Analyze(removal, Root()).Problems.Count);
+            // Unknown: without the account, and without its flags.
+            AssertProblem(Analyze(removal), "last way to sign");
+            AssertProblem(Analyze(removal, Root(flags: null)), "last way to sign");
+            AssertProblem(Analyze(Read(t => t.Remove("RegularKey")), Root(flags: null)), "last way to sign");
+        }
+
+        [TestMethod]
+        public void TestUAnalysis_TakesAKeyOfNobodyForNoKey()
+        {
+            foreach (string nobody in NobodysKeys)
+            {
+                Xpop proof = Read(t => t["RegularKey"] = nobody);
+
+                AssertProblem(Analyze(proof, isMissing: true), "tefIMPORT_BLACKHOLED");
+                AssertProblem(
+                    Analyze(proof, Root(flags: AccountRootFlags.DisableMaster, regularKey: WalletTransactions.Two)),
+                    "last way to sign");
+                StringAssert.Contains(Refusal(proof, sequence: 0)!.Message, "a key that nobody holds");
+            }
+        }
+
+        [TestMethod]
+        public void TestUAnalysis_WarnsOfASignerListThatTheReserveDoesNotPay()
+        {
+            Xpop list = Read(t => SignerList(t, 1));
+
+            // The base reserve and one object are 1.2 XAH.
+            AssertProblem(Analyze(list, Root(drops: 1_100_000)), "reserve");
+            AssertProblem(Analyze(list, Root(drops: 1_500_000, ownerCount: 2)), "reserve");
+            Assert.AreEqual(0, Analyze(list, Root(drops: 1_200_000)).Problems.Count);
+            // The fee is paid first.
+            AssertProblem(
+                Analyze(list, Root(drops: 1_200_000), outer: i => i with { Fee = XahauAmount.Native(100) }), "reserve");
+        }
+
+        [TestMethod]
+        public void TestUAnalysis_SpeaksOfAMissingAccountOnlyWithTheSequenceZero()
+        {
+            Xpop locks = Read(AccountSet);
+
+            ImportAnalysis numbered = Analyze(locks, outer: i => i with { Sequence = 7 });
+            Assert.AreEqual(0, numbered.Problems.Count, string.Join('\n', numbered.Problems));
+            Assert.AreEqual(false, numbered.CreatesAccount);
+            AssertProblem(Analyze(locks, outer: i => i with { Sequence = 0 }), "If there is no account on Xahau yet");
+        }
+
+        // What the node does not read
+
+        [TestMethod]
+        public void TestUAnalysis_ReadsTheProofWithTheTablesOfTheNode()
+        {
+            JsonObject proof = Proof();
+            // A field of the XRP Ledger that Xahau does not have, in the metadata.
+            proof["transaction"]!["meta"] = new ProtocolCodec(ProtocolDefinitions.Xrpl).Encode(new JsonObject
+            {
+                ["TransactionIndex"] = 0,
+                ["AffectedNodes"] = new JsonArray(new JsonObject
+                {
+                    ["ModifiedNode"] = new JsonObject
+                    {
+                        ["LedgerEntryType"] = "AccountRoot",
+                        ["LedgerIndex"] = WalletTransactions.Hash,
+                        ["FinalFields"] = new JsonObject { ["LoanSequence"] = 1 },
+                    },
+                }),
+                ["TransactionResult"] = "tesSUCCESS",
+            });
+
+            AssertProblem(Analyze(XpopReader.Read(ImportProofs.Hex(proof))), "metadata");
+            // A field that the type does not have, and one that it lacks.
+            AssertProblem(Analyze(Read(t => t["Domain"] = "6162")), "Domain");
+            AssertProblem(
+                Analyze(Read(t =>
+                {
+                    SignerList(t, 1);
+                    t.Remove("SignerQuorum");
+                })),
+                "SignerQuorum");
+            AssertProblem(Analyze(Read(t => t.Remove("Sequence"))), "Sequence");
+        }
+
+        [TestMethod]
+        public void TestUAnalysis_RefusesEmittedAndPseudoTransactions()
+        {
+            AssertRefusedByBoth(Read(t => t["EmitDetails"] = new JsonObject
+            {
+                ["EmitGeneration"] = 1,
+                ["EmitBurden"] = "1",
+                ["EmitParentTxnID"] = WalletTransactions.Hash,
+                ["EmitNonce"] = WalletTransactions.Hash,
+                ["EmitHookHash"] = WalletTransactions.Hash,
+            }), "emitted or a pseudo");
+            AssertRefusedByBoth(Read(t =>
+            {
+                t["TransactionType"] = "EnableAmendment";
+                t.Remove("RegularKey");
+                t["Amendment"] = WalletTransactions.Hash;
+                t["LedgerSequence"] = 3;
+            }), "emitted or a pseudo");
+
+            static void AssertRefusedByBoth(Xpop proof, string rule)
+            {
+                Assert.IsTrue(Analyze(proof).Problems.Any(problem => problem.Contains(rule)), rule);
+                StringAssert.Contains(Refusal(proof)!.Message, rule);
+            }
+        }
+
+        // The signers of the transaction in the proof
+
+        private static Xpop ReadSignedBy(params LedgerKey[] keys)
+        {
+            JsonObject transaction = ImportProofs.SetRegularKey(Account);
+            AccountSet(transaction);
+            return XpopReader.Read(ImportProofs.Hex(ImportProofs.Build(ImportProofs.SignedByList(
+                transaction, keys.Select(key => (key.DerivedAddress, key.PublicKey)).ToArray()))));
+        }
+
+        [TestMethod]
+        public void TestUWallet_TakesAProofSignedBySeveralFromItsSignersOnly()
+        {
+            using LedgerKey one = LedgerKey.FromEntropy(Enumerable.Repeat((byte)2, 16).ToArray(), "ed25519");
+            using LedgerKey two = LedgerKey.FromEntropy(Enumerable.Repeat((byte)3, 16).ToArray(), "secp256k1");
+            using LedgerKey stranger = LedgerKey.FromEntropy(Enumerable.Repeat((byte)4, 16).ToArray(), "ed25519");
+            Xpop proof = ReadSignedBy(one, two);
+            JsonObject import = WalletTransactions.Make("Import", Account, $"\"Blob\":\"{proof.Blob}\"");
+
+            string blob = XahauWallet.Combine(
+                new XahauWallet(one, XahauNetwork.Mainnet).SignFor(import).Blob,
+                new XahauWallet(two, XahauNetwork.Mainnet).SignFor(import).Blob).Blob;
+
+            Assert.AreNotEqual(0, blob.Length);
+            Assert.AreEqual(true, Analyze(proof, isMissing: true).DisablesMasterKey);
+            AssertOtherSigner(() => new XahauWallet(stranger, XahauNetwork.Mainnet).SignFor(import));
+            // The key of a signer under another account.
+            AssertOtherSigner(() => new XahauWallet(one, XahauNetwork.Mainnet, stranger.DerivedAddress).SignFor(import));
+            // One signature, although several signed the proof.
+            AssertOtherSigner(() => RegularKeyWallet().Sign(import));
+            AssertProblem(Analyze(ReadSignedBy(one)), "fewer than two signers");
+            StringAssert.Contains(Refusal(ReadSignedBy(one))!.Message, "fewer than two signers");
+        }
+
+        [TestMethod]
+        public void TestUWallet_RefusesAProofThatAnotherKeySigned()
+        {
+            Xpop proof = Read();
+            JsonObject import = WalletTransactions.Make("Import", Account, $"\"Blob\":\"{proof.Blob}\"");
+
+            AssertOtherSigner(() => new XahauWallet(Key, XahauNetwork.Mainnet).Sign(import));
+            AssertOtherSigner(() => RegularKeyWallet().Sign(WalletTransactions.Change(
+                import.DeepClone().AsObject(), $"\"Blob\":\"{ReadSignedBy(Key, Key).Blob}\"")));
+            // One of several signers, although one key signed the proof.
+            AssertOtherSigner(() => new XahauWallet(
+                LedgerKey.FromSeed(ImportProofs.Seed), XahauNetwork.Mainnet).SignFor(import));
+            // The regular key of another account signs for it.
+            Assert.IsNull(Refusal(proof));
+        }
+
+        private static void AssertOtherSigner(Func<XahauSignature> sign)
+        {
+            XahauTransactionException refused = Assert.ThrowsExactly<XahauTransactionException>(() => sign());
+            Assert.AreEqual(XahauRefusalReason.OtherSigner, refused.Reason, refused.Message);
+        }
+
+        [TestMethod]
+        public void TestUWallet_LetsASignerListAloneKeepTheNewAccountOpen()
+        {
+            Assert.IsNull(Refusal(Read(t => SignerList(t, 1)), sequence: 0));
+
+            StringAssert.Contains(Refusal(Read(result: "tecNO_PERMISSION"), sequence: 0)!.Message, "Nobody could ever sign");
+            StringAssert.Contains(Refusal(Read(t => t.Remove("RegularKey")), sequence: 0)!.Message, "Nobody could ever sign");
         }
     }
 }

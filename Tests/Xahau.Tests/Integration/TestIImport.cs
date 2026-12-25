@@ -196,6 +196,99 @@ namespace Xahau.Tests.Integration
             await SendAsync(client, other, new Import { Account = address, Blob = keys }, "tefIMPORT_BLACKHOLED");
         }
 
+        [TestMethod]
+        public async Task TestIRemovingTheOnlySignerList_LeavesNobodyWhoCanSign()
+        {
+            using Party account = (await PartiesAsync(1))[0];
+            (string signer, _) = await NewKeyAsync();
+            (_, string strangerSeed) = await NewKeyAsync();
+            using LedgerKey stranger = LedgerKey.FromSeed(strangerSeed);
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            await SendAsync(client, account, new SignerListSet
+            {
+                Account = account.Address,
+                SignerQuorum = 1,
+                SignerEntries = [new SignerEntry { Account = signer, SignerWeight = 1 }],
+            });
+            await SendAsync(client, account, new AccountSet { Account = account.Address, SetFlag = AccountSetAsfFlag.asfDisableMaster });
+            JsonObject inner = Inner(account.Address, 7);
+            inner["TransactionType"] = "SignerListSet";
+            inner["SignerQuorum"] = 0;
+            string blob = XpopFixtures.Create(XpopFixtures.Sign(inner, strangerSeed), "tesSUCCESS");
+            Import import = new() { Account = account.Address, Blob = blob };
+            ImportAnalysis analysis = ImportAnalysis.For(
+                XpopReader.Read(blob), import, XahauNetwork.Mainnet, await AccountAsync(client, account),
+                accountIsKnownMissing: false);
+
+            await SendAsync(client, stranger, import);
+
+            Assert.IsTrue(analysis.Problems.Any(problem => problem.Contains("last way to sign")), string.Join('\n', analysis.Problems));
+            AccountRootEntry root = await AccountAsync(client, account);
+            Assert.IsTrue(root.EntryFlags!.Value.HasFlag(AccountRootFlags.DisableMaster));
+            Assert.IsNull(root.RegularKey);
+            Assert.AreEqual(0u, root.OwnerCount);
+            Assert.AreEqual(0, (await SignerListsAsync(account.Address)).Count);
+            (string other, _) = await NewKeyAsync();
+            string keys = XpopFixtures.Create(Inner(account.Address, strangerSeed, other, 8, "12"), "tesSUCCESS");
+            await SendAsync(client, stranger, import with { Blob = keys }, "tefIMPORT_BLACKHOLED");
+        }
+
+        [TestMethod]
+        public async Task TestIAnImport_RemovesTheRegularKey()
+        {
+            using Party account = (await PartiesAsync(1))[0];
+            (string regular, _) = await NewKeyAsync();
+            (_, string strangerSeed) = await NewKeyAsync();
+            using LedgerKey stranger = LedgerKey.FromSeed(strangerSeed);
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            await SendAsync(client, account, new SetRegularKey { Account = account.Address, RegularKey = regular });
+            string blob = XpopFixtures.Create(
+                XpopFixtures.Sign(Inner(account.Address, 7), strangerSeed), "tesSUCCESS");
+
+            await SendAsync(client, stranger, new Import { Account = account.Address, Blob = blob });
+
+            AccountRootEntry root = await AccountAsync(client, account);
+            Assert.IsNull(root.RegularKey);
+            Assert.AreEqual(7u, root.ImportSequence);
+        }
+
+        [TestMethod]
+        public async Task TestIASignerListThatTheReserveDoesNotPay_IsLeftOutAndTheImportSucceeds()
+        {
+            TestAccount funded = await XahauStand.FundAsync(1_900_000);
+            using Party account = new(funded);
+            (string old, _) = await NewKeyAsync();
+            (_, string strangerSeed) = await NewKeyAsync();
+            using LedgerKey stranger = LedgerKey.FromSeed(strangerSeed);
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            // Four tickets: the reserve is 1.8 XAH, and a list would raise it to 2.
+            await SendAsync(client, account, new TicketCreate { Account = account.Address, TicketCount = 4 });
+            JsonObject inner = Inner(account.Address, 7);
+            inner["TransactionType"] = "SignerListSet";
+            inner["SignerQuorum"] = 1;
+            inner["SignerEntries"] = new JsonArray(
+                new JsonObject { ["SignerEntry"] = new JsonObject { ["Account"] = old, ["SignerWeight"] = 1 } });
+            string blob = XpopFixtures.Create(XpopFixtures.Sign(inner, strangerSeed), "tesSUCCESS");
+            Import import = new() { Account = account.Address, Blob = blob };
+            ImportAnalysis analysis = ImportAnalysis.For(
+                XpopReader.Read(blob), import, XahauNetwork.Mainnet, await AccountAsync(client, account),
+                accountIsKnownMissing: false);
+
+            await SendAsync(client, stranger, import);
+
+            Assert.IsTrue(analysis.Problems.Any(problem => problem.Contains("reserve")), string.Join('\n', analysis.Problems));
+            Assert.AreEqual(7u, (await AccountAsync(client, account)).ImportSequence);
+            Assert.AreEqual(0, (await SignerListsAsync(account.Address)).Count);
+        }
+
+        private static async Task<JsonArray> SignerListsAsync(string address)
+        {
+            JsonObject objects = await XahauStand.CallAsync(
+                "account_objects",
+                new JsonObject { ["account"] = address, ["type"] = "signer_list", ["ledger_index"] = "validated" });
+            return objects["account_objects"]!.AsArray();
+        }
+
         private static async Task<(string Address, string Seed)> NewKeyAsync()
         {
             JsonObject wallet = await XahauStand.CallAsync("wallet_propose", new JsonObject { ["key_type"] = "secp256k1" });
