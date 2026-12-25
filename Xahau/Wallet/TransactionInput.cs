@@ -167,7 +167,8 @@ internal static partial class TransactionInput
         catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
             // Without the cause, whose text may have a value.
-            throw XahauTransactionException.Value(path, "The JSON cannot be written as text and read again.");
+            throw XahauTransactionException.Value(
+                Unwritable(node, path, depth), "The JSON cannot be written as text and read again.");
         }
 
         try
@@ -179,6 +180,45 @@ internal static partial class TransactionInput
             throw Changed(path);
         }
         return copy;
+    }
+
+    /// <summary>The deepest place in a node that cannot be written, for the message only.</summary>
+    private static string Unwritable(JsonNode node, string path, int depth)
+    {
+        if (depth > MaxDepth)
+            return path;
+        try
+        {
+            IEnumerable<(string Path, JsonNode? Node)> children = node switch
+            {
+                JsonObject members => members.Select(member => (Join(path, member.Key), member.Value)),
+                JsonArray items => items.Select((item, i) => ($"{path}[{i}]", item)),
+                _ => [],
+            };
+            foreach ((string place, JsonNode? child) in children)
+            {
+                if (child is not null && !CanBeWritten(child))
+                    return Unwritable(child, place, depth + 1);
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            // The names themselves cannot be read, so this is the place.
+        }
+        return path;
+    }
+
+    private static bool CanBeWritten(JsonNode node)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(node.ToJsonString());
+            return true;
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            return false;
+        }
     }
 
     private static void RequireShown(JsonNode node, JsonNode copy, string path, int depth)

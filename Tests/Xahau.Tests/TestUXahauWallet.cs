@@ -705,6 +705,10 @@ namespace Xahau.Tests
             dictionary["Domain"] = half;
             AssertPath("Domain", () => Wallet.Sign(dictionary), "dictionary");
             AssertPath("Domain", () => Wallet.Sign(Payment("\"Domain\":\"a\\uD800\"")), "escape");
+            AssertPath(
+                "Memos[1].Memo.MemoData",
+                () => Wallet.Sign(Payment("\"Memos\":[{\"Memo\":{\"MemoData\":\"00\"}},{\"Memo\":{\"MemoData\":\"\\uD800\"}}]")),
+                "nested escape");
             dictionary["Domain"] = "\uDC00\uD800";
             AssertPath("Domain", () => Wallet.Sign(dictionary), "wrong order");
         }
