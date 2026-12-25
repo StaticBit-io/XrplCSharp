@@ -185,7 +185,8 @@ public sealed class XahauWallet
     /// <summary>The account and the network; never a secret.</summary>
     public override string ToString() => $"{nameof(XahauWallet)} {Account} on {Network}";
 
-    private static JsonObject Json(IXahauTransaction transaction)
+    /// <summary>The JSON of a transaction, read once and copied. Its type has to be the one the object names.</summary>
+    internal static JsonObject Json(IXahauTransaction transaction)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         string expected = transaction.TransactionType.ToString();
@@ -203,7 +204,7 @@ public sealed class XahauWallet
 
     private XahauSignature SignAlone(JsonObject copy)
     {
-        JsonObject prepared = Prepare(copy, PublicKey);
+        JsonObject prepared = Prepare(copy, PublicKey, Network);
         if (prepared["Account"]!.GetValue<string>() != Account)
         {
             throw XahauTransactionException.At(
@@ -226,7 +227,7 @@ public sealed class XahauWallet
 
     private XahauSignature SignPart(JsonObject copy)
     {
-        JsonObject prepared = Prepare(copy, string.Empty);
+        JsonObject prepared = Prepare(copy, string.Empty, Network);
         // STTx.cpp:417.
         if (prepared["Account"]!.GetValue<string>() == Account)
         {
@@ -261,9 +262,11 @@ public sealed class XahauWallet
     /// </summary>
     private string Placeholder() => new('0', 2 * CanonicalSignature.MaxLength(PublicKey));
 
-    /// <param name="copy">The transaction, already in JSON of our own.</param>
+    /// <summary>Checks a transaction that has no signature yet and gives it in the form that is signed.</summary>
+    /// <param name="copy">The transaction, already in JSON of our own. It is changed.</param>
     /// <param name="signingPubKey">What <c>SigningPubKey</c> becomes: the key, or empty with several signers.</param>
-    private JsonObject Prepare(JsonObject copy, string signingPubKey)
+    /// <param name="network">The network it has to be for.</param>
+    internal static JsonObject Prepare(JsonObject copy, string signingPubKey, XahauNetwork network)
     {
         // First, so that somebody who signs a type that cannot be signed is told that and not something about a field.
         TransactionShape.SendableType(copy);
@@ -286,10 +289,10 @@ public sealed class XahauWallet
         {
             throw XahauTransactionException.At(XahauRefusalReason.OtherSigner, "SigningPubKey", signingPubKey.Length == 0
                 ? "The field has to be empty when there are several signers."
-                : "The transaction names another key than the one of this wallet.");
+                : "The transaction names another key than the one that is to sign it.");
         }
         copy["SigningPubKey"] = signingPubKey;
-        return SigningRules.Check(copy, Network);
+        return SigningRules.Check(copy, network);
     }
 
     private string Signature(string message)
