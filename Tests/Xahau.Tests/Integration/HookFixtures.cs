@@ -1,9 +1,13 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Xahau.Hooks;
+using Xahau.Models.Transactions;
 
 namespace Xahau.Tests.Integration
 {
@@ -40,6 +44,11 @@ namespace Xahau.Tests.Integration
         /// <summary>The namespace of every hook installed here.</summary>
         internal const string Namespace = "7E57000000000000000000000000000000000000000000000000000000000001";
 
+        /// <summary>Every type the library knows but <c>SetHook</c>, so that a test can remove what it installed.</summary>
+        private static readonly HookMask EveryType = HookMask.RunOn(Enum.GetValues<XahauTransactionType>()
+            .Where(type => type is not (XahauTransactionType.Unknown or XahauTransactionType.SetHook))
+            .ToArray());
+
         /// <summary>
         /// Installs a hook as the first of an account and waits until the ledger is validated. The hook runs on every
         /// transaction the account sends or receives, except <c>SetHook</c>.
@@ -47,31 +56,20 @@ namespace Xahau.Tests.Integration
         /// <param name="account">The account, without a hook so far. The hook adds to its reserve.</param>
         /// <param name="secret">The secp256k1 seed of the account.</param>
         /// <param name="hook">The hook.</param>
-        /// <param name="flags">
-        /// The flags of the hook, such as <c>hsfCOLLECT</c>, or <c>null</c> to send none. The hook then takes those of the
-        /// definition, which whoever installed the code first has set, in this run any other test.
+        /// <param name="collect">
+        /// Whether the hook has <c>hsfCOLLECT</c>. The flags are always sent, so it does not take those of a definition that
+        /// another test made.
         /// </param>
         /// <exception cref="InvalidOperationException">The hook was not installed.</exception>
-        internal static async Task InstallAsync(string account, string secret, HookFixture hook, uint? flags = null)
+        internal static async Task InstallAsync(string account, string secret, HookFixture hook, bool collect = false)
         {
-            JsonObject definition = new JsonObject
+            SetHook setHook = new()
             {
-                ["CreateCode"] = Convert.ToHexString(hook.Code),
-                // A zero bit means "runs", but for SetHook, bit 22, it means "does not run".
-                ["HookOn"] = new string('0', 64),
-                ["HookNamespace"] = Namespace,
-                ["HookApiVersion"] = 0,
+                Account = account,
+                Hooks = [HookOperation.Create(hook.Code, HookNamespace.Parse(Namespace), EveryType, collect: collect)],
             };
-            if (flags is uint given)
-                definition["Flags"] = given;
-            JsonNode result = await XahauStand.SubmitAsync(
-                new JsonObject
-                {
-                    ["TransactionType"] = "SetHook",
-                    ["Account"] = account,
-                    ["Hooks"] = new JsonArray(new JsonObject { ["Hook"] = definition }),
-                },
-                secret);
+            // The node signs: several test classes have only the seed of an account.
+            JsonNode result = await XahauStand.SubmitAsync(setHook.ToJson(), secret);
 
             string engineResult = result["engine_result"]!.GetValue<string>();
             if (engineResult != "tesSUCCESS")

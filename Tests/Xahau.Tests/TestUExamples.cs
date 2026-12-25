@@ -11,6 +11,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using wallet::Xahau.Examples;
 using wallet::Xahau.Examples.Wallet;
+using Xahau.Models.Transactions;
+using Xahau.Hooks;
 using Xahau.Client;
 using Xahau.Tests.Integration;
 using Xahau.Utils;
@@ -315,6 +317,12 @@ namespace Xahau.Tests
 
             JsonObject sent = XahauBinary.DecodeTransaction(node.Sent("submit")["tx_blob"]!.GetValue<string>(), out _)!;
             Assert.AreEqual("SetHook", sent["TransactionType"]!.GetValue<string>());
+            // It guards payments, can be removed, and takes no collect flag of whoever created the code before.
+            JsonNode hook = sent["Hooks"]![0]!["Hook"]!;
+            HookMask runsOn = HookMask.Parse(hook["HookOn"]!.GetValue<string>());
+            Assert.IsTrue(runsOn.Triggers(XahauTransactionType.Payment));
+            Assert.IsFalse(runsOn.Triggers(XahauTransactionType.SetHook));
+            Assert.AreEqual(0, hook["Flags"]!.GetValue<long>());
             Assert.IsFalse(output.Contains("stopped", StringComparison.Ordinal), output);
         }
 
