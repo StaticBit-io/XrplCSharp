@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -42,6 +43,7 @@ namespace Xahau.Models.Transactions;
 /// members that are not set.
 /// </para>
 /// </remarks>
+[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)]
 public abstract record XahauTransaction : IXahauTransaction
 {
     // The wallet has to have rules for every type.
@@ -106,6 +108,9 @@ public abstract record XahauTransaction : IXahauTransaction
     public IReadOnlyList<HookParameter>? HookParameters { get; init; }
 
     /// <inheritdoc />
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(Memo))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(HookParameter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(SignerEntry))]
     public JsonObject ToJson()
         => JsonSerializer.SerializeToNode(this, GetType(), XahauJsonOptions.Outgoing)!.AsObject();
 

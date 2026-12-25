@@ -120,6 +120,82 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(AccountRootFlags.None, (await AccountAsync(client, party)).EntryFlags);
         }
 
+        /// <summary>The trap of an issuer: the node says that it succeeded, and the tokens stay frozen.</summary>
+        [TestMethod]
+        public async Task TestINoFreeze_MakesTheGlobalFreezeFinal()
+        {
+            using Party issuer = (await PartiesAsync(1))[0];
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            AccountSet Set(AccountSetAsfFlag setting) => new() { Account = issuer.Address, SetFlag = setting };
+            AccountSet thaw = new() { Account = issuer.Address, ClearFlag = AccountSetAsfFlag.asfGlobalFreeze };
+
+            await SendAsync(client, issuer, Set(AccountSetAsfFlag.asfGlobalFreeze));
+            await SendAsync(client, issuer, thaw);
+            Assert.AreEqual(AccountRootFlags.None, (await AccountAsync(client, issuer)).EntryFlags);
+
+            await SendAsync(client, issuer, Set(AccountSetAsfFlag.asfNoFreeze));
+            await SendAsync(client, issuer, Set(AccountSetAsfFlag.asfGlobalFreeze));
+            await SendAsync(client, issuer, thaw);
+            Assert.AreEqual(
+                AccountRootFlags.NoFreeze | AccountRootFlags.GlobalFreeze, (await AccountAsync(client, issuer)).EntryFlags);
+        }
+
+        /// <summary>
+        /// What the node takes, with <c>tesSUCCESS</c> and the fee, and does not do. The wallet refuses it, so the node signs here.
+        /// </summary>
+        [TestMethod]
+        public async Task TestIWhatTheNodeIgnores_TheWalletRefuses()
+        {
+            TestAccount[] accounts = await Task.WhenAll(XahauStand.FundAsync(50_000_000), XahauStand.FundAsync(50_000_000));
+            using Party first = new(accounts[0]);
+            using Party second = new(accounts[1]);
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            await SendAsync(client, first, new AccountSet { Account = first.Address, SetFlag = AccountSetAsfFlag.asfNoFreeze });
+            await SendAsync(
+                client, second, new AccountSet { Account = second.Address, SetFlag = AccountSetAsfFlag.asfAllowTrustLineClawback });
+            List<string> signable = new();
+
+            async Task IgnoredAsync(TestAccount account, JsonObject fields)
+            {
+                fields["Account"] = account.Address;
+                try
+                {
+                    XahauWallet.Check(fields, XahauNetwork.Mainnet);
+                    signable.Add(fields.ToJsonString());
+                }
+                catch (XahauTransactionException)
+                {
+                    // As it should be.
+                }
+                JsonNode answer = await XahauStand.SubmitAsync(fields, account.Secret);
+                Assert.AreEqual("tesSUCCESS", answer["engine_result"]!.GetValue<string>(), answer.ToJsonString());
+            }
+
+            await IgnoredAsync(accounts[0], new JsonObject { ["TransactionType"] = "AccountSet", ["ClearFlag"] = 6 });
+            await IgnoredAsync(accounts[1], new JsonObject { ["TransactionType"] = "AccountSet", ["ClearFlag"] = 17 });
+            await IgnoredAsync(accounts[0], new JsonObject
+            {
+                ["TransactionType"] = "AccountSet",
+                ["SetFlag"] = 10,
+                ["NFTokenMinter"] = second.Address,
+            });
+            await IgnoredAsync(accounts[0], new JsonObject
+            {
+                ["TransactionType"] = "TrustSet",
+                ["LimitAmount"] = RpcStand.Issued("5", accounts[1]),
+                ["Flags"] = (uint)(TrustSetFlags.tfSetNoRipple | TrustSetFlags.tfClearNoRipple),
+            });
+
+            AccountRootEntry account = await AccountAsync(client, first);
+            Assert.AreEqual(AccountRootFlags.NoFreeze, account.EntryFlags);
+            Assert.IsNull(account.NFTokenMinter);
+            Assert.AreEqual(AccountRootFlags.AllowTrustLineClawback, (await AccountAsync(client, second)).EntryFlags);
+            RippleStateEntry line = (await LineAsync(client, first, second))!;
+            Assert.IsFalse(line.EntryFlags!.Value.HasFlag(
+                line.LowLimit!.Issuer == first.Address ? RippleStateFlags.LowNoRipple : RippleStateFlags.HighNoRipple));
+            Assert.AreEqual("", string.Join('\n', signable), "The wallet would sign these.");
+        }
+
         /// <summary>The account says no to trust lines, and an existing one can still be changed.</summary>
         [TestMethod]
         public async Task TestIAccountSet_KeepsTrustLinesAway()
@@ -156,7 +232,6 @@ namespace Xahau.Tests.Integration
             await SendAsync(client, party, new AccountSet { Account = party.Address, AccountTxnId = previous });
         }
 
-        /// <summary>The content is not checked by the library yet, so the refusal of a broken document is left to that task.</summary>
         [TestMethod]
         public async Task TestIAccountSet_WritesAndRemovesTheAppLoader()
         {
@@ -172,6 +247,18 @@ namespace Xahau.Tests.Integration
             await SendAsync(client, party, new AccountSet { Account = party.Address, AppLoader = "" });
             Assert.IsNull(await Loader());
             Assert.AreEqual(2u, (await AccountAsync(client, party)).AppLoaderSequence);
+        }
+
+        /// <summary>Sent past the wallet, so that the test stays when the wallet looks at the document too.</summary>
+        [TestMethod]
+        public async Task TestIAppLoader_HasToBeADocument()
+        {
+            TestAccount account = await Refused.Value;
+            AccountSet broken = new() { Account = account.Address, AppLoader = RpcStand.Hex("hello") };
+
+            JsonNode answer = await XahauStand.SubmitAsync(broken.ToJson(), account.Secret);
+
+            Assert.AreEqual("temMALFORMED", answer["engine_result"]!.GetValue<string>(), answer.ToJsonString());
         }
 
         /// <summary>The whole life of a regular key, up to the point where the node saves the account from being lost.</summary>
@@ -259,12 +346,14 @@ namespace Xahau.Tests.Integration
             {
                 Account = party.Address,
                 SignerQuorum = 32,
-                SignerEntries = Addresses(32).Select(address => new SignerEntry { Account = address, SignerWeight = 1 }).ToList(),
+                SignerEntries = Addresses(32)
+                    .Select(address => new SignerEntry { Account = address, SignerWeight = 1, WalletLocator = Hash }).ToList(),
             });
 
             SignerListEntry list = (await EntryAsync<SignerListEntry>(
                 client, XahauLedgerEntrySelector.Index(Utils.LedgerIds.SignerList(party.Address))))!;
             Assert.AreEqual(32, list.SignerEntries!.Count);
+            Assert.IsTrue(list.SignerEntries.All(entry => entry.WalletLocator == Hash));
         }
 
         /// <summary>

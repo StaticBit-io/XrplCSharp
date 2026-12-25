@@ -74,6 +74,8 @@ namespace Xahau.Tests
         {
             // SetTrust.cpp:96: without it the node reads zero XAH and refuses that.
             "TrustSet.LimitAmount",
+            // Leaving it out removes the key, so the caller has to say null.
+            "SetRegularKey.RegularKey",
         };
 
         private static readonly LedgerKey Key = LedgerKey.FromEntropy(WalletTransactions.Entropy, "ed25519");
@@ -209,6 +211,29 @@ namespace Xahau.Tests
                     wrong.Add($"{property.DeclaringType!.Name}.{property.Name}");
             }
             Assert.AreEqual("", string.Join(' ', wrong));
+        }
+
+        /// <summary>Another assembly cannot override an internal member, so it cannot derive a class at all.</summary>
+        [TestMethod]
+        public void TestUBaseClass_IsClosed()
+            => Assert.IsTrue(typeof(XahauTransaction)
+                .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
+                .Any(method => method is { IsAbstract: true, IsAssembly: true }));
+
+        /// <summary>The classes do not know every field, so reading into them could lose one without a word.</summary>
+        [TestMethod]
+        public void TestUReadingJsonIntoAClass_ThrowsWithAdvice()
+        {
+            foreach (XahauTransaction sample in RequestSamples.All)
+            {
+                foreach (JsonSerializerOptions options in new[] { XahauJsonOptions.Default, new JsonSerializerOptions() })
+                {
+                    NotSupportedException refused = Assert.ThrowsExactly<NotSupportedException>(
+                        () => JsonSerializer.Deserialize(sample.ToString(), sample.GetType(), options), sample.GetType().Name);
+                    StringAssert.Contains(refused.Message, nameof(JsonObject));
+                }
+                Assert.ThrowsExactly<NotSupportedException>(() => JsonSerializer.Deserialize<XahauTransaction>(sample.ToString()));
+            }
         }
 
         [TestMethod]
