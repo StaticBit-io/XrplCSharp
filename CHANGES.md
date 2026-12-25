@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* New packages: `Xahau` 1.0.0, the client library of the Xahau network, and `Xrpl.Core` 1.0.0, the transport and helpers that `Xahau` and `Xrpl` share. Both target .NET 10 and .NET 11. The types that moved from `Xrpl` to `Xrpl.Core` keep their namespaces and are forwarded
+* Update an application through its package or its `.deps.json`: new DLLs beside an old manifest fail with `FileNotFoundException` for `Xrpl.Core`
+* The lowest `Xrpl` version that can stand next to `Xahau` or `Xrpl.Core` is 11.34.0. With an earlier one, code that names a moved type does not compile (`CS0433`)
+* `Xrpl` is 11.34.0.0, `Xrpl.BinaryCodec` is 11.29.0.0, `Xrpl.X402` is 1.1.1, `Xrpl.X402.AspNetCore` is 1.2.1
 * **Breaking**: `Xrpl` neither signs nor submits for Xahau (network ids 21337 and 21338). It throws the new `ForeignNetworkException` before anything is sent
   * `XrplWallet`, `XrplSigningKey`, `Signer.Multisign`, `SignatureComposer`, `SponsorSigningHelper` and `LoanSigningHelper`: a transaction whose `NetworkID`, or that of an inner transaction of a `Batch`, is one of the two. It used to be signed with the field codes of the XRP Ledger, which Xahau reads differently
   * `XrplClient`: `Autofill`, every `Submit*` method, and `submit` and `submit_multisigned` through `GRequest`, `AnyRequest` and `Request`, for such a transaction, blobs included, and for any transaction while the node is one of Xahau: it reports one of the two ids, or `XAH` as its `native_currency_code`. `Submit` used to replace the `NetworkID` of the transaction with the one of the node

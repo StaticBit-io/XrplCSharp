@@ -10,3 +10,6 @@ Applications use the client library of their network and do not install this pac
 The types that stood in `Xrpl` before keep their namespaces and are forwarded from there, so an application is
 updated through its package or its `.deps.json`. New DLLs beside an old manifest fail with
 `FileNotFoundException` for `Xrpl.Core`.
+
+The lowest `Xrpl` version that can stand next to this package is 11.34.0. An earlier one declares the same types,
+and code that names one of them does not compile (`CS0433`).
