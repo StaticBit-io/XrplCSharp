@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 using Xahau.Utils;
 
@@ -9,87 +12,185 @@ using Xrpl.AddressCodec;
 namespace Xahau.Client;
 
 /// <summary>What is checked of every request, whoever made it, before it is sent.</summary>
-internal static class OutgoingRequest
+internal static partial class OutgoingRequest
 {
+    /// <summary><c>apiMinimumSupportedVersion</c> and <c>apiMaximumSupportedVersion</c>, <c>ApiVersion.h:57-58</c>.</summary>
+    private const uint FirstVersion = 1;
+    private const uint LastVersion = 2;
+
     // The client gives the id. The credentials come from the options, which belong to one server. "method" is
     // another name for the command. Beside it, the node takes only the same text (ServerHandler.cpp:1719).
     private static readonly string[] Reserved = ["id", "method", "admin_user", "admin_password"];
 
-    /// <summary>Checks a request.</summary>
+    /// <summary>
+    /// The commands with which a node gets a secret or makes one: <c>TransactionSign.cpp</c>, <c>PayChanClaim.cpp:54</c>,
+    /// <c>WalletPropose.cpp</c>, <c>ValidationCreate.cpp:32</c>. Without a secret in the request, the last two answer with one.
+    /// <c>submit</c> has a form of this kind too, which <see cref="OutgoingCheck"/> refuses.
+    /// </summary>
+    private static readonly string[] WithSecret = ["sign", "sign_for", "channel_authorize", "wallet_propose", "validation_create"];
+
+    /// <summary>Checks a request. It is written anew from its own text, so that what was checked is what is sent.</summary>
     /// <returns>Its command.</returns>
     /// <exception cref="ArgumentException">It must not be sent to <paramref name="network"/>.</exception>
+    /// <exception cref="Wallet.XahauTransactionException">The transaction in it must not be sent.</exception>
     internal static string Check(JsonObject request, XahauNetwork network)
     {
-        if (request["command"] is not JsonValue value || !value.TryGetValue(out string? command) || command.Length == 0)
-            throw new ArgumentException("A request needs the name of a command in 'command'.", nameof(request));
+        // The text and not the nodes: a value in a request written by hand can wrap any object, which its nodes do not show, and
+        // which can write something else the next time.
+        using JsonDocument sent = JsonDocument.Parse(request.ToJsonString());
+        JsonElement root = sent.RootElement;
+        if (!root.TryGetProperty("command", out JsonElement name) || name.ValueKind != JsonValueKind.String
+            || name.GetString() is not { Length: > 0 } command)
+            throw Refuse("A request needs the name of a command in 'command'.");
+        // Every command of the node is like this. Something in between may take another spelling for the same command, and the
+        // checks below would not.
+        if (!CommandName().IsMatch(command))
+            throw Refuse("The name of a command has small letters, digits and underscores only.");
+        if (WithSecret.Contains(command, StringComparer.Ordinal))
+            throw Refuse($"'{command}' has the node work with a secret, which never leaves this library: sign with a XahauWallet.");
 
-        foreach (string name in Reserved)
+        foreach (string reserved in Reserved)
         {
-            if (request.ContainsKey(name))
-                throw new ArgumentException($"'{name}' cannot be set in a request: the client does that.", nameof(request));
+            if (root.TryGetProperty(reserved, out _))
+                throw Refuse($"'{reserved}' cannot be set in a request: the client does that.");
         }
+        CheckSecrets(root);
+        CheckVersion(root);
 
+        JsonObject written = JsonNode.Parse(root.GetRawText())!.AsObject();
+        request.Clear();
+        foreach ((string member, JsonNode? value) in written.ToArray())
+        {
+            written.Remove(member);
+            request[member] = value;
+        }
         CheckAddresses(request, network);
-        if (command == "simulate")
-            CheckUnsigned(request);
+        if (OutgoingCheck.Concerns(command))
+            OutgoingCheck.CheckRequest(command, request, network);
+        else
+            CheckMentioned(root, network, isSimulate: command == "simulate");
         return command;
     }
 
+    [GeneratedRegex(@"\A[a-z0-9_]+\z")]
+    private static partial Regex CommandName();
+
+    private static ArgumentException Refuse(string message) => new(message, "request");
+
     /// <summary>
-    /// Refuses a <c>simulate</c> with a signed transaction or a secret, whoever wrote it. The node refuses them too, but
-    /// by then they have been sent.
+    /// Refuses a member that holds a secret, and a family seed wherever it stands, at any depth. No command that is sent takes one.
+    /// The admin credentials are added after this, by the transport.
     /// </summary>
-    private static void CheckUnsigned(JsonObject request)
+    private static void CheckSecrets(JsonElement element)
     {
-        // The text that will be sent: a value in a request written by hand can wrap any object, which the nodes of the
-        // tree do not show.
-        using JsonDocument sent = JsonDocument.Parse(request.ToJsonString());
-        CheckUnsignedMembers(sent.RootElement);
-        foreach (JsonProperty member in sent.RootElement.EnumerateObject())
+        switch (element.ValueKind)
         {
-            if (member.Name.Equals("tx_json", StringComparison.OrdinalIgnoreCase)
-                && member.Value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null))
-            {
-                throw new ArgumentException("'tx_json' has to be an object.", "request");
-            }
-            if (!member.Name.Equals("tx_blob", StringComparison.OrdinalIgnoreCase)
-                || member.Value.ValueKind == JsonValueKind.Null)
-                continue;
-            JsonObject fields = member.Value.ValueKind == JsonValueKind.String
-                    && XahauBinary.Decode(member.Value.GetString()!, out _) is JsonObject decoded
-                ? decoded
-                : throw new ArgumentException(
-                    "The bytes in 'tx_blob' cannot be decoded, so it cannot be told that they hold no signature.",
-                    "request");
-            using JsonDocument bytes = JsonDocument.Parse(fields.ToJsonString());
-            CheckUnsignedMembers(bytes.RootElement);
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                    CheckSecrets(item);
+                break;
+            case JsonValueKind.Object:
+                foreach (JsonProperty member in element.EnumerateObject())
+                {
+                    // Neither the value nor, for a seed, the name: the message ends up in logs.
+                    if (Secrets.IsName(member.Name))
+                        throw Refuse($"'{member.Name}' must not be sent: a secret never goes to a node.");
+                    RefuseSeed(member.Name);
+                    CheckSecrets(member.Value);
+                }
+                break;
+            case JsonValueKind.String:
+                RefuseSeed(element.GetString()!);
+                break;
         }
     }
 
-    private static void CheckUnsignedMembers(JsonElement element)
+    private static void RefuseSeed(string text)
     {
-        if (element.ValueKind == JsonValueKind.Array)
+        if (Secrets.IsSeed(text))
+            throw Refuse("There is the seed of a key in the request. It was not sent: a secret never goes to a node.");
+    }
+
+    private static void CheckVersion(JsonElement request)
+    {
+        foreach (JsonProperty member in request.EnumerateObject())
         {
-            foreach (JsonElement item in element.EnumerateArray())
-                CheckUnsignedMembers(item);
-        }
-        if (element.ValueKind != JsonValueKind.Object)
-            return;
-        foreach (JsonProperty member in element.EnumerateObject())
-        {
-            // Without the value: the message ends up in logs.
-            if (Secrets.IsName(member.Name))
-                throw new ArgumentException($"'{member.Name}' must not be sent with 'simulate'.", "request");
-            if (member.Name.Equals("TxnSignature", StringComparison.OrdinalIgnoreCase)
-                && !(member.Value.ValueKind == JsonValueKind.String && member.Value.ValueEquals("")))
+            if (member.NameEquals("api_version")
+                && !(member.Value.ValueKind == JsonValueKind.Number && member.Value.TryGetUInt32(out uint version)
+                    && version is >= FirstVersion and <= LastVersion))
             {
-                throw new ArgumentException(
-                    "'simulate' takes a transaction without a signature; a signed one can be submitted by anyone who sees it.",
-                    "request");
+                throw Refuse($"'api_version' has to be a whole number from {FirstVersion} to {LastVersion}.");
             }
-            CheckUnsignedMembers(member.Value);
         }
     }
+
+    /// <summary>
+    /// Checks a transaction that a request is only about, as with <c>fee</c> and <c>simulate</c>: <c>tx_blob</c> and <c>tx_json</c> of the
+    /// request itself. Whoever gets a signed one can submit it. So <c>simulate</c> takes none, and otherwise it has to be for this
+    /// network. The placeholders of <see cref="FeeEstimate.Blob"/> are no signatures, but they come with the network too.
+    /// </summary>
+    private static void CheckMentioned(JsonElement request, XahauNetwork network, bool isSimulate)
+    {
+        foreach (JsonProperty member in request.EnumerateObject())
+        {
+            if (member.Value.ValueKind == JsonValueKind.Null)
+                continue;
+            if (member.Name.Equals("tx_json", StringComparison.OrdinalIgnoreCase))
+            {
+                if (member.Value.ValueKind != JsonValueKind.Object)
+                    throw Refuse("'tx_json' has to be an object.");
+                CheckMentionedTransaction(member.Value, network, isSimulate);
+            }
+            else if (member.Name.Equals("tx_blob", StringComparison.OrdinalIgnoreCase))
+            {
+                string? error = null;
+                JsonObject? fields = member.Value.ValueKind == JsonValueKind.String
+                    ? XahauBinary.DecodeTransaction(member.Value.GetString()!, out error)
+                    : null;
+                if (fields is null || error is not null)
+                    throw Refuse("The bytes in 'tx_blob' are not a whole transaction that can be read, so it cannot be told what they are.");
+                using JsonDocument bytes = JsonDocument.Parse(fields.ToJsonString());
+                CheckMentionedTransaction(bytes.RootElement, network, isSimulate);
+            }
+            else if (isSimulate && HasSignature(member.Value))
+            {
+                throw Signed();
+            }
+        }
+    }
+
+    private static void CheckMentionedTransaction(JsonElement transaction, XahauNetwork network, bool isSimulate)
+    {
+        bool namesNetwork = false;
+        foreach (JsonProperty field in transaction.EnumerateObject())
+        {
+            if (!field.Name.Equals("NetworkID", StringComparison.OrdinalIgnoreCase))
+                continue;
+            namesNetwork = true;
+            if (!(field.Value.ValueKind == JsonValueKind.Number && field.Value.TryGetUInt32(out uint id) && id == network.Id))
+                throw Refuse($"The transaction is not for network {network}, which this client is for.");
+        }
+        if (!HasSignature(transaction))
+            return;
+        if (isSimulate)
+            throw Signed();
+        if (!namesNetwork)
+            throw Refuse("The transaction is signed and names no network. On the main network of the XRP Ledger it can be valid like that.");
+    }
+
+    private static ArgumentException Signed()
+        => Refuse("'simulate' takes a transaction without a signature; a signed one can be submitted by anyone who sees it.");
+
+    /// <summary>Whether there is a <c>TxnSignature</c> that is not empty, at any depth.</summary>
+    private static bool HasSignature(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Array => element.EnumerateArray().Any(HasSignature),
+        JsonValueKind.Object => element.EnumerateObject().Any(member =>
+            member.Name.Equals("TxnSignature", StringComparison.OrdinalIgnoreCase)
+                ? !(member.Value.ValueKind == JsonValueKind.String && member.Value.ValueEquals(""))
+                : HasSignature(member.Value)),
+        _ => false,
+    };
 
     /// <summary>
     /// Refuses an X-address made for the other kind of network. It is looked for in every text at any depth: a field

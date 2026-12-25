@@ -354,7 +354,7 @@ namespace Xahau.Tests.Integration
         /// One payment for each entry, sent one after another with their own sequence numbers, so that they share ledgers
         /// instead of waiting for one each.
         /// </summary>
-        private static async Task WriteStateAsync(TestAccount sender, TestAccount hooked)
+        internal static async Task WriteStateAsync(TestAccount sender, TestAccount hooked)
         {
             uint sequence = (await XahauStand.AccountAsync(sender.Address))["Sequence"]!.GetValue<uint>();
             string last = "";

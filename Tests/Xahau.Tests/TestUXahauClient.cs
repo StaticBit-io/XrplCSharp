@@ -205,7 +205,7 @@ namespace Xahau.Tests
             Observed<string> requests = new();
             client.OnSessionEnded += (_, _) =>
             {
-                _ = client.Request<JsonElement>("submit").ContinueWith(
+                _ = client.Request<JsonElement>("random").ContinueWith(
                     sent => requests.Add(sent.Exception?.InnerException?.GetType().Name ?? "sent"), TaskScheduler.Default);
                 return Task.CompletedTask;
             };
@@ -213,7 +213,7 @@ namespace Xahau.Tests
             await Within(client.Connect());
             (await node.SessionAsync(0)).Drop();
             await requests.WaitAsync(outcome => outcome == "sent");
-            Assert.AreEqual("server_info,submit", (await node.SessionAsync(1)).Commands);
+            Assert.AreEqual("server_info,random", (await node.SessionAsync(1)).Commands);
 
             (await node.SessionAsync(1)).Drop();
             await requests.WaitAsync(outcome => outcome == nameof(NetworkMismatchException));
@@ -491,7 +491,7 @@ namespace Xahau.Tests
             await Within(client.Connect());
             using CancellationTokenSource source = new();
 
-            Task slow = client.Request<JsonElement>("slow", new JsonObject { ["secret"] = "hidden" }, source.Token);
+            Task slow = client.Request<JsonElement>("slow", new JsonObject { ["note"] = "hidden" }, source.Token);
             NodeSession session = await node.SessionAsync(0);
             NodeRequest written = await session.ReceivedAsync("slow");
             if (byTimeout)
@@ -584,7 +584,7 @@ namespace Xahau.Tests
             await Within(client.Connect());
 
             await Assert.ThrowsAsync<OperationCanceledException>(
-                () => Within(client.Request<JsonElement>("submit", cancellationToken: new CancellationToken(canceled: true))));
+                () => Within(client.Request<JsonElement>("random", cancellationToken: new CancellationToken(canceled: true))));
 
             await Within(client.Request<JsonElement>("fee"));
             Assert.AreEqual("server_info,fee", (await node.SessionAsync(0)).Commands);
@@ -668,14 +668,15 @@ namespace Xahau.Tests
         [TestMethod]
         public async Task TestUNodeError_SaysWhatWasRefusedWithoutSecrets()
         {
+            // The client sends no secret. What the node says is masked all the same.
+            const string secrets =
+                "\"secret\":\"hidden\",\"deep\":[{\"seed\":\"hidden\",\"Seed_Hex\":{\"a\":\"hidden\"},\"passphrase\":\"hidden\"}]";
             using ScriptedNode node = Node(TestnetInfo, (session, request) => session.SendAsync(
                 $"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"actNotFound\",\"error_code\":19,"
-                + $"\"error_message\":\"Account not found.\",\"new\":1,\"request\":{request.Text}}}"));
+                + "\"error_message\":\"Account not found.\",\"new\":1,\"request\":{" + secrets + "," + request.Text[1..] + "}"));
             using XahauClient client = new(node.Url, XahauNetwork.Testnet, Admin());
             await Within(client.Connect());
-            JsonObject parameters = JsonNode.Parse(
-                "{\"secret\":\"hidden\",\"deep\":[{\"seed\":\"hidden\",\"Seed_Hex\":{\"a\":\"hidden\"},\"passphrase\":\"hidden\"}],\"account\":\"x\"}")!
-                .AsObject();
+            JsonObject parameters = new() { ["account"] = "x" };
 
             XahauNodeException error = await Assert.ThrowsExactlyAsync<XahauNodeException>(
                 () => Within(client.Request<JsonElement>("account_info", parameters)));
@@ -759,7 +760,7 @@ namespace Xahau.Tests
             await Within(client.Connect());
 
             await Assert.ThrowsExactlyAsync<global::Xrpl.Client.Exceptions.TimeoutException>(
-                () => Within(client.Request<JsonElement>("submit")));
+                () => Within(client.Request<JsonElement>("random")));
 
             StringAssert.StartsWith(await errors.WaitAsync(_ => true), "badMessage|");
         }
@@ -794,13 +795,14 @@ namespace Xahau.Tests
         {
             using ScriptedNode node = Node(TestnetInfo, async (session, request) =>
             {
-                string text = JsonSerializer.Serialize(request.Text);
+                string repeated = "{\"passphrase\":\"hidden\"," + request.Text[1..];
+                string text = JsonSerializer.Serialize(repeated);
                 await session.SendAsync($"{{\"type\":\"error\",\"error\":\"jsonInvalid\",\"value\":{text}}}");
-                await session.SendAsync($"{{\"type\":\"new\",\"warning\":\"load\",\"request\":{request.Text}}}");
-                await session.SendAsync($"{{\"type\":7,\"request\":{request.Text}}}");
-                await session.SendAsync($"{{\"type\":\"cut\",\"request\":{request.Text}");
+                await session.SendAsync($"{{\"type\":\"new\",\"warning\":\"load\",\"request\":{repeated}}}");
+                await session.SendAsync($"{{\"type\":7,\"request\":{repeated}}}");
+                await session.SendAsync($"{{\"type\":\"cut\",\"request\":{repeated}");
                 // An answer whose envelope cannot be read.
-                await session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":7,\"request\":{request.Text}}}");
+                await session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":7,\"request\":{repeated}}}");
                 await session.SendAsync("{\"type\":\"error\",\"error\":\"last\"}");
                 await session.AnswerAsync(request);
             });
@@ -818,7 +820,7 @@ namespace Xahau.Tests
             };
             await Within(client.Connect());
 
-            await Within(client.Request<JsonElement>("wallet_propose", new JsonObject { ["passphrase"] = "hidden" }));
+            await Within(client.Request<JsonElement>("random"));
 
             await seen.WaitAsync(entry => entry.StartsWith("last|", StringComparison.Ordinal));
             await seen.WaitAsync(entry => entry.StartsWith("error|badMessage|", StringComparison.Ordinal), occurrence: 3);
@@ -839,6 +841,7 @@ namespace Xahau.Tests
         [DataRow("{\"url\":\"http://a:b/c@d@host:1/x\"}", "{\"url\":\"http://<masked>@host:1/x\"}")]
         [DataRow("{\"url\":\"http://host/x\",\"b\":{\"url\":7}}", "{\"url\":\"http://host/x\",\"b\":{\"url\":7}}")]
         [DataRow("cut http://a:b@host", Secrets.Withheld)]
+        [DataRow("{\"privateKey\":\"a\",\"private_key_hex\":\"a\"}", "{\"privateKey\":\"<masked>\",\"private_key_hex\":\"<masked>\"}")]
         [DataRow("{\"value\":\"{}\",\"a\":{\"value\":\"5\"}}", "{\"value\":\"<masked>\",\"a\":{\"value\":\"5\"}}")]
         [DataRow("{\"seed\":{\"b\":[1,{}]},\"c\":\"\\ud800\"} ", "{\"seed\":\"<masked>\",\"c\":\"\\ud800\"} ")]
         public void TestUMask_ChangesSecretsOnly(string text, string expected) =>
