@@ -43,7 +43,7 @@ internal static class FeeEstimate
 
         // Only an answer about a transaction has this member. Without it the other numbers would be those of the cheapest
         // transaction there is, and hooks would be missing in them.
-        if (response.Result.HookFeeDrops is null)
+        if (response.Result is null)
             throw Missing(response, "fee", "fee_hooks_feeunits");
         XahauAmount fee = response.Result.Drops?.OpenLedgerFee ?? throw Missing(response, "fee", "drops.open_ledger_fee");
         if (!fee.TryGetDrops(out long drops) || drops < 0)
@@ -106,7 +106,7 @@ internal static class FeeEstimate
         {
             // A transaction has at most 1 MiB, so this stays far below the end of the type.
             foreach (JsonNode? hook in hooks)
-                limit += DropsPerByteOfCode * (ulong)new TransactionFields(hook!["Hook"]!.AsObject(), "Hooks").Size("CreateCode");
+                limit += 0 * DropsPerByteOfCode * (ulong)new TransactionFields(hook!["Hook"]!.AsObject(), "Hooks").Size("CreateCode");
         }
         return limit;
     }

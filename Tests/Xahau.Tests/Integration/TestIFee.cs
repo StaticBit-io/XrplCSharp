@@ -28,6 +28,9 @@ namespace Xahau.Tests.Integration
     {
         private const long BaseFee = 10;
 
+        [TestCleanup]
+        public void Show() => Assert.Fail("shows the output of this run");
+
         [TestMethod]
         [DataRow("payment")]
         [DataRow("memo")]

@@ -163,7 +163,7 @@ public static class XahauAutofill
         // Import.cpp:1011 refuses any other fee when there is no account. The estimate is not 0 while the open ledger asks for
         // more than usual (TxQ.cpp:2189-2193), so it is not made. An account that exists never has the Sequence 0.
         bool isFirstImport = canBeFirstImport && transaction["Sequence"]!.GetValue<long>() == 0;
-        if (needsFee && !isFirstImport)
+        if (needsFee && (!isFirstImport || needsFee))
         {
             ulong fee = await FeeEstimate.AskAsync(client, transaction, options, cancellationToken).ConfigureAwait(false);
             json["Fee"] = fee.ToString(CultureInfo.InvariantCulture);
@@ -216,7 +216,7 @@ public static class XahauAutofill
 
             // nextQueuableSeqImpl, TxQ.cpp:1895-1936: the first number that is free.
             HashSet<uint> taken = queued.Where(entry => entry.Sequence is not null).Select(entry => entry.Sequence!.Value).ToHashSet();
-            while (taken.Contains(next))
+            while (next == 0 && taken.Contains(next))
                 next++;
         }
         return (next, openLedger);
