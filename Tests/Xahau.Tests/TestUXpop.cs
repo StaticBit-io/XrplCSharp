@@ -438,7 +438,7 @@ namespace Xahau.Tests
             AssertProblem(Analyze(Read(), Root(importSequence: 7)), "tefPAST_IMPORT_SEQ");
             Assert.AreEqual(0, Analyze(Read(), Root(importSequence: 6)).Problems.Count);
             AssertProblem(Analyze(Read(), outer: i => i with { Blob = "7B7D" }), "not this proof");
-            AssertProblem(Analyze(Read(), outer: i => i with { Issuer = Account }), "Import.cpp:150");
+            AssertProblem(Analyze(Read(), outer: i => i with { Issuer = Account }), "another account than the sender");
             AssertProblem(Analyze(Read(), isMissing: true, outer: i => i with { Issuer = WalletTransactions.One }), "terNO_ACCOUNT");
             AssertProblem(Analyze(Read(), isMissing: true, outer: i => i with { Sequence = 5 }), "Sequence 0 and no ticket");
             AssertProblem(Analyze(Read(), isMissing: true, outer: i => i with { Fee = XahauAmount.Native(10) }), "temBAD_FEE");

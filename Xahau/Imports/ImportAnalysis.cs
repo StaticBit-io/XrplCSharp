@@ -17,8 +17,8 @@ using Xrpl.Keypairs;
 namespace Xahau.Imports;
 
 /// <summary>
-/// Tells what an <c>Import</c> would do, from its proof and what is known of the account. <b>It never says that a proof is
-/// genuine: it checks no signature of validators, and no other signature or hash.</b>
+/// Tells what an <c>Import</c> would do, from its proof and what is known of the account, <b>and never that the proof is genuine:
+/// it checks no signature of validators, and no other signature or hash.</b>
 /// </summary>
 /// <remarks>
 /// <para>
