@@ -33,6 +33,8 @@ internal static class OutgoingRequest
         CheckAddresses(request, network);
         if (command == "simulate")
             CheckUnsigned(request);
+        if (OutgoingCheck.Concerns(command))
+            OutgoingCheck.CheckRequest(command, request, network);
         return command;
     }
 
