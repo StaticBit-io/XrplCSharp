@@ -37,17 +37,25 @@ public enum XahauRefusalReason
 }
 
 /// <summary>A transaction was refused before a signature was made for it, or signed parts cannot be combined.</summary>
+/// <remarks>
+/// Neither the message nor <see cref="Path"/> holds a value of the transaction, because somebody may have put a secret into
+/// the wrong place. The name of a member that is no field is cut.
+/// </remarks>
 public sealed class XahauTransactionException : Exception
 {
     /// <summary>Creates the exception.</summary>
+    /// <param name="reason">The kind of the problem.</param>
     /// <param name="message">What is wrong.</param>
     /// <param name="path">The field it is about, or null when it is about the transaction as a whole.</param>
-    /// <param name="innerException">The cause, or null.</param>
-    public XahauTransactionException(string message, string? path = null, Exception? innerException = null)
-        : base(message, innerException)
+    public XahauTransactionException(XahauRefusalReason reason, string message, string? path = null)
+        : base(message)
     {
+        Reason = reason;
         Path = path;
     }
+
+    /// <summary>The kind of the problem, for a program to act on.</summary>
+    public XahauRefusalReason Reason { get; }
 
     /// <summary>
     /// The field the message is about, such as <c>Memos[0].Memo.MemoData</c>; null when it is about the transaction as a
@@ -55,10 +63,13 @@ public sealed class XahauTransactionException : Exception
     /// </summary>
     public string? Path { get; }
 
-    /// <summary>The kind of the problem. Only so that the tests compile; the next commit sets it.</summary>
-    public XahauRefusalReason Reason => XahauRefusalReason.Value;
-
     /// <summary>A message that begins with the path.</summary>
-    internal static XahauTransactionException At(string path, string problem, Exception? cause = null)
-        => new(path.Length == 0 ? problem : $"{path}: {problem}", path.Length == 0 ? null : path, cause);
+    internal static XahauTransactionException At(XahauRefusalReason reason, string path, string problem)
+        => new(reason, path.Length == 0 ? problem : $"{path}: {problem}", path.Length == 0 ? null : path);
+
+    internal static XahauTransactionException Field(string path, string problem) => At(XahauRefusalReason.Field, path, problem);
+
+    internal static XahauTransactionException Value(string path, string problem) => At(XahauRefusalReason.Value, path, problem);
+
+    internal static XahauTransactionException Rule(string path, string problem) => At(XahauRefusalReason.Rule, path, problem);
 }
