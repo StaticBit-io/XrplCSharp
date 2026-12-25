@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Checks the packages of a release, packed into one directory, against what they must hold.
+
+Usage: check-packages.py <directory>
+
+Also the order of packages.txt: every own dependency of a .nuspec stands earlier and is waited for.
+
+For each package: exactly the dependencies listed here, per target group, at the versions its
+project names (own packages: their PackageVersion); the README, the licence, and the assembly
+with its XML documentation per target. A dependency that appears or disappears has to be changed
+here by hand, on purpose: Xrpl and Xahau must never come to reference each other.
+"""
+import pathlib
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+MODERN = ["net10.0", "net11.0"]
+
+# id: (targets, dependencies of every target)
+EXPECTED = {
+    "Xrpl.AddressCodec": (["netstandard2.0"], ["Chaos.NaCl.Standard", "Microsoft.CSharp"]),
+    "Xrpl.BinaryCodec": (["netstandard2.0"],
+                         ["Xrpl.AddressCodec", "System.Text.Json", "Chaos.NaCl.Standard", "Microsoft.CSharp"]),
+    "Xrpl.Keypairs": (["netstandard2.1"],
+                      ["Xrpl.AddressCodec", "Chaos.NaCl.Standard", "NBitcoin.Secp256k1", "Microsoft.CSharp"]),
+    "Xrpl.Core": (MODERN, ["Xrpl.Keypairs", "NBitcoin"]),
+    "Xahau": (MODERN, ["Xrpl.BinaryCodec", "Xrpl.Core"]),
+    "Xrpl": (MODERN, ["Xrpl.BinaryCodec", "Xrpl.Keypairs", "Xrpl.Core", "NBitcoin", "Chaos.NaCl.Standard"]),
+    "Xrpl.X402": (MODERN, ["Xrpl"]),
+    "Xrpl.X402.AspNetCore": (MODERN, ["Xrpl.X402", "Xrpl"]),
+}
+
+GROUP_NAMES = {"netstandard2.0": ".NETStandard2.0", "netstandard2.1": ".NETStandard2.1"}
+
+
+def normalize(version):
+    """The form NuGet writes: a fourth component of zero is dropped."""
+    parts = version.split(".")
+    if len(parts) == 4 and parts[3] == "0":
+        parts.pop()
+    return ".".join(parts)
+
+
+def projects():
+    """id: (project, ids its push waits for), in the order of the push."""
+    result = {}
+    for line in (ROOT / ".ci-config" / "packages.txt").read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            package, project, *waits = line.split()
+            result[package] = (ET.parse(ROOT / project).getroot(), waits)
+    return result
+
+
+def main(directory):
+    errors = []
+    listed = projects()
+    order = list(listed)
+    all_projects = {package: project for package, (project, _) in listed.items()}
+    if set(all_projects) != set(EXPECTED):
+        errors.append(f"packages.txt and check-packages.py differ: {sorted(set(all_projects) ^ set(EXPECTED))}")
+    own = {package: normalize(p.findtext(".//PackageVersion")) for package, p in all_projects.items()}
+
+    expected_files = {f"{package}.{version}.nupkg" for package, version in own.items()}
+    found_files = {path.name for path in pathlib.Path(directory).glob("*.nupkg")}
+    if expected_files != found_files:
+        errors.append(f"packed files differ: missing {sorted(expected_files - found_files)}, "
+                      f"unexpected {sorted(found_files - expected_files)}")
+
+    for package, (targets, dependencies) in EXPECTED.items():
+        path = pathlib.Path(directory) / f"{package}.{own.get(package)}.nupkg"
+        if not path.is_file():
+            continue
+        referenced = {r.get("Include"): r.get("Version")
+                      for r in all_projects[package].iter("PackageReference")}
+        wanted = {d: own[d] if d in own else referenced.get(d) for d in dependencies}
+        wanted_groups = {GROUP_NAMES.get(t, t): wanted for t in targets}
+
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            nuspec = ET.fromstring(archive.read(f"{package}.nuspec"))
+        for element in nuspec.iter():
+            element.tag = element.tag.rsplit("}", 1)[-1]
+        metadata = nuspec.find("metadata")
+
+        groups = {g.get("targetFramework"): {d.get("id"): d.get("version") for d in g.findall("dependency")}
+                  for g in metadata.findall("dependencies/group")}
+        print(f"{package} {metadata.findtext('version')}")
+        for name, group in sorted(groups.items()):
+            print(f"  {name}: " + ", ".join(f"{i} {v}" for i, v in sorted(group.items())))
+
+        if metadata.findtext("id") != package or metadata.findtext("version") != own[package]:
+            errors.append(f"{package}: nuspec names {metadata.findtext('id')} {metadata.findtext('version')}")
+        # A dependency pushed later, or not waited for, would be public before it restores.
+        waits = listed[package][1]
+        for dependency in sorted({d for group in groups.values() for d in group if d in own}):
+            if dependency not in waits or order.index(dependency) >= order.index(package):
+                errors.append(f"packages.txt: {package} depends on {dependency}, which has to stand "
+                              f"before it and in its wait list")
+        if groups != wanted_groups:
+            errors.append(f"{package}: dependencies are {groups}, expected {wanted_groups}")
+        license_element = metadata.find("license")
+        if license_element is None or license_element.text != "Apache-2.0":
+            errors.append(f"{package}: no Apache-2.0 licence expression")
+        if metadata.findtext("readme") != "README.md" or "README.md" not in names:
+            errors.append(f"{package}: no README.md")
+        for target in targets:
+            for extension in ("dll", "xml"):
+                entry = f"lib/{target}/{package}.{extension}"
+                if entry not in names:
+                    errors.append(f"{package}: {entry} is missing")
+
+    for error in errors:
+        print(f"::error::{error}")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))

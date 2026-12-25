@@ -432,8 +432,9 @@ namespace Xahau.Tests
                 .Order(StringComparer.Ordinal)
                 .ToList();
 
-            // The one that makes the codec and the one that uses it.
-            Assert.AreEqual("XahauBinary.cs, XahauProtocol.cs", string.Join(", ", writers));
+            // The one that makes the codec, the one that uses it, and the reader of proofs, whose codec is that of the XRP
+            // Ledger and writes nothing that leaves it.
+            Assert.AreEqual("XahauBinary.cs, XahauProtocol.cs, XpopReader.cs", string.Join(", ", writers));
         }
 
         [TestMethod]
