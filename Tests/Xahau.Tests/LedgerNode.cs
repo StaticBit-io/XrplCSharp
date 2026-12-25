@@ -43,6 +43,9 @@ namespace Xahau.Tests
 
         internal XahauClient Client { get; }
 
+        /// <summary>For a program that connects by itself.</summary>
+        internal string Url => _node.Url;
+
         /// <summary>The network of the node behind each connection, by the number of the connection.</summary>
         internal Func<int, uint> Network { get; set; }
 
