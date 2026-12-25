@@ -118,6 +118,29 @@ namespace Xahau.Tests
             Assert.AreEqual(bytes, encoded);
         }
 
+        /// <summary>
+        /// Zero, the largest and the smallest value, and a currency that is not of three characters. The exponent stands above
+        /// the mantissa as <c>exponent + 865</c>; zero has no mantissa, no exponent and not the bit of a positive number.
+        /// </summary>
+        [TestMethod]
+        [DataRow("0", "USD", "8000000000000000" + UsdOfIssuer)]
+        [DataRow("9999999999999999e80", "USD", "EC6386F26FC0FFFF" + UsdOfIssuer)]
+        [DataRow("1000000000000000e-96", "USD", "C0438D7EA4C68000" + UsdOfIssuer)]
+        [DataRow(
+            "1",
+            "0158415500000000C1F76FF6ECB0BAC600000000",
+            "D4838D7EA4C68000" + "0158415500000000C1F76FF6ECB0BAC600000000" + "B5F762798A53D543A014CAF8B297CFF8F2F937E8")]
+        public void TestUPreimage_OfTheEdgesIsTheBytesOfTheNode(string value, string currency, string bytes)
+            => Assert.AreEqual(Prefix + bytes, XahauProtocol.Codec.EncodeForSigningClaim(Channel, value, currency, Issuer));
+
+        /// <summary>A claim allows a total to be taken, and no total is below zero.</summary>
+        [TestMethod]
+        [DataRow("-1")]
+        [DataRow("-9999999999999999e80")]
+        public void TestUPreimage_OfATokenIsNotMadeForANegativeValue(string value)
+            => Assert.ThrowsExactly<ArgumentException>(
+                () => XahauProtocol.Codec.EncodeForSigningClaim(Channel, value, "USD", Issuer));
+
         /// <summary>The XRP Ledger has no channels in tokens; its claim in XRP has the same bytes as one in XAH.</summary>
         [TestMethod]
         public void TestUPreimage_OfATokenIsNotMadeForTheXrpLedger()
@@ -264,6 +287,22 @@ namespace Xahau.Tests
                 () => XahauWallet.VerifyClaim(new PayChannelEntry { Index = Channel, Amount = Xah(5) }, claim));
             Assert.ThrowsExactly<ArgumentNullException>(() => XahauWallet.VerifyClaim(null!, claim));
             Assert.ThrowsExactly<ArgumentNullException>(() => XahauWallet.VerifyClaim(Xahs, null!));
+        }
+
+        /// <summary>A key that is none is a mistake in the channel that was given, and not a claim that is wrong.</summary>
+        [TestMethod]
+        [DataRow("")]
+        [DataRow("AB")]
+        [DataRow("ED12")]
+        [DataRow("040000000000000000000000000000000000000000000000000000000000000000")]
+        [DataRow("EDXY000000000000000000000000000000000000000000000000000000000000000")]
+        [DataRow("ED0000000000000000000000000000000000000000000000000000000000000000FF")]
+        public void TestUVerifyClaim_NeedsAKeyInTheFormOfOne(string publicKey)
+        {
+            ArgumentException refused = Assert.ThrowsExactly<ArgumentException>(
+                () => XahauWallet.VerifyClaim(Entry(Xah(5_000_000), publicKey), Claim(Xah(1_000_000), XahBytes)));
+
+            Assert.AreEqual("channel", refused.ParamName);
         }
 
         private static PaymentChannelClaim Transaction(XahauAmount? amount, XahauAmount balance, string bytes) => new()

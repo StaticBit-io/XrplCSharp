@@ -157,7 +157,8 @@ namespace Xahau.Tests.Integration
             using Party owner = parties[0];
             using Party receiver = parties[1];
             using Party other = parties[2];
-            using LedgerKey key = NewKey();
+            // The claims of this test are signed with a key of the other kind.
+            using LedgerKey key = LedgerKey.FromEntropy(RandomNumberGenerator.GetBytes(16), "secp256k1");
             await using XahauClient client = await RpcStand.ConnectAsync();
             XahauWallet signer = new(key, client.Network);
             const uint delay = 45;
@@ -170,10 +171,23 @@ namespace Xahau.Tests.Integration
             Assert.IsNull(await ChannelAsync(client, dead));
             Assert.AreEqual(ownerBefore + 1_000_000, await DropsAsync(client, owner));
 
+            // When all of it was paid out, the sender closes at once.
+            string paid = await OpenAsync(client, owner, receiver, Xah(1_000_000), key);
+            await SendAsync(client, owner, new PaymentChannelClaim { Account = owner.Address, Channel = paid, Balance = Xah(1_000_000) });
+            Assert.IsNotNull(await ChannelAsync(client, paid));
+            await SendAsync(client, owner, new PaymentChannelClaim
+            {
+                Account = owner.Address,
+                Channel = paid,
+                TypeFlags = PaymentChannelClaimFlags.tfClose,
+            });
+            Assert.IsNull(await ChannelAsync(client, paid));
+
             string id = await OpenAsync(client, owner, receiver, Xah(5_000_000), key, settleDelay: delay);
             PayChannelEntry channel = (await ChannelAsync(client, id))!;
             ChannelClaim one = signer.SignClaim(channel, Xah(1_000_000));
             ChannelClaim two = signer.SignClaim(channel, Xah(2_000_000));
+            Assert.IsTrue(await NodeVerifiesAsync(client, channel, one));
             PaymentChannelClaim close = new() { Account = owner.Address, Channel = id, TypeFlags = PaymentChannelClaimFlags.tfClose };
             PaymentChannelClaim renew = close with { TypeFlags = PaymentChannelClaimFlags.tfRenew };
 
@@ -274,20 +288,33 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(12.5m, await HeldAsync(client, owner, issuer));
         }
 
-        /// <summary>What the documentation of <see cref="PaymentChannelCreate"/> warns of.</summary>
+        /// <summary>Why the wallet refuses a channel in the sender's own token. The channel is made past it.</summary>
         [TestMethod]
         public async Task TestIChannel_OfTheIssuersOwnTokenPaysAndCannotBeClosed()
         {
-            Party[] parties = await PartiesAsync(2);
-            using Party issuer = parties[0];
-            using Party receiver = parties[1];
+            TestAccount account = await XahauStand.FundAsync(50_000_000);
+            using Party issuer = new(account);
+            Party[] parties = await PartiesAsync(1);
+            using Party receiver = parties[0];
             using LedgerKey key = NewKey();
             await using XahauClient client = await RpcStand.ConnectAsync();
             await SendAsync(
                 client, issuer, new AccountSet { Account = issuer.Address, SetFlag = AccountSetAsfFlag.asfDefaultRipple });
             await SendAsync(client, receiver, new TrustSet { Account = receiver.Address, LimitAmount = Usd(issuer, "100") });
+            JsonNode created = await XahauStand.SubmitAsync(
+                new JsonObject
+                {
+                    ["TransactionType"] = "PaymentChannelCreate",
+                    ["Account"] = issuer.Address,
+                    ["Destination"] = receiver.Address,
+                    ["Amount"] = new JsonObject { ["currency"] = "USD", ["issuer"] = issuer.Address, ["value"] = "10" },
+                    ["SettleDelay"] = Hour,
+                    ["PublicKey"] = key.PublicKey,
+                },
+                account.Secret);
+            Assert.AreEqual("tesSUCCESS", created["engine_result"]!.GetValue<string>(), created.ToJsonString());
 
-            string id = await OpenAsync(client, issuer, receiver, Usd(issuer, "10"), key);
+            string id = LedgerIds.PayChannel(issuer.Address, receiver.Address, RpcStand.SequenceOf(created));
             PayChannelEntry channel = (await ChannelAsync(client, id))!;
             ChannelClaim claim = new XahauWallet(key, client.Network).SignClaim(channel, Usd(issuer, "3"));
             await SendAsync(client, receiver, Take(receiver, channel, claim));
