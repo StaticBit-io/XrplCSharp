@@ -3,15 +3,18 @@
 A pure C# implementation for interacting with the XRP Ledger. Published as the `Xrpl` NuGet package.
 Provides native C# methods and models for XRPL transactions, serialization, transaction signing, and the rippled WebSocket API.
 
+The repository also holds `Xahau`, the client library of the Xahau network (`xahaud`). `Xrpl` and `Xahau` never reference each
+other; what both need is in `Xrpl.Core` and the base packages. `Xrpl` refuses to sign or submit for Xahau.
+
 Repository: [github.com/StaticBit-io/XrplCSharp](https://github.com/StaticBit-io/XrplCSharp)
 
 ## Technology Stack
 
-- **.NET 10 / 11** — multi-target (`net10.0;net11.0` for the main library and both X402 packages); `net8.0` and `net9.0` were dropped in 11.27.0.0 at their end of support. CI installs SDKs 10 and 11, since 11 builds the `net11.0` target and the test projects run on `net10.0`
+- **.NET 10 / 11** — multi-target (`net10.0;net11.0` for `Xrpl`, `Xrpl.Core`, `Xahau` and both X402 packages); `net8.0` and `net9.0` were dropped in 11.27.0.0 at their end of support. CI installs SDKs 10 and 11, since 11 builds the `net11.0` target and the test projects run on `net10.0`
 - **C# latest** — `<LangVersion>latest</LangVersion>` in main Xrpl project
 - Base libraries target **netstandard2.0** (AddressCodec, BinaryCodec) and **netstandard2.1** (Keypairs)
 - **System.Text.Json** — JSON serialization in client code
-- **NBitcoin** 10.0.21 — BIP-39 mnemonics and BIP-32 derivation in `XrplWallet`
+- **NBitcoin** 10.0.21 — BIP-39 mnemonics and BIP-32 derivation (`LedgerKey` and `KeyDerivation` in `Xrpl.Core`, used by `XrplWallet`)
 - **NBitcoin.Secp256k1** 4.0.4 — all secp256k1 work in `Xrpl.Keypairs` (`K256SecretKey`: signing, verification, key derivation), a libsecp256k1 port whose scalar and nonce are clearable value types. Do not reference its types from the `Xrpl` project: `NBitcoin` compiles the same namespace into its own assembly. The repository dropped BouncyCastle in 11.27.0.0, after checking the port byte for byte against it
 - **Chaos.NaCl.Standard** 1.0.0 — Ed25519 operations
 - **MSTest** — test framework
@@ -25,8 +28,21 @@ Solution file: `XrplCSharp.sln`
 XrplCSharp/
 ├── Base/                              # Low-level codec libraries
 │   ├── Xrpl.AddressCodec/            # Base58, XRP address encoding/decoding (netstandard2.0)
-│   ├── Xrpl.BinaryCodec/            # XRPL binary serialization format (netstandard2.0)
+│   ├── Xrpl.BinaryCodec/            # XRPL binary format; ProtocolDefinitions picks the network (netstandard2.0)
 │   └── Xrpl.Keypairs/               # Ed25519/secp256k1 key generation and signing (netstandard2.1)
+│
+├── Xrpl.Core/                        # Transport, sessions, request matching, keys, helpers (net10.0;net11.0)
+│
+├── Xahau/                            # Xahau client library (net10.0;net11.0)
+│   ├── Client/                       # XahauClient, autofill, fees, submit and outcome, faucet, manifest relay
+│   ├── Wallet/                       # XahauWallet, claims and the signing rules
+│   ├── Models/                       # Requests, responses, transactions, ledger objects, streams
+│   ├── Protocol/                     # definitions.json, source.json (the pin), tables, copies of xahaud sources
+│   ├── Hooks/  Imports/              # SetHook helpers; reading of XPOPs
+│   └── Json/  Utils/
+│
+├── Xrpl.X402/  Xrpl.X402.AspNetCore/ # x402 payments on the XRP Ledger
+├── Examples/                         # Xahau wallet, bot and explorer; DEX reader; x402 client and server
 │
 ├── Xrpl/                             # Main SDK library (net10.0;net11.0)
 │   ├── Client/                       # XrplClient — WebSocket client to rippled
@@ -50,12 +66,16 @@ XrplCSharp/
 │   ├── Xrpl.AddressCodec.Test/     # AddressCodec unit tests
 │   ├── Xrpl.BinaryCodec.Test/     # BinaryCodec unit tests
 │   ├── Xrpl.Keypairs.Test/        # Keypairs unit tests
+│   ├── Xahau.Tests/               # Unit (TestU) + Integration (TestI) tests of Xahau, coverage.json
+│   ├── PublishedConsumer/         # Compiled against the published Xrpl, run on the built assemblies
 │   └── TestsClients/
 │       ├── Test.ClonsoleApp/       # Console demo app
 │       └── Blazor-WebAssembly/     # Blazor WASM demo app
 │
 ├── Tools/
-│   └── GenerateEnums/              # Code generator for XRPL enums from rippled definitions (net10.0)
+│   ├── GenerateEnums/              # Code generator for XRPL enums from rippled definitions (net10.0)
+│   ├── XahauProtocol/              # Writes and compares Xahau/Protocol from a node and the xahaud sources
+│   └── XahauVectors/  XahauXpop/   # Test vectors from mainnet; XPOPs for the stand
 │
 ├── DocFx/                           # Documentation generator config
 ├── docs/                            # Generated HTML documentation
@@ -70,7 +90,10 @@ XrplCSharp/
 │   ├── Dockerfile.release          # xrpld stable image from packages.xrplf.org (version pinned)
 │   ├── Dockerfile.nightly          # xrpld develop image; build from packages.xrplf.org, installed from our mirror release (pinned + SHA256)
 │   ├── rippled.batchv11.cfg        # Config with [amendments] genesis up-votes for the nightly stand
-│   └── validators.txt              # Validator config for CI
+│   ├── validators.txt              # Validator config for CI
+│   ├── docker-compose.xahau.yml    # Standalone xahaud stand (Dockerfile.xahaud, xahaud.cfg, xahau-genesis.json)
+│   ├── xahau-*.{sh,txt}, check-xahau-tests.py  # Xahau watches and the expected test run
+│   └── packages.txt, *-packages.sh, release-dry-run.sh  # What is released, in what order
 │
 ├── XrplCSharp.sln                   # Solution file
 ├── test.runsettings                 # MSTest config: parallel at class level
@@ -84,11 +107,13 @@ XrplCSharp/
 ### Package Hierarchy
 
 ```
-Xrpl (main NuGet package)
-├── Xrpl.BinaryCodec (binary serialization)
-│   └── Xrpl.AddressCodec (Base58, address codec)
-└── Xrpl.Keypairs (Ed25519/secp256k1)
-    └── Xrpl.AddressCodec
+Xrpl                                   Xahau
+├── Xrpl.Core ────────────────────────┼── Xrpl.Core
+├── Xrpl.BinaryCodec ─────────────────┴── Xrpl.BinaryCodec
+└── Xrpl.Keypairs
+
+Xrpl.Core -> Xrpl.Keypairs -> Xrpl.AddressCodec
+Xrpl.BinaryCodec -> Xrpl.AddressCodec
 ```
 
 ### Key Public API
@@ -119,6 +144,28 @@ Xrpl (main NuGet package)
 | `Xrpl.BinaryCodec.Types` | Serialization field types |
 | `Xrpl.AddressCodec` | Base58 and address encoding |
 | `Xrpl.Keypairs` | Ed25519 and secp256k1 key operations |
+| `Xrpl.Core` | `LedgerKey`, `LedgerConnection` (assembly `Xrpl.Core`; moved types keep their `Xrpl.*` namespaces) |
+| `Xahau.Client`, `Xahau.Wallet`, `Xahau.Models.*`, `Xahau.Hooks`, `Xahau.Imports` | The Xahau library |
+
+## Xahau
+
+- **The pin** is `Xahau/Protocol/source.json`: the `xahaud` release, commit, binary SHA-256, definitions and amendments.
+  Names, fields, flags and rules come from the sources at that commit, not from the XRPL models. A file of the node that the
+  code cites has to be watched (`check-watched-sources.sh`).
+- **Signing rules** are in `Xahau/Wallet`: `SigningRules.cs` (common), `TypeRules.cs` (per type, after `preflight`),
+  `TransactionShape.cs` (fields and flags from `Xahau/Protocol/transactions.json`). The classes of transactions check
+  nothing. How to add a type: `Tests/Xahau.Tests/README.md`.
+- **Read as wide as the network, create as strict as the node.** Whatever can be in a validated ledger, also under a `tec`
+  result, is read. What a node refuses is refused when it is made or signed.
+- **Money paths**: every exception of a submitting method that is not a `XahauSubmittedException` says that nothing was
+  submitted, and "failed" and "expired" need a proof. Change `Submit.cs`, `OutcomeWait.cs` and `Autofill.cs` with that in mind.
+- No `InternalsVisibleTo` from `Xrpl.Core` to `Xrpl` or `Xahau`: what they use of it is public API.
+- **`Tests/Xahau.Tests/coverage.json`** lists every enabled or retired amendment with its operations, one test that succeeds
+  and one that the node refuses; `partial` says what is not proven. `TestUProtocol` checks the list and that the named tests exist.
+- **Moving the pin**: the `xahau` job of `release-watch.yml` does it and opens a pull request
+  (`gh workflow run release-watch.yml --ref <branch> -f target=xahau`). By hand:
+  `bash .ci-config/xahau-release-watch.sh bump <release>` (needs `gh`, Docker, `dotnet`, `python3`, `curl`; leaves the stand
+  up). It moves `Dockerfile.xahaud`, `Xahau/Protocol` and `xahau-genesis.json` together.
 
 ## Build & Test
 
@@ -164,6 +211,20 @@ The `ledger-acceptor` container calls `ledger_accept` every 4 seconds to advance
 
 Both stands build their own image from the XRP Ledger Foundation apt repository rather than pulling a prebuilt one. The CI stand used `xrpllabsofficial/xrpld` from Docker Hub until September 2026, when that third-party publisher had still not shipped 3.4.0 five days after the release and the stand sat a release behind with only a workflow notice to show for it. Building from `deb-stable` removes the dependency. `Dockerfile.nightly` differs in one more way: `deb-develop` keeps only its last few builds, so the nightly stand installs a mirrored copy (see below).
 
+### Integration Tests for Xahau
+
+```bash
+docker compose -f .ci-config/docker-compose.xahau.yml up -d --build
+dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --settings test.runsettings --filter "FullyQualifiedName~.TestI"
+docker compose -f .ci-config/docker-compose.xahau.yml down
+```
+
+The stand is a standalone `xahaud` with network id 21337, JSON-RPC on 5105 and WebSocket on 6106, so it runs next to the XRPL
+stands. It starts from `xahau-genesis.json`, not from nothing: a new chain with this id disables its only funded account. It has
+no reward or governance hooks. In CI the job `integration-xahau` runs it, apart from the three shards, and
+`check-xahau-tests.py` compares the run with `.ci-config/xahau-expected-tests.txt`: exactly `ran <n>` tests (197 now), and
+only the listed ones skipped. A new test raises the number.
+
 ### Integration Tests for Unreleased Amendments (nightly stand)
 
 Some amendments exist only on the rippled `develop` branch and are absent from the release build used by CI. A second stand runs the nightly `xrpld` build with those amendments enabled at genesis:
@@ -200,33 +261,38 @@ Output goes to `docs/` directory. Published to GitHub Pages.
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `dotnet.test.yml` | Push/PR to `dev`, `release`; merge queue | Build + unit tests (`TestU`) + integration tests (`TestI` with Docker rippled) |
+| `dotnet.test.yml` | Push/PR to `dev`, `release` (and `feat/xahau` until it is merged); merge queue | Build and the check of watched sources, unit tests (`TestU`), package compatibility, integration tests (rippled shards, `integration-xahau`), release dry run. `integration` is green when the last three are |
 | `nuget.release.yml` | Push to `release` | Wait for `.NET CI` on the same commit to pass → Build Release → Pack → Publish to GitHub Packages + NuGet.org |
 | `docs.yml` | Push to `release` | DocFx → GitHub Pages |
-| `protocol-watch.yml` | Weekly cron (Mon 06:00 UTC); manual | Two watches in a matrix, each with its own tracking issue. `protocol-watch` diffs rippled develop's `*.macro` protocol files and flag/result headers against its baseline. `engine-watch` diffs the rippled sources `Xrpl.Amounts` is ported from (payment steps, offer stream, AMM helpers, `STAmount`/`IOUAmount`/`Number`, `Quality`, `PaymentSandbox`, the `OfferCreate` and `Payment` transactors and their helpers, the path finder and `Rules.cpp`), with its baseline starting at the ported release (`baseline_ref`, now `3.5.0`) so drift since that release is reported. Both comment on their issue when a watched file changes. A third job, `retired-rules`, runs `.ci-config/check-retired-rules.sh` against develop's `features.macro` and is red while an amendment `LedgerRules` reads is retired (`XRPL_RETIRE_*`) or unregistered. A retired amendment is always on in the node, though `feature` still reports the ledger's state, so the port must hardwire it on; an unregistered one is investigated first, since it may have been dropped unenabled or renamed (`Batch` became `BatchV1_1`). A fourth job, `rpc-methods`, runs `.ci-config/check-rpc-methods.sh`, which compares every method name in develop's `src/xrpld/rpc/MethodNames.h` with the SDK's `Command = "..."` values and is red while a method is neither implemented nor listed in `.ci-config/rpc-methods-ignore.txt` (`name  # category: reason`; categories `admin`, `signing`, `cli`, `deprecated`, `internal`, `covered`, `gap`), or while an entry there is stale. The diff watches only report what moves after their baseline, which is how `get_aggregate_price` went unnoticed; this compares the full lists. `MethodNames.h` and `handlers/Handlers.h` are also in the protocol-watch list |
-| `release-watch.yml` | Weekly cron (Mon 06:30 UTC); manual | Checks the CI stand against the latest stable rippled release; when the release reaches the `deb-stable` channel at packages.xrplf.org, rewrites `ARG XRPLD_VERSION` in `Dockerfile.release`, regenerates the stand config (`generate-amendments.sh`), smoke-tests it and opens a bump PR (via GitHub App `RELEASE_WATCH_APP_ID`/`RELEASE_WATCH_APP_PRIVATE_KEY` or `RELEASE_WATCH_PAT`; falls back to a `release-watch` issue comment) |
-| `definitions-watch.yml` | Weekly cron (Mon 07:00 UTC); manual | Raises the nightly stand and diffs `definitions.json` against its `server_definitions`; red when the node has fields the SDK lacks. Its horizon is the nightly pin, so a stale pin makes it report on the past |
-| `devnet-coverage.yml` | Manual only | Runs the coverage-oriented integration classes (`TestIBatchInnerTypes`, `TestISponsoredTypes`, `TestIAMMMpt`, XChain, Sponsorship, Batch) against devnet or testnet with faucet funding; feeds the XRPL Foundation amendment dashboard. Never part of CI |
+| `protocol-watch.yml` | Weekly cron (Mon 06:00 UTC); manual | Two watches in a matrix, each with its own tracking issue. `protocol-watch` diffs rippled develop's `*.macro` protocol files and flag/result headers against its baseline. `engine-watch` diffs the rippled sources `Xrpl.Amounts` is ported from (payment steps, offer stream, AMM helpers, `STAmount`/`IOUAmount`/`Number`, `Quality`, `PaymentSandbox`, the `OfferCreate` and `Payment` transactors and their helpers, the path finder and `Rules.cpp`), with its baseline starting at the ported release (`baseline_ref`, now `3.5.0`) so drift since that release is reported. Both comment on their issue when a watched file changes. A third job, `retired-rules`, runs `.ci-config/check-retired-rules.sh` against develop's `features.macro` and is red while an amendment `LedgerRules` reads is retired (`XRPL_RETIRE_*`) or unregistered. A retired amendment is always on in the node, though `feature` still reports the ledger's state, so the port must hardwire it on; an unregistered one is investigated first, since it may have been dropped unenabled or renamed (`Batch` became `BatchV1_1`). A fourth job, `rpc-methods`, runs `.ci-config/check-rpc-methods.sh`, which compares every method name in develop's `src/xrpld/rpc/MethodNames.h` with the SDK's `Command = "..."` values and is red while a method is neither implemented nor listed in `.ci-config/rpc-methods-ignore.txt` (`name  # category: reason`; categories `admin`, `signing`, `cli`, `deprecated`, `internal`, `covered`, `gap`), or while an entry there is stale. The diff watches only report what moves after their baseline, which is how `get_aggregate_price` went unnoticed; this compares the full lists. `MethodNames.h` and `handlers/Handlers.h` are also in the protocol-watch list. For Xahau: `xahau-protocol-watch` compares the files of `.ci-config/xahau-watched-sources.txt` between the pinned commit and `xahaud` `dev`, and `xahau-rpc-methods` is red while a method of `Handler.cpp` is neither implemented in `Xahau` nor listed in `xahau-rpc-methods-ignore.txt`. A run by hand takes `dry_run`, `xahaud_changed_file` and `xahaud_added_method` |
+| `release-watch.yml` | Weekly cron (Mon 06:30 UTC); manual | Checks the CI stand against the latest stable rippled release; when the release reaches the `deb-stable` channel at packages.xrplf.org, rewrites `ARG XRPLD_VERSION` in `Dockerfile.release`, regenerates the stand config (`generate-amendments.sh`), smoke-tests it and opens a bump PR (via GitHub App `RELEASE_WATCH_APP_ID`/`RELEASE_WATCH_APP_PRIVATE_KEY` or `RELEASE_WATCH_PAT`; falls back to a `release-watch` issue comment). The job `xahau` does the same for the newest `xahaud` release, see "Xahau" above |
+| `definitions-watch.yml` | Weekly cron (Mon 07:00 UTC); manual | Raises the nightly stand and diffs `definitions.json` against its `server_definitions`; red when the node has fields the SDK lacks. Its horizon is the nightly pin, so a stale pin makes it report on the past. The job `xahau` compares `Xahau/Protocol` with `xahau.network` and the stand, and the tables with the pinned commit |
+| `devnet-coverage.yml` | Manual only | Runs the coverage-oriented integration classes (`TestIBatchInnerTypes`, `TestISponsoredTypes`, `TestIAMMMpt`, XChain, Sponsorship, Batch) against devnet or testnet with faucet funding; feeds the XRPL Foundation amendment dashboard. With `xahau-testnet` it runs what the Xahau stand cannot show, the reward in XAH. Never part of CI |
 | `nightly-pin-watch.yml` | Weekly cron (Mon 05:00 UTC); manual | Checks the nightly `xrpld` pin against the nightly apt channel; once it is older than `MAX_PIN_AGE_DAYS` (21), runs `bump-nightly-pin.sh`, starts the stand on the new pin, and opens a bump PR (same credential ladder as release-watch; falls back to a `nightly-pin-watch` issue comment) |
 
-Integration tests do **not** run on PRs into `dev` — `dev` uses a GitHub merge queue, and the `integration` job runs on the `merge_group` event against the merge result before the merge lands ("Merge when ready" button). Promotion PRs into `release` still run the full suite directly. Nor do they run on the push to `dev` that follows a queued merge: that is the commit the queue has just tested. The push to `release` still runs them, and `nuget.release.yml` publishes only once that run is green (its `ci` job waits for it). The suite runs in three `integration-shard` jobs, each on its own runner with its own stand. `.ci-config/integration-shards.txt` assigns classes to shards 1 and 2 by measured run time, and shard 3 takes every other `TestI` class, so a new class is never left out. `.ci-config/integration-shard-filter.sh <n>` prints a shard's `--filter`. The `integration` job, which is the required check, is green when every shard is. MSTest runs one class at a time per worker, so a long class also bounds its shard: split a class whose tests take minutes each, as `TestIPreview*` is split. New pushes to a PR cancel its in-flight CI run (`concurrency`, PR events only). The NuGet packages and the stand image's layers come from the GitHub Actions cache. A run reads only its own ref's cache and dev's, and merge-queue refs are new each time, so the `stand-image` job saves the layers on every push to `dev`, where the queue can read them. The image is still built from `Dockerfile.release` on every run, so a changed pin misses the cache from its line on.
+Integration tests do **not** run on PRs into `dev` — `dev` uses a GitHub merge queue, and the `integration` job runs on the `merge_group` event against the merge result before the merge lands ("Merge when ready" button). Promotion PRs into `release` still run the full suite directly. Nor do they run on the push to `dev` that follows a queued merge: that is the commit the queue has just tested. The push to `release` still runs them, and `nuget.release.yml` publishes only once that run is green (its `ci` job waits for it). The suite runs in three `integration-shard` jobs, each on its own runner with its own stand. `.ci-config/integration-shards.txt` assigns classes to shards 1 and 2 by measured run time, and shard 3 takes every other `TestI` class, so a new class is never left out. `.ci-config/integration-shard-filter.sh <n>` prints a shard's `--filter`. The `integration` job, which is the required check, is green when every shard, `integration-xahau` and `release-dry-run` are. MSTest runs one class at a time per worker, so a long class also bounds its shard: split a class whose tests take minutes each, as `TestIPreview*` is split. New pushes to a PR cancel its in-flight CI run (`concurrency`, PR events only). The NuGet packages and the stand image's layers come from the GitHub Actions cache. A run reads only its own ref's cache and dev's, and merge-queue refs are new each time, so the `stand-image` job saves the layers on every push to `dev`, where the queue can read them. The image is still built from `Dockerfile.release` on every run, so a changed pin misses the cache from its line on.
 
 ### Release Process
 
 1. Ensure all tests pass on `dev`
-2. Bump `<PackageVersion>` **only in the packages that actually changed** — not in all four. The base packages (`Xrpl.AddressCodec`, `Xrpl.BinaryCodec`, `Xrpl.Keypairs`) are consumed via `ProjectReference`, so a `Xrpl` package built at a newer version keeps depending on the already published base packages at their existing version. Leaving an untouched package behind is correct, not an oversight. The exception is the dependency path: when a change in a base package must reach consumers of a package above it, every package between them moves too, since a package left at a published version keeps the dependencies it was published with (11.25.0.0 moved `Xrpl.AddressCodec` alone, and `Xrpl` users never received it). Check with `git diff --stat origin/release...origin/dev -- Base/` before deciding
+2. Bump `<PackageVersion>` **only in the packages that actually changed** — not in all of them. The base packages (`Xrpl.AddressCodec`, `Xrpl.BinaryCodec`, `Xrpl.Keypairs`) are consumed via `ProjectReference`, so a `Xrpl` package built at a newer version keeps depending on the already published base packages at their existing version. Leaving an untouched package behind is correct, not an oversight. The exception is the dependency path: when a change in a base package must reach consumers of a package above it, every package between them moves too, since a package left at a published version keeps the dependencies it was published with (11.25.0.0 moved `Xrpl.AddressCodec` alone, and `Xrpl` users never received it). Check with `git diff --stat origin/release...origin/dev -- Base/ Xrpl.Core/` before deciding.
+   `bash .ci-config/release-dry-run.sh` packs everything into a local feed and builds applications against it (`Xrpl` alone,
+   `Xahau` alone, both), publishing nothing; CI runs it too
 3. Choose the bump from the nature of the change: patch for a bugfix with no contract change, minor otherwise
 4. Add the entry to `CHANGES.md`. Head it `## <version> <date>` with the full four-component version and the date as `dd/mm/yyyy` (`## 11.6.1.0 22/09/2026`) — step 6 matches on that heading and fails without it. **The entry records what changed, and that is all it is for**: name the types, members, files and tests that moved. Leave out what the old shape cost a consumer, compatibility essays, and lines stating what did *not* change, such as a package that kept its version. A breaking change is the exception worth spelling out — say what breaks and what the migration is
 5. Merge `dev` → `release`
-6. The push to `release` runs `nuget.release.yml`, which does the rest by itself: it waits for `.NET CI` on the same commit (about 13 minutes) and stops if that run is not green, then packs, pushes to GitHub Packages and to NuGet.org (Trusted Publishing over OIDC), and **creates the tag and the GitHub release**. The tag is `<PackageVersion>` from `Xrpl/Xrpl.csproj` under NuGet's normalisation — `11.6.1.0` is tagged `v11.6.1`, a non-zero fourth component is kept — and the body is the `## <version> <date>` section of `CHANGES.md`, which is why step 4 has to stamp the heading with the full four-component version or the workflow fails there
+6. The push to `release` runs `nuget.release.yml`, which pushes the packages of `.ci-config/packages.txt` in the order of that
+   file, a dependent only once nuget.org serves what it depends on (the new ids `Xrpl.Core` and `Xahau` go before `Xrpl`). The tag
+   and the notes follow the version of `Xrpl` alone. It does the rest by itself: it waits for `.NET CI` on the same commit (about 13 minutes) and stops if that run is not green, then packs, pushes to GitHub Packages and to NuGet.org (Trusted Publishing over OIDC), and **creates the tag and the GitHub release**. The tag is `<PackageVersion>` from `Xrpl/Xrpl.csproj` under NuGet's normalisation — `11.6.1.0` is tagged `v11.6.1`, a non-zero fourth component is kept — and the body is the `## <version> <date>` section of `CHANGES.md`, which is why step 4 has to stamp the heading with the full four-component version or the workflow fails there
 7. Verify, do not create. `gh release view v<version>` and the [nuget.org flat container](https://api.nuget.org/v3-flatcontainer/xrpl/index.json) — indexing lags the push by a few minutes. Tagging by hand is unnecessary, and a release step that has already run is skipped rather than repeated, so a re-run of the workflow finishes cleanly
+8. After the first release of a package that has no baseline (`Xrpl.Core`, `Xahau`), and after any release of a validated one,
+   set `PackageValidationBaselineVersion` to the published version (see CONTRIBUTING.md)
 
 ### NuGet Packages Published
 
-- `Xrpl` (main package)
-- `Xrpl.AddressCodec`
-- `Xrpl.BinaryCodec`
-- `Xrpl.Keypairs`
+`.ci-config/packages.txt` is the list: `Xrpl`, `Xahau`, `Xrpl.Core`, `Xrpl.AddressCodec`, `Xrpl.BinaryCodec`, `Xrpl.Keypairs`,
+`Xrpl.X402`, `Xrpl.X402.AspNetCore`. A new package is added there and to `check-packages.py`, and a new package id needs a
+trusted publishing policy on nuget.org that covers it before the release.
 
 ## Code Generation
 

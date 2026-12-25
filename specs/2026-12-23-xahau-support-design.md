@@ -261,7 +261,7 @@ not match and a missing private key. Its new `Key` is created on first use and i
 
 ### 6.1 The expected network is one value
 
-`XahauNetwork` is `Mainnet` (21337), `Testnet` (21338) or `Custom(id)`. The client and the wallet require it.
+`XahauNetwork` is `Mainnet` (21337), `Testnet` (21338) or `Custom(id, isTest)`. The client and the wallet require it.
 There is no default and no "either of the two": a test application pointed at mainnet by mistake must stop.
 
 ### 6.2 A session is admitted before anything is sent
@@ -459,7 +459,7 @@ on the transaction id, since there is no `LastLedgerSequence`. The options of a 
   taken for a final one. The client does not subscribe again after a reconnect; `IXahauClient` says how to fill the gap.
   `url` subscriptions and the experimental `account_history_tx_stream` have no model.
 - **X-addresses** say "test" or "not test", not which network. A flag that contradicts the client's network is an error.
-- A **faucet helper** if the testnet has a documented one; phase 5 finds out.
+- A **faucet helper** for the public test network: `XahauFaucet.FundAsync`.
 
 ## 10. CI and stand
 
@@ -472,8 +472,9 @@ on the transaction id, since there is no `LastLedgerSequence`. The options of a 
 - The genesis hooks for rewards and governance are therefore absent. The tests install what they need.
 - The stand has hooks ready that accept, reject and write state, and XPOPs made for it by a test tool with its own publisher
   key. The ones in `xahaud`'s tests expired in 2024.
-- Its tests are a separate project and a separate shard that the required `integration` job depends on. A run fails when
-  fewer tests ran than expected or when one was inconclusive without a listed reason.
+- Its tests are a separate project and a separate job, `integration-xahau`, that the required `integration` job depends on. A run
+  fails when the number of tests that ran is not the expected one, fewer or more, or when one was skipped or inconclusive
+  without a listed reason.
 
 ## 11. Watchers
 
