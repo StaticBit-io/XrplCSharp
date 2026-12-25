@@ -43,6 +43,33 @@ namespace XrplTests.BinaryCodecLib
             StringAssert.Contains(error.Message, place);
         }
 
+        private const string UsdOfOne = "0000000000000000000000005553440000000000" + "B5F762798A53D543A014CAF8B297CFF8F2F937E8";
+
+        /// <summary><c>STAmount.cpp:112-183</c>: each value has one form.</summary>
+        [TestMethod]
+        [DataRow("63C000000000000000" + UsdOfOne)]
+        [DataRow("638000000000000001" + UsdOfOne)]
+        [DataRow("63D4C0000000000001" + UsdOfOne)]
+        [DataRow("639000000000000000" + UsdOfOne)]
+        [DataRow("610000000000000000")]
+        public void TestUParsedSet_RefusesAnotherFormOfAnAmount(string blob)
+            => Assert.ThrowsExactly<BinaryCodecException>(() => Parsed.Decode(blob));
+
+        [TestMethod]
+        [DataRow("638000000000000000" + UsdOfOne, "0")]
+        [DataRow("63D4838D7EA4C68000" + UsdOfOne, "1")]
+        [DataRow("6394838D7EA4C68000" + UsdOfOne, "-1")]
+        public void TestUParsedSet_ReadsTheOneForm(string blob, string value)
+        {
+            Assert.AreEqual(value, Parsed.Decode(blob)["LimitAmount"]["value"].GetValue<string>());
+            Assert.AreEqual("0", Parsed.Decode("614000000000000000")["Amount"].GetValue<string>());
+            // The XRP Ledger's side reads the others as it did.
+            Assert.AreEqual(
+                "0",
+                new ProtocolCodec(ProtocolDefinitions.Xrpl).Decode("63C000000000000000" + UsdOfOne)["LimitAmount"]["value"]
+                    .GetValue<string>());
+        }
+
         /// <summary>What commit caf0e341 gave, before parsed sets became stricter.</summary>
         [TestMethod]
         [DataRow("F9EA7D01AB", """{"Memos":[{"Memo":{"MemoData":"AB"}}]}""")]

@@ -23,7 +23,9 @@ namespace Xahau.Tests
     public class TestUSigningRules
     {
         private static readonly LedgerKey Key = LedgerKey.FromEntropy(WalletTransactions.Entropy, "ed25519");
+        private static readonly LedgerKey Other = LedgerKey.FromEntropy(WalletTransactions.Entropy, "secp256k1");
         private static readonly XahauWallet Wallet = new(Key, XahauNetwork.Mainnet);
+        private static readonly XahauNetwork[] OtherNetworks = { XahauNetwork.Testnet, XahauNetwork.Custom(5000, isTest: false) };
 
         /// <summary>
         /// A change of the valid transaction of a type, and the field that is refused for it. Single quotes stand for double
@@ -214,6 +216,69 @@ namespace Xahau.Tests
             ("ClaimReward", "'ClaimCurrency':{'currency':'USD','issuer':'@one'}", "Issuer"),
             ("ClaimReward", "'ClaimCurrency':{'currency':'XAH'}", "ClaimCurrency"),
             ("ClaimReward", "'ClaimCurrency':{'currency':'USD','issuer':'@self'}", "ClaimCurrency"),
+
+            ("Payment", "'Paths':[[]]", "Paths[0]"),
+            ("Payment", "'Paths':[@9[{'currency':'USD'}]]", "Paths[0]"),
+            ("Payment", "'Paths':[[{'currency':'USD'}],[{'currency':'USD'}],[{'currency':'USD'}],[{'currency':'USD'}],[{'currency':'USD'}],[{'currency':'USD'}],[{'currency':'USD'}]]", "Paths"),
+            ("EscrowCreate", "'Amount':'-5'", "Amount"),
+            ("EscrowFinish", "'Fulfillment':null", "Condition"),
+            ("EscrowFinish", "'OfferSequence':null", "EscrowID"),
+            ("EscrowFinish", "'EscrowID':'@hash'", "EscrowID"),
+            ("AccountSet", "'SetFlag':18", "SetFlag"),
+            ("AccountSet", "'SetFlag':999", "SetFlag"),
+            ("AccountSet", "'ClearFlag':999", "ClearFlag"),
+            ("AccountSet", "'SetFlag':2,'Flags':524288", "Flags"),
+            ("AccountSet", "'ClearFlag':2,'Flags':262144", "Flags"),
+            ("AccountSet", "'ClearFlag':1,'Flags':65536", "Flags"),
+            ("AccountSet", "'Flags':196608", "Flags"),
+            ("AccountSet", "'SetFlag':3,'ClearFlag':null,'Flags':2097152", "Flags"),
+            ("AccountSet", "'Flags':3145728,'ClearFlag':null", "Flags"),
+            ("OfferCreate", "'TakerGets':@usd0", "TakerGets"),
+            ("PaymentChannelFund", "'Amount':'-1'", "Amount"),
+            ("PaymentChannelClaim", "'Amount':'0'", "Amount"),
+            ("PaymentChannelClaim", "'Balance':@usd", "Balance"),
+            ("PaymentChannelClaim", "'PublicKey':'@hex33'", "PublicKey"),
+            ("CheckCash", "'Amount':'0','DeliverMin':null", "Amount"),
+            ("TrustSet", "'LimitAmount':{'currency':'USD','issuer':'rrrrrrrrrrrrrrrrrrrrBZbvji','value':'1'}", "LimitAmount.issuer"),
+            ("Payment", "'Amount':{'currency':'USD','issuer':'rrrrrrrrrrrrrrrrrrrrBZbvji','value':'1'}", "Amount.issuer"),
+            ("TrustSet", "'Flags':3145728", "Flags"),
+            ("TrustSet", "'Flags':12582912", "Flags"),
+            ("TrustSet", "'Flags':9437184", "Flags"),
+            ("SetHook", "'Hooks':[{'Hook':{'Flags':8}}]", "Hooks[0].Hook.Flags"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','Flags':8}}]", "Hooks[0].Hook.Flags"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookGrants':[{'HookGrant':{'HookHash':'@hash','Flags':1}}]}}]", "Hooks[0].Hook.HookGrants[0].HookGrant.Flags"),
+            ("SetHook", "'Hooks':[{'Hook':{'CreateCode':''}}]", "Hooks[0].Hook.Flags"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookOn':'@mask','HookApiVersion':0}}]", "Hooks[0].Hook.HookApiVersion"),
+            ("SetHook", "'Hooks':[{'Hook':{'CreateCode':'00','HookNamespace':'@hash','HookApiVersion':0,'HookOnIncoming':'@mask','HookOnOutgoing':'@mask'}}]", "Hooks[0].Hook.HookOnOutgoing"),
+            ("SetHook", "'Hooks':[{'Hook':{'CreateCode':'00','HookNamespace':'@hash','HookApiVersion':0,'HookOn':'@mask','HookOnIncoming':'@mask','HookOnOutgoing':'@hash'}}]", "Hooks[0].Hook.HookOn"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookParameters':@17[{'HookParameter':{'HookParameterName':'4E'}}]}}]", "Hooks[0].Hook.HookParameters"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookParameters':[{'HookParameter':{'HookParameterName':'@hex33'}}]}}]", "Hooks[0].Hook.HookParameters[0].HookParameter.HookParameterName"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookParameters':[{'HookParameter':{'HookParameterName':'4E','HookParameterValue':'@hex257'}}]}}]", "Hooks[0].Hook.HookParameters[0].HookParameter.HookParameterValue"),
+            ("Clawback", "'Amount':@usd0", "Amount"),
+            ("URITokenMint", "'URI':'EFBFBE'", "URI"),
+            ("URITokenMint", "'URI':'61EFBFBF'", "URI"),
+            ("URITokenCreateSellOffer", "'Amount':'-1'", "Amount"),
+            ("URITokenCreateSellOffer", "'Destination':'@self'", "Destination"),
+            ("OracleSet", "'Provider':'@hex257'", "Provider"),
+            ("OracleSet", "'URI':''", "URI"),
+            ("OracleSet", "'URI':'@hex257'", "URI"),
+            ("OracleSet", "'AssetClass':''", "AssetClass"),
+            ("OracleSet", "'LastUpdateTime':788315200", "LastUpdateTime"),
+            ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'USD','QuoteAsset':'0000000000000000000000005553440000000000'}}]", "PriceDataSeries[0].PriceData.QuoteAsset"),
+            ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','AssetPrice':1}},{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD'}}]", "PriceDataSeries[1].PriceData.BaseAsset"),
+            ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','AssetPrice':1,'Scale':21}}]", "PriceDataSeries[0].PriceData.Scale"),
+            ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','AssetPrice':'10\\u0000'}}]", "PriceDataSeries[0].PriceData.AssetPrice"),
+            ("CronSet", "'Flags':1,'DelaySeconds':null,'RepeatCount':null", "StartTime"),
+            ("CronSet", "'Flags':1,'DelaySeconds':null,'StartTime':null", "RepeatCount"),
+            ("CronSet", "'DelaySeconds':null", "DelaySeconds"),
+            ("SetRemarks", "'Remarks':[{'Remark':{'RemarkName':'@hex257'}}]", "Remarks[0].Remark.RemarkName"),
+            ("SetRemarks", "'Remarks':[{'Remark':{'RemarkName':'6E','RemarkValue':'@hex257'}}]", "Remarks[0].Remark.RemarkValue"),
+            ("Remit", "'Blob':'@hex131073'", "Blob"),
+            ("Remit", "'MintURIToken':{'URI':''}", "MintURIToken.URI"),
+            ("Remit", "'MintURIToken':{'URI':'@hex257'}", "MintURIToken.URI"),
+            ("Remit", "'URITokenIDs':@33['@hash']", "URITokenIDs"),
+            ("ClaimReward", "'Issuer':'@self'", "Issuer"),
+            ("ClaimReward", "'ClaimCurrency':{'mpt_issuance_id':'@hex24'}", "ClaimCurrency"),
         };
 
         /// <summary>Changes that stay within the rules, most of them next to a limit above.</summary>
@@ -239,6 +304,69 @@ namespace Xahau.Tests
             ("ClaimReward", "'Issuer':null,'Flags':1"),
             ("ClaimReward", "'Flags':2147483648"),
             ("ClaimReward", "'Issuer':'@one','ClaimCurrency':{'currency':'USD','issuer':'@one'}"),
+            ("Invoke", "'Flags':1"),
+            ("Import", "'Flags':1"),
+            ("EscrowFinish", "'OfferSequence':null,'EscrowID':'@hash'"),
+            ("Payment", "'Paths':[@8[{'currency':'USD'}],@8[{'currency':'EUR'}],[{'currency':'USD'}],[{'currency':'EUR'}],[{'currency':'USD'}],[{'currency':'USD'}]]"),
+            ("AccountSet", "'SetFlag':17"),
+            ("AccountSet", "'SetFlag':0,'ClearFlag':0"),
+            ("TrustSet", "'Flags':5242880"),
+            ("URITokenMint", "'URI':'F09FBFBE'"),
+            ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','Scale':20}},{'PriceData':{'BaseAsset':'USD','QuoteAsset':'XAH'}}]"),
+            ("OracleSet", "'LastUpdateTime':946684800"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookGrants':[{'HookGrant':{'HookHash':'@hash','Flags':0}}],'Flags':4}}]"),
+        };
+
+        /// <summary>What waits for an amendment on the main network. Another network may have it, and there the node decides.</summary>
+        private static readonly (string Type, string Change, string Path)[] Awaited =
+        {
+            ("Invoke", "'HookName':'6E616D65'", "HookName"),
+            ("Invoke", "'Time':'00000000000003E8'", "Time"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','HookName':'6E616D65'}}]", "Hooks[0].Hook.HookName"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','HookName':''}}]", "Hooks[0].Hook.HookName"),
+            ("Payment", "'CredentialIDs':['@hash']", "CredentialIDs"),
+            ("EscrowFinish", "'CredentialIDs':['@hash']", "CredentialIDs"),
+            ("PaymentChannelClaim", "'CredentialIDs':['@hash']", "CredentialIDs"),
+            ("DepositPreauth", "'Authorize':null,'AuthorizeCredentials':[{'Credential':{'Issuer':'@one','CredentialType':'61'}}]", "AuthorizeCredentials"),
+            ("DepositPreauth", "'Authorize':null,'UnauthorizeCredentials':[{'Credential':{'Issuer':'@self','CredentialType':'61'}}]", "UnauthorizeCredentials"),
+            ("Payment", "'Amount':@mpt,'SendMax':null,'Paths':null,'DeliverMin':null", "Amount"),
+            ("Payment", "'Amount':@mpt,'SendMax':@mpt,'Paths':null,'DeliverMin':@mpt", "Amount"),
+            ("Clawback", "'Amount':@mpt,'Holder':'@one'", "Amount"),
+        };
+
+        /// <summary>What the node refuses there although it has the amendment.</summary>
+        private static readonly (string Type, string Change, string Path)[] AwaitedAndWrong =
+        {
+            ("Invoke", "'HookName':''", "HookName"),
+            ("Invoke", "'HookName':'616263'", "HookName"),
+            ("Invoke", "'HookName':'@hex17'", "HookName"),
+            ("Invoke", "'HookName':'FFFFFFFF'", "HookName"),
+            ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','HookName':'616263'}}]", "Hooks[0].Hook.HookName"),
+            ("SetHook", "'Hooks':[{'Hook':{'CreateCode':'','Flags':1,'HookName':'6E616D65'}}]", "Hooks[0].Hook.HookName"),
+            ("Invoke", "'Time':'0000E59B67503000'", "Time"),
+            ("Import", "'Time':'0000000000000001'", "Time"),
+            ("Invoke", "'JsonTxDelta':'00'", "JsonTxDelta"),
+            ("Payment", "'CredentialIDs':[]", "CredentialIDs"),
+            ("Payment", "'CredentialIDs':@9['@hash']", "CredentialIDs"),
+            ("Payment", "'CredentialIDs':@2['@hash']", "CredentialIDs"),
+            ("DepositPreauth", "'AuthorizeCredentials':[{'Credential':{'Issuer':'@one','CredentialType':'61'}}]", "Authorize"),
+            ("DepositPreauth", "'Authorize':null,'AuthorizeCredentials':[]", "AuthorizeCredentials"),
+            ("DepositPreauth", "'Authorize':null,'AuthorizeCredentials':@9[{'Credential':{'Issuer':'@one','CredentialType':'61'}}]", "AuthorizeCredentials"),
+            ("DepositPreauth", "'Authorize':null,'AuthorizeCredentials':@2[{'Credential':{'Issuer':'@one','CredentialType':'61'}}]", "AuthorizeCredentials[1].Credential.CredentialType"),
+            ("DepositPreauth", "'Authorize':null,'AuthorizeCredentials':[{'Credential':{'Issuer':'@zero','CredentialType':'61'}}]", "AuthorizeCredentials[0].Credential.Issuer"),
+            ("DepositPreauth", "'Authorize':null,'AuthorizeCredentials':[{'Credential':{'Issuer':'@one','CredentialType':''}}]", "AuthorizeCredentials[0].Credential.CredentialType"),
+            ("DepositPreauth", "'Authorize':null,'AuthorizeCredentials':[{'Credential':{'Issuer':'@one','CredentialType':'@hex65'}}]", "AuthorizeCredentials[0].Credential.CredentialType"),
+            ("Payment", "'Amount':@mpt,'DeliverMin':null", "SendMax"),
+            ("Payment", "'Amount':@mpt,'DeliverMin':null,'SendMax':null", "Paths"),
+            ("Payment", "'Amount':@mpt,'DeliverMin':null,'SendMax':null,'Paths':null,'Flags':65536", "Flags"),
+            ("Payment", "'Amount':@mpt,'DeliverMin':null,'SendMax':null,'Paths':null,'Flags':262144", "Flags"),
+            ("Payment", "'Amount':{'mpt_issuance_id':'@hex24','value':'0'},'DeliverMin':null,'SendMax':null,'Paths':null", "Amount"),
+            ("Payment", "'Amount':{'mpt_issuance_id':'@hex24','value':'1.5'}", "Amount.value"),
+            ("Payment", "'Amount':{'mpt_issuance_id':'@hex23','value':'1'}", "Amount.mpt_issuance_id"),
+            ("Clawback", "'Amount':@mpt", "Holder"),
+            ("Clawback", "'Amount':@mpt,'Holder':'@self'", "Holder"),
+            ("CheckCreate", "'SendMax':@mpt", "SendMax"),
+            ("Remit", "'Amounts':[{'AmountEntry':{'Amount':@mpt}}]", "Amounts[0].AmountEntry.Amount"),
         };
 
         /// <summary>
@@ -258,6 +386,7 @@ namespace Xahau.Tests
                 .Replace("@usd0", usd.Replace("1.5", "0"))
                 .Replace("@usd", usd)
                 .Replace("@eur", usd.Replace("USD", "EUR"))
+                .Replace("@mpt", "{\"mpt_issuance_id\":\"" + new string('1', 48) + "\",\"value\":\"5\"}")
                 .Replace("@self", Key.DerivedAddress)
                 .Replace("@zero", "rrrrrrrrrrrrrrrrrrrrrhoLvTp")
                 .Replace("@one", WalletTransactions.One)
@@ -286,6 +415,76 @@ namespace Xahau.Tests
                 }
             }
             Assert.AreEqual(0, wrong.Count, string.Join('\n', wrong));
+        }
+
+        [TestMethod]
+        public void TestUAwaited_IsRefusedForTheMainNetworkOnly()
+        {
+            List<string> wrong = new();
+            foreach ((string type, string change, string path) in Awaited)
+            {
+                XahauTransactionException error =
+                    Assert.ThrowsExactly<XahauTransactionException>(() => Wallet.Sign(Changed(type, change)), change);
+                if (error.Path != path || !error.Message.Contains("not enabled"))
+                    wrong.Add($"{type} with {change}: {error.Message}");
+                foreach (XahauNetwork network in OtherNetworks)
+                {
+                    try
+                    {
+                        JsonObject transaction = Changed(type, $"{change},'NetworkID':{network.Id}");
+                        new XahauWallet(Key, network).Sign(transaction);
+                        // A part is read with the rules of the network it names.
+                        XahauWallet.Combine(new XahauWallet(Other, network).SignFor(transaction).Blob);
+                    }
+                    catch (XahauTransactionException e)
+                    {
+                        wrong.Add($"{type} with {change} on {network}: {e.Message}");
+                    }
+                }
+            }
+            Assert.AreEqual(0, wrong.Count, string.Join('\n', wrong));
+        }
+
+        [TestMethod]
+        public void TestUAwaited_HasRulesOnOtherNetworksToo()
+        {
+            List<string> wrong = new();
+            foreach ((string type, string change, string path) in AwaitedAndWrong)
+            {
+                foreach (XahauNetwork network in OtherNetworks)
+                {
+                    try
+                    {
+                        new XahauWallet(Key, network).Sign(Changed(type, $"{change},'NetworkID':{network.Id}"));
+                        wrong.Add($"{type} with {change} was signed for {network}");
+                    }
+                    catch (XahauTransactionException e)
+                    {
+                        if (e.Path != path)
+                            wrong.Add($"{type} with {change}: {e.Path} instead of {path}, {e.Message}");
+                    }
+                }
+            }
+            Assert.AreEqual(0, wrong.Count, string.Join('\n', wrong));
+        }
+
+        /// <summary>The test network has an amendment for some of these types; the library has no rules for them.</summary>
+        [TestMethod]
+        public void TestUUnknownTypes_AreRefusedOnEveryNetwork()
+        {
+            foreach (XahauNetwork network in OtherNetworks)
+            {
+                foreach (XahauTransactionFormat type in XahauTransactionTable.Current.Types
+                    .Where(type => type.Category != XahauCategory.Signable))
+                {
+                    JsonObject transaction = WalletTransactions.Make(
+                        type.Name, Key.DerivedAddress, $"\"NetworkID\":{network.Id}");
+                    Assert.AreEqual(
+                        XahauRefusalReason.TypeCannotBeSent,
+                        Assert.ThrowsExactly<XahauTransactionException>(
+                            () => new XahauWallet(Key, network).Sign(transaction)).Reason);
+                }
+            }
         }
 
         [TestMethod]
@@ -384,7 +583,7 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUAwaitedAmendments_AreNotEnabled()
         {
-            Assert.IsTrue(TransactionShape.AwaitedAmendments.Count > 0);
+            Assert.IsTrue(TransactionShape.AwaitedAmendments.Count >= 5);
             foreach (string name in TransactionShape.AwaitedAmendments)
             {
                 XahauAmendment? amendment = XahauSource.Current.Amendments.SingleOrDefault(a => a.Name == name);

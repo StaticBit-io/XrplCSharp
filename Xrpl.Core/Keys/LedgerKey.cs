@@ -159,6 +159,11 @@ namespace Xrpl.Core
             }
         }
 
+        /// <summary>Only so that the tests compile; the next commit tells the two apart.</summary>
+        /// <param name="publicKey">The public key.</param>
+        /// <param name="privateKey">The private key.</param>
+        public static LedgerKey FromUncheckedKeyPair(string publicKey, string privateKey) => FromKeyPair(publicKey, privateKey);
+
         /// <summary>The key of the seed that 16 bytes of entropy make.</summary>
         /// <param name="entropy">The 16 bytes. Not kept and not changed; the caller can clear them afterwards.</param>
         /// <param name="algorithm"><c>ed25519</c> or <c>secp256k1</c>; <c>ed25519</c> when null.</param>

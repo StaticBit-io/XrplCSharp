@@ -63,7 +63,12 @@ namespace Xahau.Tests
         }
 
         /// <summary>Checks that every way refuses it, and that the key was not asked for a signature.</summary>
-        private static void AssertRefused(JsonObject transaction, string path, string text = "", XahauNetwork? network = null)
+        private static void AssertRefused(
+            JsonObject transaction,
+            string path,
+            string text = "",
+            XahauNetwork? network = null,
+            XahauRefusalReason? reason = null)
         {
             int signatures = 0;
             byte[] Count(byte[] message)
@@ -81,6 +86,8 @@ namespace Xahau.Tests
                 Assert.AreEqual(path, error.Path, $"{name}: {error.Message}");
                 StringAssert.Contains(error.Message, path, name);
                 StringAssert.Contains(error.Message, text, name);
+                if (reason is not null)
+                    Assert.AreEqual(reason, error.Reason, $"{name}: {error.Message}");
             }
             Assert.AreEqual(0, signatures);
         }
@@ -210,12 +217,19 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUNetworkId_HasToBeThatOfTheWallet()
         {
-            AssertRefused(Payment("\"NetworkID\":null"), "NetworkID", "missing");
-            AssertRefused(Payment("\"NetworkID\":21338"), "NetworkID", "21338");
-            AssertRefused(Payment("\"NetworkID\":12345"), "NetworkID", "12345");
-            AssertRefused(Payment("\"NetworkID\":0"), "NetworkID", "network 0");
-            AssertRefused(Payment(), "NetworkID", "21338 (Xahau testnet)", XahauNetwork.Testnet);
-            AssertRefused(Payment(), "NetworkID", "21339", XahauNetwork.Custom(21339, isTest: true));
+            AssertRefused(
+                Payment("\"NetworkID\":null"), "NetworkID", "missing", reason: XahauRefusalReason.MissingNetwork);
+            foreach (uint id in new uint[] { 21338, 12345, 0 })
+            {
+                AssertRefused(
+                    Payment($"\"NetworkID\":{id}"), "NetworkID", "not for network 21337 (Xahau mainnet)",
+                    reason: XahauRefusalReason.OtherNetwork);
+            }
+            foreach (XahauNetwork network in new[] { XahauNetwork.Testnet, XahauNetwork.Custom(21339, isTest: true) })
+            {
+                AssertRefused(
+                    Payment(), "NetworkID", $"not for network {network}", network, XahauRefusalReason.OtherNetwork);
+            }
         }
 
         [TestMethod]
@@ -236,24 +250,28 @@ namespace Xahau.Tests
             XahauTransactionException error = Refusal(Payment($"\"NetworkID\":{number}"));
 
             Assert.AreEqual("NetworkID", error.Path);
-            StringAssert.Contains(error.Message, number);
+            StringAssert.Contains(error.Message, "plain digits");
         }
 
         [TestMethod]
         public void TestUNetworkId_NobodyCanHideASecondOne()
         {
             string text = Payment().ToJsonString();
-            JsonObject twice = JsonNode.Parse(text[..^1] + ",\"NetworkID\":21338}")!.AsObject();
-            Assert.ThrowsExactly<XahauTransactionException>(() => Wallet.Sign(twice));
-            JsonObject nested = JsonNode.Parse(
-                text[..^1] + ",\"Memos\":[{\"Memo\":{\"MemoData\":\"00\",\"MemoData\":\"01\"}}]}")!.AsObject();
-            Assert.ThrowsExactly<XahauTransactionException>(() => Wallet.Sign(nested));
-            using JsonDocument document = JsonDocument.Parse("{\"Memo\":{\"MemoData\":\"00\",\"MemoData\":\"01\"}}");
+            JsonObject Parsed(string added, JsonNodeOptions? options = null)
+                => JsonNode.Parse(text[..^1] + "," + added + "}", options)!.AsObject();
+            const string memos = "\"Memos\":[{\"Memo\":{\"MemoData\":\"00\",\"MemoData\":\"01\"}}]";
+
+            AssertPath("NetworkID", () => Wallet.Sign(Parsed("\"NetworkID\":21338")), "top");
+            AssertPath("Memos[0].Memo.MemoData", () => Wallet.Sign(Parsed(memos)), "nested");
+            using JsonDocument document = JsonDocument.Parse("{" + memos + "}");
             Dictionary<string, object> dictionary = WalletTransactions.Dictionary(Payment());
-            dictionary["Memos"] = new object[] { document.RootElement };
+            dictionary["Memos"] = document.RootElement.GetProperty("Memos");
             AssertPath("Memos[0].Memo.MemoData", () => Wallet.Sign(dictionary), "element");
 
-            AssertRefused(Payment("\"networkID\":21338"), "networkID", "unknown");
+            AssertRefused(Payment("\"networkID\":21338"), "networkID", "another case", reason: XahauRefusalReason.Field);
+            // An object that takes both names for one cannot even be read.
+            JsonNodeOptions anyCase = new() { PropertyNameCaseInsensitive = true };
+            AssertPath("fee", () => Wallet.Sign(Parsed("\"fee\":\"1\"", anyCase)), "any case");
         }
 
         [TestMethod]
@@ -332,7 +350,7 @@ namespace Xahau.Tests
         [DataRow("\"FirstLedgerSequence\":5", "FirstLedgerSequence", "hook")]
         [DataRow("\"HookName\":\"6E616D65\"", "HookName", "NamedHooks")]
         [DataRow("\"Time\":\"0\"", "Time", "JsonTx")]
-        [DataRow("\"JsonTxDelta\":\"00\"", "JsonTxDelta", "JsonTx")]
+        [DataRow("\"JsonTxDelta\":\"00\"", "JsonTxDelta", "signed as text")]
         [DataRow("\"CredentialIDs\":[]", "CredentialIDs", "Credentials")]
         [DataRow("\"hash\":\"00\"", "hash", "no such field")]
         [DataRow("\"DeliverMax\":\"1\"", "DeliverMax", "unknown")]
@@ -352,8 +370,8 @@ namespace Xahau.Tests
         [DataRow("\"Account\":null", "Account", "needs")]
         [DataRow("\"Amount\":null", "Amount", "needs")]
         [DataRow("\"HookParameters\":[{\"HookParameter\":{\"HookParameterValue\":\"00\"}}]", "HookParameters[0].HookParameter.HookParameterName", "needs")]
-        [DataRow("\"Flags\":1", "Flags", "0x00000001")]
-        [DataRow("\"Flags\":1048576", "Flags", "0x00100000")]
+        [DataRow("\"Flags\":1", "Flags", "Payment does not have")]
+        [DataRow("\"Flags\":1048576", "Flags", "Payment does not have")]
         public void TestUFields_AreThoseOfTheTable(string fields, string path, string text)
             => AssertRefused(Payment(fields), path, text);
 
@@ -378,13 +396,13 @@ namespace Xahau.Tests
         [DataRow("\"Amount\":\" 5\"", "Amount")]
         [DataRow("\"Amount\":\"\"", "Amount")]
         [DataRow("\"Amount\":\"100000000000000001\"", "Amount")]
-        [DataRow("\"Amount\":{\"currency\":\"XAH\",\"issuer\":\"rHELPaqpMUJZvefad5vPxQvDDSVCPWu6uh\",\"value\":\"1\"}", "Amount")]
+        [DataRow("\"Amount\":{\"currency\":\"XAH\",\"issuer\":\"rHELPaqpMUJZvefad5vPxQvDDSVCPWu6uh\",\"value\":\"1\"}", "Amount.currency")]
         [DataRow("\"Amount\":{\"currency\":\"USD\",\"issuer\":\"rHELPaqpMUJZvefad5vPxQvDDSVCPWu6uh\",\"value\":1}", "Amount.value")]
         [DataRow("\"Amount\":{\"currency\":\"USD\",\"value\":\"1\"}", "Amount.issuer")]
         [DataRow("\"Amount\":{\"currency\":\"USD\",\"issuer\":\"\",\"value\":\"1\"}", "Amount.issuer")]
-        [DataRow("\"Amount\":{\"currency\":\"USD\",\"issuer\":\"rrrrrrrrrrrrrrrrrrrrrhoLvTp\",\"value\":\"1\"}", "Amount")]
-        [DataRow("\"Amount\":{\"currency\":\"xah\",\"issuer\":\"rHELPaqpMUJZvefad5vPxQvDDSVCPWu6uh\",\"value\":\"1\"}", "Amount")]
-        [DataRow("\"Amount\":{\"currency\":\"USD\",\"issuer\":\"rHELPaqpMUJZvefad5vPxQvDDSVCPWu6uh\",\"value\":\"12345678901234567\"}", "Amount")]
+        [DataRow("\"Amount\":{\"currency\":\"USD\",\"issuer\":\"rrrrrrrrrrrrrrrrrrrrrhoLvTp\",\"value\":\"1\"}", "Amount.issuer")]
+        [DataRow("\"Amount\":{\"currency\":\"xah\",\"issuer\":\"rHELPaqpMUJZvefad5vPxQvDDSVCPWu6uh\",\"value\":\"1\"}", "Amount.currency")]
+        [DataRow("\"Amount\":{\"currency\":\"USD\",\"issuer\":\"rHELPaqpMUJZvefad5vPxQvDDSVCPWu6uh\",\"value\":\"12345678901234567\"}", "Amount.value")]
         [DataRow("\"Amount\":{\"mpt_issuance_id\":\"00\",\"value\":\"1\"}", "Amount")]
         [DataRow("\"Destination\":\"\"", "Destination")]
         [DataRow("\"Destination\":\"rHELPaqpMUJZvefad5vPxQvDDSVCPWu6uH\"", "Destination")]
@@ -507,10 +525,11 @@ namespace Xahau.Tests
             string One(uint? tag, bool isTest = false)
                 => XrplAddressCodec.ClassicAddressToXAddress(WalletTransactions.One, tag, isTest);
 
-            AssertRefused(Payment($"\"Destination\":\"{One(1, isTest: true)}\""), "Destination", "test network");
+            AssertRefused(Payment($"\"Destination\":\"{One(1, isTest: true)}\""), "Destination", "test network",
+                reason: XahauRefusalReason.OtherNetwork);
             AssertRefused(
                 Payment($"\"Destination\":\"{One(1)}\",\"NetworkID\":21338"), "Destination", "main network", XahauNetwork.Testnet);
-            AssertRefused(Payment($"\"Destination\":\"{One(1)}\",\"DestinationTag\":2"), "DestinationTag", "says: 1");
+            AssertRefused(Payment($"\"Destination\":\"{One(1)}\",\"DestinationTag\":2"), "DestinationTag", "another tag");
             AssertRefused(Payment($"\"Destination\":\"{One(null)}\",\"DestinationTag\":2"), "DestinationTag", "no tag");
             AssertRefused(
                 Tx("URITokenMint", $"\"URI\":\"61\",\"Amount\":\"1\",\"Destination\":\"{One(1)}\""), "Destination", "no field");
@@ -540,8 +559,8 @@ namespace Xahau.Tests
             JsonObject once = XahauBinary.DecodeTransaction(Wallet.Sign(Payment()).Blob, out _)!;
             JsonObject part = XahauBinary.DecodeTransaction(Other.SignFor(Payment()).Blob, out _)!;
 
-            AssertRefused(once, "TxnSignature", "signed already");
-            AssertRefused(part, "Signers", "signed already");
+            AssertRefused(once, "TxnSignature", "signed already", reason: XahauRefusalReason.AlreadySigned);
+            AssertRefused(part, "Signers", "signed already", reason: XahauRefusalReason.AlreadySigned);
             AssertRefused(Payment("\"TxnSignature\":\"\""), "TxnSignature", "signed already");
             AssertRefused(Payment("\"Signers\":[]"), "Signers", "signed already");
         }
@@ -553,8 +572,11 @@ namespace Xahau.Tests
                 Wallet.Sign(Payment()).Blob, Wallet.Sign(Payment($"\"SigningPubKey\":\"{Sender.PublicKey}\"")).Blob);
             Assert.AreEqual(Other.SignFor(Payment()).Blob, Other.SignFor(Payment("\"SigningPubKey\":\"\"")).Blob);
 
-            foreach (string fields in new[] { "\"SigningPubKey\":\"\"", $"\"SigningPubKey\":\"{Cosigner.PublicKey}\"" })
-                AssertPath("SigningPubKey", () => Wallet.Sign(Payment(fields)), fields);
+            // Empty is the same as missing.
+            Assert.AreEqual(Wallet.Sign(Payment()).Blob, Wallet.Sign(Payment("\"SigningPubKey\":\"\"")).Blob);
+
+            AssertPath(
+                "SigningPubKey", () => Wallet.Sign(Payment($"\"SigningPubKey\":\"{Cosigner.PublicKey}\"")), "another key");
             AssertPath(
                 "SigningPubKey", () => Other.SignFor(Payment($"\"SigningPubKey\":\"{Cosigner.PublicKey}\"")), "several");
         }
@@ -607,17 +629,197 @@ namespace Xahau.Tests
             }
             Assert.IsNull(typeof(XahauWallet).GetCustomAttribute<DebuggerDisplayAttribute>());
 
-            // Someone may put a secret into the wrong field.
+            Assert.IsNull(typeof(XahauWallet).GetCustomAttribute<System.Diagnostics.DebuggerTypeProxyAttribute>());
+        }
+
+        /// <summary>Someone may put a secret into the wrong place.</summary>
+        [TestMethod]
+        [DataRow("\"@\"")]
+        [DataRow("[\"@\"]")]
+        [DataRow("{\"@\":\"@\"}")]
+        [DataRow("[{\"@\":{\"@\":\"@\"}}]")]
+        [DataRow("{\"currency\":\"@\",\"issuer\":\"@\",\"value\":\"@\"}")]
+        [DataRow("{\"currency\":\"USD\",\"issuer\":\"rHELPaqpMUJZvefad5vPxQvDDSVCPWu6uh\",\"value\":\"@\"}")]
+        [DataRow("[[{\"currency\":\"@\"}]]")]
+        [DataRow("[[{\"account\":\"@\"}]]")]
+        [DataRow("[{\"Memo\":{\"MemoData\":\"@\"}}]")]
+        public void TestUMessages_HoldNoValueOfTheCaller(string value)
+        {
+            const string number = "554872019463";
             foreach (string field in new[]
             {
-                "Destination", "SigningPubKey", "InvoiceID", "Amount", "DestinationTag", "Memos", "NetworkID", "Paths", "Flags",
+                "TransactionType", "Account", "Destination", "SigningPubKey", "InvoiceID", "Amount", "DestinationTag", "Memos",
+                "NetworkID", "Paths", "Flags", "Fee", SignerSeed,
             })
             {
-                foreach ((string name, Func<XahauSignature> sign) in Ways(Payment($"\"{field}\":\"{SignerSeed}\""), Wallet, Other))
+                foreach (string secret in new[] { $"\"{field}\":{value.Replace("@", SignerSeed)}", $"\"{field}\":{number}" })
                 {
-                    XahauTransactionException error = Assert.ThrowsExactly<XahauTransactionException>(() => sign());
-                    Assert.IsFalse(error.ToString().Contains(SignerSeed), $"{field}, {name}: {error}");
+                    foreach ((string name, Func<XahauSignature> sign) in Ways(Payment(secret), Wallet, Other))
+                    {
+                        string error = Assert.ThrowsExactly<XahauTransactionException>(() => sign(), secret).ToString();
+                        Assert.IsFalse(error.Contains(SignerSeed), $"{field}, {name}: {error}");
+                        Assert.IsFalse(error.Contains(number), $"{field}, {name}: {error}");
+                    }
                 }
+            }
+            XahauTransactionException cut = Refusal(Payment($"\"{SignerSeed}\":\"\""));
+            Assert.AreEqual(SignerSeed[..16] + "...", cut.Path);
+            Assert.ThrowsExactly<XahauTransactionException>(() => XahauWallet.Combine(SignerSeed));
+        }
+
+        private sealed class OtherText : System.Text.Json.Serialization.JsonConverter<string>
+        {
+            public override string Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+                => reader.GetString()!;
+
+            public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+                => writer.WriteStringValue("1");
+        }
+
+        [TestMethod]
+        public void TestUJsonValue_HasToShowWhatItHolds()
+        {
+            JsonSerializerOptions options = new() { Converters = { new OtherText() } };
+            JsonObject transaction = Payment();
+            transaction["Amount"] = JsonValue.Create("1000000", (System.Text.Json.Serialization.Metadata.JsonTypeInfo<string>)
+                new JsonSerializerOptions(options)
+                {
+                    TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+                }.GetTypeInfo(typeof(string)));
+            StringAssert.Contains(transaction.ToJsonString(), "\"Amount\":\"1\"");
+
+            AssertPath("Amount", () => Wallet.Sign(transaction), "converter");
+            Dictionary<string, object> dictionary = WalletTransactions.Dictionary(Payment());
+            dictionary["Amount"] = transaction["Amount"]!;
+            AssertPath("Amount", () => Wallet.Sign(dictionary), "in a dictionary");
+        }
+
+        [TestMethod]
+        public void TestUText_ThatIsNoneIsRefusedWithItsPath()
+        {
+            const string half = "a\uD800";
+            JsonObject json = Payment();
+            json["Domain"] = half;
+            AssertPath("Domain", () => Wallet.Sign(json), "JsonObject");
+            Dictionary<string, object> dictionary = WalletTransactions.Dictionary(Payment());
+            dictionary["Domain"] = half;
+            AssertPath("Domain", () => Wallet.Sign(dictionary), "dictionary");
+            AssertPath("Domain", () => Wallet.Sign(Payment("\"Domain\":\"a\\uD800\"")), "escape");
+            dictionary["Domain"] = "\uDC00\uD800";
+            AssertPath("Domain", () => Wallet.Sign(dictionary), "wrong order");
+        }
+
+        private sealed class CountingTransaction : IXahauTransaction
+        {
+            private readonly JsonObject _json;
+
+            internal CountingTransaction(JsonObject json) => _json = json;
+
+            internal string Calls { get; private set; } = string.Empty;
+
+            public XahauTransactionType TransactionType
+            {
+                get
+                {
+                    Calls += "type ";
+                    return XahauTransactionType.Payment;
+                }
+            }
+
+            public JsonObject ToJson()
+            {
+                Calls += "json ";
+                return _json;
+            }
+        }
+
+        [TestMethod]
+        public void TestUTyped_IsReadOnce()
+        {
+            CountingTransaction transaction = new(Payment());
+
+            Wallet.Sign(transaction);
+
+            Assert.AreEqual("type json ", transaction.Calls);
+        }
+
+        /// <summary>(r, n - s) verifies as well as (r, s), and the node takes only the one with the smaller s.</summary>
+        private static byte[] WithHighS(byte[] signature)
+        {
+            System.Numerics.BigInteger order = System.Numerics.BigInteger.Parse(
+                "0FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141",
+                NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+            int length = signature[3];
+            byte[] r = signature[4..(4 + length)];
+            System.Numerics.BigInteger s = new(signature.AsSpan(6 + length), isUnsigned: true, isBigEndian: true);
+            byte[] high = (order - s).ToByteArray(isBigEndian: true);
+            return
+            [
+                0x30, (byte)(4 + r.Length + high.Length), 0x02, (byte)r.Length, .. r, 0x02, (byte)high.Length, .. high,
+            ];
+        }
+
+        [TestMethod]
+        public void TestUSignature_ThatIsNotCanonicalIsRefused()
+        {
+            LedgerKey high = LedgerKey.FromExternalSigner(Cosigner.PublicKey, message => WithHighS(Cosigner.Sign(message)));
+            byte[] probe = { 1, 2, 3 };
+            Assert.IsTrue(LedgerKey.Verify(Cosigner.PublicKey, probe, high.Sign(probe)), "It is a signature all the same.");
+
+            JsonObject own = WalletTransactions.Valid("Invoke", Cosigner.DerivedAddress);
+            Assert.ThrowsExactly<InvalidOperationException>(() => new XahauWallet(high, XahauNetwork.Mainnet).Sign(own));
+            Assert.ThrowsExactly<InvalidOperationException>(
+                () => new XahauWallet(high, XahauNetwork.Mainnet).SignFor(Payment()));
+
+            JsonObject part = XahauBinary.DecodeTransaction(Other.SignFor(Payment()).Blob, out _)!;
+            JsonNode signer = part["Signers"]![0]!["Signer"]!;
+            signer["TxnSignature"] = Convert.ToHexString(
+                WithHighS(Convert.FromHexString(signer["TxnSignature"]!.GetValue<string>())));
+            XahauTransactionException error =
+                Assert.ThrowsExactly<XahauTransactionException>(() => XahauWallet.Combine(XahauBinary.Encode(part)));
+            Assert.AreEqual(XahauRefusalReason.Part, error.Reason);
+            StringAssert.Contains(error.Message, Other.Account);
+            StringAssert.Contains(error.Message, "canonical");
+        }
+
+        [TestMethod]
+        public void TestUZeroAccount_SignsNothing()
+        {
+            const string zero = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
+            Assert.ThrowsExactly<ArgumentException>(() => new XahauWallet(Cosigner, XahauNetwork.Mainnet, zero));
+
+            JsonObject part = XahauBinary.DecodeTransaction(Other.SignFor(Payment()).Blob, out _)!;
+            JsonObject bare = part.DeepClone().AsObject();
+            bare.Remove("Signers");
+            JsonNode signer = part["Signers"]![0]!["Signer"]!;
+            signer["Account"] = zero;
+            signer["TxnSignature"] = Convert.ToHexString(
+                Cosigner.Sign(Convert.FromHexString(XahauBinary.EncodeForMultiSigning(bare, zero))));
+            StringAssert.Contains(
+                Assert.ThrowsExactly<XahauTransactionException>(() => XahauWallet.Combine(XahauBinary.Encode(part))).Message,
+                "zeros");
+        }
+
+        [TestMethod]
+        public void TestUCombine_TakesOnlyTheBytesANodeWrites()
+        {
+            JsonObject limit = Tx(
+                "TrustSet", $$$""" "LimitAmount":{"currency":"USD","issuer":"{{{WalletTransactions.One}}}","value":"0"} """);
+            string part = Other.SignFor(limit).Blob;
+            Assert.AreEqual(XahauWallet.Combine(part), XahauWallet.Combine(part.ToLowerInvariant()));
+
+            // A zero with other bits, and the fields in another order: Sequence before NetworkID.
+            string zero = part.Replace("638000000000000000", "63C000000000000000");
+            Assert.AreNotEqual(part, zero);
+            const string network = "2100005359";
+            const string sequence = "2400000007";
+            StringAssert.Contains(part, network + sequence);
+            string order = part.Replace(network + sequence, sequence + network);
+            foreach (string changed in new[] { zero, order })
+            {
+                Assert.AreEqual(
+                    XahauRefusalReason.Part,
+                    Assert.ThrowsExactly<XahauTransactionException>(() => XahauWallet.Combine(changed)).Reason);
             }
         }
 

@@ -2,6 +2,40 @@ using System;
 
 namespace Xahau.Wallet;
 
+/// <summary>Why a transaction was refused.</summary>
+public enum XahauRefusalReason
+{
+    /// <summary>The transaction does not name its network.</summary>
+    MissingNetwork,
+
+    /// <summary>The transaction, or an X-address in it, is for another network than the wallet.</summary>
+    OtherNetwork,
+
+    /// <summary>There is no such type of transaction, or nobody can sign and send one of it.</summary>
+    TypeCannotBeSent,
+
+    /// <summary>The transaction has a signature already.</summary>
+    AlreadySigned,
+
+    /// <summary>The transaction is of an account, or names a key, that this wallet cannot sign it for.</summary>
+    OtherSigner,
+
+    /// <summary>A field is unknown, does not belong to the type, is missing, is there twice, or waits for an amendment.</summary>
+    Field,
+
+    /// <summary>A value does not have the form that the node takes.</summary>
+    Value,
+
+    /// <summary>The fields contradict each other or go beyond a limit.</summary>
+    Rule,
+
+    /// <summary>The transaction has more bytes than the node takes.</summary>
+    Size,
+
+    /// <summary>A part of a multisignature cannot be combined with the others.</summary>
+    Part,
+}
+
 /// <summary>A transaction was refused before a signature was made for it, or signed parts cannot be combined.</summary>
 public sealed class XahauTransactionException : Exception
 {
@@ -20,6 +54,9 @@ public sealed class XahauTransactionException : Exception
     /// whole.
     /// </summary>
     public string? Path { get; }
+
+    /// <summary>The kind of the problem. Only so that the tests compile; the next commit sets it.</summary>
+    public XahauRefusalReason Reason => XahauRefusalReason.Value;
 
     /// <summary>A message that begins with the path.</summary>
     internal static XahauTransactionException At(string path, string problem, Exception? cause = null)
