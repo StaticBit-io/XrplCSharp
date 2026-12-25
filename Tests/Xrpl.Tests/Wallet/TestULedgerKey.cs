@@ -377,12 +377,38 @@ namespace Xrpl.Tests.Wallet.Tests
             }
         }
 
+        /// <summary>Both keys of an Ed25519 pair begin with ED, so only the comparison tells them apart.</summary>
         [TestMethod]
-        public void FromKeyPair_DoesNotCompareTheTwo()
+        public void FromKeyPair_RefusesTwoThatDoNotBelongTogether()
         {
             XrplWallet one = XrplWallet.FromSeed(Seed);
             XrplWallet other = XrplWallet.FromSeed(EdSeed);
-            using LedgerKey key = LedgerKey.FromKeyPair(one.PublicKey, other.PrivateKey);
+
+            AssertRefused<ArgumentException>(other.PrivateKey, s => LedgerKey.FromKeyPair(s, other.PublicKey));
+            AssertRefused<ArgumentException>(other.PrivateKey, s => LedgerKey.FromKeyPair(one.PublicKey, s));
+            AssertRefused<ArgumentException>(one.PrivateKey, s => LedgerKey.FromKeyPair(other.PublicKey, s));
+            foreach (XrplWallet wallet in new[] { one, other })
+            {
+                using LedgerKey key = LedgerKey.FromKeyPair(wallet.PublicKey.ToLowerInvariant(), wallet.PrivateKey);
+                Assert.AreEqual(wallet.ClassicAddress, key.DerivedAddress);
+            }
+        }
+
+        [TestMethod]
+        public void XrplWallet_StillTakesAPairThatDoesNotMatch()
+        {
+            XrplWallet one = XrplWallet.FromSeed(Seed);
+            XrplWallet other = XrplWallet.FromSeed(EdSeed);
+
+            Assert.AreEqual(one.PublicKey, new XrplWallet(one.PublicKey, other.PrivateKey).Key.PublicKey);
+        }
+
+        [TestMethod]
+        public void FromUncheckedKeyPair_DoesNotCompareTheTwo()
+        {
+            XrplWallet one = XrplWallet.FromSeed(Seed);
+            XrplWallet other = XrplWallet.FromSeed(EdSeed);
+            using LedgerKey key = LedgerKey.FromUncheckedKeyPair(one.PublicKey, other.PrivateKey);
 
             Assert.AreEqual(one.PublicKey, key.PublicKey);
             Assert.AreEqual(one.ClassicAddress, key.DerivedAddress);

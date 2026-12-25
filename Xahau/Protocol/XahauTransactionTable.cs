@@ -39,12 +39,25 @@ internal sealed record XahauTransactionTable(
 
     /// <summary><see cref="Types"/> by the name a transaction has in <c>TransactionType</c>.</summary>
     [JsonIgnore]
-    internal IReadOnlyDictionary<string, XahauTransactionFormat> ByName { get; } =
-        Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
+    internal IReadOnlyDictionary<string, XahauTransactionFormat> ByName { get; } = Types.ByName(type => type.Name);
 
+    /// <summary>Reads the table. No collection in it can be changed.</summary>
     internal static XahauTransactionTable FromJson(string json)
-        => JsonSerializer.Deserialize<XahauTransactionTable>(json, Options)
+    {
+        XahauTransactionTable read = JsonSerializer.Deserialize<XahauTransactionTable>(json, Options)
             ?? throw new InvalidOperationException("transactions.json is empty.");
+        return new XahauTransactionTable(
+            read.CommonFields.Frozen(),
+            read.UniversalFlags.Frozen(),
+            read.Types
+                .Select(type => type with
+                {
+                    Fields = type.Fields.Frozen(),
+                    Flags = type.Flags.Frozen(),
+                    SetFlagValues = type.SetFlagValues.Frozen(),
+                })
+                .Frozen());
+    }
 
     internal string ToJson() => JsonSerializer.Serialize(this, Options) + "\n";
 }

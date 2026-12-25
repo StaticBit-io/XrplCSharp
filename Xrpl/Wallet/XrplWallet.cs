@@ -192,7 +192,7 @@ namespace Xrpl.Wallet
                     throw new InvalidOperationException("The wallet has no private key.");
                 }
 
-                LedgerKey created = LedgerKey.FromKeyPair(PublicKey, PrivateKey);
+                LedgerKey created = LedgerKey.FromUncheckedKeyPair(PublicKey, PrivateKey);
                 LedgerKey? first = Interlocked.CompareExchange(ref _key, created, null);
                 if (first == null)
                 {

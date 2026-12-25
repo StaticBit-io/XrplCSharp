@@ -57,7 +57,7 @@ internal static partial class LedgerEntryTable
             .ToDictionary(flag => flag.Name, flag => flag.Value, StringComparer.Ordinal);
 
     /// <summary>The members of <c>enum LedgerSpecificFlags</c>.</summary>
-    private static IReadOnlyDictionary<string, uint> Flags(string source)
+    internal static IReadOnlyDictionary<string, uint> Flags(string source)
     {
         MatchCollection blocks = FlagBlock().Matches(CppReader.WithoutComments(source));
         if (blocks.Count != 1)

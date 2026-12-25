@@ -246,8 +246,9 @@ Then come, as separate commits, preparing the boundary inside `Xrpl`, moving, an
 ### 5.4 Keys
 
 `LedgerKey` in the core: algorithm, public key, and either a private key or an external signer; created from a seed, entropy,
-private key, mnemonic, secret numbers, text, or a pair that is taken as given; signs and verifies raw bytes; gives the address
+private key, mnemonic, secret numbers, text, or a pair whose keys belong together; signs and verifies raw bytes; gives the address
 derived from the key. It erases its private key when disposed.
+Only `XrplWallet` makes one from a pair that does not match, through a factory of its own.
 
 Derivation itself is a separate static class that returns seed and key pair, because `XrplWallet` has public fields to fill.
 `LedgerKey` shows no secret.

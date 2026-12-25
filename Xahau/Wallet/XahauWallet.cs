@@ -1,0 +1,370 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Nodes;
+
+using Xahau.Client;
+using Xahau.Models.Transactions;
+using Xahau.Utils;
+
+using Xrpl.AddressCodec;
+using Xrpl.Core;
+
+namespace Xahau.Wallet;
+
+/// <summary>Signs transactions for one account on one network.</summary>
+/// <remarks>
+/// <para>
+/// <b>What is refused.</b> No signature is made for a transaction that does not name the wallet's network in
+/// <c>NetworkID</c>, is of a type that nobody can send, has a field or flag its type does not have, lacks one it needs, or
+/// that the node would refuse before it looks at the ledger. The wallet fills in one field, <c>SigningPubKey</c>, and no
+/// other: a missing <c>Fee</c> or <c>NetworkID</c> is an error. An X-address becomes the classic address, and its tag goes into <c>SourceTag</c> or
+/// <c>DestinationTag</c>. A transaction that has a signature is not signed again.
+/// </para>
+/// <para>
+/// <b>What is taken.</b> A transaction as an object with an interface, as a <see cref="JsonObject"/> or as a dictionary. All
+/// three become one copy at the start, and that copy is checked and signed. The caller must not change the object while the
+/// method runs: the copy could then have one field from before the change and another from after it, and no check can tell.
+/// Changes after the method has returned do nothing. Values are texts, integers, nested
+/// dictionaries and lists, and amounts as <c>XahauAmount</c>. Amounts in <see cref="double"/>, <see cref="float"/> or
+/// <see cref="decimal"/> are refused.
+/// </para>
+/// <para>
+/// <b>The key.</b> It belongs to the caller, who disposes it; signing then throws <see cref="ObjectDisposedException"/>. The
+/// wallet has no member that gives it away, and it is not in <see cref="ToString"/> or in JSON. All members can be used
+/// from several threads.
+/// </para>
+/// <para>
+/// <b>The same key on two networks.</b> The signature of a transaction is good for one network only, because the network is
+/// in it. That of a payment channel claim is not: use different keys for channels on mainnet and testnet.
+/// </para>
+/// </remarks>
+public sealed class XahauWallet
+{
+    private readonly LedgerKey _key;
+
+    /// <summary>Creates a wallet.</summary>
+    /// <param name="key">The key to sign with. The wallet does not dispose it.</param>
+    /// <param name="network">The only network whose transactions it signs.</param>
+    /// <param name="account">
+    /// The classic address of the account, when <paramref name="key"/> is its regular key. Null for the account the key itself
+    /// makes. Whether the account has this regular key is not checked: only the ledger knows it.
+    /// </param>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> or <paramref name="network"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="account"/> is not a classic address, or is the account of zeros, which signs nothing.
+    /// </exception>
+    public XahauWallet(LedgerKey key, XahauNetwork network, string? account = null)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(network);
+        // The value stays out of the message: the argument beside it is a key, and the two may be mixed up.
+        if (account is not null && !XrplCodec.IsValidClassicAddress(account))
+            throw new ArgumentException("The account is not a classic address.", nameof(account));
+        // STTx.cpp:407-422 and Transactor.cpp:214.
+        if (account == SigningRules.ZeroAccount)
+            throw new ArgumentException("The account of zeros signs nothing.", nameof(account));
+
+        _key = key;
+        Network = network;
+        Account = account ?? key.DerivedAddress;
+    }
+
+    /// <summary>The network whose transactions this wallet signs.</summary>
+    public XahauNetwork Network { get; }
+
+    /// <summary>The account it signs for, a classic address. With a regular key it differs from the address of the key.</summary>
+    public string Account { get; }
+
+    /// <summary>The public key, hex: 33 bytes.</summary>
+    public string PublicKey => _key.PublicKey;
+
+    /// <summary>Signs a transaction of <see cref="Account"/> as its only signer.</summary>
+    /// <remarks>
+    /// <c>SigningPubKey</c> is the only field that is filled in, with <see cref="PublicKey"/>. It may be there already when it
+    /// is empty or that key. The transaction must not be changed while the method runs, see the remarks of the class.
+    /// </remarks>
+    /// <param name="transaction">The complete transaction, without a signature.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
+    /// <exception cref="XahauTransactionException">The transaction is refused; nothing was signed.</exception>
+    /// <exception cref="ObjectDisposedException">The key has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The signature that the key made does not fit its public key or is not in the form that the node takes, or the bytes to
+    /// sign differ from the transaction.
+    /// </exception>
+    public XahauSignature Sign(IXahauTransaction transaction) => SignAlone(Json(transaction));
+
+    /// <inheritdoc cref="Sign(IXahauTransaction)" />
+    public XahauSignature Sign(JsonObject transaction) => SignAlone(TransactionInput.Copy(transaction));
+
+    /// <inheritdoc cref="Sign(IXahauTransaction)" />
+    public XahauSignature Sign(IReadOnlyDictionary<string, object> transaction) => SignAlone(TransactionInput.Copy(transaction));
+
+    /// <summary>Signs a transaction of another account as one of its signers.</summary>
+    /// <remarks>
+    /// All signers sign the same transaction, <c>Fee</c> and <c>Sequence</c> included. <see cref="Combine"/> makes the one to
+    /// send from the parts. <c>SigningPubKey</c> is the only field that is filled in: it is empty with several signers. The
+    /// transaction must not be changed while the method runs, see the remarks of the class.
+    /// </remarks>
+    /// <param name="transaction">The complete transaction, without a signature and without <c>Signers</c>.</param>
+    /// <returns>The transaction with this one signer. Its hash is that of the part.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
+    /// <exception cref="XahauTransactionException">
+    /// The transaction is refused, or it is one of <see cref="Account"/> itself; nothing was signed.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The key has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The signature that the key made does not fit its public key or is not in the form that the node takes, or the bytes to
+    /// sign differ from the transaction.
+    /// </exception>
+    public XahauSignature SignFor(IXahauTransaction transaction) => SignPart(Json(transaction));
+
+    /// <inheritdoc cref="SignFor(IXahauTransaction)" />
+    public XahauSignature SignFor(JsonObject transaction) => SignPart(TransactionInput.Copy(transaction));
+
+    /// <inheritdoc cref="SignFor(IXahauTransaction)" />
+    public XahauSignature SignFor(IReadOnlyDictionary<string, object> transaction) => SignPart(TransactionInput.Copy(transaction));
+
+    /// <summary>Makes one transaction from the parts that several signers signed.</summary>
+    /// <remarks>
+    /// Every signature is verified. Whether the signers are on the list of the account, and whether their weight is enough,
+    /// only the ledger knows.
+    /// </remarks>
+    /// <param name="blobs">
+    /// The <see cref="XahauSignature.Blob"/> of each part, in any order. A part may have several signers already.
+    /// </param>
+    /// <returns>The transaction to send, with the signers in the order the node asks for, and its hash.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="blobs"/> or one of them is null.</exception>
+    /// <exception cref="ArgumentException">There is no part.</exception>
+    /// <exception cref="XahauTransactionException">
+    /// A part cannot be read or is not written as the node writes it, has no signer or a single signature, or is another
+    /// transaction than the first; an account signed twice or signed for itself; there are more than 32 signers; or a
+    /// signature is wrong or not in the form that the node takes.
+    /// </exception>
+    public static XahauSignature Combine(params string[] blobs)
+    {
+        ArgumentNullException.ThrowIfNull(blobs);
+        if (blobs.Length == 0)
+            throw new ArgumentException("There is no part to combine.", nameof(blobs));
+
+        JsonObject? whole = null;
+        SortedDictionary<string, JsonNode> signers = new(StringComparer.Ordinal);
+        for (int i = 0; i < blobs.Length; i++)
+        {
+            ArgumentNullException.ThrowIfNull(blobs[i], nameof(blobs));
+            string part = $"part {i + 1}";
+            JsonObject transaction = ReadPart(blobs[i], part);
+            JsonArray added = (JsonArray)transaction["Signers"]!;
+            transaction.Remove("Signers");
+
+            if (whole is null)
+                whole = transaction;
+            else if (!JsonNode.DeepEquals(whole, transaction))
+                throw NotTheSame(whole, transaction, part);
+
+            foreach (JsonNode? element in added)
+            {
+                TransactionFields signer = new(element!["Signer"]!.AsObject(), "Signers");
+                string account = signer.Text("Account");
+                Verify(whole, signer, account, part);
+                // STTx.cpp:421-426: ascending by the bytes of the account, each one once.
+                if (!signers.TryAdd(Convert.ToHexString(XrplCodec.DecodeAccountID(account)), element!.DeepClone()))
+                    throw BadPart("Signers", $"{account} signed twice; {part} has it again.");
+            }
+        }
+
+        if (signers.Count > SigningRules.MaxSigners)
+        {
+            throw BadPart(
+                "Signers", $"There are {signers.Count} signers, and the node takes at most {SigningRules.MaxSigners}.");
+        }
+        whole!["Signers"] = new JsonArray(signers.Values.ToArray());
+        return Finish(whole);
+    }
+
+    /// <summary>The account and the network; never a secret.</summary>
+    public override string ToString() => $"{nameof(XahauWallet)} {Account} on {Network}";
+
+    private static JsonObject Json(IXahauTransaction transaction)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        string expected = transaction.TransactionType.ToString();
+        JsonObject json = transaction.ToJson()
+            ?? throw XahauTransactionException.Value(string.Empty, $"{transaction.GetType().Name} gave no JSON.");
+        JsonObject copy = TransactionInput.Copy(json);
+        // Refuses the types that cannot be sent as well, before anything is said about the difference.
+        if (TransactionShape.SendableType(copy).Name != expected)
+        {
+            throw XahauTransactionException.Rule(
+                "TransactionType", $"{transaction.GetType().Name} says it is {expected}, and its JSON says something else.");
+        }
+        return copy;
+    }
+
+    private XahauSignature SignAlone(JsonObject copy)
+    {
+        JsonObject prepared = Prepare(copy, PublicKey);
+        if (prepared["Account"]!.GetValue<string>() != Account)
+        {
+            throw XahauTransactionException.At(
+                XahauRefusalReason.OtherSigner,
+                "Account",
+                $"The transaction is of another account, and this wallet signs for {Account}. "
+                + $"To sign it as one of several signers, use {nameof(SignFor)}.");
+        }
+
+        string message = SigningRules.Encode(() => XahauBinary.EncodeForSigning(prepared));
+        // The bytes are 4 of a prefix and then the fields.
+        SigningRules.RequireSame(prepared, message[8..]);
+
+        void Add(string signature) => prepared["TxnSignature"] = signature;
+        Add(Placeholder());
+        SigningRules.RequireSize(XahauBinary.Encode(prepared));
+        Add(Signature(message));
+        return Finish(prepared);
+    }
+
+    private XahauSignature SignPart(JsonObject copy)
+    {
+        JsonObject prepared = Prepare(copy, string.Empty);
+        // STTx.cpp:417.
+        if (prepared["Account"]!.GetValue<string>() == Account)
+        {
+            throw XahauTransactionException.At(
+                XahauRefusalReason.OtherSigner,
+                "Account",
+                $"{Account} cannot be one of the signers of its own transaction. Use {nameof(Sign)}.");
+        }
+
+        string message = SigningRules.Encode(() => XahauBinary.EncodeForMultiSigning(prepared, Account));
+        // After the fields there are the 20 bytes of the signer.
+        SigningRules.RequireSame(prepared, message[8..^40]);
+
+        void Add(string signature) => prepared["Signers"] = new JsonArray(new JsonObject
+        {
+            ["Signer"] = new JsonObject
+            {
+                ["Account"] = Account,
+                ["SigningPubKey"] = PublicKey.ToUpperInvariant(),
+                ["TxnSignature"] = signature,
+            },
+        });
+        Add(Placeholder());
+        SigningRules.RequireSize(XahauBinary.Encode(prepared));
+        Add(Signature(message));
+        return Finish(prepared);
+    }
+
+    /// <summary>
+    /// As many bytes as the longest signature of the key. With it the size is known before the key, or a foreign signer, is
+    /// used. A secp256k1 signature is often a byte or two shorter.
+    /// </summary>
+    private string Placeholder() => new('0', 2 * CanonicalSignature.MaxLength(PublicKey));
+
+    /// <param name="copy">The transaction, already in JSON of our own.</param>
+    /// <param name="signingPubKey">What <c>SigningPubKey</c> becomes: the key, or empty with several signers.</param>
+    private JsonObject Prepare(JsonObject copy, string signingPubKey)
+    {
+        // First, so that somebody who signs a type that cannot be signed is told that and not something about a field.
+        TransactionShape.SendableType(copy);
+        foreach ((string name, string reason) in TransactionShape.Refused)
+        {
+            if (copy.ContainsKey(name))
+                throw XahauTransactionException.Field(name, reason);
+        }
+        foreach (string name in new[] { "TxnSignature", "Signers" })
+        {
+            if (copy.ContainsKey(name))
+            {
+                throw XahauTransactionException.At(
+                    XahauRefusalReason.AlreadySigned, name, "The transaction is signed already, and it is not signed again.");
+            }
+        }
+        if (copy["SigningPubKey"] is JsonNode given
+            && !(given is JsonValue value && value.TryGetValue(out string? key)
+                && (key.Length == 0 || string.Equals(key, signingPubKey, StringComparison.OrdinalIgnoreCase))))
+        {
+            throw XahauTransactionException.At(XahauRefusalReason.OtherSigner, "SigningPubKey", signingPubKey.Length == 0
+                ? "The field has to be empty when there are several signers."
+                : "The transaction names another key than the one of this wallet.");
+        }
+        copy["SigningPubKey"] = signingPubKey;
+        return SigningRules.Check(copy, Network);
+    }
+
+    private string Signature(string message)
+    {
+        byte[] bytes = Convert.FromHexString(message);
+        byte[] signature = _key.Sign(bytes);
+        // An external signer is foreign code, so its signature is not sure to fit.
+        if (!CanonicalSignature.Is(PublicKey, signature) || !LedgerKey.Verify(PublicKey, bytes, signature))
+        {
+            throw new InvalidOperationException(
+                "The signature that the key made does not fit its public key, or is not in the canonical form.");
+        }
+        return Convert.ToHexString(signature);
+    }
+
+    private static XahauSignature Finish(JsonObject transaction)
+    {
+        string blob = XahauBinary.Encode(transaction);
+        SigningRules.RequireSize(blob);
+        return new XahauSignature(blob, XahauBinary.TransactionHash(blob)!);
+    }
+
+    private static JsonObject ReadPart(string blob, string part)
+    {
+        JsonObject? fields = XahauBinary.DecodeTransaction(blob, out string? error);
+        // The error stays out: it can hold what is in the bytes.
+        if (fields is null || error is not null)
+            throw BadPart(string.Empty, $"{part} is not a whole transaction in hex.");
+        // Reading may take bytes that it does not write, and the signatures are verified over written ones.
+        if (!string.Equals(SigningRules.Encode(() => XahauBinary.Encode(fields)), blob, StringComparison.OrdinalIgnoreCase))
+            throw BadPart(string.Empty, $"{part} is not written as the node writes a transaction.");
+
+        JsonObject transaction = SigningRules.CheckDecoded(fields);
+        // STTx.cpp:384: one signature and several exclude each other.
+        if (transaction.ContainsKey("TxnSignature") || transaction["SigningPubKey"]!.GetValue<string>().Length > 0)
+            throw BadPart("TxnSignature", $"{part} is signed by one signer alone. Make it with {nameof(SignFor)}.");
+        if (transaction["Signers"] is not JsonArray { Count: > 0 })
+            throw BadPart("Signers", $"{part} has no signer.");
+        return transaction;
+    }
+
+    private static XahauTransactionException BadPart(string path, string problem)
+        => XahauTransactionException.At(XahauRefusalReason.Part, path, problem);
+
+    private static XahauTransactionException NotTheSame(JsonObject whole, JsonObject other, string part)
+    {
+        string name = whole.Select(member => member.Key).Union(other.Select(member => member.Key))
+            .First(member => !JsonNode.DeepEquals(whole[member], other[member]));
+        return BadPart(name, $"{part} is another transaction than the first part.");
+    }
+
+    private static void Verify(JsonObject transaction, TransactionFields signer, string account, string part)
+    {
+        if (account == transaction["Account"]!.GetValue<string>())
+            throw BadPart("Signers", $"{account} signed its own transaction in {part}.");
+        // STTx.cpp:407-422: the node begins with the account of zeros and takes only larger ones.
+        if (account == SigningRules.ZeroAccount)
+            throw BadPart("Signers", $"{account}, the account of zeros, is a signer in {part}.");
+
+        byte[] message = Convert.FromHexString(XahauBinary.EncodeForMultiSigning(transaction, account));
+        string publicKey = signer.Text("SigningPubKey");
+        byte[] signature = signer.Bytes("TxnSignature");
+        bool isRight;
+        try
+        {
+            isRight = LedgerKey.Verify(publicKey, message, signature);
+        }
+        catch (ArgumentException)
+        {
+            // Bytes that are no public key, or begin like one and are no point of the curve.
+            isRight = false;
+        }
+        if (!isRight)
+            throw BadPart("Signers", $"The signature of {account} in {part} is wrong.");
+        if (!CanonicalSignature.Is(publicKey, signature))
+            throw BadPart("Signers", $"The signature of {account} in {part} is not in the canonical form, and the node refuses it.");
+    }
+}

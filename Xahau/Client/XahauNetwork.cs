@@ -12,6 +12,9 @@ public sealed record XahauNetwork
     // Transactions of the networks up to here carry no NetworkID, so nothing in them would name the network.
     private const uint LastIdWithoutNetworkId = 1024;
 
+    // A node takes every signature in a transaction that names this network (STTx.cpp:339, Transactor.cpp:1098).
+    private const uint IdWithoutSignatures = 65535;
+
     private const uint MainnetId = 21337;
     private const uint TestnetId = 21338;
 
@@ -48,11 +51,11 @@ public sealed record XahauNetwork
     /// Xahau. Behind a gateway that drops this member a custom network cannot be used.
     /// </para>
     /// </remarks>
-    /// <param name="id">Its id, above 1024.</param>
+    /// <param name="id">Its id, above 1024 and not 65535.</param>
     /// <param name="isTest">Whether its X-addresses carry the flag "test".</param>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="id"/> is 1024 or less, 21337 or 21338. Transactions for ids up to 1024 do not name their network,
-    /// so one signed there could be sent to another.
+    /// <paramref name="id"/> is 1024 or less, 21337, 21338 or 65535. Transactions for ids up to 1024 do not name their network,
+    /// so one signed there could be sent to another. On a network with the id 65535 nodes check no signatures.
     /// </exception>
     public static XahauNetwork Custom(uint id, bool isTest) => id switch
     {
@@ -62,6 +65,8 @@ public sealed record XahauNetwork
             nameof(id), id, $"This is Xahau mainnet. Use {nameof(XahauNetwork)}.{nameof(Mainnet)}."),
         TestnetId => throw new ArgumentOutOfRangeException(
             nameof(id), id, $"This is the testnet of Xahau. Use {nameof(XahauNetwork)}.{nameof(Testnet)}."),
+        IdWithoutSignatures => throw new ArgumentOutOfRangeException(
+            nameof(id), id, "Nodes of the network 65535 check no signatures, so anybody could send for any account."),
         _ => new XahauNetwork(id, isTest),
     };
 

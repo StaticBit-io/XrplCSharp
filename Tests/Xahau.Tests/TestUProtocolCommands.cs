@@ -147,6 +147,21 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
+        public async Task TestUUpdate_ChangesNothingWhenTheLastFilesCannotTakeTheirPlace()
+        {
+            // A folder with the name of a file: writing beside it works, and only the rename fails, after others were done.
+            Directory.CreateDirectory(Path.Combine(_folder, "inner-objects.json"));
+
+            (int code, string errors) = await UpdateAsync(new FakeServers());
+
+            AssertRefused(code, errors, "failed");
+            Assert.IsFalse(File.Exists(Path.Combine(_folder, "transactions.json")));
+            CollectionAssert.AreEquivalent(
+                new[] { DefinitionsFile, SourceFile },
+                Directory.GetFiles(_folder, "*", SearchOption.AllDirectories));
+        }
+
+        [TestMethod]
         [Timeout(60_000)]
         public async Task TestUDownload_EndsWhenTheBinaryStopsArriving()
         {

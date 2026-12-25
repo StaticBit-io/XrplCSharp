@@ -848,7 +848,7 @@ namespace Xahau.Tests
             Assert.IsFalse(XahauNetwork.Mainnet.IsTest);
             Assert.AreEqual(21338u, XahauNetwork.Testnet.Id);
             Assert.IsTrue(XahauNetwork.Testnet.IsTest);
-            foreach (uint id in new uint[] { 0, 1, 1024, 21337, 21338 })
+            foreach (uint id in new uint[] { 0, 1, 1024, 21337, 21338, 65535 })
             {
                 Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => XahauNetwork.Custom(id, isTest: true));
                 Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => XahauNetwork.Custom(id, isTest: false));
