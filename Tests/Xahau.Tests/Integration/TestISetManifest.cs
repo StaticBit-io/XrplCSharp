@@ -35,11 +35,12 @@ namespace Xahau.Tests.Integration
             await FundAsync(client, master);
             string manifest = TestManifests.Make(master, signing, 1, "example.com");
 
-            XahauSubmitResult result = await ManifestRelay.SubmitAndWait(client, manifest, Limit, default).WaitAsync(Limit);
+            XahauTransactionOutcome outcome = await RelayAsync(client, manifest);
 
-            Assert.AreEqual("tesSUCCESS", result.EngineResult);
+            Assert.AreEqual(SubmitOutcome.Succeeded, outcome.Outcome);
+            string hash = outcome.Transaction.Hash!;
             SetManifestResponse read = (SetManifestResponse)(await CallAsync<XahauTransactionResponse>(
-                client, new TxRequest { Transaction = result.Hash })).Result;
+                client, new TxRequest { Transaction = hash })).Result;
             Assert.AreEqual(1u, read.Manifest!.Sequence);
             Assert.AreEqual(master.DerivedAddress, read.Account);
             Assert.IsTrue(read.Fee!.TryGetDrops(out long fee));
@@ -58,9 +59,9 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(Funds - fee, balance, "The account of the master key pays.");
 
             // The same manifest is the same transaction: it is not paid for twice.
-            XahauSubmitResult again = await ManifestRelay.SubmitAndWait(client, manifest, Limit, default).WaitAsync(Limit);
-            Assert.AreEqual(result.Hash, again.Hash);
-            Assert.AreEqual("tesSUCCESS", again.EngineResult);
+            XahauTransactionOutcome again = await RelayAsync(client, manifest);
+            Assert.AreEqual(hash, again.Transaction.Hash);
+            Assert.AreEqual(SubmitOutcome.Succeeded, again.Outcome);
             Assert.AreEqual(account.Balance, (await RootAsync(client, master)).Balance);
         }
 
@@ -131,7 +132,7 @@ namespace Xahau.Tests.Integration
             // None of them cost anything, and the one form is taken.
             Assert.IsTrue((await RootAsync(client, master)).Balance!.TryGetDrops(out long balance));
             Assert.AreEqual(Funds, balance);
-            Assert.AreEqual("tesSUCCESS", (await RelayAsync(client, manifest)).EngineResult);
+            Assert.AreEqual(SubmitOutcome.Succeeded, (await RelayAsync(client, manifest)).Outcome);
         }
 
         private static async Task FundAsync(XahauClient client, LedgerKey master)
@@ -145,7 +146,7 @@ namespace Xahau.Tests.Integration
             });
         }
 
-        private static Task<XahauSubmitResult> RelayAsync(XahauClient client, string manifest)
+        private static Task<XahauTransactionOutcome> RelayAsync(XahauClient client, string manifest)
             => ManifestRelay.SubmitAndWait(client, manifest, Limit, default).WaitAsync(Limit);
 
         private static async Task<string> AnswerAsync(XahauClient client, string manifest)

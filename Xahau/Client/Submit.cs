@@ -463,15 +463,13 @@ public static class XahauSubmit
     /// The same for a transaction without a <c>LastLedgerSequence</c>: it ends with a validated ledger, or with no proof of
     /// anything. Only a <c>SetManifest</c> comes this way.
     /// </summary>
-    internal static async Task<XahauSubmitResult> SubmitAndWaitWithoutEndAsync(
+    internal static async Task<XahauTransactionOutcome> SubmitAndWaitWithoutEndAsync(
         IXahauClient client, string blob, TimeSpan interval, CancellationToken cancellationToken)
     {
         Sent sent = await SendAsync(client, blob, failHard: false, needsEnd: false, cancellationToken).ConfigureAwait(false);
-        XahauTransactionOutcome outcome = await new OutcomeWait(
+        return await new OutcomeWait(
             client, sent.Pending, sent.Result?.EngineResult, sent.Cause, sent.Next, refusal: null, interval, TimeProvider.System,
             cancellationToken).RunAsync().ConfigureAwait(false);
-        XahauPendingTransaction applied = sent.Pending with { WasSeen = true, SeenInLedger = outcome.Transaction.LedgerIndex };
-        return new XahauSubmitResult(applied, outcome.Transaction.Result!, sent.Result?.Response ?? new SubmitResponse());
     }
 
     /// <summary>Whether the result says that the transaction, its <c>Sequence</c> or its ticket was used already.</summary>

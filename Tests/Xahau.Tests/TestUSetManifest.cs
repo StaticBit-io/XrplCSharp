@@ -245,12 +245,11 @@ namespace Xahau.Tests
             await using LedgerNode node = await Node("tesSUCCESS").ConnectAsync();
             node.AppliedIn = LedgerNode.Before + 2;
 
-            XahauSubmitResult result = await RelayAsync(node);
+            XahauTransactionOutcome outcome = await RelayAsync(node);
 
-            Assert.AreEqual("tesSUCCESS", result.EngineResult);
-            Assert.AreEqual(ManifestRelay.Build(Text(), XahauNetwork.Mainnet, BaseFee).Hash, result.Hash);
-            Assert.AreEqual(LedgerNode.Before + 2, result.Pending.SeenInLedger);
-            Assert.IsNull(result.Pending.LastLedgerSequence);
+            Assert.AreEqual(SubmitOutcome.Succeeded, outcome.Outcome);
+            Assert.AreEqual(ManifestRelay.Build(Text(), XahauNetwork.Mainnet, BaseFee).Hash, outcome.Transaction.Hash);
+            Assert.AreEqual(LedgerNode.Before + 2, outcome.Transaction.LedgerIndex);
             Assert.AreEqual(Built(), node.Sent("submit")["tx_blob"]!.GetValue<string>());
         }
 
@@ -265,10 +264,10 @@ namespace Xahau.Tests
             await using LedgerNode node = await Node(answer).ConnectAsync();
             node.AppliedIn = LedgerNode.Before + 3;
 
-            XahauSubmitResult result = await RelayAsync(node);
+            XahauTransactionOutcome outcome = await RelayAsync(node);
 
-            Assert.AreEqual("tesSUCCESS", result.EngineResult);
-            Assert.AreEqual(answer, result.Response.EngineResult);
+            Assert.AreEqual(SubmitOutcome.Succeeded, outcome.Outcome);
+            Assert.AreEqual(1, node.Count("submit"));
         }
 
         [TestMethod]
@@ -276,7 +275,8 @@ namespace Xahau.Tests
         [DataRow("terINSUF_FEE_B", "master key")]
         [DataRow("tefPAST_MANIFEST_SEQ", "higher number")]
         [DataRow("tefREVOKED_MANIFEST", "revocation")]
-        [DataRow("tefMANIFEST_KEY_IN_USE", "new signing key")]
+        [DataRow("tefMANIFEST_KEY_IN_USE", "clash of the master key")]
+        [DataRow("telINSUF_FEE_P", "hooks")]
         [DataRow("temMALFORMED", "not final")]
         [DataRow("tesSUCCESS", "")]
         public async Task TestUSubmitAndWait_EndsAsUnknownWhenTheTimeIsOver(string answer, string says)
@@ -298,10 +298,9 @@ namespace Xahau.Tests
             node.AppliedIn = LedgerNode.Before + 2;
             node.OnSubmit = (session, request) => session.FailAsync(request, "tooBusy");
 
-            XahauSubmitResult result = await RelayAsync(node);
+            XahauTransactionOutcome outcome = await RelayAsync(node);
 
-            Assert.AreEqual("tesSUCCESS", result.EngineResult);
-            Assert.IsNull(result.Response.EngineResult);
+            Assert.AreEqual(SubmitOutcome.Succeeded, outcome.Outcome);
         }
 
         [TestMethod]
@@ -310,11 +309,26 @@ namespace Xahau.Tests
             await using LedgerNode node = await Node("tecDIR_FULL").ConnectAsync();
             node.AppliedIn = LedgerNode.Before + 2;
             node.FinalResult = "tecDIR_FULL";
+            Func<NodeSession, NodeRequest, Task<bool>> fee = node.Intercept!;
+            node.Intercept = async (session, request) =>
+            {
+                if (request.Command != "tx")
+                    return await fee(session, request);
+                string hash = JsonNode.Parse(request.Text)!["transaction"]!.GetValue<string>();
+                await session.AnswerAsync(request, $$$"""
+                    {"tx_json":{"TransactionType":"SetManifest","Fee":"2650","Sequence":0},"hash":"{{{hash}}}",
+                     "ledger_index":{{{LedgerNode.Before + 2}}},"meta":{"TransactionResult":"tecDIR_FULL",{{{LedgerNode.Metadata}}}},
+                     "validated":true}
+                    """);
+                return true;
+            };
 
             XahauTransactionFailedException failed =
                 await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(() => RelayAsync(node));
 
             Assert.AreEqual("tecDIR_FULL", failed.EngineResult);
+            StringAssert.Contains(failed.Message, "fee of");
+            Assert.IsFalse(failed.Message.Contains("is used up", StringComparison.Ordinal), failed.Message);
         }
 
         [TestMethod]
@@ -397,7 +411,7 @@ namespace Xahau.Tests
             return node;
         }
 
-        private static Task<XahauSubmitResult> RelayAsync(LedgerNode node, TimeSpan? timeout = null)
+        private static Task<XahauTransactionOutcome> RelayAsync(LedgerNode node, TimeSpan? timeout = null)
             => ManifestRelay.SubmitAndWaitAsync(
                 node.Client, Text(), timeout ?? Observed<int>.Limit, TimeSpan.FromMilliseconds(20), default)
                 .WaitAsync(Observed<int>.Limit);

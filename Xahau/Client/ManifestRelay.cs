@@ -104,12 +104,7 @@ public static partial class ManifestRelay
     /// <param name="manifestBase64">The manifest, as for <see cref="Build"/>.</param>
     /// <param name="timeout">The longest time for all of it, or <see cref="Timeout.InfiniteTimeSpan"/>.</param>
     /// <param name="cancellationToken">Gives up. If it was sent by then, it can still be applied.</param>
-    /// <returns>
-    /// The transaction, which is in a validated ledger. <see cref="XahauSubmitResult.EngineResult"/> is its result in that ledger,
-    /// <c>tesSUCCESS</c>, and <see cref="XahauPendingTransaction.SeenInLedger"/> names the ledger.
-    /// <see cref="XahauSubmitResult.Response"/> is what the node had answered to the submission; all its members are null when that
-    /// answer was lost.
-    /// </returns>
+    /// <returns>The outcome and the transaction as the validated ledger has it.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The time is not above zero.</exception>
     /// <exception cref="XahauTransactionException">The text is no manifest that the node takes. Nothing was sent.</exception>
@@ -120,15 +115,16 @@ public static partial class ManifestRelay
     /// <exception cref="XahauTransactionFailedException">It is in a validated ledger with a <c>tec</c> result.</exception>
     /// <exception cref="XahauOutcomeUnknownException">
     /// The time was over, or reading failed. It may have been applied or can still be, and that is no failure.
-    /// <see cref="XahauSubmit.WaitForOutcome"/> takes up the wait.
+    /// <see cref="XahauSubmit.WaitForOutcome"/> takes up the wait. For this transaction it has no end of its own, because there is
+    /// no <c>LastLedgerSequence</c>: give it a cancellation token with a limit.
     /// </exception>
     /// <exception cref="XahauWaitCanceledException">Cancelled when it may have been submitted.</exception>
     /// <exception cref="OperationCanceledException">Cancelled before anything was submitted.</exception>
-    public static Task<XahauSubmitResult> SubmitAndWait(
+    public static Task<XahauTransactionOutcome> SubmitAndWait(
         IXahauClient client, string manifestBase64, TimeSpan timeout, CancellationToken cancellationToken)
         => SubmitAndWaitAsync(client, manifestBase64, timeout, XahauSubmit.PollInterval, cancellationToken);
 
-    internal static async Task<XahauSubmitResult> SubmitAndWaitAsync(
+    internal static async Task<XahauTransactionOutcome> SubmitAndWaitAsync(
         IXahauClient client, string manifestBase64, TimeSpan timeout, TimeSpan interval, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(client);
@@ -193,11 +189,14 @@ public static partial class ManifestRelay
                 "No manifest of this key can be published any more."),
             "tefMANIFEST_KEY_IN_USE" => (
                 "A key of the manifest is in use already, by another account or by the current manifest of this one.",
-                "Make a manifest with a new signing key."),
+                "A clash of the signing key is solved by a manifest with a new one. A clash of the master key, the only key of a "
+                + "revocation, is not: the manifest of another account signs with it and has to name another key first."),
             "tefALREADY" => ("The node has this transaction already.", "Find out what became of it."),
             "telINSUF_FEE_P" => (
-                "The node is loaded and asks for more than the fee of a manifest, which cannot be raised.",
-                later),
+                "The node asks for more than the fee of a manifest, which cannot be raised: it is loaded, or the hooks that the "
+                + "transaction sets off, such as those of the account of the master key, cost more.",
+                $"After load has passed, {later.ToLowerInvariant()} Against the cost of hooks that does not help: they have to "
+                + "be changed or removed."),
             "telMANIFEST_FEE_MISMATCH" => ("The base fee of the network is another one.", "Ask for it again."),
             _ when result.StartsWith("tec", StringComparison.Ordinal) => (
                 null, "The result can still change. If it stays, the fee is taken and nothing else happens."),
