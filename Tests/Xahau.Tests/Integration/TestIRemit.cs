@@ -213,6 +213,16 @@ namespace Xahau.Tests.Integration
             await SendAsync(client, sender, remit with { DestinationTag = 1 });
             Assert.AreEqual(1m, await HeldAsync(client, receiver, issuer), "A new line in spite of the setting.");
 
+            // Neither does the limit of a line that is there.
+            await SendAsync(client, receiver, new TrustSet { Account = receiver.Address, LimitAmount = Usd(issuer, "2") });
+            await SendAsync(
+                client, sender, remit with { DestinationTag = 1, Amounts = [new AmountEntry { Amount = Usd(issuer, "5") }] });
+            RippleStateEntry small = (await LineAsync(client, receiver, issuer))!;
+            XahauAmount limit = small.LowLimit!.Issuer == receiver.Address ? small.LowLimit : small.HighLimit!;
+            Assert.IsTrue(limit.TryGetDecimal(out decimal most));
+            Assert.AreEqual(2m, most);
+            Assert.AreEqual(6m, await HeldAsync(client, receiver, issuer));
+
             await SendAsync(client, sender, new Remit
             {
                 Account = sender.Address,

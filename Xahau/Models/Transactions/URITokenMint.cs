@@ -16,6 +16,10 @@ namespace Xahau.Models.Transactions;
 /// the new transaction gives it.
 /// </para>
 /// <para>
+/// <b>Minting cannot be undone for the account.</b> From the first token on the ledger does not let it be deleted, also after
+/// every token is burned. <c>AccountDelete</c> is not enabled on the main network at present; the mark stays all the same.
+/// </para>
+/// <para>
 /// <b>If you buy tokens:</b> anybody can mint a token with the URI of another one. It is a different token with a different
 /// id, and only <see cref="Ledger.URITokenEntry.Issuer"/> tells them apart.
 /// </para>

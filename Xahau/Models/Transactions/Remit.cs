@@ -31,16 +31,17 @@ namespace Xahau.Models.Transactions;
 /// partial payments, paths or exchange: the sender has to hold what he sends.
 /// </para>
 /// <para>
-/// <b>Tokens of a third account</b> move as in a <see cref="Payment"/>: the issuer has to let them ripple, usually with
-/// <see cref="AccountSetAsfFlag.asfDefaultRipple"/> set before the trust lines were made, or the result is
-/// <c>tecPATH_DRY</c>; a freeze and a missing authorization stop them too.
+/// <b>Tokens of a third account</b> move only if its issuer lets them: NoRipple on his side of the line of the sender or of
+/// the receiver gives <c>tecPATH_DRY</c>. <see cref="AccountSetAsfFlag.asfDefaultRipple"/>, set before the lines are made,
+/// keeps it off them. A freeze and a missing authorization stop the tokens too.
 /// </para>
 /// <para>
 /// <b>What the receiver can do.</b> The node refuses the whole transaction when the receiver has set
 /// <see cref="AccountSetAsfFlag.asfDisallowIncomingRemit"/>, has <see cref="AccountSetAsfFlag.asfDepositAuth"/> without a
 /// <see cref="DepositPreauth"/> for the sender, asks for a <see cref="DestinationTag"/> that is missing, or has a hook that
-/// refuses it. Nothing else protects him: a token arrives on a new trust line with the limit 0 although he never asked for it,
-/// also when he has set <see cref="AccountSetAsfFlag.asfDisallowIncomingTrustline"/>.
+/// refuses it. <b>His trust lines do not protect him.</b> The limit of a line does not hold back a <c>Remit</c>: more than the
+/// limit arrives on a line that he has, and without a line a new one with the limit 0 is made, also when he has set
+/// <see cref="AccountSetAsfFlag.asfDisallowIncomingTrustline"/>.
 /// </para>
 /// <para>A <c>Remit</c> with none of the three things to hand over creates the account, or else only calls hooks.</para>
 /// </remarks>
@@ -52,8 +53,8 @@ public sealed record Remit : XahauTransaction
     public required string Destination { get; init; }
 
     /// <summary>
-    /// The amounts to send, up to 32, one for each asset, each above zero. XAH in it is all that a new account gets to spend:
-    /// the reserves only cover what was created.
+    /// The amounts to send, up to 32, one for each asset, each above zero. XAH in it is all that a new account can spend at
+    /// once: the reserves cover what was created, and become the receiver's to spend when he gives that object up.
     /// </summary>
     [WrappedList("AmountEntry")]
     public IReadOnlyList<AmountEntry>? Amounts { get; init; }
@@ -68,7 +69,8 @@ public sealed record Remit : XahauTransaction
     /// <summary>
     /// A URI token to mint for the destination, with the sender as its issuer. The node refuses it with <c>tecDUPLICATE</c>
     /// while a token of the sender with this URI exists. Its id is
-    /// <see cref="Utils.LedgerIds.UriToken"/> of the sender and the bytes of the URI.
+    /// <see cref="Utils.LedgerIds.UriToken"/> of the classic address of the sender and the bytes of the URI.
+    /// <b>Minting cannot be undone for the sender's account</b>: it can never be deleted, also after the token is burned.
     /// </summary>
     public MintURIToken? MintURIToken { get; init; }
 
