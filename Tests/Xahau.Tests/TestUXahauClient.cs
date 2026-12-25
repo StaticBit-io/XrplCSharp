@@ -325,8 +325,8 @@ namespace Xahau.Tests
 
             client.Dispose();
 
-            await Assert.ThrowsAsync<Exception>(() => Within(connecting));
-            await Assert.ThrowsAsync<Exception>(() => Within(waiting));
+            await Assert.ThrowsExactlyAsync<ClientDisconnectedException>(() => Within(connecting));
+            await Assert.ThrowsExactlyAsync<ClientDisconnectedException>(() => Within(waiting));
             await Within(session.Left.Task);
             AssertIsOnlyServerInfo(session);
         }
@@ -594,6 +594,35 @@ namespace Xahau.Tests
                 () => Within(client.Request<JsonElement>("fee")));
 
             StringAssert.Contains(error.Message, error.Error == "slow" ? "slow - 429" : "429");
+        }
+
+        /// <summary>
+        /// The node has carried the request out, whatever else the answer holds. "Refused" would make somebody send a
+        /// transaction again; without a readable answer the outcome is unknown, and that is what a timeout says.
+        /// </summary>
+        [TestMethod]
+        [DataRow("\"error\":false")]
+        [DataRow("\"error_message\":7")]
+        [DataRow("\"error\":\"text\",\"error_exception\":{}")]
+        public async Task TestUSuccessWithAnError_IsNoRefusal(string members)
+        {
+            using ScriptedNode node = Node(TestnetInfo, (session, request) => session.SendAsync(
+                $"{{\"id\":\"{request.Id}\",\"status\":\"success\",{members},\"result\":{{\"applied\":true}}}}"));
+            TransportOptions options = Quick();
+            options.RequestTimeout = TimeSpan.FromSeconds(2);
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, options);
+            Observed<string> errors = new();
+            client.OnError += (_, code, _, data) =>
+            {
+                errors.Add($"{code}|{data}");
+                return Task.CompletedTask;
+            };
+            await Within(client.Connect());
+
+            await Assert.ThrowsExactlyAsync<global::Xrpl.Client.Exceptions.TimeoutException>(
+                () => Within(client.Request<JsonElement>("submit")));
+
+            StringAssert.StartsWith(await errors.WaitAsync(_ => true), "badMessage|");
         }
 
         /// <summary>A gateway in front of a node reports in its own shape, without an id or a type.</summary>
