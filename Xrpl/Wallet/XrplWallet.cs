@@ -13,6 +13,7 @@ using System.Threading;
 
 using Xrpl.AddressCodec;
 using Xrpl.BinaryCodec;
+using Xrpl.Client;
 using Xrpl.Client.Exceptions;
 using Xrpl.Client.Json;
 using Xrpl.Core;
@@ -572,9 +573,13 @@ namespace Xrpl.Wallet
         }
 
         /// <summary>
-        /// Refuses a transaction whose memos a node would refuse locally, before it is signed.
+        /// Refuses a transaction for Xahau, and one whose memos a node would refuse locally, before it is signed.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// A signature for Xahau would be valid there, because both networks use the same keys, while the fields
+        /// under it are written with the codes of the XRP Ledger.
+        /// </para>
         /// <para>
         /// A memo past the limit fails rippled's <c>passesLocalChecks</c>: the transaction is not
         /// relayed, reaches no ledger and costs no fee - but the consumer has by then built,
@@ -590,8 +595,9 @@ namespace Xrpl.Wallet
         /// these, so guarding the four dictionary ones covers every way in.
         /// </para>
         /// </remarks>
-        private static void GuardMemos(Dictionary<string, object> transaction)
+        private static void Guard(Dictionary<string, object> transaction)
         {
+            ForeignNetwork.ThrowIfForeign(transaction);
             transaction.TryGetValue("Memos", out object memos);
             MemoRules.Validate(memos);
         }
@@ -616,7 +622,7 @@ namespace Xrpl.Wallet
             string? signingFor,
             SignatureRole role)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
 
             if (role is SignatureRole.Sponsor)
                 return multisign ? SignMulti(transaction, NormalizeClassic(signingFor), role) : SignAsSponsor(transaction);
@@ -648,7 +654,7 @@ namespace Xrpl.Wallet
         /// </exception>
         public SignatureResult Sign(Dictionary<string, object> transaction, bool multisign = false, string? signingFor = null)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
             return SignRouted(transaction, multisign, signingFor, null);
         }
 
@@ -905,7 +911,7 @@ namespace Xrpl.Wallet
         }
         public SignatureResult SignAsBatchPart(Dictionary<string, object> transaction, bool multisign, string? signingFor)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
             VerifyBatchSubmitter(transaction, signingFor, false);
 
             // 1) Normalise the input into a JsonObject
@@ -1261,6 +1267,7 @@ namespace Xrpl.Wallet
 
         public string ComputeSignature(Dictionary<string, object> transaction, string privateKey, string? signAs = null)
         {
+            ForeignNetwork.ThrowIfForeign(transaction);
             string encoded = XrplBinaryCodec.EncodeForSigning(transaction);
             return XrplKeypairs.Sign(AddressCodec.Utils.FromHex(encoded), privateKey);
         }
@@ -1307,7 +1314,7 @@ namespace Xrpl.Wallet
         /// </summary>
         public SignatureResult SignAsLoanCounterparty(Dictionary<string, object> transaction)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
 
             JsonObject tx = JsonNode.Parse(JsonSerializer.Serialize(transaction, XrplJsonOptions.Default))?.AsObject()
                 ?? throw new ValidationException("Failed to serialize transaction to JSON");
@@ -1374,7 +1381,7 @@ namespace Xrpl.Wallet
         /// </summary>
         public SignatureResult SignAsSponsor(Dictionary<string, object> transaction)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
 
             JsonObject tx = JsonNode.Parse(JsonSerializer.Serialize(transaction, XrplJsonOptions.Default))?.AsObject()
                 ?? throw new ValidationException("Failed to serialize transaction to JSON");
@@ -1414,6 +1421,7 @@ namespace Xrpl.Wallet
             if (txBlobs.Length == 1)
             {
                 var single = txBlobs[0];
+                ForeignNetwork.ThrowIfForeignBlob(single);
                 return new SignatureResult(single, HashLedger.HashSignedTx(single));
             }
 
@@ -1433,6 +1441,7 @@ namespace Xrpl.Wallet
             var decoded = txBlobs.Select(DecodeToObject).ToList();
             foreach (var o in decoded)
             {
+                ForeignNetwork.ThrowIfForeign(o);
                 var tt = o["TransactionType"]?.GetValue<string>();
                 if (!string.Equals(tt, "Batch", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("All blobs must be Batch transactions.");

@@ -14,7 +14,9 @@ public sealed class SetManifestResponse : XahauTransactionResponse
 /// <summary>A validator's statement of which key signs for its master key (<c>Manifest.cpp</c>).</summary>
 public sealed class Manifest
 {
-    /// <summary>The version of the form; absent means 0, the only one the node takes.</summary>
+    /// <summary>
+    /// The version of the form; absent means 0, the only one. A node takes no new manifest that has the field, not even with 0.
+    /// </summary>
     public ushort? Version { get; init; }
 
     /// <summary>

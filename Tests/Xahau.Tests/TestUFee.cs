@@ -208,6 +208,34 @@ namespace Xahau.Tests
             Assert.AreEqual("server_info,ledger_current,fee", setup.Session.Commands);
         }
 
+        [TestMethod]
+        [DataRow(4u)]
+        [DataRow(200u)]
+        public async Task TestULastLedgerDistance_CanBeChosen(uint distance)
+        {
+            await using Setup setup = await Setup.CreateAsync();
+            AutofillOptions options = Signed with { LastLedgerDistance = distance };
+
+            JsonObject filled = await setup.Client.Autofill(Make("Payment", Payment), options);
+            JsonObject given = await setup.Client.Autofill(Make("Payment", Payment + ",\"LastLedgerSequence\":950"), options);
+
+            Assert.AreEqual(OpenLedger + distance, filled["LastLedgerSequence"]!.GetValue<uint>());
+            Assert.AreEqual(950u, given["LastLedgerSequence"]!.GetValue<uint>(), "what the transaction has stays");
+        }
+
+        /// <summary>The queue of the node needs a few ledgers, and a proof needs all of them to be still there.</summary>
+        [TestMethod]
+        [DataRow(0u)]
+        [DataRow(3u)]
+        [DataRow(201u)]
+        [DataRow(uint.MaxValue)]
+        public void TestULastLedgerDistance_HasLimits(uint distance)
+        {
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => Signed with { LastLedgerDistance = distance });
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(
+                () => XahauSubmitOptions.WithoutRecord with { LastLedgerDistance = distance });
+        }
+
         /// <summary>The fee is that of the transaction as it was at the start. Nothing is signed or sent for the changed one.</summary>
         [TestMethod]
         public async Task TestUTypedTransactionChangedMeanwhile_IsNotPassedOn()
@@ -230,7 +258,7 @@ namespace Xahau.Tests
 
             // Submit reads the object once, so what it signs is what was priced.
             string amount = content["Amount"]!.GetValue<string>();
-            await node.Client.Submit(payment, new XahauWallet(Key, XahauNetwork.Mainnet)).WaitAsync(Observed<int>.Limit);
+            await node.Client.Submit(payment, new XahauWallet(Key, XahauNetwork.Mainnet), XahauSubmitOptions.WithoutRecord).WaitAsync(Observed<int>.Limit);
             string sent = node.Sent("submit")["tx_blob"]!.GetValue<string>();
             Assert.AreEqual(amount, XahauBinary.Decode(sent, out _)!["Amount"]!.GetValue<string>());
             Assert.AreEqual(amount + "0", content["Amount"]!.GetValue<string>());

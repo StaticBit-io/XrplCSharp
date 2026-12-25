@@ -32,8 +32,7 @@ namespace Xahau.Tests
         /// <summary>The types a user can sign that have no class yet. The change that adds one removes the type here.</summary>
         private const string WithoutClass =
             """
-            PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
-            Import ClaimReward CronSet SetRemarks
+            Import
             """;
 
         /// <summary>The fields of every transaction that the classes do not offer, with the reason.</summary>
@@ -59,6 +58,7 @@ namespace Xahau.Tests
         {
             ["Payment.CredentialIDs"] = "amendment Credentials",
             ["EscrowFinish.CredentialIDs"] = "amendment Credentials",
+            ["PaymentChannelClaim.CredentialIDs"] = "amendment Credentials",
             ["DepositPreauth.AuthorizeCredentials"] = "amendment Credentials",
             ["DepositPreauth.UnauthorizeCredentials"] = "amendment Credentials",
             ["Clawback.Holder"] = "amendment MPTokensV1",

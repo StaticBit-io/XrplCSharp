@@ -181,7 +181,7 @@ namespace Xahau.Tests
             string blob = SignPrivate("\"Sequence\":0,\"Time\":\"0000000BA43B7400\"");
             await using LedgerNode node = await new LedgerNode(Private).ConnectAsync();
 
-            foreach (Func<Task> submit in new Func<Task>[] { () => node.Client.Submit(blob), () => WaitAsync(node, blob) })
+            foreach (Func<Task> submit in new Func<Task>[] { () => node.Client.Submit(blob, XahauSubmitOptions.WithoutRecord), () => WaitAsync(node, blob) })
             {
                 XahauTransactionException refused =
                     await Assert.ThrowsExactlyAsync<XahauTransactionException>(() => submit().WaitAsync(Observed<int>.Limit));
@@ -490,10 +490,11 @@ namespace Xahau.Tests
                 OnSubmit = (_, _) => cancelling.CancelAsync(),
             }.ConnectAsync();
 
-            XahauWaitCanceledException cancelled = await Assert.ThrowsExactlyAsync<XahauWaitCanceledException>(
-                () => wait ? WaitAsync(node, token: cancelling.Token) : (Task)node.Client.Submit(Blob, cancellationToken: cancelling.Token));
+            XahauOutcomeUnknownException cancelled = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
+                () => wait ? WaitAsync(node, token: cancelling.Token) : (Task)node.Client.Submit(Blob, XahauSubmitOptions.WithoutRecord, cancelling.Token));
 
-            Assert.AreEqual(cancelling.Token, cancelled.CancellationToken);
+            Assert.IsInstanceOfType<OperationCanceledException>(cancelled.InnerException);
+            Assert.IsNull(cancelled.PreliminaryResult);
             Assert.AreEqual(Pending(), cancelled.Pending);
         }
 
@@ -510,7 +511,7 @@ namespace Xahau.Tests
             };
             await node.ConnectAsync();
 
-            XahauWaitCanceledException cancelled = await Assert.ThrowsExactlyAsync<XahauWaitCanceledException>(
+            XahauOutcomeUnknownException cancelled = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
                 () => WaitAsync(node, token: cancelling.Token));
 
             Assert.AreEqual("telINSUF_FEE_P", cancelled.PreliminaryResult);
@@ -529,10 +530,9 @@ namespace Xahau.Tests
             };
             await node.ConnectAsync();
 
-            OperationCanceledException cancelled = await Assert.ThrowsAsync<OperationCanceledException>(
-                () => WaitAsync(node, token: cancelling.Token));
+            // Not the exception for an unknown outcome.
+            await Assert.ThrowsAsync<OperationCanceledException>(() => WaitAsync(node, token: cancelling.Token));
 
-            Assert.IsNotInstanceOfType<XahauWaitCanceledException>(cancelled);
             await node.Client.Request<JsonNode>("ping").WaitAsync(Observed<int>.Limit);
             Assert.AreEqual(0, node.Count("submit"));
         }
@@ -1213,7 +1213,7 @@ namespace Xahau.Tests
             Assert.AreEqual("LastLedgerSequence", refused.Path);
             await node.AssertNothingArrivedAsync();
 
-            XahauSubmitResult result = await node.Client.Submit(blob).WaitAsync(Observed<int>.Limit);
+            XahauSubmitResult result = await node.Client.Submit(blob, XahauSubmitOptions.WithoutRecord).WaitAsync(Observed<int>.Limit);
             Assert.IsNull(result.Pending.LastLedgerSequence);
 
             // It never expires: the wait ends when the transaction is there.
@@ -1271,11 +1271,11 @@ namespace Xahau.Tests
                 ["Amount"] = "5",
             };
 
-            XahauSubmitResult alone = await node.Client.Submit(payment, wallet).WaitAsync(Observed<int>.Limit);
+            XahauSubmitResult alone = await node.Client.Submit(payment, wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Observed<int>.Limit);
             JsonObject sent = XahauBinary.Decode(node.Sent("submit")["tx_blob"]!.GetValue<string>(), out _)!;
             node.Hash = null;
             await node.Client.SubmitMultisigned(
-                payment, keys.Select(key => new XahauWallet(key, XahauNetwork.Mainnet)).ToArray()).WaitAsync(Observed<int>.Limit);
+                payment, keys.Select(key => new XahauWallet(key, XahauNetwork.Mainnet)).ToArray(), XahauSubmitOptions.WithoutRecord).WaitAsync(Observed<int>.Limit);
             JsonObject together = XahauBinary.Decode(node.Sent("submit")["tx_blob"]!.GetValue<string>(), out _)!;
 
             Assert.AreEqual(XahauBinary.TransactionHash(XahauBinary.Encode(sent)), alone.Hash);
@@ -1294,7 +1294,7 @@ namespace Xahau.Tests
             await using LedgerNode node = await Mainnet("tesSUCCESS").ConnectAsync();
             Restless payment = new();
 
-            await node.Client.Submit(payment, Wallet()).WaitAsync(Observed<int>.Limit);
+            await node.Client.Submit(payment, Wallet(), XahauSubmitOptions.WithoutRecord).WaitAsync(Observed<int>.Limit);
 
             JsonObject sent = XahauBinary.Decode(node.Sent("submit")["tx_blob"]!.GetValue<string>(), out _)!;
             Assert.AreEqual("1", sent["Amount"]!.GetValue<string>());
@@ -1308,15 +1308,15 @@ namespace Xahau.Tests
             XahauWallet wallet = new(Key, XahauNetwork.Mainnet);
             JsonObject payment = new();
 
-            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => ((IXahauClient)null!).Submit(Blob));
-            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => node.Client.Submit((string)null!));
-            Assert.ThrowsExactly<ArgumentNullException>(() => { _ = node.Client.Submit((XahauSignature)null!); });
-            Assert.ThrowsExactly<ArgumentException>(() => { _ = node.Client.SubmitAndWait(new XahauSignature(Blob, OtherHash)); });
-            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => node.Client.Submit(payment, null!));
-            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => node.Client.SubmitAndWait((JsonObject)null!, wallet));
-            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => node.Client.SubmitMultisigned(payment, null!));
+            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => ((IXahauClient)null!).Submit(Blob, XahauSubmitOptions.WithoutRecord));
+            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => node.Client.Submit((string)null!, XahauSubmitOptions.WithoutRecord));
+            Assert.ThrowsExactly<ArgumentNullException>(() => { _ = node.Client.Submit((XahauSignature)null!, XahauSubmitOptions.WithoutRecord); });
+            Assert.ThrowsExactly<ArgumentException>(() => { _ = node.Client.SubmitAndWait(new XahauSignature(Blob, OtherHash), XahauSubmitOptions.WithoutRecord); });
+            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => node.Client.Submit(payment, null!, XahauSubmitOptions.WithoutRecord));
+            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => node.Client.SubmitAndWait((JsonObject)null!, wallet, XahauSubmitOptions.WithoutRecord));
+            await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => node.Client.SubmitMultisigned(payment, null!, XahauSubmitOptions.WithoutRecord));
             await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(
-                () => node.Client.SubmitMultisigned(payment, Array.Empty<XahauWallet>()));
+                () => node.Client.SubmitMultisigned(payment, Array.Empty<XahauWallet>(), XahauSubmitOptions.WithoutRecord));
             await Assert.ThrowsExactlyAsync<ArgumentNullException>(() => node.Client.WaitForOutcome(null!));
             await Assert.ThrowsExactlyAsync<ArgumentException>(
                 () => node.Client.WaitForOutcome(Pending() with { Hash = "AB" }));
@@ -1350,6 +1350,7 @@ namespace Xahau.Tests
         private static XahauPendingTransaction Pending()
             => new(Hash, 21337, Last, LedgerNode.Before, LedgerNode.LedgerHash(LedgerNode.Before))
             {
+                Blob = Blob,
                 Account = Key.DerivedAddress,
                 Sequence = LedgerNode.NextSequence,
             };
@@ -1403,7 +1404,7 @@ namespace Xahau.Tests
         }
 
         private static Task<XahauTransactionOutcome> PayAsync(LedgerNode node, JsonObject payment, bool failHard)
-            => node.Client.SubmitAndWait(payment, Wallet(), failHard).WaitAsync(Observed<int>.Limit);
+            => node.Client.SubmitAndWait(payment, Wallet(), XahauSubmitOptions.WithoutRecord with { FailHard = failHard }).WaitAsync(Observed<int>.Limit);
 
         private static Task<XahauTransactionOutcome> LookAsync(
             LedgerNode node, XahauPendingTransaction pending, TimeProvider? time = null)
@@ -1447,9 +1448,10 @@ namespace Xahau.Tests
 
         private static Task<XahauTransactionOutcome> WaitAsync(
             LedgerNode node, string? blob = null, bool failHard = false, CancellationToken token = default)
-            => XahauSubmit.SubmitAndWaitAsync(node.Client, blob ?? Blob, failHard, TimeSpan.Zero, token)
+            => XahauSubmit.SubmitAndWaitAsync(
+                    node.Client, blob ?? Blob, XahauSubmitOptions.WithoutRecord with { FailHard = failHard }, TimeSpan.Zero, token)
                 .WaitAsync(Observed<int>.Limit);
 
-        private static Task<XahauSubmitResult> SubmitAsync(LedgerNode node) => node.Client.Submit(Blob).WaitAsync(Observed<int>.Limit);
+        private static Task<XahauSubmitResult> SubmitAsync(LedgerNode node) => node.Client.Submit(Blob, XahauSubmitOptions.WithoutRecord).WaitAsync(Observed<int>.Limit);
     }
 }

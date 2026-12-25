@@ -26,7 +26,7 @@ namespace Xahau.Tests
 
         /// <summary>How many vectors the files hold, so that a test cannot pass over a part of them.</summary>
         private static readonly IReadOnlyDictionary<string, int> VectorsOfKind =
-            new Dictionary<string, int> { ["tx"] = 280, ["meta"] = 280, ["entry"] = 182 };
+            new Dictionary<string, int> { ["tx"] = 284, ["meta"] = 284, ["entry"] = 190 };
 
         private static readonly Lazy<IReadOnlyList<Vector>> Vectors = new(() => new[] { "tx", "meta", "entry" }
             .SelectMany(kind => Read(kind + ".json"))

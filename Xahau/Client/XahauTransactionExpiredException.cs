@@ -1,4 +1,4 @@
-using Xrpl.Client.Exceptions;
+using System;
 
 namespace Xahau.Client;
 
@@ -17,7 +17,7 @@ namespace Xahau.Client;
 /// <c>Sequence</c>. Only one of all of them can then be applied.
 /// </para>
 /// </remarks>
-public sealed class XahauTransactionExpiredException : XrplException
+public sealed class XahauTransactionExpiredException : XahauSubmittedException
 {
     /// <summary>Creates the exception.</summary>
     /// <param name="message">What happened.</param>
@@ -28,7 +28,7 @@ public sealed class XahauTransactionExpiredException : XrplException
     public XahauTransactionExpiredException(
         string message, XahauPendingTransaction pending, string? preliminaryResult = null, bool sequenceWasUsed = false,
         uint? sequenceLedger = null)
-        : base(message)
+        : base(message, Checked(pending).Hash)
     {
         SequenceWasUsed = sequenceWasUsed;
         SequenceLedger = sequenceLedger;
@@ -38,9 +38,6 @@ public sealed class XahauTransactionExpiredException : XrplException
 
     /// <summary>The transaction, and the ledgers that were read.</summary>
     public XahauPendingTransaction Pending { get; }
-
-    /// <summary>The id of the transaction.</summary>
-    public string Hash => Pending.Hash;
 
     /// <summary>
     /// Whether the <c>Sequence</c> of the transaction is used all the same: <b>another transaction took it, and that can be a
@@ -57,4 +54,7 @@ public sealed class XahauTransactionExpiredException : XrplException
 
     /// <summary>What the node answered to the submission, such as <c>telINSUF_FEE_P</c>; <c>null</c> when that is not known.</summary>
     public string? PreliminaryResult { get; }
+
+    private static XahauPendingTransaction Checked(XahauPendingTransaction pending)
+        => pending ?? throw new ArgumentNullException(nameof(pending));
 }

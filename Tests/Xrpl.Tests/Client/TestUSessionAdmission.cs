@@ -2361,7 +2361,7 @@ namespace Xrpl.Tests.ClientLib
                 Step = step;
             }
 
-            /// <summary>Without one the default of the base class decides.</summary>
+            /// <summary>Without one every session is admitted, as the transport does by default.</summary>
             public AdmissionStep? Step { get; set; }
 
             public TimeSpan AdmissionTimeout { get; set; } = Observed<string>.Limit;
@@ -2371,7 +2371,7 @@ namespace Xrpl.Tests.ClientLib
             protected override ValueTask<SessionAdmission> CoreAdmitSessionAsync(
                 ISessionRequests session,
                 CancellationToken cancellationToken) =>
-                Step is AdmissionStep step ? step(session, cancellationToken) : base.CoreAdmitSessionAsync(session, cancellationToken);
+                Step is AdmissionStep step ? step(session, cancellationToken) : new ValueTask<SessionAdmission>(SessionAdmission.Accepted);
 
             /// <summary>
             /// The base class asks for the socket under its lock, which makes this a place where a test

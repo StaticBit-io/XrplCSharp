@@ -110,6 +110,8 @@ namespace Xahau.Tests
             ("PaymentChannelCreate", "'PublicKey':'@hex33'", "PublicKey"),
             ("PaymentChannelCreate", "'Amount':'0'", "Amount"),
             ("PaymentChannelFund", "'Amount':'0'", "Amount"),
+            ("PaymentChannelCreate", "'Amount':{'currency':'USD','issuer':'@self','value':'1'}", "Amount"),
+            ("PaymentChannelCreate", "'SettleDelay':2147483648", "SettleDelay"),
             ("PaymentChannelClaim", "'Balance':'101'", "Balance"),
             ("PaymentChannelClaim", "'Balance':'0'", "Balance"),
             ("PaymentChannelClaim", "'Flags':196608", "Flags"),
@@ -309,6 +311,7 @@ namespace Xahau.Tests
             ("SetRegularKey", "'RegularKey':'@zero'"),
             ("EscrowCreate", "'FinishAfter':null,'Condition':'A0258020E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855810100'"),
             ("PaymentChannelClaim", "'Amount':null,'Balance':null,'Signature':null,'PublicKey':null"),
+            ("PaymentChannelCreate", "'SettleDelay':2147483647"),
             ("URITokenBuy", "'Amount':'0'"),
             ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','AssetPrice':740,'Scale':3}}]"),
             ("CronSet", "'Flags':1,'DelaySeconds':null,'RepeatCount':null,'StartTime':null"),
@@ -591,9 +594,9 @@ namespace Xahau.Tests
             JsonObject other = Changed("PaymentChannelClaim", "'SigningPubKey':'','Signature':'30440221'");
 
             Assert.AreEqual(XahauBinary.EncodeForSigning(claim), XahauBinary.EncodeForSigning(other));
-            claim.Remove("SigningPubKey");
-            other.Remove("SigningPubKey");
-            Assert.AreNotEqual(Wallet.Sign(claim).Hash, Wallet.Sign(other).Hash);
+            // The wallet does not sign a claim whose signature is wrong, so the two ids are computed without it.
+            Assert.AreNotEqual(
+                XahauBinary.TransactionHash(XahauBinary.Encode(claim)), XahauBinary.TransactionHash(XahauBinary.Encode(other)));
         }
 
         /// <summary>The largest and the smallest value, and one with all its digits.</summary>

@@ -263,6 +263,12 @@ jobs:
         dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build --verbosity normal
         --settings test.runsettings --filter "FullyQualifiedName~.TestI"
         --logger "trx;LogFileName=xahau.trx" --results-directory TestResults/xahau
+      env:
+        # TestIExampleWallet and TestIExampleBot write here what the two example programs printed.
+        XAHAU_EXAMPLES_LOG: ${{ github.workspace }}/xahau-examples.log
+    - name: Show what the examples printed
+      if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+      run: cat xahau-examples.log
     # Runs after failed tests too: a run can both fail and be incomplete.
     - name: Compare with the expected tests
       if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}

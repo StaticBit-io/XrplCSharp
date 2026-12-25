@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Text.Json.Serialization;
 
 using Xahau.Json.Converters;
+using Xahau.Wallet;
 
 namespace Xahau.Models.Common;
 
@@ -25,6 +26,8 @@ namespace Xahau.Models.Common;
 [JsonConverter(typeof(XahauAmountConverter))]
 public sealed class XahauAmount : IEquatable<XahauAmount>
 {
+    private const long DropsPerXah = 1_000_000;
+
     private readonly LedgerNumber _number;
     private readonly string _currencyBytes;
 
@@ -63,6 +66,23 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
                 nameof(drops), drops, $"There are at most {LedgerText.MaxDrops} drops either way.");
         }
         return FromDrops(drops.ToString(CultureInfo.InvariantCulture), drops);
+    }
+
+    /// <summary>An amount of XAH, given in XAH: <c>XahauAmount.Xah(12.5m)</c> is 12,500,000 drops.</summary>
+    /// <param name="xah">From 0 to 100,000,000,000, with at most 6 decimal places that are not 0. Nothing is rounded.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// It is negative, more than there is, or no whole number of drops.
+    /// </exception>
+    public static XahauAmount Xah(decimal xah)
+    {
+        if (xah is < 0 or > LedgerText.MaxDrops / DropsPerXah)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(xah), xah, $"An amount of XAH is from 0 to {LedgerText.MaxDrops / DropsPerXah}.");
+        }
+        return decimal.Round(xah, 6) == xah
+            ? Native((long)(xah * DropsPerXah))
+            : throw new ArgumentOutOfRangeException(nameof(xah), xah, "An amount of XAH has at most 6 decimal places.");
     }
 
     /// <summary>An amount of a token.</summary>
@@ -128,6 +148,19 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
             LedgerText.NativeCode, LedgerText.CurrencyBytes(LedgerText.NativeCode), null, text, number);
     }
 
+    /// <summary>Whether both count the same: XAH, or the same currency of the same issuer, however it is written.</summary>
+    internal bool IsSameAsset(XahauAmount other)
+        => IsNative == other.IsNative && Issuer == other.Issuer && _currencyBytes == other._currencyBytes;
+
+    internal bool IsNegative => _number.Negative && _number.Mantissa != 0;
+
+    /// <summary>Whether the number is above that of another amount; neither is negative.</summary>
+    internal bool IsAbove(XahauAmount other)
+        => _number.Mantissa != 0
+            && (other._number.Mantissa == 0 || AsQuantity().IsMoreThan(other.AsQuantity()));
+
+    private Quantity AsQuantity() => new(_currencyBytes, Issuer ?? string.Empty, _number);
+
     /// <summary>Gives the drops of an amount of XAH.</summary>
     /// <returns><c>false</c> for a token, which has no drops.</returns>
     public bool TryGetDrops(out long drops)
@@ -136,7 +169,19 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
         return IsNative;
     }
 
-    /// <summary>Gives the number as a <see cref="decimal"/>: drops for XAH, the value for a token.</summary>
+    /// <summary>Gives an amount of XAH in XAH, exactly: 12.5 for 12,500,000 drops. It is negative when the amount is.</summary>
+    /// <returns><c>false</c>, with <paramref name="xah"/> zero, for a token.</returns>
+    public bool TryGetXah(out decimal xah)
+    {
+        bool isNative = TryGetDrops(out long drops);
+        xah = (decimal)drops / DropsPerXah;
+        return isNative;
+    }
+
+    /// <summary>
+    /// Gives the number as a <see cref="decimal"/>: <b>drops</b> for XAH, the value for a token. For XAH in XAH there is
+    /// <see cref="TryGetXah"/>.
+    /// </summary>
     /// <remarks>
     /// Never rounds. A token value reaches about 9.999999999999999e95 and down to 1e-81, while
     /// <see cref="decimal"/> ends near 7.9e28 and has 28 decimal places.

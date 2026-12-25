@@ -1,6 +1,9 @@
 # Xrpl.X402 examples
 
 > Other examples: [`Dex.MarketData`](Dex.MarketData) reads an XRP/token market of the DEX - order book, candles and the live `book_changes` stream.
+>
+> Xahau: [`Xahau.Wallet`](Xahau.Wallet) (balance, transfers, history, unknown outcomes), [`Xahau.Bot`](Xahau.Bot) (subscription,
+> `Invoke`, hook state) and [`Xahau.Explorer`](Xahau.Explorer) (reading ledgers).
 
 A runnable **client + server** pair demonstrating the x402 (HTTP-402) agentic-payment flow on the
 XRP Ledger.

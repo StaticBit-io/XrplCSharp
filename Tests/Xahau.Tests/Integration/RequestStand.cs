@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -42,6 +41,9 @@ namespace Xahau.Tests.Integration
         /// <summary>An address that has no account on the stand.</summary>
         internal static string Nobody { get; } = LedgerKey.FromEntropy(Guid.NewGuid().ToByteArray(), "ed25519").DerivedAddress;
 
+        /// <summary>A new address that has no account on the stand.</summary>
+        internal static string NewAddress() => LedgerKey.FromEntropy(Guid.NewGuid().ToByteArray(), "ed25519").DerivedAddress;
+
         /// <summary>New accounts with 50 XAH each.</summary>
         internal static async Task<Party[]> PartiesAsync(int count)
             => (await Task.WhenAll(Enumerable.Range(0, count).Select(_ => XahauStand.FundAsync(50_000_000))))
@@ -80,15 +82,32 @@ namespace Xahau.Tests.Integration
                 .Sign(await client.Autofill(transaction, AutofillOptions.SignedBy(key)));
 
         /// <summary>
-        /// The one place that submits. It uses the raw request until the library can submit; then its method takes this place.
+        /// Submits a signed transaction with the library and waits for its ledger, if it can reach one.
         /// </summary>
+        /// <remarks>
+        /// <c>Submit</c> and then <c>WaitForOutcome</c>, not <c>SubmitAndWait</c>: that one waits for the last ledger after a
+        /// refusal that is not final, which the tests expect at once and which takes more than a minute here.
+        /// </remarks>
         internal static async Task<XahauTransactionResponse?> SubmitAsync(
             IXahauClient client, XahauSignature signed, string expected)
         {
-            JsonNode answer = await XahauStand.SubmitBlobAsync(signed.Blob);
-            Assert.AreEqual(expected, answer["engine_result"]!.GetValue<string>(), answer.ToJsonString());
-            if (!answer["validated"]!.GetValue<bool>())
+            XahauSubmitResult sent = await client.Submit(signed, XahauSubmitOptions.WithoutRecord).WaitAsync(RpcStand.Limit);
+            if (!sent.EngineResult.StartsWith("tes", StringComparison.Ordinal)
+                && !sent.EngineResult.StartsWith("tec", StringComparison.Ordinal)
+                && sent.EngineResult != "terQUEUED")
+            {
+                Assert.AreEqual(expected, sent.EngineResult, sent.Advice);
                 return null;
+            }
+
+            try
+            {
+                await client.WaitForOutcome(sent.Pending).WaitAsync(RpcStand.Limit);
+            }
+            catch (XahauTransactionFailedException e) when (e.ReachedLedger)
+            {
+                // A tec result is an expected one for some tests; the ledger is read below as after a success.
+            }
 
             XahauTransactionResponse read = (await RpcStand.CallAsync<XahauTransactionResponse>(
                 client, new TxRequest { Transaction = signed.Hash })).Result;
@@ -105,8 +124,8 @@ namespace Xahau.Tests.Integration
             foreach (XahauTransaction transaction in transactions[..^1])
             {
                 XahauSignature signed = await SignAsync(client, sender.Key, transaction);
-                JsonObject answer = await XahauStand.CallAsync("submit", new JsonObject { ["tx_blob"] = signed.Blob });
-                Assert.AreEqual("tesSUCCESS", answer["engine_result"]?.GetValue<string>(), answer.ToJsonString());
+                XahauSubmitResult sent = await client.Submit(signed, XahauSubmitOptions.WithoutRecord).WaitAsync(RpcStand.Limit);
+                Assert.AreEqual("tesSUCCESS", sent.EngineResult, sent.Advice);
             }
             await SendAsync(client, sender, transactions[^1]);
         }
