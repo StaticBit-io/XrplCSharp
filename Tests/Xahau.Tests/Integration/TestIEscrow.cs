@@ -237,15 +237,17 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(1_250_000_000u, entry.TransferRate);
             Assert.AreEqual((10m, 1u), await LockedAsync(client, owner, issuer));
             Assert.AreEqual(20m, await HeldAsync(client, owner, issuer), "It is still on the line.");
+            // The later ones must not depend on how many ledgers have passed.
+            EscrowCreate later = create with { FinishAfter = create.FinishAfter + 3600 };
             // What is locked can neither be locked again nor be spent.
-            await SendAsync(client, owner, create with { Amount = Usd(issuer, "15") }, "tecINSUFFICIENT_FUNDS");
+            await SendAsync(client, owner, later with { Amount = Usd(issuer, "15") }, "tecINSUFFICIENT_FUNDS");
             await SendAsync(
                 client,
                 owner,
                 new Payment { Account = owner.Address, Destination = issuer.Address, Amount = Usd(issuer, "15") },
                 "tecPATH_PARTIAL");
 
-            XahauTransactionResponse second = (await SendAsync(client, owner, create with { Amount = Usd(issuer, "4") }))!;
+            XahauTransactionResponse second = (await SendAsync(client, owner, later with { Amount = Usd(issuer, "4") }))!;
             Assert.AreEqual((14m, 2u), await LockedAsync(client, owner, issuer));
             await SendAsync(client, receiver, new EscrowCancel
             {

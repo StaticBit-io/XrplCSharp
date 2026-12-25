@@ -136,13 +136,14 @@ namespace Xahau.Tests.Integration
                 => SendAsync(client, sender, new CheckCancel { Account = sender.Address, CheckId = id }, expected);
 
             string expiring = await WriteAsync(expiration);
+            // At once: every transaction takes a ledger, and the check must not have expired by then.
+            await CancelAsync(other, expiring, "tecNO_PERMISSION");
             string first = await WriteAsync(null);
             string second = await WriteAsync(null);
             await CancelAsync(other, first, "tecNO_PERMISSION");
             await CancelAsync(writer, first);
             await CancelAsync(payee, second);
             await CancelAsync(payee, second, "tecNO_ENTRY");
-            await CancelAsync(other, expiring, "tecNO_PERMISSION");
 
             await LedgerClock.WaitPastAsync(expiration);
             await SendAsync(client, payee, new CheckCash

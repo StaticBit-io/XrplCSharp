@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 
 using Xahau.Client;
 using Xahau.Protocol;
+using Xahau.Utils;
 
 namespace Xahau.Wallet;
 
@@ -132,7 +134,7 @@ internal static class TypeRules
         }
     }
 
-    /// <summary><c>Escrow.cpp:110-171</c>. CONTENT: the condition, <c>Escrow.cpp:148-168</c>.</summary>
+    /// <summary><c>Escrow.cpp:110-171</c>.</summary>
     private static void EscrowCreate(TransactionFields tx)
     {
         Positive(tx, "Amount");
@@ -143,17 +145,45 @@ internal static class TypeRules
             throw tx.Refuse("CancelAfter", "It has to be after FinishAfter.");
         if (!hasFinish && !tx.Has("Condition"))
             throw tx.Refuse("FinishAfter", "An escrow needs a FinishAfter or a Condition.");
+
+        if (tx.Has("Condition"))
+        {
+            // Escrow.cpp:148-168.
+            (int cost, byte[] fingerprint) = Condition(tx);
+            // Stricter than the node on purpose: there is one preimage of no bytes, so a condition with this cost and another
+            // hash can never be fulfilled, and the money would stay locked.
+            if (cost == 0 && !fingerprint.AsSpan().SequenceEqual(SHA256.HashData(ReadOnlySpan<byte>.Empty)))
+                throw tx.Refuse("Condition", "No fulfillment can satisfy it: it is for no bytes and has not their hash.");
+        }
     }
 
     /// <summary>
-    /// <c>Escrow.cpp:425</c>, and <c>463-467</c>, where the node looks after the signature. CONTENT: condition and fulfillment.
+    /// <c>Escrow.cpp:425</c>, and <c>463-467</c>, where the node looks after the signature.
     /// </summary>
     private static void EscrowFinish(TransactionFields tx)
     {
         ExactlyOne(tx, "EscrowID", "OfferSequence");
         if (tx.Has("Condition") != tx.Has("Fulfillment"))
             throw tx.Refuse("Condition", "A Condition and its Fulfillment come together.");
+        if (!tx.Has("Condition"))
+            return;
+
+        // Escrow.cpp:389-403 and 574-579: with a pair that does not fit, the node takes the fee and answers
+        // tecCRYPTOCONDITION_ERROR, whatever escrow is named.
+        (int cost, byte[] fingerprint) = Condition(tx);
+        if (!PreimageCondition.TryReadFulfillment(tx.Bytes("Fulfillment"), out ReadOnlySpan<byte> preimage))
+            throw tx.Refuse("Fulfillment", "It is no PREIMAGE-SHA-256 fulfillment that the node can read.");
+        if (preimage.Length != cost || !fingerprint.AsSpan().SequenceEqual(SHA256.HashData(preimage)))
+            throw tx.Refuse("Fulfillment", "It does not fulfil the Condition.");
     }
+
+    private static (int Cost, byte[] Fingerprint) Condition(TransactionFields tx)
+        => PreimageCondition.TryReadCondition(tx.Bytes("Condition"), out int cost, out ReadOnlySpan<byte> fingerprint)
+            ? (cost, fingerprint.ToArray())
+            : throw tx.Refuse(
+                "Condition",
+                $"It is no condition that the node can read: PREIMAGE-SHA-256, for at most {PreimageCondition.MaxPreimageBytes} "
+                + "bytes.");
 
     /// <summary><c>SetAccount.cpp:92-244</c>. CONTENT: the document of <c>AppLoader</c>, <c>SetAccount.cpp:212-228</c>.</summary>
     private static void AccountSet(TransactionFields tx)
