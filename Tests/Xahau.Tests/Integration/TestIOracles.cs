@@ -82,6 +82,26 @@ namespace Xahau.Tests.Integration
             });
             Assert.AreEqual(6, (await OracleAsync(client, publisher, 7))!.PriceDataSeries!.Count);
             Assert.AreEqual(2u, (await AccountAsync(client, publisher)).OwnerCount);
+
+            // The six that are not named stay and count.
+            await SendAsync(client, publisher, update with
+            {
+                LastUpdateTime = time + 5,
+                PriceDataSeries = [.. new[] { "AUD", "CAD", "NZD", "SEK", "NOK" }
+                    .Select(currency => Price("XAH", currency, 1, null))],
+            }, "tecARRAY_TOO_LARGE");
+            await SendAsync(client, publisher, update with
+            {
+                LastUpdateTime = time + 6,
+                PriceDataSeries = [.. new[] { "USD", "EUR", "GBP", "JPY", "CHF", "CNY" }
+                    .Select(currency => Price("XAH", currency, null, null))],
+            }, "tecARRAY_EMPTY");
+
+            // An account with 1.1 XAH has no owner reserve.
+            using Party poor = new(await XahauStand.FundAsync(1_100_000));
+            await SendAsync(
+                client, poor, create with { Account = poor.Address, LastUpdateTime = await CloseTimeAsync(client) },
+                "tecINSUFFICIENT_RESERVE");
         }
 
         [TestMethod]

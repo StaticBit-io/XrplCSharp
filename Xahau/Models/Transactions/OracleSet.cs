@@ -21,7 +21,9 @@ namespace Xahau.Models.Transactions;
 /// what is there. <see cref="URI"/> is replaced when given and cannot be removed.
 /// </para>
 /// <para>
-/// <b>Limits.</b> An oracle holds 1 to 10 pairs. Up to 5 take one owner reserve, 6 and more take two.
+/// <b>Limits.</b> An oracle holds 1 to 10 pairs. Those that stay without being named count too: more than 10 together give
+/// <c>tecARRAY_TOO_LARGE</c>. A change that would remove every pair gives <c>tecARRAY_EMPTY</c>; use <see cref="OracleDelete"/>.
+/// Up to 5 pairs take one owner reserve, 6 and more take two, and without it the result is <c>tecINSUFFICIENT_RESERVE</c>.
 /// </para>
 /// </remarks>
 public sealed record OracleSet : XahauTransaction

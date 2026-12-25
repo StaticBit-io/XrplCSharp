@@ -131,6 +131,25 @@ namespace Xahau.Tests.Integration
             await SendAsync(client, maker, offer with { OfferSequence = old, Expiration = 1 }, "tecEXPIRED");
             Assert.IsNotNull(await OfferAsync(client, maker, old));
 
+            // Killed, after the node has already cancelled the offer to replace. That one comes back. The sender's own offer that
+            // it would have taken is removed all the same.
+            XahauAmount half = XahauAmount.Native(500_000);
+            uint own = await PlaceAsync(client, maker, offer with { TakerPays = half, TakerGets = Usd(issuer, "1") });
+            uint dear = await PlaceAsync(client, maker, offer with { TakerPays = Xah(100), TakerGets = Usd(issuer, "1") });
+            await SendAsync(client, maker, new OfferCreate
+            {
+                Account = maker.Address,
+                TakerPays = Usd(issuer, "1"),
+                TakerGets = half,
+                OfferSequence = dear,
+                TypeFlags = OfferCreateFlags.tfFillOrKill,
+            }, "tecKILLED");
+
+            Assert.IsNull(await OfferAsync(client, maker, own));
+            Assert.IsNotNull(await OfferAsync(client, maker, dear));
+            Assert.IsNotNull(await OfferAsync(client, maker, old));
+            await SendAsync(client, maker, new OfferCancel { Account = maker.Address, OfferSequence = dear });
+
             uint second = await PlaceAsync(client, maker, offer with { TakerPays = Xah(11), OfferSequence = old });
 
             Assert.IsNull(await OfferAsync(client, maker, old));

@@ -16,7 +16,8 @@ namespace Xahau.Models.Transactions;
 /// <para>
 /// <b>What happens.</b> The offer first takes what the books already have at its price or better, directly and, between two
 /// tokens, also through XAH. What is left stays in the book until it is taken, replaced, cancelled or expired. An offer of the
-/// sender on the other side that this one would take directly is removed instead. A trust line for what is received is made when
+/// sender on the other side that this one would take directly is removed instead, also when this one ends with
+/// <c>tecKILLED</c>, as are offers found without funds or expired. A trust line for what is received is made when
 /// there is none, and counts towards the reserve like any line.
 /// </para>
 /// <para>
@@ -52,7 +53,7 @@ public sealed record OfferCreate : XahauTransaction
 
     /// <summary>
     /// What the sender <b>wants to receive</b> (the taker of the offer pays it). Together with <see cref="TakerGets"/> it sets the
-    /// price, which the sender never gets worse than. Without <see cref="OfferCreateFlags.tfSell"/> he also gets no more than this
+    /// price, which the sender never gets worse than, not counting the transfer fee of the issuer. Without <see cref="OfferCreateFlags.tfSell"/> he also gets no more than this
     /// amount. To buy 25 USD for 100 XAH, this is 25 USD.
     /// </summary>
     public required XahauAmount TakerPays { get; init; }
@@ -65,8 +66,8 @@ public sealed record OfferCreate : XahauTransaction
 
     /// <summary>
     /// When the offer ends, in seconds since 2000-01-01T00:00:00Z, the time of the ledger. From a
-    /// <see cref="System.DateTimeOffset"/>: <c>(uint)(time.ToUnixTimeSeconds() - 946_684_800)</c>. A Unix time given as it is means
-    /// a time about 30 years later, and the offer stays. An offer whose time has passed is refused with <c>tecEXPIRED</c>; one that
+    /// <see cref="System.DateTimeOffset"/> take <see cref="Xrpl.Utils.DateTimeUtils.ToRippleTime(System.DateTimeOffset)"/>. A Unix
+    /// time given as it is means a time about 30 years later, and the offer stays. An offer whose time has passed is refused with <c>tecEXPIRED</c>; one that
     /// passes it in the book can no longer be taken and stays there, with its reserve, until it is removed.
     /// </summary>
     public uint? Expiration { get; init; }
@@ -88,7 +89,8 @@ public sealed record OfferCreate : XahauTransaction
     /// same price, only better ones. <see cref="OfferCreateFlags.tfImmediateOrCancel"/> takes what is there and places nothing;
     /// when there is nothing to take the result is <c>tecKILLED</c>. <see cref="OfferCreateFlags.tfFillOrKill"/> receives all of
     /// <see cref="TakerPays"/>, or with <see cref="OfferCreateFlags.tfSell"/> gives all of <see cref="TakerGets"/>, and otherwise
-    /// does nothing and gives <c>tecKILLED</c>. These two exclude each other. <see cref="OfferCreateFlags.tfSell"/> gives all of
+    /// exchanges nothing and places nothing and gives <c>tecKILLED</c>; offers that it met without funds or expired, and the
+    /// sender's own that it would have taken, are removed all the same. These two exclude each other. <see cref="OfferCreateFlags.tfSell"/> gives all of
     /// <see cref="TakerGets"/> as far as the price allows, even when that brings more than <see cref="TakerPays"/>.
     /// </summary>
     [JsonIgnore]
