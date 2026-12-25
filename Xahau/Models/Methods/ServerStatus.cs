@@ -185,8 +185,10 @@ public abstract class XahauServerStatus
     public double? LoadFactorServer { get; init; }
 
     /// <summary>
-    /// What the open ledger asks because it is full. <c>server_info</c> gives a multiple of the cheapest fee, and only
-    /// while it is raised; <c>server_state</c> gives a fee level, to be divided by <c>load_factor_fee_reference</c>.
+    /// What the open ledger asks because it is full. <c>server_info</c> gives a multiple of the cheapest fee, and to an
+    /// ordinary caller only while it is raised and differs from <see cref="LoadFactor"/>: <c>null</c> there does not mean
+    /// that there is no escalation. <c>server_state</c> gives a fee level, to be divided by
+    /// <c>load_factor_fee_reference</c>.
     /// </summary>
     [JsonPropertyName("load_factor_fee_escalation")]
     public double? LoadFactorFeeEscalation { get; init; }
