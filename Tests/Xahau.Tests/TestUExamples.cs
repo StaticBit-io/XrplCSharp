@@ -322,7 +322,7 @@ namespace Xahau.Tests
             HookMask runsOn = HookMask.Parse(hook["HookOn"]!.GetValue<string>());
             Assert.IsTrue(runsOn.Triggers(XahauTransactionType.Payment));
             Assert.IsFalse(runsOn.Triggers(XahauTransactionType.SetHook));
-            Assert.AreEqual(0, hook["Flags"]!.GetValue<long>());
+            Assert.AreEqual(0u, hook["Flags"]!.GetValue<uint>());
             Assert.IsFalse(output.Contains("stopped", StringComparison.Ordinal), output);
         }
 
