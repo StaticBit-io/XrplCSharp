@@ -20,11 +20,16 @@ namespace Xahau.Hooks;
 /// another hook of the account keeps there. Deleted state cannot be brought back.
 /// </para>
 /// <para>
-/// <b>One transaction deletes at most 256 entries</b> of a namespace. With more, the result is <c>tesPARTIAL</c>: what else
-/// the transaction did is done, and the rest of the state is still there. Send <see cref="ClearNamespace"/> with that
-/// namespace again, in a new transaction, until the result is <c>tesSUCCESS</c>. Sending the same delete again does not
-/// finish it: the position is empty then, and the node finds no namespace to delete. <c>SubmitAndWait</c> reports such a result as
-/// <see cref="SubmitOutcome.AppliedPartially"/>.
+/// <b>One transaction deletes at most 256 entries</b> of a namespace. With more, the result is <c>tesPARTIAL</c>
+/// (<see cref="SubmitOutcome.AppliedPartially"/>): what else the transaction did is done, and the rest of the state is
+/// still there. Finish with <see cref="ClearNamespace"/> of that namespace, in new transactions, until the result is
+/// <c>tesSUCCESS</c>, and with nothing else. Sending a delete again reports success and deletes nothing: the position is
+/// empty then. Sending a replacement again deletes the state of the new hook.
+/// </para>
+/// <para>
+/// <b>One namespace in a transaction.</b> The node answers for the last namespace only that it deletes, so the wallet
+/// refuses a <see cref="SetHook"/> that deletes state at more than one position, unless each of them is a
+/// <see cref="ClearNamespace"/> of the same namespace. Send one transaction for each.
 /// </para>
 /// </remarks>
 public static class HookOperation
@@ -44,12 +49,12 @@ public static class HookOperation
     /// <para>
     /// <b>Cost.</b> The fee of the transaction has 500 drops for every byte of code and one for every byte of the
     /// parameters, also when the code is on the ledger already. Each transaction that the hook runs on then pays for running
-    /// it. The position, each parameter set for the account, each grant and each state entry count against the reserve. The
-    /// fee is not given back.
+    /// it. The position, each parameter set for the account and each grant count against the reserve, and each state entry
+    /// counts <c>HookStateScale</c> times. The fee is not given back.
     /// </para>
     /// <para>
     /// <b>Code that exists</b> (somebody else's too) is installed: what is not given here comes from its definition, among it
-    /// the parameters, <c>HookCanEmit</c> and the flag <c>hsfCOLLECT</c>.
+    /// the parameters and <c>HookCanEmit</c>. The flags are always written, so <paramref name="collect"/> holds there too.
     /// </para>
     /// <para>
     /// <b>The code is public</b> and anybody can install it by its hash. It stays on the ledger for as long as anybody has it.
@@ -58,16 +63,22 @@ public static class HookOperation
     /// <param name="code">The WebAssembly module, at most 65535 bytes.</param>
     /// <param name="hookNamespace">The namespace of its state.</param>
     /// <param name="triggers">When it runs.</param>
-    /// <param name="parameters">At most 16, or <c>null</c>.</param>
+    /// <param name="parameters">
+    /// At most 16, or <c>null</c>. For code that exists they go over those of the definition, see <see cref="Install"/>.
+    /// </param>
     /// <param name="grants">At most 8, or <c>null</c>: who may change the state of this hook, see <see cref="HookGrant"/>.</param>
-    /// <param name="canEmit">What it may emit, or <c>null</c> for every type.</param>
+    /// <param name="canEmit">
+    /// What it may emit, or <c>null</c> for every type, <c>SetHook</c> included: such a hook may change the hooks of the
+    /// account. For code that exists, <c>null</c> is what its definition says.
+    /// </param>
     /// <param name="collect">Whether it also runs where the account is only a weak stakeholder, at the account's cost.</param>
     /// <param name="replaceExisting">
     /// <c>hsfOVERRIDE</c>: without it the node refuses a position that has a hook (<c>tecREQUIRES_FLAG</c>).
     /// </param>
     /// <param name="deleteReplacedState">
     /// <c>hsfNSDELETE</c>: deletes the state in the namespace of the hook that is replaced, also when the new hook uses the
-    /// same namespace, so that it starts with none. It cannot be undone.
+    /// same namespace, so that it starts with none. It cannot be undone. After <c>tesPARTIAL</c> send
+    /// <see cref="ClearNamespace"/> with the old namespace only: this operation sent again deletes the state of the new hook.
     /// </param>
     /// <returns>The element of <see cref="SetHook.Hooks"/>.</returns>
     /// <exception cref="ArgumentNullException">The code, the namespace or the triggers are <c>null</c>.</exception>
@@ -104,7 +115,8 @@ public static class HookOperation
             HookCanEmit = canEmit?.ToString(),
             HookParameters = parameters,
             HookGrants = grants,
-            Flags = flags == HookSetFlags.None ? null : (uint)flags,
+            // Written when there is none too: code that the ledger has would be installed with the flags of its definition.
+            Flags = (uint)flags,
         };
     }
 
@@ -115,17 +127,22 @@ public static class HookOperation
     /// </summary>
     /// <remarks>
     /// A hash that the ledger does not have gives <c>terNO_HOOK</c>, which the node tries again for a few ledgers. Each
-    /// transaction that the hook runs on pays for running it, and the position, each parameter, grant and state entry count
-    /// against the reserve.
+    /// transaction that the hook runs on pays for running it. The position, each parameter and grant count against the
+    /// reserve, and each state entry counts <c>HookStateScale</c> times.
     /// </remarks>
     /// <param name="hookHash">The hash of the code, 64 hex digits.</param>
     /// <param name="triggers">When it runs, or <c>null</c> for those of the definition.</param>
     /// <param name="hookNamespace">The namespace of its state, or <c>null</c> for that of the definition.</param>
     /// <param name="parameters">
-    /// Parameters of this account over those of the definition; a <c>null</c> value leaves the definition's.
+    /// Parameters of this account over those of the definition. A <c>null</c> value leaves the definition's; an empty one,
+    /// <c>""</c>, blanks it. With those of the definition there may be 16, else the result is <c>tecINTERNAL</c> and the
+    /// fee is taken.
     /// </param>
     /// <param name="grants">At most 8, or <c>null</c>.</param>
-    /// <param name="canEmit">What it may emit, or <c>null</c> for what the definition says, which without a mask is everything.</param>
+    /// <param name="canEmit">
+    /// What it may emit, or <c>null</c> for what the definition says, which without a mask is every type, <c>SetHook</c>
+    /// included: such a hook may change the hooks of the account.
+    /// </param>
     /// <param name="collect">
     /// <c>hsfCOLLECT</c> set or not; <c>null</c> leaves it as the definition has it. With <paramref name="replaceExisting"/>
     /// and <c>null</c> the flags written are those of the replacement only, without <c>hsfCOLLECT</c>.
@@ -133,7 +150,8 @@ public static class HookOperation
     /// <param name="replaceExisting"><c>hsfOVERRIDE</c>: needed for a position that has a hook.</param>
     /// <param name="deleteReplacedState">
     /// <c>hsfNSDELETE</c>: deletes the state in the namespace of the replaced hook, also when the new one uses the same
-    /// namespace. It cannot be undone.
+    /// namespace. It cannot be undone. After <c>tesPARTIAL</c> send <see cref="ClearNamespace"/> with the old namespace
+    /// only: this operation sent again deletes the state of the new hook.
     /// </param>
     /// <returns>The element of <see cref="SetHook.Hooks"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="hookHash"/> is <c>null</c>.</exception>
@@ -168,44 +186,35 @@ public static class HookOperation
     }
 
     /// <summary>
-    /// Changes the hook of a position and keeps its code. What is <c>null</c> stays as it is, except the flags. A position
-    /// without a hook gives <c>tecNO_ENTRY</c>.
+    /// Changes the hook of a position and keeps its code. What is <c>null</c> stays as it is. The flags are written from
+    /// <paramref name="collect"/>, because the node does not keep them. A position without a hook gives <c>tecNO_ENTRY</c>.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// <b>The flags are not kept.</b> Without <paramref name="collect"/> the installation loses its own flags and has those of
-    /// the definition again. Give <c>true</c> again to keep <c>hsfCOLLECT</c>.
-    /// </para>
     /// <para>
     /// <b>A new namespace</b> does not move or delete the state: the hook no longer sees what is in the old one, which stays
     /// and keeps counting against the reserve until <see cref="ClearNamespace"/> deletes it.
     /// </para>
     /// </remarks>
+    /// <param name="collect">Whether it has <c>hsfCOLLECT</c> from now on; say what it has to have, also to keep it.</param>
     /// <param name="triggers">When it runs.</param>
     /// <param name="hookNamespace">The namespace of its state.</param>
     /// <param name="parameters">
     /// Changes of single parameters: what is not named stays. A <c>null</c> value removes the account's own value, so that of
-    /// the definition applies again. <b>An empty list removes all of the account's own parameters.</b>
+    /// the definition applies again; an empty one, <c>""</c>, blanks that of the definition. With those of the definition
+    /// there may be 16, else the result is <c>tecINTERNAL</c> and the fee is taken.
+    /// <b>An empty list removes all of the account's own parameters.</b>
     /// </param>
     /// <param name="grants">The new list, which replaces the old one; <b>an empty list removes all grants.</b></param>
     /// <param name="canEmit">What it may emit.</param>
-    /// <param name="collect">Whether it has <c>hsfCOLLECT</c>.</param>
     /// <returns>The element of <see cref="SetHook.Hooks"/>.</returns>
-    /// <exception cref="ArgumentException">Nothing is given, which would leave the position as it is.</exception>
     public static SetHookEntry Update(
+        bool collect,
         HookTriggers? triggers = null,
         HookNamespace? hookNamespace = null,
         IReadOnlyList<HookParameter>? parameters = null,
         IReadOnlyList<HookGrant>? grants = null,
-        HookMask? canEmit = null,
-        bool? collect = null)
+        HookMask? canEmit = null)
     {
-        if (triggers is null && hookNamespace is null && parameters is null && grants is null && canEmit is null
-            && collect is null)
-        {
-            throw new ArgumentException("An update needs something to change.", nameof(triggers));
-        }
-
         return new SetHookEntry
         {
             HookNamespace = hookNamespace?.ToString(),
@@ -215,7 +224,7 @@ public static class HookOperation
             HookCanEmit = canEmit?.ToString(),
             HookParameters = parameters,
             HookGrants = grants,
-            Flags = collect is null ? null : collect.Value ? (uint)HookSetFlags.hsfCOLLECT : 0,
+            Flags = collect ? (uint)HookSetFlags.hsfCOLLECT : 0,
         };
     }
 
@@ -237,7 +246,8 @@ public static class HookOperation
     /// <summary>
     /// Deletes the state of a namespace of the account (<c>hsfNSDELETE</c> alone), and leaves every hook installed. It does
     /// not matter at which position it stands. <b>It cannot be undone.</b> With more than 256 entries the result is
-    /// <c>tesPARTIAL</c>: send it again until <c>tesSUCCESS</c>. A namespace without state is no error.
+    /// <c>tesPARTIAL</c>: send it again until <c>tesSUCCESS</c>. A namespace without state is no error. One namespace in a
+    /// transaction: the wallet refuses a second one.
     /// </summary>
     /// <param name="hookNamespace">The namespace.</param>
     /// <returns>The element of <see cref="SetHook.Hooks"/>.</returns>

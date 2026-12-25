@@ -35,8 +35,9 @@ public sealed class HookMask : IEquatable<HookMask>
     /// </summary>
     /// <remarks>
     /// <b>A hook that runs on <see cref="XahauTransactionType.SetHook"/> can refuse the transaction that would remove it.</b>
-    /// When it refuses every <c>SetHook</c>, no hook of the account can ever be changed or deleted again, and nothing can
-    /// undo that. Name <c>SetHook</c> only for code that is known to let you through. In the same way a hook that refuses all
+    /// When it refuses every <c>SetHook</c>, no <c>SetHook</c> that you sign can change or delete a hook of the account again.
+    /// The exceptions are a <c>SetHook</c> that another hook of the account emits, and an earlier hook of the account that
+    /// skips the refusing one; neither helps unless such a hook is installed already. Name <c>SetHook</c> only for code that is known to let you through. In the same way a hook that refuses all
     /// payments blocks the account's payments for as long as it is installed.
     /// </remarks>
     /// <param name="types">The types.</param>
