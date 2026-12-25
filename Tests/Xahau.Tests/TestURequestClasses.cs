@@ -35,8 +35,7 @@ namespace Xahau.Tests
             OfferCreate OfferCancel OracleSet OracleDelete
             EscrowCreate EscrowFinish EscrowCancel PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
             CheckCreate CheckCash CheckCancel
-            SetHook Invoke Remit Import ClaimReward CronSet SetRemarks
-            URITokenMint URITokenBurn URITokenBuy URITokenCreateSellOffer URITokenCancelSellOffer
+            SetHook Import ClaimReward CronSet SetRemarks
             """;
 
         /// <summary>The fields of every transaction that the classes do not offer, with the reason.</summary>
@@ -76,6 +75,8 @@ namespace Xahau.Tests
             "TrustSet.LimitAmount",
             // Leaving it out removes the key, so the caller has to say null.
             "SetRegularKey.RegularKey",
+            // Leaving it out removes the one buyer of an offer there is, so the caller has to say null.
+            "URITokenCreateSellOffer.Destination",
         };
 
         private static readonly LedgerKey Key = LedgerKey.FromEntropy(WalletTransactions.Entropy, "ed25519");
