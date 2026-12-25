@@ -12,6 +12,8 @@ using Xahau.Models.Common;
 using Xahau.Models.Ledger;
 using Xahau.Models.Methods;
 
+using Xrpl.Tests;
+
 using static Xahau.Tests.Integration.RpcStand;
 
 namespace Xahau.Tests.Integration
@@ -292,6 +294,12 @@ namespace Xahau.Tests.Integration
         {
             (TestAccount sender, TestAccount receiver, TestAccount issuer) = await MarketAsync();
             await using XahauClient client = await ConnectAsync();
+            Observed<XahauPathFindUpdate> updates = new();
+            client.OnPathFind += update =>
+            {
+                updates.Add(update);
+                return Task.CompletedTask;
+            };
 
             PathFindResponse created = (await CallAsync<PathFindResponse>(client, new PathFindCreateRequest
             {
@@ -300,11 +308,14 @@ namespace Xahau.Tests.Integration
                 DestinationAmount = XahauAmount.Issued("USD", issuer.Address, "2"),
                 SourceCurrencies = new[] { new XahauSourceCurrency("XAH") },
             })).Result;
+            XahauPathFindUpdate update = await updates.WaitAsync(message => message.FullReply == true);
             PathFindResponse status = (await CallAsync<PathFindResponse>(client, new PathFindStatusRequest())).Result;
             PathFindResponse closed = (await CallAsync<PathFindResponse>(client, new PathFindCloseRequest())).Result;
 
             Assert.AreEqual(sender.Address, created.SourceAccount);
             Assert.AreEqual(XahauAmount.Native(2_000_000), created.Alternatives!.Single().SourceAmount);
+            Assert.AreEqual(created.Id!.Value.GetString(), update.Id!.Value.GetString());
+            Assert.AreEqual(XahauAmount.Native(2_000_000), update.Alternatives!.Single().SourceAmount);
             Assert.AreEqual(receiver.Address, status.DestinationAccount);
             Assert.AreEqual("success", status.Status);
             Assert.AreEqual(true, closed.Closed);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -10,6 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Client;
+using Xahau.Models.Methods;
 
 using Xrpl.Client;
 using Xrpl.Core;
@@ -82,6 +84,46 @@ namespace Xahau.Tests.Integration
 
             Assert.AreEqual("XAH", response.Result.GetProperty("native_currency_code").GetString());
             await events.WaitAsync(name => name == "connected", occurrence: 2);
+            Assert.AreEqual(2, relay.Accepted);
+        }
+
+        /// <summary>The node forgets the subscriptions with the connection, so the application makes them again.</summary>
+        [TestMethod]
+        public async Task TestIDroppedConnection_StreamsAgainAfterTheAdmission()
+        {
+            using TcpRelay relay = new TcpRelay(XahauStand.WebSocketUrl.Host, XahauStand.WebSocketUrl.Port);
+            using XahauClient client = new XahauClient(
+                $"ws://127.0.0.1:{relay.Port}",
+                XahauNetwork.Mainnet,
+                new TransportOptions { ReconnectBaseDelay = TimeSpan.FromMilliseconds(100) });
+            Observed<string> events = new Observed<string>();
+            client.OnConnected += async () =>
+            {
+                events.Add(client.IsConnected() ? "connected" : "connected without admission");
+                await client.Request<SubscribeResponse>(new SubscribeRequest { Streams = new[] { XahauStreams.Ledger } });
+                events.Add("subscribed");
+            };
+            client.OnSessionEnded += (_, _) =>
+            {
+                events.Add("ended");
+                return Task.CompletedTask;
+            };
+            client.OnLedgerClosed += _ =>
+            {
+                events.Add("ledger");
+                return Task.CompletedTask;
+            };
+            await client.Connect().WaitAsync(Limit);
+            await events.WaitAsync(name => name == "ledger");
+
+            relay.DropAll();
+            await events.WaitAsync(name => name == "ended");
+            int ended = events.Items.ToList().IndexOf("ended");
+            await events.WaitAsync(name => name == "ledger", occurrence: 2, from: ended);
+
+            string[] after = events.Items.Skip(ended + 1).ToArray();
+            Assert.AreEqual("connected", after[0], string.Join(",", events.Items));
+            Assert.AreEqual(1, after.Count(name => name == "subscribed"));
             Assert.AreEqual(2, relay.Accepted);
         }
 
