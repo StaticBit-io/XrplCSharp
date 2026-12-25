@@ -538,6 +538,24 @@ namespace Xahau.Tests
                 Payment($"\"Amount\":{WalletTransactions.Token.Replace(WalletTransactions.One, One(1))}"), "Amount.issuer", "tag");
         }
 
+        /// <summary>Accounts that are not fields of the transaction itself. There is no place for a tag beside them.</summary>
+        [TestMethod]
+        [DataRow("SignerListSet", "\"SignerQuorum\":1,\"SignerEntries\":[{\"SignerEntry\":{\"Account\":\"@\",\"SignerWeight\":1}}]", "SignerEntries[0].SignerEntry.Account")]
+        [DataRow("Payment", "\"SendMax\":\"5\",\"Paths\":[[{\"account\":\"@\"}]]", "Paths[0][0].account")]
+        [DataRow("Payment", "\"SendMax\":\"5\",\"Paths\":[[{\"currency\":\"USD\",\"issuer\":\"@\"}]]", "Paths[0][0].issuer")]
+        public void TestUXAddress_InsideAList(string type, string fields, string path)
+        {
+            JsonObject With(string address) => type == "Payment"
+                ? Payment($"\"Amount\":{WalletTransactions.Token}," + fields.Replace("@", address))
+                : Tx(type, fields.Replace("@", address));
+            string One(uint? tag, bool isTest = false)
+                => XrplAddressCodec.ClassicAddressToXAddress(WalletTransactions.One, tag, isTest);
+
+            Assert.AreEqual(Wallet.Sign(With(WalletTransactions.One)).Blob, Wallet.Sign(With(One(null))).Blob);
+            AssertRefused(With(One(1)), path, "tag", reason: XahauRefusalReason.Value);
+            AssertRefused(With(One(null, isTest: true)), path, "test network", reason: XahauRefusalReason.OtherNetwork);
+        }
+
         [TestMethod]
         public void TestUAccount_IsTheOneTheWalletIsFor()
         {
@@ -735,6 +753,47 @@ namespace Xahau.Tests
                 Calls += "json ";
                 return _json;
             }
+        }
+
+        /// <summary>The JSON of the enum is its number, or its name when a converter says so.</summary>
+        [TestMethod]
+        [DataRow(false, "0")]
+        [DataRow(true, "\"Payment\"")]
+        public void TestUJsonValue_MayHoldTheEnumOfTheType(bool asName, string text)
+        {
+            JsonSerializerOptions options = new();
+            if (asName)
+                options.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
+            JsonNode Enum(XahauTransactionType type) => JsonValue.Create(
+                type,
+                (System.Text.Json.Serialization.Metadata.JsonTypeInfo<XahauTransactionType>)new JsonSerializerOptions(options)
+                {
+                    TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+                }.GetTypeInfo(typeof(XahauTransactionType)))!;
+            string expected = Wallet.Sign(Payment()).Blob;
+            JsonObject transaction = Payment();
+            transaction["TransactionType"] = Enum(XahauTransactionType.Payment);
+            Assert.AreEqual(text, transaction["TransactionType"]!.ToJsonString());
+
+            Assert.AreEqual(expected, Wallet.Sign(transaction).Blob);
+            Assert.AreEqual(expected, Wallet.Sign(new CountingTransaction(transaction)).Blob);
+
+            transaction["TransactionType"] = Enum(XahauTransactionType.AccountDelete);
+            AssertRefused(transaction, "TransactionType", reason: XahauRefusalReason.TypeCannotBeSent);
+        }
+
+        [TestMethod]
+        public void TestUCombine_AKeyThatIsNoPointIsAWrongSignature()
+        {
+            JsonObject part = XahauBinary.DecodeTransaction(Other.SignFor(Payment()).Blob, out _)!;
+            // It begins like a key, and secp256k1 has no point with x = 5.
+            part["Signers"]![0]!["Signer"]!["SigningPubKey"] = "02" + new string('0', 63) + "5";
+
+            XahauTransactionException error =
+                Assert.ThrowsExactly<XahauTransactionException>(() => XahauWallet.Combine(XahauBinary.Encode(part)));
+
+            Assert.AreEqual(XahauRefusalReason.Part, error.Reason);
+            StringAssert.Contains(error.Message, Other.Account);
         }
 
         [TestMethod]

@@ -121,6 +121,7 @@ namespace Xahau.Tests
             ("CheckCash", "'DeliverMin':null", "Amount"),
             ("CheckCash", "'DeliverMin':'0'", "DeliverMin"),
             ("DepositPreauth", "'Unauthorize':'@one'", "Authorize"),
+            ("DepositPreauth", "'Authorize':null,'Unauthorize':'@zero'", "Unauthorize"),
             ("DepositPreauth", "'Authorize':null", "Authorize"),
             ("DepositPreauth", "'Authorize':'@self'", "Authorize"),
             ("DepositPreauth", "'Authorize':'@zero'", "Authorize"),
@@ -276,7 +277,8 @@ namespace Xahau.Tests
             ("Remit", "'Blob':'@hex131073'", "Blob"),
             ("Remit", "'MintURIToken':{'URI':''}", "MintURIToken.URI"),
             ("Remit", "'MintURIToken':{'URI':'@hex257'}", "MintURIToken.URI"),
-            ("Remit", "'URITokenIDs':@33['@hash']", "URITokenIDs"),
+            // Different ones, so that it is the number of them that is refused.
+            ("Remit", "'URITokenIDs':@33['##@hex31']", "URITokenIDs"),
             ("ClaimReward", "'Issuer':'@self'", "Issuer"),
             ("ClaimReward", "'ClaimCurrency':{'mpt_issuance_id':'@hex24'}", "ClaimCurrency"),
         };
@@ -293,6 +295,8 @@ namespace Xahau.Tests
             ("AccountSet", "'TransferRate':0,'TickSize':0,'MessageKey':'','Domain':''"),
             ("AccountSet", "'TransferRate':2000000000,'TickSize':16,'HookStateScale':16"),
             ("SignerListSet", "'SignerQuorum':0,'SignerEntries':null"),
+            ("DepositPreauth", "'Authorize':null,'Unauthorize':'@one'"),
+            ("Remit", "'URITokenIDs':@32['##@hex31']"),
             ("SetRegularKey", "'RegularKey':null"),
             ("SetRegularKey", "'RegularKey':'@zero'"),
             ("EscrowCreate", "'FinishAfter':null,'Condition':'A0258020'"),
@@ -325,6 +329,7 @@ namespace Xahau.Tests
             ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','HookName':'6E616D65'}}]", "Hooks[0].Hook.HookName"),
             ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','HookName':''}}]", "Hooks[0].Hook.HookName"),
             ("Payment", "'CredentialIDs':['@hash']", "CredentialIDs"),
+            ("Payment", "'CredentialIDs':@8['##@hex31']", "CredentialIDs"),
             ("EscrowFinish", "'CredentialIDs':['@hash']", "CredentialIDs"),
             ("PaymentChannelClaim", "'CredentialIDs':['@hash']", "CredentialIDs"),
             ("DepositPreauth", "'Authorize':null,'AuthorizeCredentials':[{'Credential':{'Issuer':'@one','CredentialType':'61'}}]", "AuthorizeCredentials"),
@@ -347,7 +352,7 @@ namespace Xahau.Tests
             ("Import", "'Time':'0000000000000001'", "Time"),
             ("Invoke", "'JsonTxDelta':'00'", "JsonTxDelta"),
             ("Payment", "'CredentialIDs':[]", "CredentialIDs"),
-            ("Payment", "'CredentialIDs':@9['@hash']", "CredentialIDs"),
+            ("Payment", "'CredentialIDs':@9['##@hex31']", "CredentialIDs"),
             ("Payment", "'CredentialIDs':@2['@hash']", "CredentialIDs"),
             ("DepositPreauth", "'AuthorizeCredentials':[{'Credential':{'Issuer':'@one','CredentialType':'61'}}]", "Authorize"),
             ("DepositPreauth", "'Authorize':null,'AuthorizeCredentials':[]", "AuthorizeCredentials"),
@@ -375,8 +380,11 @@ namespace Xahau.Tests
         /// </summary>
         private static string Expand(string change)
         {
+            // In what is repeated, ## is the number of the item.
             string text = Regex.Replace(change, @"@([0-9]+)\[((?:[^\[\]])*)\]", match => "[" + string.Join(
-                ',', Enumerable.Repeat(match.Groups[2].Value, int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture))) + "]");
+                ',',
+                Enumerable.Range(0, int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture))
+                    .Select(i => match.Groups[2].Value.Replace("##", i.ToString("X2", CultureInfo.InvariantCulture)))) + "]");
             text = Regex.Replace(text, "@hex([0-9]+)", match => new string(
                 '0', 2 * int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)));
             string usd = WalletTransactions.Token;
