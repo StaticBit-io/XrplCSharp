@@ -16,9 +16,8 @@ namespace Xahau.Client;
 /// </para>
 /// <para>
 /// <b>Without it</b> the node refused the transaction, and it is in no ledger and cannot get into one: it is malformed in a way that
-/// does not depend on the ledger, or it was filled in and signed in this very call and dropped because of <c>failHard</c>. No fee
-/// was taken. Give the replacement <b>the same <c>Sequence</c></b> nevertheless: whatever happens, only one of the two can
-/// then be applied.
+/// does not depend on the ledger. No fee was taken. Give the replacement <b>the same <c>Sequence</c></b> nevertheless: whatever
+/// happens, only one of the two can then be applied. A refusal with <c>failHard</c> is not among these.
 /// </para>
 /// <para>
 /// A refusal that is not certainly final, as almost all are, is never reported with this exception: <c>SubmitAndWait</c> goes on

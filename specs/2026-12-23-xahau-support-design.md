@@ -296,12 +296,12 @@ a new request does not wait for anything today if the socket is open.
 | `XahauWallet`, typed or dictionary, single or multisigning | `NetworkID` equals the wallet's network. A missing one is an error. The type is on the list of sendable types. Unknown fields are errors |
 | `XahauClient` autofill | fills a missing `NetworkID`; a different one is an error, never replaced |
 | `XahauClient` submit, signed blob included | decoded and checked again against the client's network. One signature or several, not both, and each verifies; `SetManifest` is the exception |
-| `XahauClient` `fee`, `simulate` | the transaction is decoded, and a `NetworkID` of another network is refused |
+| `XahauClient` `fee`, `simulate` | the transaction is decoded, and a `NetworkID` of another network is refused. With a signature it has to be there |
 | `XrplWallet`, all signing methods | refuses 21337 and 21338 |
 | `XrplClient` autofill, submit, multisigned submit, signed blob | refuses 21337 and 21338, or a node whose native currency is `XAH`. The transaction is checked as it was given, before `Submit` replaces its `NetworkID`. What the node is, is read for every session |
 | `XrplClient` reading | works. Binary answers decoded by it would be wrong, so a warning is raised once per session |
 | Raw `Request` with a dictionary | applies the same rule to `submit` and `submit_multisigned` |
-| Raw or typed request to `XahauClient` | commands are `[a-z0-9_]+`. `sign`, `sign_for`, `channel_authorize`, `wallet_propose`, `validation_create` and members that hold a secret, at any depth, are refused |
+| Raw or typed request to `XahauClient` | commands are `[a-z0-9_]+`. `sign`, `sign_for`, `channel_authorize`, `wallet_propose`, `validation_create` members that hold a secret and family seeds in any text, at any depth, are refused |
 | The socket itself | not protected, and documented so |
 
 If a session is refused while `SubmitAndWait` is waiting, the outcome of a transaction already sent is unknown. It is reported
@@ -374,13 +374,14 @@ differences.
 
 - **"Failed" and "expired" need a proof**, because a caller who believes them pays again. Everything else is unknown, with a
   record to look again.
-  - *Failed*: a `tec` in a validated ledger. Without a ledger only a `tem` of a type that never looks at the ledger for one,
-    or a refusal with `fail_hard` of bytes that the library made in the same call. `tem` is not final in general: the
-    node keeps such a transaction too.
+  - *Failed*: a `tec` in a validated ledger. Without a ledger only a `tem` of a type that never looks at the ledger for one, and
+    without a field that waits for an amendment. `tem` is not final in general: the node keeps such a transaction too. A
+    refusal with `fail_hard` is not final, because a copy sent before can still be applied; it normally ends as expired.
   - *Expired*: every ledger from the one before the submission, whose hash is recorded, to `LastLedgerSequence` says through
-    `transaction_entry` that it does not have the transaction. Then the account is asked whether the `Sequence` is used. If it is,
-    another transaction took it, and the exception says that a replacement may have paid already. With a ticket "expired"
-    needs the ticket to be there still.
+    `transaction_entry` that it does not have the transaction. Last, the account is asked whether the `Sequence` is used, in a
+    ledger as new as any that was seen. If it is, another transaction took it, and the exception says that a replacement may
+    have paid already, and as of which ledger. With a ticket "expired" needs the ticket to be there still.
+  - A transaction ordered by `Time`, with the `Sequence` 0, is not submitted: no number protects it.
   - The record has the network, and another network is refused.
 - **`tesPARTIAL`** means applied and to be sent again: removing a large hook namespace takes several
   transactions. It is a third outcome, neither success nor failure.

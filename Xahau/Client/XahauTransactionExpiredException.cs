@@ -43,8 +43,9 @@ public sealed class XahauTransactionExpiredException : XrplException
     public string Hash => Pending.Hash;
 
     /// <summary>
-    /// Whether the <c>Sequence</c> or ticket of the transaction is used all the same: <b>another transaction took it, and that can
-    /// be a replacement which has paid already</b>. Look at what the account did before you send one more.
+    /// Whether the <c>Sequence</c> of the transaction is used all the same: <b>another transaction took it, and that can be a
+    /// replacement which has paid already</b>. Look at what the account did before you send one more. With a ticket it is always
+    /// <c>false</c>: when the ticket is used, the outcome is unknown and this exception is not thrown.
     /// </summary>
     public bool SequenceWasUsed { get; }
 

@@ -52,8 +52,8 @@ public sealed record XahauSubmitResult(XahauPendingTransaction Pending, string E
 /// </para>
 /// <list type="bullet">
 /// <item>it returns: the transaction is in a validated ledger, with success or, for <c>tesPARTIAL</c>, with a part done;</item>
-/// <item><see cref="XahauTransactionFailedException"/>: it failed for good, in a ledger or refused by the node in one of the few
-/// cases in which that is final;</item>
+/// <item><see cref="XahauTransactionFailedException"/>: it failed for good, in a ledger or the node called it malformed in a
+/// way that no ledger changes;</item>
 /// <item><see cref="XahauTransactionExpiredException"/>: it was not applied and never will be. Look at
 /// <see cref="XahauTransactionExpiredException.SequenceWasUsed"/> before you replace it;</item>
 /// <item><see cref="XahauOutcomeUnknownException"/>, or <see cref="XahauWaitCanceledException"/> when the caller cancelled: it may
@@ -66,14 +66,12 @@ public sealed record XahauSubmitResult(XahauPendingTransaction Pending, string E
 /// original in again gives, both can be applied.
 /// </para>
 /// <para>
-/// <b><c>failHard</c></b> has the node drop the transaction unless its open ledger takes it at once with success. A <c>tec</c>
-/// result then costs nothing, and on a busy network the transaction is refused and not queued. That says something about this
-/// delivery only: a copy that was sent before, to this node or another one, can still be applied. So <c>SubmitAndWait</c> takes such
-/// a refusal for final only when nobody can have such a copy: the library filled in the <c>LastLedgerSequence</c> and signed
-/// in this very call, no call in this process has sent the same bytes, and the <c>Sequence</c> shows that it was not applied.
-/// In all other cases, a signed transaction and one with a ticket among them, it waits until the last ledger has passed. <b>Two
-/// processes</b> that fill in and sign the same transaction with the same key at the same moment make the same bytes, and
-/// neither knows of the other.
+/// <b><c>failHard</c></b> is for a transaction that is to be taken now or not at all: unless the open ledger of the node takes it at
+/// once with success, the node neither keeps nor queues it, and a <c>tec</c> result costs nothing. <b>The refusal is no outcome
+/// either</b>: a copy of the same bytes that was sent before, by another process for example, can still be applied. So
+/// <c>SubmitAndWait</c> waits after it as after any other, and normally ends with <see cref="XahauTransactionExpiredException"/> when the
+/// last ledger has passed. Who does not want to wait uses <c>Submit</c>, reads the preliminary result, and replaces the transaction
+/// with one that has <b>the same</b> <c>Sequence</c>.
 /// </para>
 /// <para>
 /// <b>Cancelling</b> does not take back a request that is waiting to be written: it can still leave after the call has ended. The
@@ -186,9 +184,8 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
-        XahauSignature signature = await SignAsync(client, wallet, maxFeeDrops,
-            options => client.Autofill(transaction, options, cancellationToken),
-            filled => wallet.Sign(filled)).ConfigureAwait(false);
+        XahauSignature signature = await SignAsync(
+            client, XahauWallet.Json(transaction), wallet, maxFeeDrops, cancellationToken).ConfigureAwait(false);
         return await Submit(client, signature, failHard, cancellationToken).ConfigureAwait(false);
     }
 
@@ -201,9 +198,8 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
-        XahauSignature signature = await SignAsync(client, wallet, maxFeeDrops,
-            options => client.Autofill(transaction, options, cancellationToken),
-            filled => wallet.Sign(filled)).ConfigureAwait(false);
+        XahauSignature signature = await SignAsync(
+            client, TransactionInput.Copy(transaction), wallet, maxFeeDrops, cancellationToken).ConfigureAwait(false);
         return await Submit(client, signature, failHard, cancellationToken).ConfigureAwait(false);
     }
 
@@ -216,9 +212,8 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
-        XahauSignature signature = await SignAsync(client, wallet, maxFeeDrops,
-            options => client.Autofill(transaction, options, cancellationToken),
-            filled => wallet.Sign(filled)).ConfigureAwait(false);
+        XahauSignature signature = await SignAsync(
+            client, TransactionInput.Copy(transaction), wallet, maxFeeDrops, cancellationToken).ConfigureAwait(false);
         return await Submit(client, signature, failHard, cancellationToken).ConfigureAwait(false);
     }
 
@@ -303,15 +298,9 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(client);
-        ArgumentNullException.ThrowIfNull(transaction);
-        // Read before it is filled in: afterwards nobody can tell who gave the value.
-        bool isNew = !XahauWallet.Json(transaction).ContainsKey("LastLedgerSequence");
-        XahauSignature signature = await SignAsync(client, wallet, maxFeeDrops,
-            options => client.Autofill(transaction, options, cancellationToken),
-            filled => wallet.Sign(filled)).ConfigureAwait(false);
-        return await SubmitAndWaitAsync(
-            client, signature.Blob, failHard, PollInterval, cancellationToken, isNew: isNew).ConfigureAwait(false);
+        XahauSignature signature = await SignAsync(
+            client, XahauWallet.Json(transaction), wallet, maxFeeDrops, cancellationToken).ConfigureAwait(false);
+        return await SubmitAndWait(client, signature, failHard, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="SubmitAndWait(IXahauClient, IXahauTransaction, XahauWallet, bool, ulong?, CancellationToken)" />
@@ -323,15 +312,9 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(client);
-        ArgumentNullException.ThrowIfNull(transaction);
-        // Read before it is filled in: afterwards nobody can tell who gave the value.
-        bool isNew = !transaction.ContainsKey("LastLedgerSequence");
-        XahauSignature signature = await SignAsync(client, wallet, maxFeeDrops,
-            options => client.Autofill(transaction, options, cancellationToken),
-            filled => wallet.Sign(filled)).ConfigureAwait(false);
-        return await SubmitAndWaitAsync(
-            client, signature.Blob, failHard, PollInterval, cancellationToken, isNew: isNew).ConfigureAwait(false);
+        XahauSignature signature = await SignAsync(
+            client, TransactionInput.Copy(transaction), wallet, maxFeeDrops, cancellationToken).ConfigureAwait(false);
+        return await SubmitAndWait(client, signature, failHard, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc cref="SubmitAndWait(IXahauClient, IXahauTransaction, XahauWallet, bool, ulong?, CancellationToken)" />
@@ -343,15 +326,9 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(client);
-        ArgumentNullException.ThrowIfNull(transaction);
-        // Read before it is filled in: afterwards nobody can tell who gave the value.
-        bool isNew = !transaction.ContainsKey("LastLedgerSequence");
-        XahauSignature signature = await SignAsync(client, wallet, maxFeeDrops,
-            options => client.Autofill(transaction, options, cancellationToken),
-            filled => wallet.Sign(filled)).ConfigureAwait(false);
-        return await SubmitAndWaitAsync(
-            client, signature.Blob, failHard, PollInterval, cancellationToken, isNew: isNew).ConfigureAwait(false);
+        XahauSignature signature = await SignAsync(
+            client, TransactionInput.Copy(transaction), wallet, maxFeeDrops, cancellationToken).ConfigureAwait(false);
+        return await SubmitAndWait(client, signature, failHard, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -390,9 +367,8 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
-        XahauSignature signature = await SignTogetherAsync(client, signers, maxFeeDrops,
-            options => client.Autofill(transaction, options, cancellationToken),
-            (signer, filled) => signer.SignFor(filled)).ConfigureAwait(false);
+        XahauSignature signature = await SignTogetherAsync(
+            client, XahauWallet.Json(transaction), signers, maxFeeDrops, cancellationToken).ConfigureAwait(false);
         return await Submit(client, signature, failHard, cancellationToken).ConfigureAwait(false);
     }
 
@@ -405,9 +381,8 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
-        XahauSignature signature = await SignTogetherAsync(client, signers, maxFeeDrops,
-            options => client.Autofill(transaction, options, cancellationToken),
-            (signer, filled) => signer.SignFor(filled)).ConfigureAwait(false);
+        XahauSignature signature = await SignTogetherAsync(
+            client, TransactionInput.Copy(transaction), signers, maxFeeDrops, cancellationToken).ConfigureAwait(false);
         return await Submit(client, signature, failHard, cancellationToken).ConfigureAwait(false);
     }
 
@@ -420,9 +395,8 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
-        XahauSignature signature = await SignTogetherAsync(client, signers, maxFeeDrops,
-            options => client.Autofill(transaction, options, cancellationToken),
-            (signer, filled) => signer.SignFor(filled)).ConfigureAwait(false);
+        XahauSignature signature = await SignTogetherAsync(
+            client, TransactionInput.Copy(transaction), signers, maxFeeDrops, cancellationToken).ConfigureAwait(false);
         return await Submit(client, signature, failHard, cancellationToken).ConfigureAwait(false);
     }
 
@@ -467,74 +441,37 @@ public static class XahauSubmit
                 $"The transaction was submitted to the network {pending.NetworkId}, and the client is for {client.Network}.", nameof(pending));
         }
         return await new OutcomeWait(
-            client, pending, preliminary: null, cause: null, advice: null, interval, time ?? TimeProvider.System, cancellationToken)
+            client, pending, preliminary: null, cause: null, advice: null, refusal: null, interval, time ?? TimeProvider.System, cancellationToken)
             .RunAsync().ConfigureAwait(false);
     }
 
-    /// <param name="client">The client.</param>
-    /// <param name="blob">The signed transaction.</param>
-    /// <param name="failHard">Whether the node drops it unless it is a success at once.</param>
-    /// <param name="interval">The time between two polls.</param>
-    /// <param name="cancellationToken">Gives up.</param>
-    /// <param name="isNew">
-    /// Whether the library filled in the <c>LastLedgerSequence</c> and signed it in this call, so that the bytes did not exist before.
-    /// </param>
-    /// <param name="time">The clock; that of the system by default.</param>
     internal static async Task<XahauTransactionOutcome> SubmitAndWaitAsync(
-        IXahauClient client,
-        string blob,
-        bool failHard,
-        TimeSpan interval,
-        CancellationToken cancellationToken,
-        bool isNew = false,
-        TimeProvider? time = null)
+        IXahauClient client, string blob, bool failHard, TimeSpan interval, CancellationToken cancellationToken)
     {
         Sent sent = await SendAsync(client, blob, failHard, needsEnd: true, cancellationToken).ConfigureAwait(false);
-        OutcomeWait wait = new(
-            client, sent.Pending, sent.Result?.EngineResult, sent.Cause, sent.Next, interval, time ?? TimeProvider.System, cancellationToken);
-        if (sent.Result?.EngineResult is not string answer || !IsFinalRefusal(answer, sent, isNew && failHard))
-            return await wait.RunAsync().ConfigureAwait(false);
-
-        // Several nodes can stand behind one address, so one that took it is looked for before "failed" is said.
-        if (await wait.LookOnceAsync().ConfigureAwait(false) is XahauTransactionOutcome earlier)
-            return earlier;
-        throw new XahauTransactionFailedException(
-            $"The node refused transaction {sent.Pending.Hash} with {answer}. {sent.Result.Advice}", sent.Pending.Hash, answer);
+        string? answer = sent.Result?.EngineResult;
+        // An earlier copy of the same bytes would have met the same rule, and one look with tx makes sure.
+        XahauTransactionFailedException? refusal = sent.IsStaticTem && !sent.Pending.MayHaveBeenAppliedBefore
+            ? new($"The node refused transaction {sent.Pending.Hash} with {answer}. {sent.Next}", sent.Pending.Hash, answer!)
+            : null;
+        return await new OutcomeWait(
+            client, sent.Pending, answer, sent.Cause, sent.Next, refusal, interval, TimeProvider.System, cancellationToken)
+            .RunAsync().ConfigureAwait(false);
     }
-
-    /// <summary>
-    /// Whether a refusal says that the transaction was not applied and never will be. Everything that is not certain is waited for.
-    /// </summary>
-    /// <param name="result">What the node answered.</param>
-    /// <param name="sent">The transaction.</param>
-    /// <param name="hasOneDelivery">
-    /// Whether the bytes were made in this call and sent with <c>fail_hard</c>. The refusal is about one delivery, and this
-    /// is the only one, unless the same bytes were made and sent by another call.
-    /// </param>
-    private static bool IsFinalRefusal(string result, Sent sent, bool hasOneDelivery)
-        => !sent.Pending.MayHaveBeenAppliedBefore
-            && XahauProtocol.Definitions.TryGetTransactionResult(result, out _)
-            // The node gives this one from its cache for any transaction that it once called malformed (NetworkOPs.cpp:1442).
-            && result != "temBAD_SIGNATURE"
-            && (sent.IsStaticTem || (hasOneDelivery && IsDropped(result) && SentTransactions.TryForget(sent.Pending.Hash)));
-
-    /// <summary>
-    /// Whether the node has dropped a transaction that was sent with <c>fail_hard</c>. Then every result but a success is
-    /// neither applied (<c>Transactor.cpp:2413</c>), queued (<c>TxQ.cpp:418</c>), kept nor passed on
-    /// (<c>NetworkOPs.cpp:1756-1771</c>). Three results may be about an earlier submission of the same bytes: they are waited for.
-    /// </summary>
-    private static bool IsDropped(string result)
-        => !result.StartsWith("tes", StringComparison.Ordinal) && result != "terQUEUED" && !MayBeAboutAnEarlierOne(result);
 
     /// <summary>Whether the result says that the transaction, its <c>Sequence</c> or its ticket was used already.</summary>
     private static bool MayBeAboutAnEarlierOne(string result) => result is "tefALREADY" or "tefPAST_SEQ" or "tefNO_TICKET";
 
-    /// <summary>Whether the transaction is malformed in every ledger.</summary>
+    /// <summary>
+    /// Whether the transaction is malformed in every ledger. <c>temDISABLED</c> and a field that waits for an amendment
+    /// (<c>Transactor.cpp:260</c>) can be right in the next one, and <c>temBAD_SIGNATURE</c> comes from the node's cache for any
+    /// transaction that it once called malformed (<c>NetworkOPs.cpp:1442</c>).
+    /// </summary>
     private static bool IsStaticTem(string result, JsonObject transaction)
         => result.StartsWith("tem", StringComparison.Ordinal)
             && XahauProtocol.Definitions.TryGetTransactionResult(result, out _)
-            // An amendment can be enabled in the next ledger. The other one: see IsFinalRefusal.
             && result is not ("temDISABLED" or "temBAD_SIGNATURE")
+            && !TransactionShape.Awaited.Keys.Any(transaction.ContainsKey)
             && (TemIsStatic.Contains(transaction["TransactionType"]!.GetValue<string>()) || IsDirectPayment(transaction));
 
     /// <summary>
@@ -580,6 +517,13 @@ public static class XahauSubmit
                 "The field is missing. Without it there is no moment at which it is certain that the transaction was not applied.");
         }
 
+        // STTx.cpp:202. Two of these with the Sequence 0 are both applied, so no advice about replacing one would hold.
+        if (transaction.ContainsKey("Time") && transaction["Sequence"]!.GetValue<long>() == 0 && !transaction.ContainsKey("TicketSequence"))
+        {
+            throw XahauTransactionException.Rule(
+                "Time", "A transaction that is ordered by its Time and not by a Sequence cannot be submitted with this library.");
+        }
+
         LedgerBefore before =
             await LedgerBeforeAsync(client, transaction["Account"]!.GetValue<string>(), cancellationToken).ConfigureAwait(false);
         XahauPendingTransaction pending = new(hash, client.Network.Id, last, before.Index, before.Hash)
@@ -592,8 +536,6 @@ public static class XahauSubmit
         Sent sent = new(pending);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (last is uint end)
-            SentTransactions.Add(hash, client.Network.Id, end, before.Index);
         XahauResponse<SubmitResponse> response;
         try
         {
@@ -758,24 +700,30 @@ public static class XahauSubmit
             : throw new ArgumentException("The hash is not that of the bytes.", nameof(signature));
     }
 
-    private static async Task<XahauSignature> SignAsync<T>(
-        IXahauClient client,
-        XahauWallet wallet,
-        ulong? maxFeeDrops,
-        Func<AutofillOptions, Task<T>> fill,
-        Func<T, XahauSignature> sign)
+    /// <param name="client">The client.</param>
+    /// <param name="transaction">
+    /// What the caller gave, already read into JSON of our own: what is priced and checked is what is signed, whatever the object of
+    /// the caller says the next time.
+    /// </param>
+    /// <param name="wallet">The wallet.</param>
+    /// <param name="maxFeeDrops">The limit for the fee.</param>
+    /// <param name="cancellationToken">Gives up.</param>
+    private static async Task<XahauSignature> SignAsync(
+        IXahauClient client, JsonObject transaction, XahauWallet wallet, ulong? maxFeeDrops, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(client);
         RequireNetwork(client, wallet);
-        return sign(await fill(AutofillOptions.SignedBy(wallet.PublicKey) with { MaxFeeDrops = maxFeeDrops }).ConfigureAwait(false));
+        AutofillOptions options = AutofillOptions.SignedBy(wallet.PublicKey) with { MaxFeeDrops = maxFeeDrops };
+        return wallet.Sign(await client.Autofill(transaction, options, cancellationToken).ConfigureAwait(false));
     }
 
-    private static async Task<XahauSignature> SignTogetherAsync<T>(
+    /// <summary>The same for several signers.</summary>
+    private static async Task<XahauSignature> SignTogetherAsync(
         IXahauClient client,
+        JsonObject transaction,
         IReadOnlyList<XahauWallet> signers,
         ulong? maxFeeDrops,
-        Func<AutofillOptions, Task<T>> fill,
-        Func<XahauWallet, T, XahauSignature> sign)
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(signers);
@@ -783,8 +731,9 @@ public static class XahauSubmit
         XahauWallet[] wallets = signers.ToArray();
         foreach (XahauWallet wallet in wallets)
             RequireNetwork(client, wallet);
-        T filled = await fill(AutofillOptions.MultisignedBy(wallets.Length) with { MaxFeeDrops = maxFeeDrops }).ConfigureAwait(false);
-        return XahauWallet.Combine(wallets.Select(wallet => sign(wallet, filled).Blob).ToArray());
+        AutofillOptions options = AutofillOptions.MultisignedBy(wallets.Length) with { MaxFeeDrops = maxFeeDrops };
+        JsonObject filled = await client.Autofill(transaction, options, cancellationToken).ConfigureAwait(false);
+        return XahauWallet.Combine(wallets.Select(wallet => wallet.SignFor(filled).Blob).ToArray());
     }
 
     private static void RequireNetwork(IXahauClient client, XahauWallet wallet)

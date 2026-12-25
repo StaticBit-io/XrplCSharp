@@ -277,9 +277,11 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <para>
     /// <b>No secret goes to a node.</b> The commands that take or make one are refused: <c>sign</c>, <c>sign_for</c>,
     /// <c>channel_authorize</c>, <c>wallet_propose</c> and <c>validation_create</c>, the last two although an administrator can have a
-    /// use for them. So is every request with a member such as <c>secret</c>, <c>seed</c> or <c>passphrase</c>, at any depth. The admin
-    /// credentials of the options are not affected. The name of a command has small letters, digits and underscores only, and a
-    /// transaction that a request is about, as with <c>fee</c> and <c>simulate</c>, must not be for another network.
+    /// use for them. So is every request with a member such as <c>secret</c>, <c>seed</c> or <c>password</c>, at any depth, and one with a
+    /// family seed in any text. The logins of <c>subscribe</c> with a <c>url</c> are among them. The admin credentials of the options are
+    /// not affected: the client adds them itself. The name of a command has small letters, digits and underscores only, and a
+    /// transaction that a request is about, as with <c>fee</c> and <c>simulate</c>, has to be readable and must not be for another network; a signed one has to name
+    /// its network.
     /// </para>
     /// <para>
     /// <b>For a transaction use <see cref="XahauSubmit"/>.</b> When the connection fails here after a <c>submit</c> was written, the

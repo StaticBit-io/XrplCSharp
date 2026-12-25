@@ -6,11 +6,13 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
+using Xrpl.AddressCodec;
+
 namespace Xahau.Client;
 
 /// <summary>
-/// Takes secrets out of what a node sent, before it goes into an exception or to an event handler, whose text ends up
-/// in logs.
+/// Says which members hold a secret: they are not sent (<see cref="OutgoingRequest"/>), and they are taken out of what a node sent
+/// before it goes into an exception or to an event handler, whose text ends up in logs.
 /// </summary>
 /// <remarks>
 /// A node repeats the request in the answer to a failed one. It masks four of these names itself, at the top level only,
@@ -20,12 +22,13 @@ internal static class Secrets
 {
     internal const string Withheld = "<withheld: not readable, and may hold a secret>";
 
-    private static readonly HashSet<string> Names = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>In small letters and without separators: a name counts in any spelling.</summary>
+    private static readonly HashSet<string> Names = new(StringComparer.Ordinal)
     {
-        "admin_user", "admin_password", "username", "password", "url_username", "url_password",
-        "secret", "seed", "seed_hex", "regular_seed", "passphrase",
-        "master_key", "master_seed", "master_seed_hex",
-        "validation_key", "validation_private_key", "validation_seed",
+        "adminuser", "adminpassword", "username", "password", "urlusername", "urlpassword",
+        "secret", "secretkey", "seed", "seedhex", "regularseed", "passphrase", "mnemonic", "privatekey", "privatekeyhex",
+        "masterkey", "masterseed", "masterseedhex",
+        "validationkey", "validationprivatekey", "validationseed",
     };
 
     private static readonly byte[] Masked = "\"<masked>\""u8.ToArray();
@@ -33,7 +36,28 @@ internal static class Secrets
     private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Whether a member of this name holds a secret.</summary>
-    internal static bool IsName(string name) => Names.Contains(name);
+    internal static bool IsName(string name) => Names.Contains(Plain(name));
+
+    /// <summary>Whether a text is a family seed. The checksum decides, so nothing else is taken for one.</summary>
+    internal static bool IsSeed(string text)
+    {
+        // 16 bytes with a prefix of one or three and a checksum. Without this every text would be decoded to find out.
+        string seed = text.Trim();
+        if (seed.Length is < 25 or > 35 || seed[0] != 's')
+            return false;
+        try
+        {
+            XrplCodec.DecodeSeed(seed);
+            return true;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return false;
+        }
+    }
+
+    private static string Plain(string text)
+        => string.Concat(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant));
 
     /// <summary>Copies a JSON value with every secret in it, at any depth, replaced.</summary>
     /// <exception cref="JsonException">It is not one JSON value.</exception>
@@ -76,7 +100,7 @@ internal static class Secrets
         catch (JsonException)
         {
             return HasLogin(text) || text.Contains("\\u", StringComparison.Ordinal)
-                || Names.Any(name => text.Contains(name, StringComparison.OrdinalIgnoreCase))
+                || Plain(text) is string plain && Names.Any(name => plain.Contains(name, StringComparison.Ordinal))
                 ? Withheld
                 : text;
         }
@@ -119,7 +143,7 @@ internal static class Secrets
 
         try
         {
-            return Names.Contains(name.GetString()!);
+            return IsName(name.GetString()!);
         }
         catch (InvalidOperationException)
         {
