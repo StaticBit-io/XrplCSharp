@@ -47,7 +47,7 @@ namespace Xahau.Tests.Integration
 
             // The wait for the outcome has no account to begin with and a transaction without a number.
             XahauTransactionOutcome outcome =
-                await client.SubmitAndWait(import, new XahauWallet(master, client.Network), cancellationToken: default);
+                await client.SubmitAndWait(import, new XahauWallet(master, client.Network), XahauSubmitOptions.WithoutRecord);
 
             Assert.AreEqual(SubmitOutcome.Succeeded, outcome.Outcome);
             Assert.AreEqual(0u, outcome.Transaction.Sequence);
