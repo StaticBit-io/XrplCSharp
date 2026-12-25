@@ -18,8 +18,6 @@ internal static class Cli
 {
     internal const string SeedVariable = "XAHAU_SEED";
 
-    private const decimal DropsPerXah = 1_000_000m;
-
     /// <summary>The network and the server named on the command line. The test network unless another one is named.</summary>
     /// <exception cref="ArgumentException">The network is none, or a custom one has no server.</exception>
     internal static (XahauNetwork Network, string Server) Network(string? name, string? server)
@@ -132,6 +130,19 @@ internal static class Cli
         return System.IO.Directory.CreateDirectory(given).FullName;
     }
 
+    /// <summary>
+    /// Keeps other programs that send with the same key away until the result is disposed: the wallet and the bot take the same
+    /// lock. Two of them would give their transactions the same <c>Sequence</c>, and one would replace the other.
+    /// </summary>
+    /// <remarks>The error of the system names the file and what is wrong with it, another process or a missing right.</remarks>
+    /// <exception cref="System.IO.IOException">Another process has it, or the file cannot be opened.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file must not be opened.</exception>
+    internal static System.IO.FileStream Lock(string directory, XahauNetwork network, string account)
+        // The file stays: removing it would let two processes each lock a file of their own.
+        => new(
+            System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, $"xahau-{network.Id}-{account}.lock")),
+            System.IO.FileMode.OpenOrCreate, System.IO.FileAccess.ReadWrite, System.IO.FileShare.None);
+
     /// <summary>The first Ctrl+C asks the program to stop, the second one ends it.</summary>
     internal static CancellationTokenSource StopOnCtrlC()
     {
@@ -144,22 +155,11 @@ internal static class Cli
         return stop;
     }
 
-    internal static string Xah(long drops) => (drops / DropsPerXah).ToString("0.######", CultureInfo.InvariantCulture) + " XAH";
-
-    /// <summary>An amount of XAH as a number of drops. <c>decimal</c>, never <c>double</c>: a sum of money is not rounded.</summary>
-    /// <exception cref="ArgumentException">It is not a whole, positive number of drops.</exception>
-    internal static XahauAmount XahAmount(decimal xah)
-    {
-        // The bound comes first, so that the multiplication cannot overflow.
-        decimal drops = xah is > 0 and <= 100_000_000_000m ? xah * DropsPerXah : 0;
-        return drops > 0 && drops == decimal.Truncate(drops)
-            ? XahauAmount.Native((long)drops)
-            : throw new ArgumentException("An amount of XAH is positive and has at most 6 decimal places.");
-    }
+    internal static string Xah(decimal xah) => xah.ToString("0.######", CultureInfo.InvariantCulture) + " XAH";
 
     internal static string Amount(XahauAmount? amount)
         => amount is null ? "-"
-            : amount.TryGetDrops(out long drops) ? Xah(drops)
+            : amount.TryGetXah(out decimal xah) ? Xah(xah)
             : $"{amount.Value} {Printable(amount.Currency)} of {amount.Issuer}";
 
     internal static string Delivered(XahauDeliveredAmount? delivered)

@@ -8,14 +8,20 @@ using Xrpl.Core;
 
 namespace Xahau.Client;
 
-/// <summary>How a transaction will be signed, which its fee depends on, and how much the fee may be.</summary>
+/// <summary>How a transaction will be signed, which its fee depends on, how much the fee may be and how long it can be applied.</summary>
 /// <remarks>
 /// There is no default for the signature: each of several signers costs one more base fee, and a <c>SetRegularKey</c> can be
-/// free when the master key signs it. The limit is set with <c>with</c>:
+/// free when the master key signs it. The rest is set with <c>with</c>:
 /// <c>AutofillOptions.SignedBy(key) with { MaxFeeDrops = 5_000_000 }</c>.
 /// </remarks>
 public sealed record AutofillOptions
 {
+    internal const uint DefaultDistance = 20;
+    private const uint MinDistance = 4;
+    private const uint MaxDistance = 200;
+
+    private readonly uint _lastLedgerDistance = DefaultDistance;
+
     private AutofillOptions(string publicKey, int signers)
     {
         PublicKey = publicKey;
@@ -29,6 +35,25 @@ public sealed record AutofillOptions
     /// replaces both. A <c>Fee</c> that the transaction has already is not compared with it.
     /// </summary>
     public ulong? MaxFeeDrops { get; init; }
+
+    /// <summary>
+    /// How many ledgers after the open one the <c>LastLedgerSequence</c> is that is filled in; a ledger takes three to four seconds.
+    /// 20, the default, is a little more than a minute. Take more when a person has to confirm the transaction. One that the
+    /// transaction has already is not changed.
+    /// </summary>
+    /// <remarks>
+    /// <b>At least 4</b>: the node puts a transaction into its queue only if two more ledgers can take it
+    /// (<c>minimumLastLedgerBuffer</c>, <c>TxQ.h:160</c>), and one or two can close before it arrives. <b>At most 200</b>: "expired" is
+    /// proved by reading every ledger from the submission to the last one, and a node need not keep more than 256
+    /// (<c>Config.h:265</c>, <c>SHAMapStoreImp.h:87</c>). A longer time ends as "unknown" there. Who needs one, such as signers in
+    /// several places, sets <c>LastLedgerSequence</c> in the transaction.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">It is not from 4 to 200.</exception>
+    public uint LastLedgerDistance
+    {
+        get => _lastLedgerDistance;
+        init => _lastLedgerDistance = CheckedDistance(value);
+    }
 
     /// <summary>The key of the only signer in hex; empty with several signers.</summary>
     internal string PublicKey { get; }
@@ -71,11 +96,16 @@ public sealed record AutofillOptions
             : throw new ArgumentOutOfRangeException(
                 nameof(signers), signers, $"There are from 1 to {SigningRules.MaxSigners} signers.");
 
-    /// <summary>How the transaction is signed, and the limit.</summary>
+    internal static uint CheckedDistance(uint value) => value is >= MinDistance and <= MaxDistance
+        ? value
+        : throw new ArgumentOutOfRangeException(
+            nameof(value), value, $"The last ledger is from {MinDistance} to {MaxDistance} ledgers after the open one.");
+
+    /// <summary>How the transaction is signed, and the limits.</summary>
     public override string ToString()
     {
         string signed = Signers == 0 ? $"signed by {PublicKey}" : $"{Signers} signers";
         string limit = MaxFeeDrops?.ToString(CultureInfo.InvariantCulture) ?? "the default";
-        return $"{signed}, fee limit in drops: {limit}";
+        return $"{signed}, fee limit in drops: {limit}, last ledger: {LastLedgerDistance} after the open one";
     }
 }

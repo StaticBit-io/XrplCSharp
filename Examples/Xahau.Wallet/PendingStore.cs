@@ -7,13 +7,9 @@ using Xahau.Client;
 namespace Xahau.Examples.Wallet;
 
 /// <summary>A transaction whose outcome is not known yet.</summary>
-/// <param name="Pending">What <see cref="XahauSubmit.WaitForOutcome"/> needs.</param>
-/// <param name="Blob">
-/// The signed transaction. Submitting these very bytes again would be safe, another transaction for the same purpose would not.
-/// This wallet does neither by itself.
-/// </param>
+/// <param name="Pending">What <see cref="XahauSubmit.WaitForOutcome"/> needs, as the library gave it before it sent anything.</param>
 /// <param name="What">What it does, for the person who reads the file.</param>
-internal sealed record PendingRecord(XahauPendingTransaction Pending, string Blob, string What);
+internal sealed record PendingRecord(XahauPendingTransaction Pending, string What);
 
 /// <summary>
 /// One file per network and account. It is written before the transaction is sent, so that it is there also when the program
@@ -23,13 +19,26 @@ internal sealed class PendingStore
 {
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
+    private readonly string _directory;
+    private readonly XahauNetwork _network;
+    private readonly string _account;
+
     internal PendingStore(string directory, XahauNetwork network, string account)
-        => Path = System.IO.Path.GetFullPath(
+    {
+        (_directory, _network, _account) = (directory, network, account);
+        Path = System.IO.Path.GetFullPath(
             System.IO.Path.Combine(directory, $"xahau-wallet-{network.Id}-{account}.pending.json"));
+    }
 
     internal string Path { get; }
 
     internal bool Exists => File.Exists(Path);
+
+    /// <summary>
+    /// The hash of the record that this process has written, which it does the moment before the transaction is sent; <c>null</c> for
+    /// none.
+    /// </summary>
+    internal string? Created { get; private set; }
 
     /// <exception cref="InvalidDataException">The file holds no whole record.</exception>
     internal PendingRecord Read()
@@ -53,29 +62,30 @@ internal sealed class PendingStore
     }
 
     /// <summary>Keeps other processes of the wallet away from the record until the result is disposed.</summary>
-    /// <returns><c>null</c> when another one has it.</returns>
-    internal FileStream? TryLock()
-    {
-        try
-        {
-            // The file stays: removing it would let two processes each lock a file of their own.
-            return new FileStream($"{Path}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        }
-        catch (IOException)
-        {
-            return null;
-        }
-    }
+    internal FileStream Lock() => Cli.Lock(_directory, _network, _account);
 
     /// <summary>Writes a new record. Fails when there is one.</summary>
-    internal void Create(PendingRecord record) => Write(record, replace: false);
+    internal void Create(PendingRecord record)
+    {
+        Write(record, replace: false);
+        Created = record.Pending.Hash;
+    }
+
+    /// <summary>Removes the record that this process has written: its transaction was not submitted.</summary>
+    internal void RemoveCreated()
+    {
+        if (Created is not null)
+            Remove(Created);
+        Created = null;
+    }
 
     /// <exception cref="InvalidDataException">The record on the disk is of another transaction.</exception>
-    internal void Update(PendingRecord record)
+    internal void Update(XahauPendingTransaction pending)
     {
-        if (Exists && Read().Pending.Hash != record.Pending.Hash)
+        PendingRecord record = Read();
+        if (record.Pending.Hash != pending.Hash)
             throw new InvalidDataException($"{Path} holds another transaction and is left as it is.");
-        Write(record, replace: true);
+        Write(record with { Pending = pending }, replace: true);
     }
 
     /// <returns><c>false</c> when the record is of another transaction: it stays.</returns>

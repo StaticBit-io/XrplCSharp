@@ -84,7 +84,7 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual("tefPAST_MANIFEST_SEQ", await AnswerAsync(client, older));
             Assert.AreEqual("tefPAST_MANIFEST_SEQ", await AnswerAsync(client, TestManifests.Make(master, third, 2)));
             XahauOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
-                () => ManifestRelay.SubmitAndWait(client, older, TimeSpan.FromSeconds(8), default).WaitAsync(Limit));
+                () => ManifestRelay.SubmitAndWait(client, older, XahauSubmitOptions.WithoutRecord, TimeSpan.FromSeconds(8), default).WaitAsync(Limit));
             Assert.AreEqual("tefPAST_MANIFEST_SEQ", unknown.PreliminaryResult);
 
             await RelayAsync(client, TestManifests.Make(master, null, uint.MaxValue));
@@ -117,7 +117,7 @@ namespace Xahau.Tests.Integration
             longer["LastLedgerSequence"] = 1_000_000;
             string oneMore = XahauBinary.Encode(longer);
             // The library does not send it, so the node is asked without the library.
-            await Assert.ThrowsExactlyAsync<XahauTransactionException>(() => client.Submit(oneMore));
+            await Assert.ThrowsExactlyAsync<XahauTransactionException>(() => client.Submit(oneMore, XahauSubmitOptions.WithoutRecord));
             await AssertNodeRefusesAsync(oneMore, "not canonical");
 
             JsonObject forged = XahauBinary.Decode(good, out _)!;
@@ -125,7 +125,7 @@ namespace Xahau.Tests.Integration
             await AssertNodeRefusesAsync(XahauBinary.Encode(forged), "Manifest signature is bad");
 
             XahauNodeException fee = await Assert.ThrowsExactlyAsync<XahauNodeException>(
-                () => client.Submit(ManifestRelay.Build(manifest, client.Network, 2 * BaseFee)).WaitAsync(Limit));
+                () => client.Submit(ManifestRelay.Build(manifest, client.Network, 2 * BaseFee), XahauSubmitOptions.WithoutRecord).WaitAsync(Limit));
             Assert.AreEqual("invalidTransaction", fee.Error);
             StringAssert.Contains(fee.ErrorException, "canonical SetManifest fee");
 
@@ -147,10 +147,11 @@ namespace Xahau.Tests.Integration
         }
 
         private static Task<XahauTransactionOutcome> RelayAsync(XahauClient client, string manifest)
-            => ManifestRelay.SubmitAndWait(client, manifest, Limit, default).WaitAsync(Limit);
+            => ManifestRelay.SubmitAndWait(client, manifest, XahauSubmitOptions.WithoutRecord, Limit, default).WaitAsync(Limit);
 
         private static async Task<string> AnswerAsync(XahauClient client, string manifest)
-            => (await client.Submit(ManifestRelay.Build(manifest, client.Network, BaseFee)).WaitAsync(Limit)).EngineResult;
+            => (await client.Submit(ManifestRelay.Build(manifest, client.Network, BaseFee), XahauSubmitOptions.WithoutRecord)
+                .WaitAsync(Limit)).EngineResult;
 
         private static async Task AssertNodeRefusesAsync(string blob, string reason)
         {

@@ -48,23 +48,18 @@ internal static class HookInstaller
                 },
             }),
         };
-        XahauSignature signature = wallet.Sign(
-            await client.Autofill(setHook, AutofillOptions.SignedBy(key), stop));
-        // From here on it may be on its way.
         try
         {
-            XahauTransactionOutcome outcome = await client.SubmitAndWait(signature, cancellationToken: stop);
+            // No record: setting the same hook twice does no harm.
+            XahauTransactionOutcome outcome =
+                await client.SubmitAndWait(setHook, wallet, XahauSubmitOptions.WithoutRecord, stop);
             Console.WriteLine($"installed on {wallet.Account}: {outcome.Transaction.Result}");
             return 0;
         }
-        catch (XahauTransactionFailedException failed)
+        // It may have reached the network, and the message says what is known. With any other exception nothing was sent.
+        catch (XahauSubmittedException error)
         {
-            Console.Error.WriteLine(failed.Message);
-            return 1;
-        }
-        catch (Exception error)
-        {
-            Console.Error.WriteLine($"{error.Message} The hook may be installed, or still be: look at the account.");
+            Console.Error.WriteLine(error.Message);
             return 1;
         }
     }

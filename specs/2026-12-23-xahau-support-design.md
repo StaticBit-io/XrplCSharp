@@ -305,7 +305,10 @@ a new request does not wait for anything today if the socket is open.
 | The socket itself | not protected, and documented so |
 
 If a session is refused while `SubmitAndWait` is waiting, the outcome of a transaction already sent is unknown. It is reported
-that way, with its hash, and the network mismatch as the inner exception.
+that way, with its record, and the network mismatch as the inner exception.
+
+**What is filled in, checked, recorded and sent is one signed transaction** (8.2). Every method that submits gives it to the
+step of the caller before anything is sent, those that sign in the call included.
 
 `IXahauTransaction` and the XRPL `ITransactionRequest` are unrelated, so typed code does not even compile.
 Every row has a test.
@@ -346,6 +349,9 @@ checks that the named tests ran. It includes
 token escrows and channels, `ClaimCurrency`, `AppLoader` in `AccountSet`, the forms of `Remit`, remarks, the
 incoming and outgoing hook masks, and locked balances.
 
+**Amounts of XAH** are made from drops (`XahauAmount.Native`) or from XAH as `decimal` (`XahauAmount.Xah`, back with
+`TryGetXah`). A negative number, one above 100 billion and one with more than 6 decimal places are refused. Nothing is rounded.
+
 ## 8. Sending
 
 ### 8.1 Fee
@@ -372,6 +378,19 @@ incoming and outgoing hook masks, and locked balances.
 `Submit`, `SubmitAndWait` and multisigning follow `Xrpl`, including how an unknown outcome is reported, with these
 differences.
 
+- **`XahauSubmitOptions` is a required argument**, because it begins with what becomes of the record. `RecordWith(store)` gives
+  the caller the complete `XahauPendingTransaction`, with the signed bytes, and nothing is sent before the task of the step has
+  ended. If the step throws or the caller cancels in it, nothing is sent. If it takes longer than the last ledger, the
+  transaction is sent all the same and ends as expired, with the usual proof from the ledger before the step on.
+  `WithoutRecord` says that a crash leaves nothing to go on with. The options also have `FailHard`, `MaxFeeDrops` and
+  `LastLedgerDistance`; the last two are refused with a transaction that is signed already or brings the field.
+- **`LastLedgerDistance`** is 20 ledgers by default and from 4 to 200. The queue of the node needs two ledgers more than the one
+  in which the transaction arrives (`minimumLastLedgerBuffer`). A node need not keep more than 256 ledgers, and without all of
+  them "expired" cannot be proved.
+- **One base type, `XahauSubmittedException`,** for the three endings after which something may have reached the network: failed,
+  expired, unknown. Any other exception says that the call submitted nothing. So one guard covers everything after the
+  request, the wait included: an error that nobody expects, such as `OutOfMemoryException`, becomes an unknown outcome. A cancellation after the submission may have
+  begun is an unknown outcome and no `OperationCanceledException`, so that a handler for cancellations cannot swallow it.
 - **"Failed" and "expired" need a proof**, because a caller who believes them pays again. Everything else is unknown, with a
   record to look again.
   - *Failed*: a `tec` in a validated ledger. Without a ledger only a `tem` of a type that never looks at the ledger for one, and
@@ -422,7 +441,8 @@ Both are created and verified, with vectors from the node.
 The node accepts exactly one form, so it does not go through `Autofill` or the wallet: `Sequence` 0, empty key and
 signature, the account from the manifest's master key, no other field, and a fee of
 `base fee x (100 + 10 x manifest bytes)`. A builder makes it from a finished manifest. Waiting for the result relies
-on the transaction id, since there is no `LastLedgerSequence`.
+on the transaction id, since there is no `LastLedgerSequence`. The options of a submission hold here too, except
+`LastLedgerDistance`, which is refused; `MaxFeeDrops` can only refuse the fee, not lower it.
 
 ## 9. Reading
 
