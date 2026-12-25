@@ -98,6 +98,34 @@ namespace Xahau.Tests
                 coverage.Select(entry => entry!["amendment"]!.GetValue<string>()).ToList());
         }
 
+        /// <summary>A name that is misspelt would claim a proof that nobody runs. An empty one is still to be written.</summary>
+        [TestMethod]
+        public void TestUCoverage_NamesTestsThatExist()
+        {
+            JsonArray coverage = JsonNode.Parse(
+                File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "coverage.json")))!.AsArray();
+            HashSet<string> tests = typeof(TestUProtocol).Assembly.GetTypes()
+                .SelectMany(type => type.GetMethods())
+                .Where(method => method.GetCustomAttribute<TestMethodAttribute>() is not null)
+                .Select(method => $"{method.DeclaringType!.FullName}.{method.Name}")
+                .ToHashSet(StringComparer.Ordinal);
+
+            List<string> named = coverage
+                .SelectMany(entry => entry!["operations"]!.AsArray())
+                .SelectMany(operation => new[] { "succeeds", "refused" }.Select(cell => operation![cell]!.GetValue<string>()))
+                .Where(name => name.Length > 0)
+                .ToList();
+
+            // "partial" says what is still to be proven of an amendment that has operations.
+            foreach (JsonNode? entry in coverage.Where(entry => entry!["partial"] is not null))
+            {
+                Assert.AreNotEqual("", entry!["partial"]!.GetValue<string>());
+                Assert.AreNotEqual(0, entry["operations"]!.AsArray().Count);
+            }
+            Assert.AreNotEqual(0, named.Count);
+            Assert.AreEqual("", string.Join('\n', named.Where(name => !tests.Contains(name)).Distinct()));
+        }
+
         private static HashSet<string> ReferencedByNameAndThroughOthers(Assembly assembly)
         {
             HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);

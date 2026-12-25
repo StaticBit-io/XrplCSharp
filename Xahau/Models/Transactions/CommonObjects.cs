@@ -1,3 +1,4 @@
+using System;
 using System.Text.Json.Serialization;
 
 using Xahau.Utils;
@@ -27,6 +28,23 @@ public sealed class Memo
     /// <summary><see cref="MemoFormat"/> as text; <c>null</c> when it is not valid UTF-8.</summary>
     [JsonIgnore]
     public string? FormatText => HexText.Decode(MemoFormat);
+
+    /// <summary>A note from texts, which are written in UTF-8.</summary>
+    /// <param name="data">The note.</param>
+    /// <param name="type">What it is about, or <c>null</c>. The node takes only characters that a URL can have.</param>
+    /// <param name="format">Its format, such as <c>text/plain</c>, or <c>null</c>. The same characters.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="data"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">A text has half of a surrogate pair.</exception>
+    public static Memo FromText(string data, string? type = null, string? format = null)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return new Memo
+        {
+            MemoData = HexText.Encode(data),
+            MemoType = type is null ? null : HexText.Encode(type),
+            MemoFormat = format is null ? null : HexText.Encode(format),
+        };
+    }
 }
 
 /// <summary>One of several signatures of a transaction.</summary>

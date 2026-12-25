@@ -232,6 +232,9 @@ public sealed class HookParameter
     /// <summary>The name, up to 32 bytes.</summary>
     public string? HookParameterName { get; init; }
 
-    /// <summary>The value, up to 256 bytes; <c>null</c> when the parameter is to be removed.</summary>
+    /// <summary>
+    /// The value, up to 256 bytes. <c>null</c> only in a <c>SetHook</c>, where it removes the parameter; a parameter of a
+    /// transaction needs a value.
+    /// </summary>
     public string? HookParameterValue { get; init; }
 }

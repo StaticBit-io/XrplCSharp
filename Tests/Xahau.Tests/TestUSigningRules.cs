@@ -227,6 +227,11 @@ namespace Xahau.Tests
             ("EscrowFinish", "'EscrowID':'@hash'", "EscrowID"),
             ("AccountSet", "'SetFlag':18", "SetFlag"),
             ("AccountSet", "'SetFlag':999", "SetFlag"),
+            // The node ignores these four and takes the fee, or gives the line to oneself another answer than the caller expects.
+            ("AccountSet", "'ClearFlag':6", "ClearFlag"),
+            ("AccountSet", "'ClearFlag':17", "ClearFlag"),
+            ("TrustSet", "'Flags':393216", "Flags"),
+            ("TrustSet", "'LimitAmount':{'currency':'USD','issuer':'@self','value':'1'}", "LimitAmount.issuer"),
             ("AccountSet", "'ClearFlag':999", "ClearFlag"),
             ("AccountSet", "'SetFlag':2,'Flags':524288", "Flags"),
             ("AccountSet", "'ClearFlag':2,'Flags':262144", "Flags"),
@@ -325,6 +330,8 @@ namespace Xahau.Tests
         private static readonly (string Type, string Change, string Path)[] Awaited =
         {
             ("Invoke", "'HookName':'6E616D65'", "HookName"),
+            ("AccountSet", "'SetFlag':10,'NFTokenMinter':'@one'", "SetFlag"),
+            ("AccountSet", "'ClearFlag':10", "ClearFlag"),
             ("Invoke", "'Time':'00000000000003E8'", "Time"),
             ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','HookName':'6E616D65'}}]", "Hooks[0].Hook.HookName"),
             ("SetHook", "'Hooks':[{'Hook':{'HookHash':'@hash','HookName':''}}]", "Hooks[0].Hook.HookName"),

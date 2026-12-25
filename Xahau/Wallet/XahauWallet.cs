@@ -41,6 +41,9 @@ namespace Xahau.Wallet;
 /// </remarks>
 public sealed class XahauWallet
 {
+    /// <summary>The bytes of the longest signature there is, one of secp256k1 in DER.</summary>
+    private const int LongestSignature = 72;
+
     private readonly LedgerKey _key;
 
     /// <summary>Creates a wallet.</summary>
@@ -182,6 +185,29 @@ public sealed class XahauWallet
         return Finish(whole);
     }
 
+    /// <summary>Applies the rules that <see cref="Sign(IXahauTransaction)"/> has for the transaction, without a key.</summary>
+    /// <remarks>
+    /// For telling a user of a mistake early. <c>NetworkID</c>, <c>Sequence</c>, <c>LastLedgerSequence</c> and <c>Fee</c>, which
+    /// autofill fills in, may be missing; what is there is checked. The first problem is reported. That a transaction passes does
+    /// not mean that it will succeed. Not covered: what only the ledger knows, such as the balance; whether a key can sign for the
+    /// account; and content that the library does not look at yet, which is the code of a hook, the proof of an <c>Import</c>, the
+    /// document of an <c>AppLoader</c>, the condition of an escrow and the signature of a channel claim. The size is checked with
+    /// room for one signature.
+    /// </remarks>
+    /// <param name="transaction">The transaction, without a signature.</param>
+    /// <param name="network">The network it is for.</param>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="XahauTransactionException">The wallet would refuse the transaction.</exception>
+    public static void Check(IXahauTransaction transaction, XahauNetwork network) => CheckUnsigned(Json(transaction), network);
+
+    /// <inheritdoc cref="Check(IXahauTransaction, XahauNetwork)" />
+    public static void Check(JsonObject transaction, XahauNetwork network)
+        => CheckUnsigned(TransactionInput.Copy(transaction), network);
+
+    /// <inheritdoc cref="Check(IXahauTransaction, XahauNetwork)" />
+    public static void Check(IReadOnlyDictionary<string, object> transaction, XahauNetwork network)
+        => CheckUnsigned(TransactionInput.Copy(transaction), network);
+
     /// <summary>The account and the network; never a secret.</summary>
     public override string ToString() => $"{nameof(XahauWallet)} {Account} on {Network}";
 
@@ -200,6 +226,35 @@ public sealed class XahauWallet
                 "TransactionType", $"{transaction.GetType().Name} says it is {expected}, and its JSON says something else.");
         }
         return copy;
+    }
+
+    /// <summary>
+    /// Adds the fields that every transaction needs and that autofill can supply, where they are missing, with values that break
+    /// no rule. The rest can then be checked before the real ones are known.
+    /// </summary>
+    internal static void AddMissing(JsonObject json, XahauNetwork network)
+    {
+        if (!json.ContainsKey("NetworkID"))
+            json["NetworkID"] = (long)network.Id;
+        if (!json.ContainsKey("Sequence"))
+            json["Sequence"] = 0L;
+        if (!json.ContainsKey("Fee"))
+            json["Fee"] = "0";
+    }
+
+    private static void CheckUnsigned(JsonObject copy, XahauNetwork network)
+    {
+        ArgumentNullException.ThrowIfNull(network);
+        AddMissing(copy, network);
+        // Nobody signs here, so a key that the transaction names is no other one than expected. The rules look at its form.
+        string key = copy["SigningPubKey"] is JsonValue given && given.TryGetValue(out string? named) ? named : string.Empty;
+        JsonObject prepared = Prepare(copy, key, network);
+
+        // Room for the largest key and signature, because it is not known which will be used.
+        if (key.Length == 0)
+            prepared["SigningPubKey"] = new string('0', 66);
+        prepared["TxnSignature"] = new string('0', 2 * LongestSignature);
+        SigningRules.RequireSize(SigningRules.Encode(() => XahauBinary.Encode(prepared)));
     }
 
     private XahauSignature SignAlone(JsonObject copy)

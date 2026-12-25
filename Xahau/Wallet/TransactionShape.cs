@@ -69,11 +69,12 @@ internal sealed class TransactionShape
 
     /// <summary>The amendments whose absence is why something is refused here. A test looks them up in <c>source.json</c>.</summary>
     internal static IReadOnlyList<string> AwaitedAmendments { get; } =
-        Awaited.Values.Append(MultiPurposeTokens).Append(DeletableAccounts).Distinct().ToArray();
+        Awaited.Values.Append(MultiPurposeTokens).Append(DeletableAccounts).Append(NonFungibleTokens).Distinct().ToArray();
 
     private const string Credentials = "Credentials";
     private const string MultiPurposeTokens = "MPTokensV1";
     private const string DeletableAccounts = "DeletableAccounts";
+    internal const string NonFungibleTokens = "NonFungibleTokensV1";
 
     /// <summary><c>MaxPathSize</c> and <c>MaxPathLength</c>, <c>Payment.h:32-36</c>.</summary>
     private const int MaxPaths = 6;

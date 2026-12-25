@@ -29,7 +29,7 @@ public enum TrustSetFlags : uint
     /// <summary>No flag.</summary>
     None = 0,
 
-    /// <summary>Approve the other side to hold the sender's token.</summary>
+    /// <summary>Approve the other side to hold the sender's token. It cannot be taken back.</summary>
     tfSetfAuth = 0x00010000,
 
     /// <summary>Payments may not pass through the sender over this line.</summary>
