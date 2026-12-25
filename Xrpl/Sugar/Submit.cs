@@ -126,7 +126,10 @@ public static class SubmitSugar
     /// <see cref="WaitForTransactionOutcome"/> before sending a replacement. Any failure of the submit
     /// request other than an error answer from the node ends here, with the cause inside;</description></item>
     /// <item><description>an error answer to the submit request (<see cref="RippledException"/>), or any
-    /// failure before it - autofill, signing, reading the validated ledger: nothing was submitted.</description></item>
+    /// failure before it - autofill, signing, reading the validated ledger: nothing was submitted;</description></item>
+    /// <item><description><see cref="ForeignNetworkException"/>: the transaction or the node belongs to Xahau, and nothing
+    /// was submitted. If the client finds itself on such a node after the submission, that is a
+    /// <see cref="TransactionOutcomeUnknownException"/> with this one inside.</description></item>
     /// </list>
     /// A cancelled <paramref name="cancellationToken"/> raises <see cref="OperationCanceledException"/>.
     /// Once the submit request is sent it is a <see cref="TransactionWaitCanceledException"/>, whose
@@ -136,6 +139,8 @@ public static class SubmitSugar
     public static async Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
     {
         var signedTx = GetTxBlob(signedTransaction);
+        ForeignNetwork.ThrowIfForeignBlob(signedTx);
+        client.ThrowIfKnownForeign();
         var decoded = XrplBinaryCodec.Decode(signedTx).ToString();
         var tx = JsonNode.Parse(decoded)?.AsObject();
         var lastLedger = GetLastLedgerSequence(tx);
@@ -197,6 +202,9 @@ public static class SubmitSugar
         CancellationToken cancellationToken)
     {
         string txHash = HashLedger.HashSignedTx(signedTx);
+
+        // Before the ledger is read, whose index would be one of the other network.
+        await client.RequireXrplNodeAsync(cancellationToken);
 
         // Read before anything is sent, so a failure here still means nothing was submitted. The
         // transaction cannot be in this ledger or an earlier one, which bounds the search for it.
@@ -275,7 +283,8 @@ public static class SubmitSugar
     /// Whether a failed submit request certainly left nothing on the network.
     /// </summary>
     /// <remarks>
-    /// Only an error answer from the node is certain: it refused the request. The connection
+    /// Only an error answer from the node is certain, because it refused the request, and the refusal of
+    /// a node of another network, which comes before the request is written. The connection
     /// rejects a request it already wrote to the socket with the same types it uses for one it
     /// never sent - <see cref="DisconnectedException"/> on a close, the not-connected family when
     /// a reconnect gives up - so none of those tells the two apart. Nor does an <c>internal</c>
@@ -283,11 +292,46 @@ public static class SubmitSugar
     /// <c>internalJson</c> after it was processed.
     /// </remarks>
     internal static bool WasNotSubmitted(Exception exception) =>
-        exception is RippledException rippled
+        exception is ForeignNetworkException
+        || exception is RippledException rippled
         && !(rippled.Response?.Error?.StartsWith("internal", StringComparison.Ordinal) ?? false);
 
     private static Func<TxRequest, CancellationToken, Task<TransactionSummary>> Lookup(IXrplClient client) =>
-        (request, cancellationToken) => client.TxV2(request, cancellationToken).Typed();
+        async (request, cancellationToken) =>
+        {
+            long? asked = await client.RequireXrplNodeAsync(cancellationToken);
+            try
+            {
+                return await client.TxV2(request, cancellationToken).Typed();
+            }
+            catch (RippledException ex) when (ex.Response?.Error == XrplErrorCodes.TxnNotFound && !IsSameNode(client, asked))
+            {
+                throw new NodeChangedException();
+            }
+        };
+
+    /// <summary>
+    /// A read whose negative answer does not count, see <see cref="IsSameNode"/>: the wait goes on and reads again.
+    /// </summary>
+    internal sealed class NodeChangedException : Exception
+    {
+        public NodeChangedException()
+            : base("The client was on another node before or after the answer.")
+        {
+        }
+    }
+
+    /// <summary>
+    /// Whether the node that was asked before a read is the one that has answered it.
+    /// </summary>
+    /// <remarks>
+    /// The client can reconnect to a node of Xahau while it waits. That one has none of the ledgers and none of the
+    /// transactions asked for, and its "not found", taken for an answer, would prove that the transaction has expired. The
+    /// answer can also have come from a session that began after the question and is over again. So a negative answer counts
+    /// only if there was one session before and after it; otherwise the wait goes on.
+    /// </remarks>
+    private static bool IsSameNode(IXrplClient client, long? asked) =>
+        client is not XrplClient known || (asked is not null && known.connection.NewestSessionId == asked);
 
     /// <summary>
     /// Whether validated ledger <c>index</c> holds the transaction; <c>null</c> when the server
@@ -296,30 +340,44 @@ public static class SubmitSugar
     private static Func<uint, CancellationToken, Task<bool?>> LedgerHoldsTransaction(IXrplClient client, string txHash) =>
         async (index, cancellationToken) =>
         {
-            LOLedger response;
-            try
-            {
-                response = await client.Ledger(
-                    new LedgerRequest { LedgerIndex = new LedgerIndex(index), Transactions = true, Expand = false },
-                    cancellationToken).Typed();
-            }
-            catch (RippledException)
-            {
-                // lgrNotFound and its kin: the server does not hold this ledger.
-                return null;
-            }
+            long? asked = await client.RequireXrplNodeAsync(cancellationToken);
+            bool? holds = await ReadWhetherLedgerHoldsAsync(client, txHash, index, cancellationToken);
 
-            if (!response.Validated || response.LedgerEntity is not LedgerEntity ledger || ledger.Transactions == null)
-                return null;
-
-            foreach (HashOrTransaction transaction in ledger.Transactions)
-            {
-                if (string.Equals(transaction?.TransactionHash, txHash, StringComparison.OrdinalIgnoreCase))
-                    return true;
-            }
-
-            return false;
+            // "Does not have the ledger" of another node counts as little as "is not in it".
+            return holds == true || IsSameNode(client, asked) ? holds : throw new NodeChangedException();
         };
+
+    private static async Task<bool?> ReadWhetherLedgerHoldsAsync(
+        IXrplClient client,
+        string txHash,
+        uint index,
+        CancellationToken cancellationToken)
+    {
+        LOLedger response;
+        try
+        {
+            response = await client.Ledger(
+                new LedgerRequest { LedgerIndex = new LedgerIndex(index), Transactions = true, Expand = false },
+                cancellationToken).Typed();
+        }
+        catch (RippledException)
+        {
+            // lgrNotFound and its kin: the server does not hold this ledger.
+            return null;
+        }
+
+        if (!response.Validated || response.LedgerEntity is not LedgerEntity ledger || ledger.Transactions == null)
+            return null;
+
+        foreach (HashOrTransaction transaction in ledger.Transactions)
+        {
+            if (string.Equals(transaction?.TransactionHash, txHash, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Encodes and submits a signed transaction.
     /// </summary>
@@ -327,9 +385,11 @@ public static class SubmitSugar
     /// <param name="signedTransaction">signed Transaction</param>
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <returns></returns>
+    /// <exception cref="ForeignNetworkException">The transaction or the node belongs to Xahau. Nothing was sent.</exception>
     public static async Task<Submit> SubmitRequest(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
     {
         var signedTxEncoded = GetTxBlob(signedTransaction);
+        ForeignNetwork.ThrowIfForeignBlob(signedTxEncoded);
 
         var request = new SubmitRequest
         {
@@ -406,6 +466,9 @@ public static class SubmitSugar
             throw new ValidationException("Wallets must be provided when submitting an unsigned transaction");
         }
 
+        ForeignNetwork.ThrowIfForeign(tx);
+        client.ThrowIfKnownForeign();
+
         var xrplWallets = wallets as XrplWallet[] ?? wallets.ToArray();
         if (autofill)
         {
@@ -442,6 +505,9 @@ public static class SubmitSugar
         {
             throw new ValidationException("No wallets provided");
         } 
+        ForeignNetwork.ThrowIfForeign(txJson);
+        client.ThrowIfKnownForeign();
+
         var walletByAddr = walletList.ToDictionary(w => w.ClassicAddress, StringComparer.Ordinal);
 
         if (!txJson.TryGetValue("Account", out var mainAccObj))
@@ -682,6 +748,9 @@ public static class SubmitSugar
         // changes, so none of them is read twice.
         uint firstUnread = minLedger;
 
+        // In a row, each: a node that changes with every answer must not keep the wait going for ever.
+        int unusableLookups = 0;
+        int unusableLedgerReads = 0;
         uint lastValidated = 0;
         int stalledPolls = 0;
 
@@ -699,6 +768,12 @@ public static class SubmitSugar
             {
                 found = await lookup(LookupRequest(txHash, minLedger, lastLedgerSequence), cancellationToken);
             }
+            catch (NodeChangedException) when (++unusableLookups < ValidatedStallPollsBeforeUnknown)
+            {
+                if (notHeld)
+                    await Task.Delay(pollInterval, cancellationToken);
+                continue;
+            }
             catch (RippledException ex) when (ex.Response?.Error == XrplErrorCodes.TxnNotFound)
             {
                 searchedAll = ex.Response.SearchedAll;
@@ -707,6 +782,8 @@ public static class SubmitSugar
             {
                 throw Unknown($"Looking up transaction {txHash} failed: {ex.Message}", ex);
             }
+
+            unusableLookups = 0;
 
             if (found != null)
             {
@@ -768,10 +845,16 @@ public static class SubmitSugar
                     while (firstUnread <= lastLedgerSequence)
                     {
                         holds = await ledgerHoldsTransaction(firstUnread, cancellationToken);
+                        unusableLedgerReads = 0;
                         if (holds != false)
                             break;
                         firstUnread++;
                     }
+                }
+                catch (NodeChangedException) when (++unusableLedgerReads < ValidatedStallPollsBeforeUnknown)
+                {
+                    // Not the same as a ledger the server does not have, which ends the wait below.
+                    continue;
                 }
                 catch (Exception ex) when (!IsCallerCancellation(ex, cancellationToken))
                 {
@@ -920,19 +1003,15 @@ public static class SubmitSugar
             throw new ValidationException("Wallet must be provided when submitting an unsigned transaction");
         }
 
+        ForeignNetwork.ThrowIfForeign(transaction);
+        client.ThrowIfKnownForeign();
+
         var tx = transaction;
 
         bool isSponsored = tx.TryGetValue("Sponsor", out var sponsorField) && sponsorField is string;
         string? sponsorAddress = isSponsored ? (string)sponsorField : null;
-        // The main signature is either a single TxnSignature or multisig Signers
-        bool hasMainSignature =
-            (tx.TryGetValue("TxnSignature", out var mainSig) && mainSig is string { Length: > 0 }) ||
-            (tx.TryGetValue("Signers", out var mainSigners) && mainSigners is not null);
-        // ANY signature material freezes the body: a co-signature was computed
-        // over these exact fields, so autofill would silently invalidate it
-        bool hasAnySignature = hasMainSignature ||
-            (tx.TryGetValue("SponsorSignature", out var sponsorSigMaterial) && sponsorSigMaterial is not null) ||
-            (tx.TryGetValue("CounterpartySignature", out var counterpartySigMaterial) && counterpartySigMaterial is not null);
+        bool hasMainSignature = HasMainSignature(tx);
+        bool hasAnySignature = HasAnySignature(tx);
 
         if (autofill && !hasAnySignature)
         {
@@ -967,6 +1046,18 @@ public static class SubmitSugar
         return (wallet.Sign(tx, multisign: false).TxBlob, tx);
     }
 
+    // The main signature is either a single TxnSignature or multisig Signers
+    private static bool HasMainSignature(Dictionary<string, object> tx) =>
+        (tx.TryGetValue("TxnSignature", out var mainSig) && mainSig is string { Length: > 0 }) ||
+        (tx.TryGetValue("Signers", out var mainSigners) && mainSigners is not null);
+
+    // ANY signature material freezes the body: a co-signature was computed
+    // over these exact fields, so autofill would silently invalidate it
+    internal static bool HasAnySignature(Dictionary<string, object> tx) =>
+        HasMainSignature(tx) ||
+        (tx.TryGetValue("SponsorSignature", out var sponsorSigMaterial) && sponsorSigMaterial is not null) ||
+        (tx.TryGetValue("CounterpartySignature", out var counterpartySigMaterial) && counterpartySigMaterial is not null);
+
     /// <summary>
     /// Submits a sponsored transaction with both keys available locally (the
     /// V1 flow in one call): autofills, prepares, co-signs with the sponsee
@@ -991,6 +1082,9 @@ public static class SubmitSugar
         {
             throw new ValidationException("Both the sponsee and the sponsor wallets must be provided.");
         }
+
+        ForeignNetwork.ThrowIfForeign(transaction);
+        client.ThrowIfKnownForeign();
 
         var tx = transaction;
         if (autofill)

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -143,8 +144,18 @@ public class Connection : LedgerConnection
         RequestFailurePolicy? policyOverride = null,
         CancellationToken cancellationToken = default)
     {
-        object resolved = await CoreSendAsync(
+        if (ForeignNetwork.IsSubmission(ForeignNetwork.CommandOf(request)))
+        {
+            ForeignNetwork.ThrowIfForeignSubmission(request);
+            uint? apiVersion = request.TryGetValue("api_version", out object version) &&
+                Models.Transactions.Common.TryGetUInt32(version, out uint known) ? known : null;
+            return XrplResponse.From<Dictionary<string, object>>(await SubmitAsync<Dictionary<string, object>>(
+                request, () => requestManager.Compose(request), apiVersion, timeout, policyOverride, cancellationToken));
+        }
+
+        object resolved = await SendAndLearnAsync(
             options => requestManager.Prepare(request, timeout ?? options.RequestTimeout, cancellationToken, CoreGetAdminCredentials(options)),
+            ForeignNetwork.CommandOf(request),
             policyOverride,
             cancellationToken);
         return XrplResponse.From<Dictionary<string, object>>(resolved);
@@ -156,11 +167,267 @@ public class Connection : LedgerConnection
         RequestFailurePolicy? policyOverride = null,
         CancellationToken cancellationToken = default)
     {
-        object resolved = await CoreSendAsync(
+        string command = ForeignNetwork.CommandOf(request);
+        if (ForeignNetwork.IsSubmission(command))
+        {
+            ForeignNetwork.ThrowIfForeignSubmission(request);
+            return XrplResponse.From<T>(await SubmitAsync<T>(
+                request,
+                () => requestManager.ComposeG(request),
+                (request as BaseRequest)?.ApiVersion,
+                timeout,
+                policyOverride,
+                cancellationToken));
+        }
+
+        object resolved = await SendAndLearnAsync(
             options => requestManager.PrepareG<T, R>(request, timeout ?? options.RequestTimeout, cancellationToken, CoreGetAdminCredentials(options)),
+            command,
             policyOverride,
             cancellationToken);
         return XrplResponse.From<T>(resolved);
+    }
+
+    // The node of the newest session. A subclass that decides about sessions itself and does not call this
+    // class leaves it null, or on an earlier session: its nodes are not asked.
+    private SessionNode _node;
+
+    /// <summary>The session the newest node was met on, whether it is still there or not.</summary>
+    internal long? NewestSessionId => Volatile.Read(ref _node)?.SessionId;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Admits at once and sends nothing. It keeps the way to ask this very node what network it belongs to, which
+    /// is done when the first transaction needs to know: a client that only reads sends no request for it. An override
+    /// has to call this method: without it the nodes of its sessions are not asked, and a transaction can go to one of Xahau.
+    /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected override ValueTask<SessionAdmission> CoreAdmitSessionAsync(ISessionRequests session, CancellationToken cancellationToken)
+    {
+        SessionNode node = new SessionNode(session);
+        SessionNode before = Volatile.Read(ref _node);
+        // An attempt that was overtaken can come here late, and must not hide the newer session.
+        while (before is null || before.SessionId < node.SessionId)
+        {
+            SessionNode found = Interlocked.CompareExchange(ref _node, node, before);
+            if (ReferenceEquals(found, before))
+            {
+                break;
+            }
+
+            before = found;
+        }
+
+        return base.CoreAdmitSessionAsync(session, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the client is connected to a node nobody has asked yet what it is, and which has not said it either.
+    /// </summary>
+    internal bool HasNodeToAsk => PresentNode is { IsSettled: false };
+
+    /// <summary>What the node of the present session has said; null without one.</summary>
+    internal NodeIdentity? PresentNodeIdentity => PresentNode?.Known;
+
+    private SessionNode PresentNode =>
+        Volatile.Read(ref _node) is SessionNode node && CoreAdmittedSessionId == node.SessionId ? node : null;
+
+    /// <summary>Refuses the node of the present session if it is known to belong to Xahau. Asks nobody.</summary>
+    /// <exception cref="ForeignNetworkException">It does.</exception>
+    internal void ThrowIfKnownForeign()
+    {
+        if (PresentNode is { IsForeign: true } node)
+        {
+            throw Refusal(node);
+        }
+    }
+
+    private ForeignNetworkException Refusal(SessionNode node)
+    {
+        WarnIfForeign(node);
+        return ForeignNetwork.NodeRefusal(node.Known.Value);
+    }
+
+    /// <summary>
+    /// Makes sure that the node of the present session does not belong to Xahau, and asks it if that is not known.
+    /// </summary>
+    /// <remarks>
+    /// A node that answers with an error, not in time, or without saying what it is, is not refused: many proxies and
+    /// older servers do not say. The transaction itself is checked in any case.
+    /// </remarks>
+    /// <param name="wait">Waits for the connection by the policy; otherwise nothing is checked without one.</param>
+    /// <param name="apiVersion">Sent with the question.</param>
+    /// <param name="cancellationToken">Gives the wait up, and leaves the question to others.</param>
+    /// <returns>The session that was checked, or null.</returns>
+    /// <exception cref="ForeignNetworkException">The node belongs to Xahau.</exception>
+    internal async Task<long?> RequireXrplNodeAsync(bool wait, uint? apiVersion, CancellationToken cancellationToken)
+    {
+        if (wait)
+        {
+            await CoreWaitForSessionAsync(policyOverride: null, cancellationToken);
+        }
+
+        if (PresentNode is not SessionNode node)
+        {
+            return null;
+        }
+
+        await node.AskAsync(apiVersion).WaitAsync(cancellationToken);
+        if (CoreAdmittedSessionId != node.SessionId)
+        {
+            return null;
+        }
+
+        return node.IsForeign ? throw Refusal(node) : node.SessionId;
+    }
+
+    /// <summary>
+    /// Sends a transaction, and only to a node that does not belong to Xahau: it is written on the session the node was
+    /// asked on, because the client can be on another node by then.
+    /// </summary>
+    /// <remarks>
+    /// The time the question takes comes off the timeout of the call, see <see cref="SessionNode.TimeForQuestion"/>.
+    /// </remarks>
+    private async Task<object> SubmitAsync<T>(
+        object request,
+        Func<RequestManager.ComposedRequest> compose,
+        uint? apiVersion,
+        TimeSpan? timeout,
+        RequestFailurePolicy? policyOverride,
+        CancellationToken cancellationToken)
+    {
+        // With a connection a request has always been written out before the method returned. The caller may use
+        // the object again while the node is asked.
+        RequestManager.ComposedRequest composed = PresentNode is null ? null : Compose();
+        Stopwatch asking = new Stopwatch();
+        int attempts = Math.Max(1, config.MaxReconnectAttempts);
+
+        for (int attempt = 1; ; attempt++)
+        {
+            long? sessionId = await CoreWaitForSessionAsync(policyOverride, cancellationToken);
+            SessionNode node = Volatile.Read(ref _node);
+            if (sessionId is null || node is null || node.SessionId < sessionId)
+            {
+                // A socket the application has put in, or a subclass that decides about sessions itself.
+                return await CoreSendAsync(Register, policyOverride, cancellationToken);
+            }
+
+            if (!node.IsSettled)
+            {
+                asking.Start();
+                await AskWithinAsync(node, SessionNode.TimeForQuestion(timeout ?? config.RequestTimeout, asking.Elapsed));
+                asking.Stop();
+            }
+
+            bool isLive = false;
+            try
+            {
+                return await CoreSendAsync(node.SessionId, options =>
+                {
+                    // The last moment: another answer can have said it meanwhile.
+                    isLive = true;
+                    return node.IsForeign ? throw Refusal(node) : Register(options);
+                });
+            }
+            catch (DisconnectedException) when (!isLive && attempt < attempts)
+            {
+                // The session ended after the question, and nothing was written: the next node is asked.
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+
+        RequestManager.ComposedRequest Compose()
+        {
+            RequestManager.ComposedRequest result = compose();
+            ForeignNetwork.ThrowIfForeignMessage(result.Json);
+            return result;
+        }
+
+        PendingRequest Register(TransportOptions options)
+        {
+            composed ??= Compose();
+            TimeSpan limit = timeout ?? options.RequestTimeout;
+            return requestManager.Register<T>(
+                composed,
+                request,
+                limit > asking.Elapsed ? limit - asking.Elapsed : limit,
+                cancellationToken,
+                CoreGetAdminCredentials(options));
+        }
+
+        async Task AskWithinAsync(SessionNode node, TimeSpan limit)
+        {
+            try
+            {
+                await node.AskAsync(apiVersion).WaitAsync(limit, cancellationToken);
+            }
+            catch (System.TimeoutException)
+            {
+                // The question goes on for others; this transaction does not wait for it.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sends a request that carries no transaction. What the answer to <c>server_info</c> or <c>server_state</c> says about
+    /// the node is kept, so that it need not be asked.
+    /// </summary>
+    private async Task<object> SendAndLearnAsync(
+        Func<TransportOptions, PendingRequest> prepare,
+        string command,
+        RequestFailurePolicy? policyOverride,
+        CancellationToken cancellationToken)
+    {
+        if (command is not ("server_info" or "server_state"))
+        {
+            return await CoreSendAsync(prepare, policyOverride, cancellationToken);
+        }
+
+        PendingRequest sent = null;
+        object resolved = await CoreSendAsync(options => sent = prepare(options), policyOverride, cancellationToken);
+
+        // Only the session a request was prepared for can have answered it.
+        if (Volatile.Read(ref _node) is SessionNode node && sent.SessionId == node.SessionId &&
+            (resolved as ResolvedResponse)?.Envelope?.RawResult is { IsEmpty: false } result)
+        {
+            node.Learn(NodeIdentity.Read(result.ToJsonElement()));
+            WarnIfForeign(node);
+        }
+
+        return resolved;
+    }
+
+    /// <summary>
+    /// Tells <c>OnWarning</c> once per session that the node belongs to Xahau. Without a handler the warning is kept for
+    /// one that comes later.
+    /// </summary>
+    private void WarnIfForeign(SessionNode node)
+    {
+        if (node.Known is { IsForeign: true } identity && CoreHasWarningHandler && node.TryTakeWarning())
+        {
+            // Not on the way of the caller, as with the warnings of a response.
+            _ = Task.Run(() => WarnAsync(ForeignNetwork.ReadingWarning(identity)));
+        }
+    }
+
+    private async Task WarnAsync(string text)
+    {
+        try
+        {
+            await CoreRaiseWarningAsync(ForeignNetwork.WarningCode, text);
+        }
+        catch (Exception error)
+        {
+            try
+            {
+                // As for a handler of OnWarning that fails on a warning of the stream.
+                await CoreRaiseErrorAsync("error", "streamHandlerError", error.Message, text);
+            }
+            catch (Exception)
+            {
+                // The handler of the report failed too, and there is nobody left to tell.
+            }
+        }
     }
 
     /// <inheritdoc/>

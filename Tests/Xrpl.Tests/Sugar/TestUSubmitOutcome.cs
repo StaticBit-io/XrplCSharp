@@ -591,4 +591,60 @@ public class TestUSubmitOutcome
         Assert.IsTrue(response.SearchedAll.Value);
         Assert.IsNull(JsonSerializer.Deserialize<ErrorResponse>("{\"error\":\"txnNotFound\",\"status\":\"error\"}").SearchedAll);
     }
+
+    /// <summary>
+    /// A ledger read whose answer came from another node proves nothing, and does not end the wait as a ledger the
+    /// server lacks does this far past the last one: the same ledger is read again, and no earlier one.
+    /// </summary>
+    [TestMethod]
+    public async Task ALedgerReadByAChangedNodeIsRepeated()
+    {
+        bool changed = false;
+        Script script = new Script()
+            .NotFound(searchedAll: null).Validated(200)
+            .NotFound(searchedAll: null).Validated(201)
+            .Ledger(105, () =>
+            {
+                if (changed)
+                    return false;
+                changed = true;
+                throw new SubmitSugar.NodeChangedException();
+            });
+
+        await Assert.ThrowsExactlyAsync<TransactionExpiredException>(() => script.Run("tesSUCCESS"));
+
+        Assert.AreEqual(2, script.LedgerReads(105));
+        Assert.AreEqual(1, script.LedgerReads(104));
+    }
+
+    /// <summary>Only a node that changes with every answer ends the wait, not one that has changed often.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task LookupsByAChangedNodeAreCountedInARow(bool everyTime)
+    {
+        Script script = new Script();
+        Changed(SubmitSugar.ValidatedStallPollsBeforeUnknown - 1);
+        if (!everyTime)
+            script.NotFound(searchedAll: false).Validated(105);
+        Changed(SubmitSugar.ValidatedStallPollsBeforeUnknown - 1);
+        script.Found(validated: true);
+
+        if (everyTime)
+        {
+            TransactionOutcomeUnknownException unknown =
+                await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+            Assert.IsInstanceOfType<SubmitSugar.NodeChangedException>(unknown.InnerException);
+        }
+        else
+        {
+            Assert.IsTrue((await script.Run("tesSUCCESS")).Validated);
+        }
+
+        void Changed(int times)
+        {
+            for (int i = 0; i < times; i++)
+                script.LookupThrows(new SubmitSugar.NodeChangedException());
+        }
+    }
 }

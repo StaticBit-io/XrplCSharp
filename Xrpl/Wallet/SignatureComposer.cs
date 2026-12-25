@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 
 using Xrpl.BinaryCodec;
 using Xrpl.Keypairs;
+using Xrpl.Client;
 using Xrpl.Client.Exceptions;
 using Xrpl.Models.Transactions;
 using Xrpl.Utils.Hashes;
@@ -106,6 +107,8 @@ namespace Xrpl.Wallet
                 ?? throw new ValidationException("At least one partially signed blob is required.");
             if (parts.Count == 0)
                 throw new ValidationException("At least one partially signed blob is required.");
+            foreach (JsonObject part in parts)
+                ForeignNetwork.ThrowIfForeign(part);
 
             InnerSection sponsor = new InnerSection(SponsorField, "sponsor", ToSet(sponsorSignerAccounts));
             InnerSection counterparty = new InnerSection(CounterpartyField, "counterparty", ToSet(counterpartySignerAccounts));
