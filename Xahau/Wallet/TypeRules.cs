@@ -676,9 +676,9 @@ internal static class TypeRules
         {
             TransactionFields mint = new(tx.Json["MintURIToken"]!.AsObject(), "MintURIToken");
             Uri(mint, "URI");
-            // tfURITokenMintMask, Remit.cpp:201.
-            uint allowed = Flag("URITokenMint", "tfBurnable") | XahauTransactionTable.Current.UniversalFlags["tfFullyCanonicalSig"];
-            if ((mint.Number("Flags") & ~allowed) != 0)
+            // Stricter than tfURITokenMintMask (Remit.cpp:201), which lets tfFullyCanonicalSig pass too. Remit.cpp:380-382
+            // copies the number into the token, and URIToken.cpp:176 lets the issuer burn it only when that is exactly 1.
+            if ((mint.Number("Flags") & ~Flag("URITokenMint", "tfBurnable")) != 0)
                 throw mint.Refuse("Flags", "It is 0, or 1 for a token that its issuer can burn.");
         }
 
