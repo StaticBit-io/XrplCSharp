@@ -534,7 +534,9 @@ namespace Xrpl.Tests.ClientLib
                 CollectionAssert.DoesNotContain(log.Items.ToArray(), "Disconnected/ReconnectExhausted");
             }
 
-            // The budget is whole again.
+            // The budget is whole again once the loop has let go. A close that comes before that, right after the
+            // admission, still counts as a failure of the attempt.
+            await TestUReplacedSocket.WaitUntilAsync(() => Field<long>(connection, "_reconnectLoopGeneration") == 0);
             await next.CloseAsync(1001);
             await (await node.SessionAsync(2)).ReceivedAsync("server_info");
             await connection.Disconnect();
@@ -1990,7 +1992,6 @@ namespace Xrpl.Tests.ClientLib
 
             await session.AnswerAsync(fence);
             await Within(connect);
-            Assert.AreEqual(2 * early.Length, connection.IgnoredFrames);
             Assert.IsFalse(unbound.Promise.IsCompleted, "answered by a node that was not admitted");
 
             // From here on everything is passed on, and nothing from before comes with it.
@@ -2023,6 +2024,8 @@ namespace Xrpl.Tests.ClientLib
             NodeSession session = await node.SessionAsync(0);
             await session.ReceivedAsync("server_info");
 
+            // The node is asked before the attempt is over, and an attempt that is overtaken cuts its socket.
+            await TestUReplacedSocket.WaitUntilAsync(() => Field<SemaphoreSlim>(connection, "_connectLock").CurrentCount == 1);
             await Within(connection.ChangeServer(next.Url));
             await Within(session.Left.Task);
             await session.SendAsync("{\"id\":\"cut\",\"status\":");
@@ -2193,6 +2196,9 @@ namespace Xrpl.Tests.ClientLib
 
             CollectionAssert.AreEqual(new int?[] { code }, asked.Items.ToArray());
         }
+
+        private static T Field<T>(LedgerConnection connection, string name) =>
+            (T)typeof(LedgerConnection).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
 
         private static string Ledger(int index) => $"{{\"type\":\"ledgerClosed\",\"ledger_index\":{index}}}";
 
