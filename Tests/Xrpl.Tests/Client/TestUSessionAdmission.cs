@@ -1597,6 +1597,7 @@ namespace Xrpl.Tests.ClientLib
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession lost = await node.SessionAsync(1);
             await lost.ReceivedAsync("server_info");
+            await AttemptIsOver(connection);
             NodeRequest? question = null;
             connection.OnNextUseOfRequestsIn("RejectRequestsOf", () =>
                 RunElsewhere(async () => question = await (await node.SessionAsync(2)).ReceivedAsync("server_info")));
@@ -1641,6 +1642,7 @@ namespace Xrpl.Tests.ClientLib
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession lost = await node.SessionAsync(1);
             await lost.ReceivedAsync("server_info");
+            await AttemptIsOver(connection);
             connection.OnNextUseOfRequestsIn("RejectRequestsOf", () =>
                 RunElsewhere(() => log.WaitAsync(entry => entry == "Disconnected/Rejected")));
 
@@ -1667,6 +1669,7 @@ namespace Xrpl.Tests.ClientLib
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession lost = await node.SessionAsync(1);
             await lost.ReceivedAsync("server_info");
+            await AttemptIsOver(connection);
             connection.OnNextUseOfRequestsIn("RejectRequestsOf", () => RunElsewhere(() => release.Task));
             RequestManager.XrplRequest older = connection.requestManager.CreateRequest(Command("older"), Timeout.InfiniteTimeSpan);
 
@@ -2024,8 +2027,8 @@ namespace Xrpl.Tests.ClientLib
             NodeSession session = await node.SessionAsync(0);
             await session.ReceivedAsync("server_info");
 
-            // The node is asked before the attempt is over, and an attempt that is overtaken cuts its socket.
-            await TestUReplacedSocket.WaitUntilAsync(() => Field<SemaphoreSlim>(connection, "_connectLock").CurrentCount == 1);
+            // An attempt that is overtaken cuts its socket.
+            await AttemptIsOver(connection);
             await Within(connection.ChangeServer(next.Url));
             await Within(session.Left.Task);
             await session.SendAsync("{\"id\":\"cut\",\"status\":");
@@ -2196,6 +2199,13 @@ namespace Xrpl.Tests.ClientLib
 
             CollectionAssert.AreEqual(new int?[] { code }, asked.Items.ToArray());
         }
+
+        /// <summary>
+        /// The node gets the question of the step before the client has begun to read. A close that comes
+        /// that early is handled inside the attempt, and a test that holds it there holds up the next one.
+        /// </summary>
+        private static Task AttemptIsOver(LedgerConnection connection) =>
+            TestUReplacedSocket.WaitUntilAsync(() => Field<SemaphoreSlim>(connection, "_connectLock").CurrentCount == 1);
 
         private static T Field<T>(LedgerConnection connection, string name) =>
             (T)typeof(LedgerConnection).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
