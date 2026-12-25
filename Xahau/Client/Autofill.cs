@@ -43,13 +43,14 @@ namespace Xahau.Client;
 /// transaction with <c>telINSUF_FEE_P</c>.
 /// </para>
 /// <para>
-/// <b>After a refusal, or without an answer.</b> A result that begins with <c>tel</c> or <c>ter</c>, such as
+/// <b>After a refusal, or without an answer.</b> A result that begins with <c>tel</c>, <c>tef</c> or <c>ter</c>, such as
 /// <c>telINSUF_FEE_P</c> or <c>terQUEUED</c>, is not final. Unless it was submitted with <c>fail_hard</c>, the node keeps
-/// the transaction and tries it again in the next ledgers, and it may have passed it on to others. The same goes for a
-/// submission that ended without an answer. To try again, send the <b>same</b> signed transaction, or a new one with the
-/// <b>same</b> <c>Sequence</c> or <c>TicketSequence</c> and a higher <c>Fee</c>: the ledger takes one of them at most. Fill
-/// in the original again only when the outcome is known, or when a validated ledger has passed the
-/// <c>LastLedgerSequence</c> and the transaction is in none.
+/// the transaction and tries it again in the next ledgers, and it may have passed it on to others. <c>tefPAST_SEQ</c>,
+/// <c>tefNO_TICKET</c> and <c>tefALREADY</c> can mean that an earlier submission of the same transaction has been taken. The
+/// same goes for a submission that ended without an answer. To try again, send the <b>same</b> signed transaction, or a new one
+/// with the <b>same</b> <c>Sequence</c> or <c>TicketSequence</c> and a higher <c>Fee</c>: the ledger takes one of them at most.
+/// Fill in the original again only when the outcome is known, or when a validated ledger has passed the
+/// <c>LastLedgerSequence</c> and the transaction is in none. <see cref="XahauSubmit.WaitForOutcome"/> finds that out.
 /// </para>
 /// <para>
 /// <b>First import.</b> An <c>Import</c> without <c>Issuer</c> for an account that does not exist gets the <c>Sequence</c> 0 and
