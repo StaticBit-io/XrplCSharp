@@ -375,9 +375,6 @@ public abstract partial class LedgerConnection
     protected abstract Task CoreDispatchStreamAsync(byte[]? frame);
     protected abstract Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame);
     protected abstract string CoreDescribeError(Exception error);
-
-    // From 4.5b. True by default, except after 1002, 1003, 1007 and 1010.
-    protected virtual bool CoreReconnectsAfterClose(int? code) => throw null!;
 }
 
 public abstract partial class LedgerRequestManager
@@ -494,10 +491,10 @@ Found in the review of 3.2 and accepted. None comes from what a node sends.
 
 ### Which close ends the client
 
-`CoreReconnectsAfterClose(code)` decides, once per close, outside every lock and before the session ends. It must not throw. It is
-not asked after `Disconnect`, `ChangeServer` or any other retirement: those never come back.
+The code of the close decides, unless the application or the transport has retired the connection (`Disconnect`, `ChangeServer`):
+that never comes back.
 
-| Code | Default, and `XrplClient` in 11.32.1 |
+| Code | Every client, as `XrplClient` in 11.32.1 |
 | --- | --- |
 | 1002, 1003, 1007, 1010 | the client stops with `ClosedPermanently`. They say that one side breaks the protocol, and dialling again would meet the same |
 | every other one, or none, **1000 included** | reconnect, with the same delays and limits after each. That covers what a proxy sends: 1001, 1008, 1011, 1012, 1013 and 4000 and above |
@@ -505,8 +502,7 @@ not asked after `Disconnect`, `ChangeServer` or any other retirement: those neve
 - The review of 4.5 took 1000 for a code that ends the client, because a table in the code said `false` for it. The one caller of the
   table added `|| code == 1000`. The table says `true` now and the addition is gone; nothing changes.
 - 1000 is needed for more than a polite server: when the transport itself cuts a connection after a `Retry` or a failing `OnConnected`,
-  the close can arrive as 1000. A library that answers `false` to it loses these retries.
-- `XahauConnection` names 1000 itself, so that it does not depend on the default.
+  the close can arrive as 1000. If that ended the client, these retries would be lost.
 - The attempts are counted until a session is admitted. A server that closes during every admission is left after
   `MaxReconnectAttempts`. One that admits and then closes is dialled again after the first delay each time, without a limit,
   whatever the code: twice `ReconnectBaseDelay`, 4 seconds by default.
@@ -614,7 +610,7 @@ public abstract partial class LedgerConnection
 - Only the answers to the step's own requests count. Every other frame is dropped: it reaches neither `CoreDispatchStreamAsync` nor
   `CoreDispatchWarningsAsync`, raises no `OnError`, also when it cannot be read, and answers no request that is bound to none. The
   warnings inside an answer to the step are dropped too. Nothing is kept for later: nobody has subscribed yet.
-- `CoreIgnoredFrames` counts them, and a debug build writes the size of each to the debug output. The content is not
+- `CoreIgnoredFrames` counts them, the report of a step that ran out of time says how many it were in its session, and a debug build writes the size of each to the debug output. The content is not
   written anywhere.
 - The frame is judged once, when it is received, by the session of its own socket (`ConnectionSession.IsOpened`). That flag is written by
   `TryAdmit` under `_transitionLock`, goes from false to true once and stays, so it is read without the lock. The frames of a

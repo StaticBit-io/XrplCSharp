@@ -114,13 +114,6 @@ internal sealed class XahauConnection : LedgerConnection
     }
 
     /// <inheritdoc/>
-    /// <remarks>
-    /// A server or a proxy in front of it can close normally at any time, and that must not end a client that is meant
-    /// to run for months. 1000 is named here so that this does not depend on the default.
-    /// </remarks>
-    protected override bool CoreReconnectsAfterClose(int? code) => code == 1000 || base.CoreReconnectsAfterClose(code);
-
-    /// <inheritdoc/>
     protected override string CoreDescribeError(Exception error) => error.Message;
 
     /// <inheritdoc/>

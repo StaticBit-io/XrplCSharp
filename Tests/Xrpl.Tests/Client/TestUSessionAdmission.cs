@@ -2012,6 +2012,35 @@ namespace Xrpl.Tests.ClientLib
         }
 
         /// <summary>
+        /// A node that talks but does not answer looks silent from outside. The report of the timeout says that
+        /// something came, for this session alone, and not what.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUTimeoutOfTheStep_CountsTheIgnoredFrames()
+        {
+            using ScriptedNode node = new ScriptedNode(async (session, _) =>
+            {
+                for (int i = 0; i < 2 - session.Index; i++)
+                {
+                    await session.SendAsync("{\"type\":\"new\",\"text\":\"secret\"}");
+                }
+            });
+            Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = 1;
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask, options) { AdmissionTimeout = TimeSpan.FromSeconds(1) };
+            Observed<string> messages = new Observed<string>();
+            connection.OnConnectionStatus += info => messages.Add(info.Message);
+
+            Assert.IsInstanceOfType<ReconnectExhaustedException>(await FailureOf(connection.Connect(CancellationToken.None)));
+
+            string[] reports = messages.Items.Where(text => text.Contains("no verdict", StringComparison.Ordinal)).ToArray();
+            Assert.AreEqual(2, reports.Length, string.Join(" | ", messages.Items));
+            StringAssert.Contains(reports[0], "(ignored messages: 2)");
+            StringAssert.Contains(reports[1], "(ignored messages: 1)");
+            Assert.IsFalse(messages.Items.Any(text => text.Contains("secret", StringComparison.Ordinal)));
+        }
+
+        /// <summary>
         /// A session can end without a verdict, and its socket still delivers while it closes.
         /// </summary>
         [TestMethod]
@@ -2146,58 +2175,6 @@ namespace Xrpl.Tests.ClientLib
                 atEvents.Add(connection.IsAdmitted);
                 return Task.CompletedTask;
             }
-        }
-
-        /// <summary>
-        /// The library says after which code the client comes back, before and after the admission. It is not
-        /// asked about a close the application wants.
-        /// </summary>
-        [TestMethod]
-        [DataRow(1000, false, false)]
-        [DataRow(1000, false, true)]
-        [DataRow(1002, true, false)]
-        [DataRow(1002, true, true)]
-        public async Task TestUReconnectAfterClose_IsDecidedByTheLibrary(int code, bool reconnects, bool duringAdmission)
-        {
-            using ScriptedNode node = new ScriptedNode((session, request) =>
-                duringAdmission && session.Index == 0 ? session.CloseAsync(code) : session.AnswerAsync(request, RightNetwork));
-            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
-            Observed<int?> asked = new Observed<int?>();
-            connection.Reconnects = closedWith =>
-            {
-                asked.Add(closedWith);
-                return reconnects;
-            };
-            Observed<string> log = Record(connection);
-            Task connect = connection.Connect(CancellationToken.None);
-            if (!duringAdmission)
-            {
-                await Within(connect);
-                await log.WaitAsync(entry => entry == "Connected");
-                await (await node.SessionAsync(0)).CloseAsync(code);
-            }
-
-            if (reconnects)
-            {
-                await node.SessionAsync(1);
-                await log.WaitAsync(entry => entry == "Connected", occurrence: duringAdmission ? 1 : 2);
-                await Within(connect);
-                await Within(connection.ChangeServer(node.Url));
-                await Within(connection.DisconnectAndWaitAsync(Observed<string>.Limit));
-            }
-            else
-            {
-                await log.WaitAsync(entry => entry == "Disconnected/ClosedPermanently");
-                Assert.IsInstanceOfType<ConnectionClosedPermanentlyException>(await FailureOf(connection.Request(Command("a"))));
-                await Task.Delay(100);
-                Assert.AreEqual(1, node.Sessions.Items.Count);
-                if (duringAdmission)
-                {
-                    Assert.IsInstanceOfType<ConnectionClosedPermanentlyException>(await FailureOf(connect));
-                }
-            }
-
-            CollectionAssert.AreEqual(new int?[] { code }, asked.Items.ToArray());
         }
 
         /// <summary>
@@ -2465,12 +2442,6 @@ namespace Xrpl.Tests.ClientLib
             public long IgnoredFrames => CoreIgnoredFrames;
 
             public bool IsAdmitted => CoreIsAdmitted;
-
-            /// <summary>Without one the default of the base class decides.</summary>
-            public Func<int?, bool>? Reconnects { get; set; }
-
-            protected override bool CoreReconnectsAfterClose(int? code) =>
-                Reconnects?.Invoke(code) ?? base.CoreReconnectsAfterClose(code);
 
             // The base class asks for both every time, and in the methods named by the tests outside its
             // lock and right before it uses them.

@@ -14,7 +14,8 @@ namespace Xahau.Client;
 /// <para>
 /// Each time a connection opens, automatic reconnects included, the node is asked for its network before anything else is
 /// sent. If it serves another one, the client stops, and every call throws <see cref="NetworkMismatchException"/>. Until
-/// it has answered, anything else it sends is dropped and raises no event.
+/// it has answered, every other message it sends is dropped and raises no event. Only the reason it gives when it closes
+/// the connection is passed on, with <see cref="OnDisconnect"/> and <see cref="OnConnectionStatus"/>.
 /// </para>
 /// <para>
 /// That proves the network of the node that answered, and of no other. Behind an address that several nodes share,
@@ -77,7 +78,10 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// The socket has closed. The client connects again, also when the server has closed it normally (code 1000), unless
-    /// the application has closed it or the code is 1002, 1003, 1007 or 1010.
+    /// the application has closed it or the code is 1002, 1003, 1007 or 1010. It gives up after
+    /// <see cref="TransportOptions.MaxReconnectAttempts"/> failed attempts if
+    /// <see cref="TransportOptions.StopAfterMaxAttempts"/> is set, as it is by default;
+    /// <see cref="OnConnectionStatus"/> then says <see cref="ConnectionStopReason.ReconnectExhausted"/>.
     /// </summary>
     event OnDisconnect? OnDisconnect;
 

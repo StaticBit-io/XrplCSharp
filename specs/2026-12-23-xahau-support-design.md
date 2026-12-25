@@ -282,7 +282,8 @@ a new request does not wait for anything today if the socket is open.
   `ConnectionStopReason`, no reconnection, and `NetworkMismatchException` for `Connect`, `ChangeServer`, every
   waiting request and every later one.
 - An answer that belongs to an earlier session is ignored.
-- What the node sends before it is admitted, other than its answer to the step, is dropped. It raises no event and is not kept.
+- A message the node sends before it is admitted, other than its answer to the step, is dropped. It raises no event and is not kept.
+  The reason text of a close frame is no message: `OnDisconnect` and the status carry it before the admission too.
 - After a close that the application did not ask for the client reconnects, also after code 1000 and also during the
   admission, with the same delays and limits. Only 1002, 1003, 1007 and 1010 end it.
 - `Connection` in `Xrpl` admits every session, which is today's behavior.

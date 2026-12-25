@@ -2170,7 +2170,7 @@ public abstract partial class LedgerConnection
                     // The session travels with the frame so a late arrival from a socket being
                     // retired can be told apart from one on the live connection - see
                     // EnqueueStreamMessage.
-                    await IOnMessageFastPath(m, capturedSession.SessionId, IsIgnored(capturedSession));
+                    await IOnMessageFastPath(m, capturedSession.SessionId, IsIgnored(capturedSession) ? capturedSession : null);
                 }
                 catch (Exception ex)
                 {
@@ -3646,7 +3646,7 @@ public abstract partial class LedgerConnection
         // may dial again is therefore recorded here too, and the next session can be there before
         // this callback has finished: from here on it speaks for its own session only.
         long closingGeneration = closingSession?.Generation ?? CurrentGeneration();
-        bool willReconnect = !intentionalDisconnect && CoreReconnectsAfterClose(code);
+        bool willReconnect = !intentionalDisconnect && ShouldReconnect(code);
         bool wasNewest;
         (Task? task, CancellationTokenSource? cts) detachedProcessor = default;
         lock (_transitionLock)
@@ -4882,9 +4882,9 @@ public abstract partial class LedgerConnection
     /// <summary>
     /// As above, for a frame whose originating session is known.
     /// </summary>
-    internal Task IOnMessageFastPath(byte[] utf8Message, long? sessionId, bool beforeAdmission = false)
+    internal Task IOnMessageFastPath(byte[] utf8Message, long? sessionId, ConnectionSession? ignoredFor = null)
     {
-        return IOnMessageFastPath(null, utf8Message, sessionId, beforeAdmission);
+        return IOnMessageFastPath(null, utf8Message, sessionId, ignoredFor);
     }
 
     /// <summary>
@@ -4910,17 +4910,17 @@ public abstract partial class LedgerConnection
     /// The session whose socket produced this frame, or <see langword="null"/> when the caller has
     /// no session to name - <see cref="OnMessage(string)"/>, which anyone may call directly.
     /// </param>
-    /// <param name="beforeAdmission">
-    /// What <see cref="IsIgnored"/> said about the session when the frame was received. Asked once: a
-    /// verdict that comes while the frame is looked at does not let half of it through.
+    /// <param name="ignoredFor">
+    /// The session, if <see cref="IsIgnored"/> was true for it when the frame was received; otherwise null. Asked
+    /// once: a verdict that comes while the frame is looked at does not let half of it through.
     /// </param>
-    private async Task IOnMessageFastPath(string message, byte[] utf8Message, long? sessionId, bool beforeAdmission = false)
+    private async Task IOnMessageFastPath(string message, byte[] utf8Message, long? sessionId, ConnectionSession? ignoredFor = null)
     {
         lastActivityTime = DateTime.UtcNow;
 
-        if (beforeAdmission)
+        if (ignoredFor is not null)
         {
-            HandleFrameBeforeAdmission(utf8Message, sessionId);
+            HandleFrameBeforeAdmission(utf8Message, ignoredFor);
             return;
         }
 

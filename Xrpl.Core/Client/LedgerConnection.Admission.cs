@@ -227,12 +227,12 @@ public abstract partial class LedgerConnection
     /// Gives a frame of a session without a verdict to the request of the admission step it answers.
     /// Everything else about it is dropped, its warnings included.
     /// </summary>
-    private void HandleFrameBeforeAdmission(byte[] frame, long? sessionId)
+    private void HandleFrameBeforeAdmission(byte[] frame, ConnectionSession session)
     {
         bool answered = false;
         try
         {
-            answered = IsLikelyResponse(frame) && CoreRequests.HandleFrame(frame, sessionId, boundOnly: true).Handled;
+            answered = IsLikelyResponse(frame) && CoreRequests.HandleFrame(frame, session.SessionId, boundOnly: true).Handled;
         }
         catch (Exception)
         {
@@ -243,7 +243,8 @@ public abstract partial class LedgerConnection
         if (!answered)
         {
             Interlocked.Increment(ref _ignoredFrames);
-            Debug.WriteLine($"{DateTime.Now}Ignored a frame of {frame.Length} bytes from session {sessionId}, which is not admitted");
+            session.CountIgnoredFrame();
+            Debug.WriteLine($"{DateTime.Now}Ignored a frame of {frame.Length} bytes from session {session.SessionId}, which is not admitted");
         }
     }
 
@@ -404,7 +405,7 @@ public abstract partial class LedgerConnection
             }
 
             return SessionAdmission.Retry(
-                ReferenceEquals(first, session.Ended) ? "the session has ended" : $"no verdict within {limit.TotalSeconds:F1} seconds");
+                ReferenceEquals(first, session.Ended) ? "the session has ended" : $"no verdict within {limit.TotalSeconds:F1} seconds (ignored messages: {session.IgnoredFrames})");
         }
         catch (Exception error)
         {

@@ -46,6 +46,8 @@ namespace Xrpl.Client
 
         private int _opened;
 
+        private int _ignoredFrames;
+
         private enum AdmissionState
         {
             Pending,
@@ -84,6 +86,15 @@ namespace Xrpl.Client
         /// once per retry - when nothing was ever subscribed to lose.
         /// </remarks>
         public bool IsOpened => Volatile.Read(ref _opened) == 1;
+
+        /// <summary>
+        /// How many frames were ignored because the session was not admitted. Counted on the receive loop
+        /// and read by the attempt when its time is up.
+        /// </summary>
+        public int IgnoredFrames => Volatile.Read(ref _ignoredFrames);
+
+        /// <summary>Counts one more.</summary>
+        public void CountIgnoredFrame() => Interlocked.Increment(ref _ignoredFrames);
 
         /// <summary>The session may be used for requests: it was admitted and has not ended.</summary>
         public bool IsAdmitted => _admission == AdmissionState.Admitted;
