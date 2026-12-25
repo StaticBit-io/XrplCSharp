@@ -17,7 +17,7 @@ namespace Xahau.Models.Methods;
 /// <para>
 /// <b>The transaction must not be signed.</b> Give <see cref="TxJson"/> or <see cref="TxBlob"/>, not both. The client
 /// refuses one with a <c>TxnSignature</c> that is not empty, at the top or of a signer, a member that names a secret, and
-/// bytes it cannot decode and therefore cannot check. Nothing is sent then. A signed transaction that reaches a node can
+/// bytes it cannot decode and therefore cannot check, and a <c>NetworkID</c> of another network. Nothing is sent then. A signed transaction that reaches a node can
 /// be submitted by anyone who sees it.
 /// </para>
 /// <para>

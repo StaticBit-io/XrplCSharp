@@ -34,6 +34,9 @@ public enum XahauRefusalReason
 
     /// <summary>A part of a multisignature cannot be combined with the others.</summary>
     Part,
+
+    /// <summary>A transaction that is to be sent has no signature, one and several at once, or one that is wrong.</summary>
+    Signature,
 }
 
 /// <summary>

@@ -10,9 +10,16 @@ namespace Xahau.Models.Methods;
 /// <see cref="Client.XahauSubmit"/>, which also finds out what became of it.
 /// </summary>
 /// <remarks>
+/// <para>
+/// <b>When the answer is lost, nobody tells you here that the transaction may have been submitted.</b> A timeout, a closed connection
+/// or an error of a gateway is the same exception as for any other request, without the hash and the ledger that it takes to find
+/// out. Do not send another transaction then. <see cref="Client.XahauSubmit"/> gives both in its exceptions.
+/// </para>
+/// <para>
 /// The client decodes the bytes before it sends them and refuses, with a <see cref="Wallet.XahauTransactionException"/>, a transaction
-/// that is for another network, cannot be read, or breaks a rule of the wallet. The other forms of <c>submit</c>, in which the
-/// node gets a secret and signs, are refused too.
+/// that is for another network, cannot be read, breaks a rule of the wallet, or is not signed right. The other forms of
+/// <c>submit</c>, in which the node gets a secret and signs, are refused too.
+/// </para>
 /// </remarks>
 public sealed class SubmitRequest : XahauApiRequest
 {

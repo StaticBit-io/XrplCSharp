@@ -15,13 +15,14 @@ namespace Xahau.Client;
 /// <c>Sequence</c> or ticket is used up; nothing else happened. Another attempt is a new transaction with the next number.
 /// </para>
 /// <para>
-/// <b>Without it</b> the node refused the transaction, took no fee and does not keep it: a <c>tem</c> result, which says that it
-/// is malformed, or any refusal with <c>failHard</c>. That is about this submission. If the same bytes were submitted
-/// before without <c>failHard</c>, that one can still be applied. So give the replacement <b>the same <c>Sequence</c> or
-/// <c>TicketSequence</c></b>: whatever happens, only one of the two can then be applied.
+/// <b>Without it</b> the node refused the transaction, and it is in no ledger and cannot get into one: it is malformed in a way that
+/// does not depend on the ledger, or it was filled in and signed in this very call and dropped because of <c>failHard</c>. No fee
+/// was taken. Give the replacement <b>the same <c>Sequence</c></b> nevertheless: whatever happens, only one of the two can
+/// then be applied.
 /// </para>
 /// <para>
-/// A refusal that is not final is never reported with this exception, see <see cref="XahauSubmit"/>.
+/// A refusal that is not certainly final, as almost all are, is never reported with this exception: <c>SubmitAndWait</c> goes on
+/// waiting. See <see cref="XahauSubmit"/>.
 /// </para>
 /// </remarks>
 public sealed class XahauTransactionFailedException : XrplException

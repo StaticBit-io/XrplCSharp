@@ -3,8 +3,8 @@ using Xrpl.Client.Exceptions;
 namespace Xahau.Client;
 
 /// <summary>
-/// A submitted transaction was not applied and never will be: every ledger that could have taken it was read, validated, and
-/// it is in none of them.
+/// A submitted transaction was not applied and never will be: every ledger that could have taken it is validated and says that it
+/// does not have it.
 /// </summary>
 /// <remarks>
 /// <para>

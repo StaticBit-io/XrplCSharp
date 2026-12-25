@@ -182,6 +182,49 @@ public sealed class XahauWallet
         return Finish(whole);
     }
 
+    /// <summary>
+    /// Checks the signature of a transaction that is to be sent, whoever made it: one, or those of several signers, and every one
+    /// verifies and is in the form that the node takes. Whether the key belongs to the account, only the ledger knows.
+    /// </summary>
+    /// <param name="transaction">The transaction, checked and in the spelling of <see cref="SigningRules"/>.</param>
+    /// <exception cref="XahauTransactionException">It is not signed like that.</exception>
+    internal static void RequireSigned(JsonObject transaction)
+    {
+        // STTx.cpp:384: one signature and several exclude each other.
+        string publicKey = transaction["SigningPubKey"]!.GetValue<string>();
+        bool isAlone = transaction["TxnSignature"] is JsonNode given && given.GetValue<string>().Length > 0;
+        if (transaction["Signers"] is not JsonArray signers)
+        {
+            if (!isAlone || publicKey.Length == 0)
+                throw BadSignature("TxnSignature", "The transaction is not signed.");
+            if (SignatureProblem(
+                publicKey, XahauBinary.EncodeForSigning(transaction), new TransactionFields(transaction, string.Empty).Bytes("TxnSignature"))
+                is string problem)
+                throw BadSignature("TxnSignature", $"The signature {problem}.");
+            return;
+        }
+
+        if (transaction.ContainsKey("TxnSignature") || publicKey.Length > 0)
+            throw BadSignature("TxnSignature", "One signature and several exclude each other.");
+        if (signers.Count is 0 or > SigningRules.MaxSigners)
+            throw BadSignature("Signers", $"There are {signers.Count} signers, and the node takes from 1 to {SigningRules.MaxSigners}.");
+        JsonObject whole = transaction.DeepClone().AsObject();
+        whole.Remove("Signers");
+        string previous = string.Empty;
+        foreach (JsonNode? element in signers)
+        {
+            TransactionFields signer = new(element!["Signer"]!.AsObject(), "Signers");
+            string account = signer.Text("Account");
+            if (SignerProblem(whole, signer, account) is string problem)
+                throw BadSignature("Signers", problem + ".");
+            // STTx.cpp:421-426.
+            string id = Convert.ToHexString(XrplCodec.DecodeAccountID(account));
+            if (string.CompareOrdinal(id, previous) <= 0)
+                throw BadSignature("Signers", "The signers have to be in ascending order, each of them once.");
+            previous = id;
+        }
+    }
+
     /// <summary>The account and the network; never a secret.</summary>
     public override string ToString() => $"{nameof(XahauWallet)} {Account} on {Network}";
 
@@ -346,19 +389,36 @@ public sealed class XahauWallet
 
     private static void Verify(JsonObject transaction, TransactionFields signer, string account, string part)
     {
+        if (SignerProblem(transaction, signer, account) is string problem)
+            throw BadPart("Signers", $"{problem}, in {part}.");
+    }
+
+    private static XahauTransactionException BadSignature(string path, string problem)
+        => XahauTransactionException.At(XahauRefusalReason.Signature, path, problem);
+
+    /// <summary>What is wrong with one of several signers, as the beginning of a sentence; null when nothing is.</summary>
+    /// <param name="transaction">The transaction without <c>Signers</c>.</param>
+    /// <param name="signer">The signer.</param>
+    /// <param name="account">Its address.</param>
+    private static string? SignerProblem(JsonObject transaction, TransactionFields signer, string account)
+    {
         if (account == transaction["Account"]!.GetValue<string>())
-            throw BadPart("Signers", $"{account} signed its own transaction in {part}.");
+            return $"{account} signed its own transaction";
         // STTx.cpp:407-422: the node begins with the account of zeros and takes only larger ones.
         if (account == SigningRules.ZeroAccount)
-            throw BadPart("Signers", $"{account}, the account of zeros, is a signer in {part}.");
+            return $"{account}, the account of zeros, is a signer";
+        string? problem = SignatureProblem(
+            signer.Text("SigningPubKey"), XahauBinary.EncodeForMultiSigning(transaction, account), signer.Bytes("TxnSignature"));
+        return problem is null ? null : $"The signature of {account} {problem}";
+    }
 
-        byte[] message = Convert.FromHexString(XahauBinary.EncodeForMultiSigning(transaction, account));
-        string publicKey = signer.Text("SigningPubKey");
-        byte[] signature = signer.Bytes("TxnSignature");
+    /// <summary>What is wrong with a signature, as the end of a sentence; null when nothing is.</summary>
+    private static string? SignatureProblem(string publicKey, string message, byte[] signature)
+    {
         bool isRight;
         try
         {
-            isRight = LedgerKey.Verify(publicKey, message, signature);
+            isRight = LedgerKey.Verify(publicKey, Convert.FromHexString(message), signature);
         }
         catch (ArgumentException)
         {
@@ -366,8 +426,7 @@ public sealed class XahauWallet
             isRight = false;
         }
         if (!isRight)
-            throw BadPart("Signers", $"The signature of {account} in {part} is wrong.");
-        if (!CanonicalSignature.Is(publicKey, signature))
-            throw BadPart("Signers", $"The signature of {account} in {part} is not in the canonical form, and the node refuses it.");
+            return "is wrong";
+        return CanonicalSignature.Is(publicKey, signature) ? null : "is not in the canonical form, and the node refuses it";
     }
 }

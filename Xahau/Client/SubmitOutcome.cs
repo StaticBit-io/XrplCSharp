@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 using Xahau.Models.Transactions;
 
@@ -31,31 +32,42 @@ public enum SubmitOutcome
 public sealed record XahauTransactionOutcome(SubmitOutcome Outcome, XahauTransactionResponse Transaction);
 
 /// <summary>Reads the outcome of a transaction.</summary>
-public static class SubmitOutcomes
+public static partial class SubmitOutcomes
 {
-    // TER.h: 0 to 99 are successes, and from 100 on only the fee is taken.
+    // TER.h:267-284: 0 to 99 are successes, and from 100 to 255 only the fee is taken.
     private const int FirstClaim = 100;
+    private const int LastClaim = 255;
 
     /// <summary>
-    /// The outcome of a transaction that was read from a node, by its hash or in a list; <c>null</c> as long as it is not in a
-    /// validated ledger, and when its result is missing or is one that this library does not know.
+    /// The outcome of a transaction that was read from a node, by its hash or in a list; <c>null</c> when the answer does not say
+    /// both that the ledger is validated and which one it is, and when the result is missing or is one that this library does not
+    /// know. <c>null</c> is neither a success nor a failure. It is what <c>SubmitAndWait</c> decides by, too.
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
     public static SubmitOutcome? GetOutcome(this XahauTransactionResponse transaction)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        return transaction.Validated == true ? Of(transaction.Result) : null;
+        return transaction.IsFromValidatedLedger() ? Of(transaction.Result) : null;
     }
+
+    /// <summary>Whether an answer is good enough for an outcome that nothing changes any more.</summary>
+    internal static bool IsFromValidatedLedger(this XahauTransactionResponse transaction)
+        => transaction.Validated == true && transaction.LedgerIndex is not null;
 
     private static SubmitOutcome? Of(string? result) => result switch
     {
         null => null,
         "tesSUCCESS" => SubmitOutcome.Succeeded,
         "tesPARTIAL" => SubmitOutcome.AppliedPartially,
-        _ when result.StartsWith("tec", StringComparison.Ordinal) => SubmitOutcome.Failed,
+        // The name says enough, also when a later release added it.
+        _ when ClaimName().IsMatch(result) => SubmitOutcome.Failed,
         // The node has no name for a code of a later release.
-        _ when int.TryParse(result, NumberStyles.None, CultureInfo.InvariantCulture, out int code) && code >= FirstClaim =>
+        _ when int.TryParse(result, NumberStyles.None, CultureInfo.InvariantCulture, out int code)
+            && code is >= FirstClaim and <= LastClaim =>
             SubmitOutcome.Failed,
         _ => null,
     };
+
+    [GeneratedRegex(@"\Atec[A-Z][A-Z0-9_]*\z")]
+    private static partial Regex ClaimName();
 }

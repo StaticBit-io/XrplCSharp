@@ -43,8 +43,8 @@ namespace Xahau.Client;
 /// transaction with <c>telINSUF_FEE_P</c>.
 /// </para>
 /// <para>
-/// <b>After a refusal, or without an answer.</b> A result that begins with <c>tel</c>, <c>tef</c> or <c>ter</c>, such as
-/// <c>telINSUF_FEE_P</c> or <c>terQUEUED</c>, is not final. Unless it was submitted with <c>fail_hard</c>, the node keeps
+/// <b>After a refusal, or without an answer.</b> A result that begins with <c>tel</c>, <c>tef</c>, <c>ter</c> or <c>tem</c>, such as
+/// <c>telINSUF_FEE_P</c> or <c>terQUEUED</c>, is not final. Even "malformed" can depend on the ledger. Unless it was submitted with <c>fail_hard</c>, the node keeps
 /// the transaction and tries it again in the next ledgers, and it may have passed it on to others. <c>tefPAST_SEQ</c>,
 /// <c>tefNO_TICKET</c> and <c>tefALREADY</c> can mean that an earlier submission of the same transaction has been taken. The
 /// same goes for a submission that ended without an answer. To try again, send the <b>same</b> signed transaction, or a new one

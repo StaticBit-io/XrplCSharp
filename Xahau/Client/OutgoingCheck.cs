@@ -27,8 +27,8 @@ internal static class OutgoingCheck
     private static readonly string[] ManifestFields =
         ["TransactionType", "Account", "NetworkID", "Sequence", "Fee", "SigningPubKey", "TxnSignature", "Manifest"];
 
-    /// <summary>Whether a command sends a transaction, however it is written: something in between may be less exact than the node.</summary>
-    internal static bool Concerns(string command) => Commands.Contains(command.Trim(), StringComparer.OrdinalIgnoreCase);
+    /// <summary>Whether a command sends a transaction. Another spelling of one has been refused before.</summary>
+    internal static bool Concerns(string command) => Commands.Contains(command, StringComparer.Ordinal);
 
     /// <summary>Checks a request that sends a transaction, and leaves in it nothing but what was checked.</summary>
     /// <param name="command">Its command.</param>
@@ -38,9 +38,6 @@ internal static class OutgoingCheck
     /// <exception cref="XahauTransactionException">The transaction must not be sent.</exception>
     internal static void CheckRequest(string command, JsonObject request, XahauNetwork network)
     {
-        if (!Commands.Contains(command, StringComparer.Ordinal))
-            throw Refuse("A command that sends a transaction has to be written as the node writes it, in lower case.");
-
         // Other members are ways to have the node sign (secret, seed, tx_json of submit), to have it make the transaction for
         // the network it is on itself (manifest), or to send one as text (tx with sig). None of them can be checked here.
         string holder = command == Multisigned ? "tx_json" : "tx_blob";
@@ -88,6 +85,7 @@ internal static class OutgoingCheck
         List<KeyValuePair<string, JsonNode?>> written = new() { new("command", command), new(holder, checkedTransaction) };
         foreach (string name in new[] { "fail_hard", "api_version" })
         {
+            // A truth value and a number of a small range: both were looked at, here and in OutgoingRequest.
             if (members.TryGetValue(name, out JsonElement value))
                 written.Add(new(name, JsonNode.Parse(value.GetRawText())));
         }
@@ -142,6 +140,8 @@ internal static class OutgoingCheck
             throw XahauTransactionException.At(
                 XahauRefusalReason.OtherNetwork, "NetworkID", $"The transaction is not for network {network}, which this client is for.");
         }
+        if (!isManifest)
+            XahauWallet.RequireSigned(transaction);
         return transaction;
     }
 
@@ -153,8 +153,7 @@ internal static class OutgoingCheck
             throw XahauTransactionException.Field("Signers", "The transaction has no signatures of several signers.");
         if (transaction["SigningPubKey"]!.GetValue<string>().Length > 0)
             throw XahauTransactionException.Rule("SigningPubKey", "The field has to be empty when there are several signers.");
-        if (transaction.ContainsKey("TxnSignature"))
-            throw XahauTransactionException.Field("TxnSignature", "One signature and several exclude each other.");
+        XahauWallet.RequireSigned(transaction);
         return transaction;
     }
 

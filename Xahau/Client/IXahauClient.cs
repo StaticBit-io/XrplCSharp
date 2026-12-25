@@ -274,16 +274,29 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <c>submit_multisigned</c>, with <c>fail_hard</c> and <c>api_version</c>. Every other member is refused: the forms of
     /// <c>submit</c> in which the node gets a secret and signs, or makes the transaction itself, are not used.
     /// </para>
+    /// <para>
+    /// <b>No secret goes to a node.</b> The commands that take or make one are refused: <c>sign</c>, <c>sign_for</c>,
+    /// <c>channel_authorize</c>, <c>wallet_propose</c> and <c>validation_create</c>, the last two although an administrator can have a
+    /// use for them. So is every request with a member such as <c>secret</c>, <c>seed</c> or <c>passphrase</c>, at any depth. The admin
+    /// credentials of the options are not affected. The name of a command has small letters, digits and underscores only, and a
+    /// transaction that a request is about, as with <c>fee</c> and <c>simulate</c>, must not be for another network.
+    /// </para>
+    /// <para>
+    /// <b>For a transaction use <see cref="XahauSubmit"/>.</b> When the connection fails here after a <c>submit</c> was written, the
+    /// exception does not say that the transaction may have been submitted, and has nothing to find that out with.
+    /// </para>
     /// </remarks>
     /// <typeparam name="T">The type of the result.</typeparam>
     /// <param name="request">The request.</param>
     /// <param name="cancellationToken">Gives the request up. The node may still carry it out.</param>
     /// <exception cref="ArgumentException">
     /// The request holds an X-address whose flag "test" is not that of <see cref="Network"/>, a member that only the
-    /// client sets, or one that a command that sends a transaction does not take here. Nothing was sent.
+    /// client sets, one that holds a secret, or one that a command that sends a transaction does not take here; or its command is
+    /// refused. Nothing was sent.
     /// </exception>
     /// <exception cref="Wallet.XahauTransactionException">
-    /// The transaction in the request is for another network, cannot be read, or breaks a rule. Nothing was sent.
+    /// The transaction in the request is for another network, cannot be read, breaks a rule, or is not signed right. Nothing was
+    /// sent.
     /// </exception>
     /// <exception cref="XahauNodeException">The node answered with an error.</exception>
     /// <exception cref="NetworkMismatchException">The node serves another network. Nothing was sent.</exception>
@@ -297,7 +310,10 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     Task<XahauResponse<T>> Request<T>(XahauRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>Sends a command that has no model, and reads its result.</summary>
-    /// <remarks>The same checks and exceptions as for a request object.</remarks>
+    /// <remarks>
+    /// The same checks and exceptions as for a request object. A <c>submit</c> has no protection against a lost answer here either:
+    /// see <see cref="XahauSubmit"/>.
+    /// </remarks>
     /// <typeparam name="T">The type of the result, such as <see cref="System.Text.Json.JsonElement"/>.</typeparam>
     /// <param name="command">The name of the command.</param>
     /// <param name="parameters">Its other members. They are copied.</param>
