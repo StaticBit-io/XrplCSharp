@@ -422,6 +422,22 @@ namespace Xahau.Tests
             Assert.AreEqual(0, wrong.Count, string.Join('\n', wrong));
         }
 
+        /// <summary>
+        /// No transaction that passes the other rules gets this large, so the check is called by itself.
+        /// </summary>
+        [TestMethod]
+        public void TestUSize_IsAtMostOneMegabyte()
+        {
+            const int most = 1024 * 1024;
+            SigningRules.RequireSize(new string('0', 2 * most));
+            Assert.AreEqual(
+                XahauRefusalReason.Size,
+                Assert.ThrowsExactly<XahauTransactionException>(
+                    () => SigningRules.RequireSize(new string('0', 2 * (most + 1)))).Reason);
+            Assert.AreEqual(64, CanonicalSignature.MaxLength(LedgerKey.FromEntropy(WalletTransactions.Entropy, "ed25519").PublicKey));
+            Assert.AreEqual(72, CanonicalSignature.MaxLength(Other.PublicKey));
+        }
+
         [TestMethod]
         public void TestUAwaited_IsRefusedForTheMainNetworkOnly()
         {
