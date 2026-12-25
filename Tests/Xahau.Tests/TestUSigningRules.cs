@@ -413,6 +413,11 @@ namespace Xahau.Tests
                     if (e.Path != path)
                         wrong.Add($"{type} with {change}: {e.Path} instead of {path}, {e.Message}");
                 }
+                catch (Exception e)
+                {
+                    // Not thrown on, so that one row does not hide the others.
+                    wrong.Add($"{type} with {change}: {e.GetType().Name}");
+                }
             }
             Assert.AreEqual(0, wrong.Count, string.Join('\n', wrong));
         }
