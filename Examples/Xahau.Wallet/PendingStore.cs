@@ -31,28 +31,78 @@ internal sealed class PendingStore
 
     internal bool Exists => File.Exists(Path);
 
+    /// <exception cref="InvalidDataException">The file holds no whole record.</exception>
     internal PendingRecord Read()
-        => JsonSerializer.Deserialize<PendingRecord>(File.ReadAllText(Path))
-            ?? throw new InvalidDataException($"{Path} holds no record.");
+    {
+        PendingRecord? record = null;
+        Exception? problem = null;
+        try
+        {
+            record = JsonSerializer.Deserialize<PendingRecord>(File.ReadAllText(Path));
+        }
+        catch (JsonException error)
+        {
+            problem = error;
+        }
+        return record is { Pending: { Hash.Length: 64, Account: not null } }
+            ? record
+            : throw new InvalidDataException(
+                $"{Path} is damaged. A transaction may have been sent: look at the account with 'history', and remove the file "
+                + "only when you know what became of it.",
+                problem);
+    }
 
-    /// <summary>Writes a new record. Fails when there is one, so that of two runs at the same time only one sends.</summary>
+    /// <summary>Keeps other processes of the wallet away from the record until the result is disposed.</summary>
+    /// <returns><c>null</c> when another one has it.</returns>
+    internal FileStream? TryLock()
+    {
+        try
+        {
+            // The file stays: removing it would let two processes each lock a file of their own.
+            return new FileStream($"{Path}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Writes a new record. Fails when there is one.</summary>
     internal void Create(PendingRecord record) => Write(record, replace: false);
 
-    internal void Update(PendingRecord record) => Write(record, replace: true);
+    /// <exception cref="InvalidDataException">The record on the disk is of another transaction.</exception>
+    internal void Update(PendingRecord record)
+    {
+        if (Exists && Read().Pending.Hash != record.Pending.Hash)
+            throw new InvalidDataException($"{Path} holds another transaction and is left as it is.");
+        Write(record, replace: true);
+    }
 
-    internal FileStream? TryLock() => null;
-
+    /// <returns><c>false</c> when the record is of another transaction: it stays.</returns>
     internal bool Remove(string hash)
     {
+        if (Exists && Read().Pending.Hash != hash)
+            return false;
         File.Delete(Path);
         return true;
     }
 
-    // Through a second file: a crash must not leave half a record.
+    // Through a second file that is on the disk before it gets the name: neither a crash nor a loss of power leaves half a record.
     private void Write(PendingRecord record, bool replace)
     {
         string draft = $"{Path}.{Environment.ProcessId}.tmp";
-        File.WriteAllText(draft, JsonSerializer.Serialize(record, Indented));
-        File.Move(draft, Path, overwrite: replace);
+        try
+        {
+            using (FileStream file = new(draft, FileMode.Create, FileAccess.Write))
+            {
+                file.Write(JsonSerializer.SerializeToUtf8Bytes(record, Indented));
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(draft, Path, overwrite: replace);
+        }
+        finally
+        {
+            File.Delete(draft);
+        }
     }
 }

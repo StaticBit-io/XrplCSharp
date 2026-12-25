@@ -49,6 +49,7 @@ internal sealed class Bot
     private readonly string _cursorFile;
     private readonly uint? _from;
     private readonly ulong _maxFee;
+    private readonly long _minimumDrops;
     private uint _left;
     private uint _handled;
     private bool _stopped;
@@ -57,7 +58,8 @@ internal sealed class Bot
     private readonly Channel<uint> _ledgers = Channel.CreateBounded<uint>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
 
-    internal Bot(XahauClient client, LedgerKey key, string hook, string directory, uint? from, uint? max, ulong maxFee)
+    internal Bot(XahauClient client, LedgerKey key, string hook, string directory, uint? from, uint? max, ulong maxFee,
+        XahauAmount? minimum)
     {
         _client = client;
         _wallet = new XahauWallet(key, client.Network);
@@ -71,6 +73,7 @@ internal sealed class Bot
         _from = from;
         _left = max ?? uint.MaxValue;
         _maxFee = maxFee;
+        minimum?.TryGetDrops(out _minimumDrops);
 
         // A handler only passes the news on. While it runs no further message is handled, so the work is done elsewhere.
         client.OnLedgerClosed += ledger =>
@@ -107,10 +110,19 @@ internal sealed class Bot
             throw new InvalidOperationException($"{_hook} has no hook. Install one first, see the README.");
         }
 
-        _handled = File.Exists(_cursorFile)
-            ? uint.Parse(File.ReadAllText(_cursorFile), CultureInfo.InvariantCulture)
-            : _from is uint first ? first - 1 : await ValidatedAsync(stop);
-        Save(_handled);
+        uint validated = await ValidatedAsync(stop);
+        bool kept = File.Exists(_cursorFile);
+        uint handled = !kept ? _from - 1 ?? validated
+            : uint.TryParse(File.ReadAllText(_cursorFile), NumberStyles.None, CultureInfo.InvariantCulture, out uint read) ? read
+            : throw new InvalidOperationException($"{_cursorFile} holds no ledger index.");
+        // A node that is a little behind is not another chain.
+        if (handled > validated + 20)
+        {
+            throw new InvalidOperationException(
+                $"Ledger {handled + 1} is ahead of the chain, whose last validated ledger is {validated}. "
+                + (kept ? $"{_cursorFile} is of another chain, such as a test network that was reset." : "--from is too high."));
+        }
+        Save(handled);
         Console.WriteLine($"watching {_wallet.Account} from ledger {_handled + 1}");
     }
 
@@ -215,6 +227,14 @@ internal sealed class Bot
     {
         // 32 bytes, the longest key that a hook can have.
         string key = payment.Hash!;
+        // Anybody can send drops and tokens of his own, and each record costs a fee and reserve.
+        if (_minimumDrops > 0
+            && !(payment.DeliveredAmount?.Amount is XahauAmount arrived && arrived.TryGetDrops(out long drops)
+                && drops >= _minimumDrops))
+        {
+            Console.WriteLine($"below the minimum: {key}, {Cli.Delivered(payment.DeliveredAmount)}");
+            return true;
+        }
         if (await EntryAsync(key, stop) is not null)
         {
             Console.WriteLine($"already recorded: {key}");
@@ -229,7 +249,7 @@ internal sealed class Bot
                 new HookParameter { HookParameterName = Convert.ToHexString("K"u8), HookParameterValue = key },
             ],
         };
-        if (!await SendAsync(invoke))
+        if (!await SendAsync(invoke, stop))
             return false;
         HookStateEntry entry = await EntryAsync(key, stop)
             ?? throw new InvalidOperationException($"The Invoke succeeded and the hook of {_hook} wrote nothing under {key}.");
@@ -243,10 +263,10 @@ internal sealed class Bot
 
     /// <summary>
     /// Sends one transaction and does not return before its outcome is certain: the next one is not filled in while this one
-    /// can still be applied. A request to stop does not cancel it.
+    /// can still be applied. A request to stop lets the first wait finish, and ends the further ones for an unknown outcome.
     /// </summary>
-    /// <returns><c>false</c> when it expired, so that the payment is taken up again.</returns>
-    private async Task<bool> SendAsync(Invoke invoke)
+    /// <returns><c>false</c> when there is nothing to record now, so that the payment is taken up again.</returns>
+    private async Task<bool> SendAsync(Invoke invoke, CancellationToken stop)
     {
         try
         {
@@ -265,13 +285,20 @@ internal sealed class Bot
                 Console.WriteLine($"outcome of {pending.Hash} unknown, looking again");
                 try
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(4));
-                    await _client.WaitForOutcome(pending);
+                    await Task.Delay(TimeSpan.FromSeconds(4), stop);
+                    await _client.WaitForOutcome(pending, stop);
                     return true;
                 }
                 catch (XahauOutcomeUnknownException unknown)
                 {
                     pending = unknown.Pending;
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                {
+                    Console.WriteLine(
+                        $"stopped while the outcome of {pending.Hash} is unknown: it may still be applied. The next start looks "
+                        + "at the state first, and sends again, for a second fee, if the entry is not there yet.");
+                    return false;
                 }
             }
         }

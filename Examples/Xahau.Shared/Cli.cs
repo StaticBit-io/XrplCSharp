@@ -114,6 +114,24 @@ internal static class Cli
         }
     }
 
+    /// <summary>
+    /// The folder for what a program keeps: the one of <c>--state</c>, or one of the user that does not depend on where the
+    /// program is started from. A record that is looked for in another folder is a record that is lost.
+    /// </summary>
+    /// <exception cref="ArgumentException">The user has no folder for application data and none is named.</exception>
+    internal static string StateDirectory(string? given)
+    {
+        if (given is null)
+        {
+            string own = Environment.GetFolderPath(
+                Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create);
+            given = own.Length > 0
+                ? System.IO.Path.Combine(own, "xahau-examples")
+                : throw new ArgumentException("This user has no folder for application data: name one with --state.");
+        }
+        return System.IO.Directory.CreateDirectory(given).FullName;
+    }
+
     /// <summary>The first Ctrl+C asks the program to stop, the second one ends it.</summary>
     internal static CancellationTokenSource StopOnCtrlC()
     {
@@ -155,5 +173,10 @@ internal static class Cli
 
     /// <summary>Text that others wrote must not move the cursor or start a line of its own.</summary>
     internal static string Printable(string text)
-        => string.Concat(text.Select(c => char.IsControl(c) ? $"\\u{(int)c:x4}" : c.ToString()));
+        => string.Concat(text.Select(c => Rearranges(c) ? $"\\u{(int)c:x4}" : c.ToString()));
+
+    // Beside the control characters: the marks that change the direction of text, and the separators of lines and paragraphs.
+    private static bool Rearranges(char c)
+        => char.IsControl(c)
+            || c is '\u061C' or '\u200E' or '\u200F' or (>= '\u2028' and <= '\u202E') or (>= '\u2066' and <= '\u2069');
 }

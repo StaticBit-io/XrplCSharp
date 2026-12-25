@@ -17,8 +17,11 @@ dotnet run --project Examples/Xahau.Wallet -- resume rSender...
 ```
 
 The test network is the default. The main network has to be named with `--network mainnet`, and then the wallet shows the
-network, sender, destination, amount and fee and sends only after you type `yes`. `--server` names a node, `--state` the
-directory for the record of a pending transaction.
+network, sender, destination, amount and fee and sends only after you type `yes`. `--server` names a node.
+
+The record of a pending transaction is kept in `xahau-examples` in the folder of the user for application data
+(`%LOCALAPPDATA%` on Windows, `~/.local/share` on Linux), so it is found from wherever the wallet is started; its path is
+printed. `--state` names another folder, and then `resume` needs the same one.
 
 ## Test XAH
 
@@ -32,7 +35,12 @@ dotnet run --project Examples/Xahau.Wallet -- faucet rAccount...
 In code that is `await client.FundAsync(address)`, for the test network only. By hand, use the page of the faucet. There is no
 faucet for the main network.
 
-A key: `LedgerKey` of `Xrpl.Core` makes one from random bytes, or use a wallet application. The examples come with no seed.
+The examples come with no seed. One that they can use is made by `XrplKeypairs.GenerateSeed()` (`Xrpl.Keypairs`, which the
+library brings along), and `LedgerKey.FromSeed(seed).DerivedAddress` is its address. According to the documentation of the
+faucet, `POST https://xahau-test.net/accounts` with an empty body answers with a new funded account and its secret.
+
+Addresses are classic ones (`r...`): **X-addresses are not supported**. Nor are **regular keys**: the account that sends is
+the one of the seed.
 
 ## Keys
 
@@ -49,7 +57,7 @@ A node's answer to a submission is preliminary. `SubmitAndWait` ends only in one
 | --- | --- | --- |
 | Succeeded: in a validated ledger | 0 | Prints what was **delivered**, from the metadata. |
 | Failed: a `tec` result in a ledger (fee taken), or malformed (no fee) | 1 | Prints the result and what hooks said. |
-| Nothing was sent: a check, the answer "no", an error before the submission | 2 | Says why. |
+| Nothing was sent: a check, the answer "no", an error before the submission began | 2 | Says why. |
 | Expired: the last ledger passed without it | 3 | Says so, and warns when another transaction has used its `Sequence`. |
 | **Unknown** | 4 | Keeps the record and sends nothing. |
 
@@ -58,6 +66,8 @@ twice**, because a new transaction gets a new `Sequence`. So the wallet writes a
 (`xahau-wallet-<network>-<account>.pending.json`) **before** it submits: the hash, the last ledger, a ledger validated before the
 submission and the signed bytes. It removes the record only when the outcome is certain, and `send` refuses while there is
 one. `resume` calls `WaitForOutcome`, which submits nothing. The record is also there after a crash or a second Ctrl+C.
+Whatever goes wrong once the submission has begun, and in `resume`, the exit code is 4 and the record stays. Only one process
+at a time works with a record (`.lock` beside it).
 
 If `resume` stays unknown, the node may no longer have the ledgers in question: use `--server` with one that has more history.
 Delete the record by hand only after you have checked the account yourself.

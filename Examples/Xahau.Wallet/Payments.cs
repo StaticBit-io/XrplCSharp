@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,7 +12,6 @@ using Xahau.Models.Transactions;
 using Xahau.Wallet;
 
 using Xrpl.AddressCodec;
-using Xrpl.Client.Exceptions;
 using Xrpl.Core;
 
 namespace Xahau.Examples.Wallet;
@@ -59,15 +59,24 @@ internal sealed record Transfer(string Destination, decimal Value, string? Curre
 internal static class Payments
 {
     internal static async Task<int> SendAsync(
-        XahauClient client, LedgerKey key, Transfer transfer, XahauAmount amount, string directory, CancellationToken stop)
+        XahauClient client, LedgerKey key, Transfer transfer, XahauAmount amount, string directory, string connection,
+        CancellationToken stop)
     {
         XahauWallet wallet = new(key, client.Network);
         PendingStore store = new(directory, client.Network, wallet.Account);
+        // What finds this record again, whole: from another folder or with another node it would not be found.
+        string again = $"resume {wallet.Account} {connection} --state \"{directory}\"";
+        using FileStream? held = store.TryLock();
+        if (held is null)
+        {
+            Console.Error.WriteLine($"Another process of this wallet is working with {store.Path}. Nothing was sent.");
+            return Exit.NotSent;
+        }
         if (store.Exists)
         {
             Console.Error.WriteLine(
-                $"The outcome of an earlier transaction is not known: {store.Path}. Find it out with 'resume {wallet.Account}' first. "
-                + "Sending now could pay twice.");
+                $"The outcome of an earlier transaction is not known: {store.Path}. Find it out first, with: {again}");
+            Console.Error.WriteLine("Sending now could pay twice.");
             return Exit.NotSent;
         }
         if (!amount.IsNative && transfer.Destination != amount.Issuer
@@ -121,27 +130,33 @@ internal static class Payments
         PendingRecord record = new(
             pending, signature.Blob, $"{Cli.Amount(amount)} from {wallet.Account} to {transfer.Destination}{tag}");
         store.Create(record);
+        Console.WriteLine($"record:      {store.Path}");
         Console.WriteLine($"sending:     {signature.Hash}");
 
+        // From here on it may be on its way, so nothing that happens may say that it is not.
         try
         {
-            return await FollowAsync(store, record, "resume", () => client.SubmitAndWait(signature, cancellationToken: stop));
+            return await FollowAsync(store, record, again, () => client.SubmitAndWait(signature, cancellationToken: stop));
         }
-        catch (Exception error) when (error is XahauNodeException or XahauTransactionException or UnreadableResultException
-            or NotConnectedException or OperationCanceledException)
+        catch (Exception error)
         {
-            // What SubmitAndWait documents as "this call submitted nothing". The two ways to an unknown outcome, a cancelled
-            // wait among them, were handled in FollowAsync.
-            store.Remove(record.Pending.Hash);
-            Console.Error.WriteLine($"Nothing was sent: {error.Message}");
-            return Exit.NotSent;
+            Console.WriteLine($"unknown: {error.Message}");
+            return Stays(store, again);
         }
     }
 
     /// <summary>Looks for a transaction that was sent before. Nothing is submitted.</summary>
-    internal static async Task<int> ResumeAsync(XahauClient client, string account, string directory, CancellationToken stop)
+    internal static async Task<int> ResumeAsync(
+        XahauClient client, string account, string directory, string connection, CancellationToken stop)
     {
         PendingStore store = new(directory, client.Network, account);
+        string again = $"resume {account} {connection} --state \"{directory}\"";
+        using FileStream? held = store.TryLock();
+        if (held is null)
+        {
+            Console.Error.WriteLine($"Another process of this wallet is working with {store.Path}. The record stays.");
+            return Exit.Unknown;
+        }
         if (!store.Exists)
         {
             Console.WriteLine($"Nothing is pending: there is no {store.Path}.");
@@ -149,28 +164,20 @@ internal static class Payments
         }
         PendingRecord record = store.Read();
         Console.WriteLine($"pending: {record.What}, {record.Pending.Hash}, last ledger {record.Pending.LastLedgerSequence}");
-        try
-        {
-            return await FollowAsync(store, record, "resume", () => client.WaitForOutcome(record.Pending, stop));
-        }
-        catch (OperationCanceledException)
-        {
-            Console.Error.WriteLine("Stopped. The record stays.");
-            return Exit.Unknown;
-        }
+        return await FollowAsync(store, record, again, () => client.WaitForOutcome(record.Pending, stop));
     }
 
     /// <summary>
-    /// The ways in which a wait ends. The record is removed only where the outcome is certain; whatever is not listed here
-    /// leaves it in place.
+    /// The ways in which a wait ends. The outcome is told first and the record removed after it, and only where the outcome is
+    /// certain. What is not listed here leaves the record in place.
     /// </summary>
     internal static async Task<int> FollowAsync(
         PendingStore store, PendingRecord record, string again, Func<Task<XahauTransactionOutcome>> wait)
     {
+        int exit;
         try
         {
             XahauTransactionOutcome outcome = await wait();
-            store.Remove(record.Pending.Hash);
             XahauTransactionResponse transaction = outcome.Transaction;
             Console.WriteLine(outcome.Outcome == SubmitOutcome.AppliedPartially
                 ? $"partly done: in ledger {transaction.LedgerIndex} with {transaction.Result}; the rest needs a new transaction"
@@ -178,22 +185,20 @@ internal static class Payments
             // What arrived is in the metadata. The Amount of a transaction is only what was asked for.
             if (transaction is PaymentResponse)
                 Console.WriteLine($"delivered: {Cli.Delivered(transaction.DeliveredAmount)}");
-            return Exit.Done;
+            exit = Exit.Done;
         }
         catch (XahauTransactionFailedException failed)
         {
-            store.Remove(record.Pending.Hash);
             Console.WriteLine($"failed: {failed.EngineResult}");
             Console.WriteLine(failed.ReachedLedger
                 ? "It is in a validated ledger: the fee is taken and nothing else happened."
                 : "It is in no ledger and cannot get into one. No fee was taken.");
             foreach (string hook in Cli.Hooks(failed.HookExecutions))
                 Console.WriteLine(hook);
-            return Exit.Failed;
+            exit = Exit.Failed;
         }
         catch (XahauTransactionExpiredException expired)
         {
-            store.Remove(record.Pending.Hash);
             Console.WriteLine("expired: it was not applied and never will be. No fee was taken.");
             if (expired.SequenceWasUsed)
             {
@@ -201,26 +206,43 @@ internal static class Payments
                     "But another transaction has used its Sequence, and that one may have paid already. Look at 'history' before "
                     + "you send again.");
             }
-            return Exit.Expired;
+            exit = Exit.Expired;
         }
         catch (XahauOutcomeUnknownException unknown)
         {
-            return Unknown(store, record, unknown.Pending, unknown.Message);
+            return Unknown(store, record, again, unknown.Pending, unknown.Message);
         }
         catch (XahauWaitCanceledException canceled)
         {
-            return Unknown(store, record, canceled.Pending, "Stopped while it may be on its way.");
+            return Unknown(store, record, again, canceled.Pending, "Stopped while it may be on its way.");
         }
+
+        // The outcome is certain and told: a file that cannot be removed changes nothing about it.
+        try
+        {
+            if (!store.Remove(record.Pending.Hash))
+                Console.WriteLine($"{store.Path} holds another transaction and stays.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Console.WriteLine($"The record could not be removed, remove it yourself: {store.Path}: {error.Message}");
+        }
+        return exit;
     }
 
-    private static int Unknown(PendingStore store, PendingRecord record, XahauPendingTransaction pending, string why)
+    private static int Unknown(
+        PendingStore store, PendingRecord record, string again, XahauPendingTransaction pending, string why)
     {
+        Console.WriteLine($"unknown: {why}");
         // The exception may know more than the record did, such as that the transaction was seen in a ledger.
         store.Update(record with { Pending = pending });
-        Console.WriteLine($"unknown: {why}");
-        Console.WriteLine(
-            $"It is not a failure: it may have been applied, or can still be. Do not send it again. Run 'resume {pending.Account}' "
-            + $"later; the record is in {store.Path}.");
+        return Stays(store, again);
+    }
+
+    private static int Stays(PendingStore store, string again)
+    {
+        Console.WriteLine("It is not a failure: it may have been applied, or can still be. Do not send it again.");
+        Console.WriteLine($"The record stays in {store.Path}. Later run: {again}");
         return Exit.Unknown;
     }
 

@@ -24,11 +24,9 @@ namespace Xahau.Tests.Integration
             string[] Watch(params string[] more) =>
                 ["--hook", registry.Address, "--network", "mainnet", "--server", proxy.Url, "--state", state.FullName, .. more];
 
-            string hook = Path.Combine(AppContext.BaseDirectory, "Fixtures", "Hooks", "state.wasm");
-            string output = await RunAsync(
-                "Bot", registry.Secret, 0, null,
-                "install", hook, "--network", "mainnet", "--server", XahauStand.WebSocketUrl.ToString());
-            StringAssert.Contains(output, "tesSUCCESS");
+            // The stand has the id of the main network, where the bot installs nothing. TestUExamples has its install.
+            await HookFixtures.InstallAsync(registry.Address, registry.Secret, HookFixture.State);
+            string output;
 
             using (ExampleProcess running = Start("Bot", bot.Secret, Watch()))
             {
@@ -58,6 +56,13 @@ namespace Xahau.Tests.Integration
             output = await RunAsync("Bot", bot.Secret, 0, null, Watch("--from", "3", "--max", "2"));
             StringAssert.Contains(output, $"already recorded: {whileDown}");
             StringAssert.Contains(output, $"recorded: {next}");
+
+            // What the README says removes the hook: the account then takes a payment again.
+            await RpcStand.SubmitAsync(registry, "SetHook", new JsonObject
+            {
+                ["Hooks"] = new JsonArray(new JsonObject { ["Hook"] = new JsonObject { ["CreateCode"] = "", ["Flags"] = 1 } }),
+            });
+            await PayAsync(payer, registry);
 
             state.Delete(recursive: true);
         }

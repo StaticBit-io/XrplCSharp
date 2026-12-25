@@ -7,6 +7,7 @@ using System.Threading;
 using Xahau.Client;
 using Xahau.Examples;
 using Xahau.Examples.Bot;
+using Xahau.Models.Common;
 
 using Xrpl.AddressCodec;
 using Xrpl.Client;
@@ -21,12 +22,14 @@ const string Usage = """
       --hook <address>     the account that has the state hook; not the account of the bot
       --network <name>     testnet (default), mainnet, or the id of a network of your own with --server
       --server <url>       WebSocket address of the node
-      --state <dir>        where the last handled ledger is kept (default: current directory)
+      --state <dir>        where the last handled ledger is kept (default: a folder of the user)
       --from <ledger>      first ledger to look at, when nothing is kept yet (default: from now on)
       --max <n>            stop after n payments are recorded
+  --min <XAH>          record only payments of XAH of at least this much (default: every payment)
       --max-fee <drops>    the most that one Invoke may cost (default 100000)
 
-    'install' puts the hook on the account of the seed it is given, once, before the bot runs.
+    'install' puts the hook on the account of the seed it is given, once, before the bot runs. It asks first, and it does
+not work on the main network: the hook is a test hook.
     The seed comes from XAHAU_SEED, or is asked for without being shown. Never from the command line.
     One bot, one key, one process. The first Ctrl+C finishes the transaction in flight and stops.
     Exit code: 0 stopped, 1 something needs a person, 2 it did not start.
@@ -38,7 +41,7 @@ bool started = false;
 try
 {
     (List<string> words, Dictionary<string, string> options) = Cli.Arguments(
-        args, "--hook", "--network", "--server", "--state", "--from", "--max", "--max-fee");
+        args, "--hook", "--network", "--server", "--state", "--from", "--max", "--max-fee", "--min");
     bool install = words is ["install", _];
     if (!install && (words.Count != 0 || !options.ContainsKey("--hook")))
     {
@@ -47,10 +50,20 @@ try
     }
     (XahauNetwork network, string server) = Cli.Network(
         options.GetValueOrDefault("--network"), options.GetValueOrDefault("--server"));
+    if (install && network == XahauNetwork.Mainnet)
+    {
+        throw new ArgumentException(
+            "install is not on the main network: it sets a test hook that lets anybody write its state and refuses every "
+            + "transaction of the account without its parameter.");
+    }
     string? hook = options.GetValueOrDefault("--hook");
     if (!install && !XrplCodec.IsValidClassicAddress(hook))
         throw new ArgumentException("--hook is not an address.");
     byte[]? code = install ? File.ReadAllBytes(words[1]) : null;
+    XahauAmount? minimum = !options.TryGetValue("--min", out string? least) ? null
+        : decimal.TryParse(least, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal xah)
+            ? Cli.XahAmount(xah)
+            : throw new ArgumentException("--min is a number of XAH such as 0.5.");
     key = Cli.ReadKey();
 
     // The client reconnects by itself. By default it gives up after five attempts, which a bot must not.
@@ -62,8 +75,8 @@ try
     }
 
     Bot bot = new(
-        client, key, hook!, options.GetValueOrDefault("--state") ?? ".", Number("--from"), Number("--max"),
-        Number("--max-fee") ?? 100_000);
+        client, key, hook!, Cli.StateDirectory(options.GetValueOrDefault("--state")), Number("--from"), Number("--max"),
+        Number("--max-fee") ?? 100_000, minimum);
     await client.Connect(stop.Token);
     await bot.StartAsync(stop.Token);
     started = true;

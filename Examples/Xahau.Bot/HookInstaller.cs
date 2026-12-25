@@ -19,6 +19,19 @@ internal static class HookInstaller
     internal static async Task<int> InstallAsync(XahauClient client, LedgerKey key, byte[] code, CancellationToken stop)
     {
         XahauWallet wallet = new(key, client.Network);
+        Console.WriteLine($"network: {client.Network}");
+        Console.WriteLine($"account: {wallet.Account}");
+        Console.WriteLine(
+            "The hook refuses every transaction that this account sends or receives without the parameter K, payments included, "
+            + "until it is removed. Anybody can write to its state. Use an account that does nothing else.");
+        Console.Write("Set it? Type yes: ");
+        string? answer = Console.ReadLine();
+        Console.WriteLine();
+        if (stop.IsCancellationRequested || answer != "yes")
+        {
+            Console.WriteLine("Nothing was sent.");
+            return 2;
+        }
         JsonObject setHook = new()
         {
             ["TransactionType"] = "SetHook",
@@ -35,20 +48,23 @@ internal static class HookInstaller
                 },
             }),
         };
+        XahauSignature signature = wallet.Sign(
+            await client.Autofill(setHook, AutofillOptions.SignedBy(key), stop));
+        // From here on it may be on its way.
         try
         {
-            XahauTransactionOutcome outcome = await client.SubmitAndWait(setHook, wallet, cancellationToken: stop);
+            XahauTransactionOutcome outcome = await client.SubmitAndWait(signature, cancellationToken: stop);
             Console.WriteLine($"installed on {wallet.Account}: {outcome.Transaction.Result}");
             return 0;
-        }
-        catch (XahauOutcomeUnknownException unknown)
-        {
-            Console.Error.WriteLine($"{unknown.Message} Look at the account before you install again.");
-            return 1;
         }
         catch (XahauTransactionFailedException failed)
         {
             Console.Error.WriteLine(failed.Message);
+            return 1;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine($"{error.Message} The hook may be installed, or still be: look at the account.");
             return 1;
         }
     }

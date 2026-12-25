@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -40,7 +41,14 @@ public static class XahauFaucet
 {
     private const string Url = "https://xahau-test.net/accounts";
 
-    private static readonly HttpClient Shared = new() { Timeout = TimeSpan.FromSeconds(30) };
+    // An answer is some hundred bytes.
+    private const int MaxAnswerBytes = 64 * 1024;
+
+    private const string Asked = "The faucet has been asked, so the XAH can still arrive.";
+
+    private static readonly TimeSpan RequestLimit = TimeSpan.FromSeconds(30);
+
+    private static readonly HttpClient Shared = new();
 
     /// <summary>Asks the faucet to fund an account and waits until a validated ledger shows a higher balance.</summary>
     /// <param name="client">A client of <see cref="XahauNetwork.Testnet"/>.</param>
@@ -77,38 +85,68 @@ public static class XahauFaucet
         long before = await DropsAsync(client, address, cancellationToken).ConfigureAwait(false);
         await RequestAsync(http, address, cancellationToken).ConfigureAwait(false);
 
-        DateTimeOffset deadline = DateTimeOffset.UtcNow + limit;
-        while (true)
+        try
         {
-            long now = await DropsAsync(client, address, cancellationToken).ConfigureAwait(false);
-            if (now > before)
-                return new XahauFaucetResult(address, XahauAmount.Native(now));
-            if (DateTimeOffset.UtcNow >= deadline)
+            DateTimeOffset deadline = DateTimeOffset.UtcNow + limit;
+            while (true)
             {
-                throw new XahauFaucetException(
-                    $"The faucet took the request, and the balance of {address} had not grown after {limit.TotalSeconds} seconds. "
-                    + "The XAH can still arrive.");
+                long now = await DropsAsync(client, address, cancellationToken).ConfigureAwait(false);
+                if (now > before)
+                    return new XahauFaucetResult(address, XahauAmount.Native(now));
+                if (DateTimeOffset.UtcNow >= deadline)
+                {
+                    throw new XahauFaucetException(
+                        $"The balance of {address} had not grown after {limit.TotalSeconds} seconds. {Asked}");
+                }
+                await Task.Delay(interval, cancellationToken).ConfigureAwait(false);
             }
-            await Task.Delay(interval, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException($"Cancelled. {Asked}", error, cancellationToken);
+        }
+        catch (Exception error) when (error is not XahauFaucetException)
+        {
+            throw new XahauFaucetException($"The balance of {address} cannot be read: {error.Message} {Asked}", error);
         }
     }
 
     private static async Task RequestAsync(HttpClient http, string address, CancellationToken cancellationToken)
     {
         string body;
+        // Its own limit: that of the client does not cover the reading of the answer here, and the client can be the caller's.
+        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(RequestLimit);
         try
         {
-            using StringContent content = new(
-                new JsonObject { ["destination"] = address }.ToJsonString(), Encoding.UTF8, "application/json");
-            using HttpResponseMessage response = await http.PostAsync(Url, content, cancellationToken).ConfigureAwait(false);
+            using HttpRequestMessage request = new(HttpMethod.Post, Url)
+            {
+                Content = new StringContent(
+                    new JsonObject { ["destination"] = address }.ToJsonString(), Encoding.UTF8, "application/json"),
+            };
+            using HttpResponseMessage response = await http
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
-                throw new XahauFaucetException($"The faucet answered with HTTP {(int)response.StatusCode}.");
-            body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                throw new XahauFaucetException($"The faucet has been asked and answered with HTTP {(int)response.StatusCode}.");
+
+            using Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            byte[] buffer = new byte[MaxAnswerBytes + 1];
+            int length = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, timeout.Token)
+                .ConfigureAwait(false);
+            if (length > MaxAnswerBytes)
+                throw new XahauFaucetException($"The answer of the faucet is too long. {Asked}");
+            body = Encoding.UTF8.GetString(buffer, 0, length);
         }
-        catch (Exception error) when (error is HttpRequestException
+        catch (Exception error) when (error is HttpRequestException or IOException
             || (error is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            throw new XahauFaucetException("The faucet cannot be reached: " + error.Message, error);
+            throw new XahauFaucetException(
+                $"The faucet cannot be reached, or its answer was lost, so it may have been asked: {error.Message}", error);
+        }
+        catch (OperationCanceledException error)
+        {
+            throw new OperationCanceledException(
+                "Cancelled while the faucet was asked: the XAH can still arrive.", error, cancellationToken);
         }
 
         // The answer can hold the secret of an account that the faucet has made, so nothing of it is repeated.
@@ -119,7 +157,7 @@ public static class XahauFaucet
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException)
         {
-            throw new XahauFaucetException("The answer of the faucet is not the expected JSON.");
+            throw new XahauFaucetException($"The answer of the faucet is not the expected JSON. {Asked}");
         }
         if (funded is not null && funded != address)
             throw new XahauFaucetException($"The faucet funded another account than {address}.");
