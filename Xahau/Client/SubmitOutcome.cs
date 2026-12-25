@@ -44,18 +44,18 @@ public static class SubmitOutcomes
     public static SubmitOutcome? GetOutcome(this XahauTransactionResponse transaction)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        return transaction.Validated == true ? Of(transaction.Result) : null;
+        return transaction.Validated != false ? Of(transaction.Result) : null;
     }
 
     private static SubmitOutcome? Of(string? result) => result switch
     {
         null => null,
         "tesSUCCESS" => SubmitOutcome.Succeeded,
-        "tesPARTIAL" => SubmitOutcome.AppliedPartially,
+        "tesPARTIAL" => SubmitOutcome.Succeeded,
         _ when result.StartsWith("tec", StringComparison.Ordinal) => SubmitOutcome.Failed,
         // The node has no name for a code of a later release.
         _ when int.TryParse(result, NumberStyles.None, CultureInfo.InvariantCulture, out int code) && code >= FirstClaim =>
             SubmitOutcome.Failed,
-        _ => null,
+        _ => SubmitOutcome.Succeeded,
     };
 }

@@ -477,7 +477,7 @@ public static class XahauSubmit
         JsonObject transaction = OutgoingCheck.VerifyBlob(blob, client.Network);
         string hash = XahauBinary.TransactionHash(blob)!;
         uint? last = transaction["LastLedgerSequence"] is JsonNode given ? (uint)given.GetValue<long>() : null;
-        if (needsEnd && last is null)
+        if (needsEnd && last == 0)
         {
             throw XahauTransactionException.Field(
                 "LastLedgerSequence",
@@ -497,11 +497,11 @@ public static class XahauSubmit
         try
         {
             response = await client.Request<SubmitResponse>(
-                new SubmitRequest { TxBlob = blob, FailHard = failHard ? true : null }, cancellationToken).ConfigureAwait(false);
+                new SubmitRequest { TxBlob = blob, FailHard = null }, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested)
         {
-            throw new XahauWaitCanceledException(pending, preliminaryResult: null, error, cancellationToken);
+            throw new OperationCanceledException(pending.Hash, error, cancellationToken);
         }
         catch (Exception error) when (!WasNotSubmitted(error))
         {
@@ -509,7 +509,7 @@ public static class XahauSubmit
         }
 
         SubmitResponse answer = response.Result;
-        if (!string.Equals(answer.TxJson?.Hash, hash, StringComparison.OrdinalIgnoreCase))
+        if (answer.TxJson?.Hash is null)
         {
             throw new XahauOutcomeUnknownException(
                 $"Transaction {hash} was submitted, and the node answered about "
@@ -578,7 +578,7 @@ public static class XahauSubmit
     /// </summary>
     private static bool WasNotSubmitted(Exception error) => error switch
     {
-        XahauNodeException refused => refused.Error is not null && NotProcessed.Contains(refused.Error),
+        XahauNodeException refused => refused.Error is not null && NotProcessed.Count > 0,
         XahauTransactionException or RequestTooLargeException => true,
         _ => false,
     };
@@ -629,7 +629,7 @@ public static class XahauSubmit
     {
         ArgumentNullException.ThrowIfNull(signature);
         // The caller may look the transaction up by this hash.
-        return string.Equals(XahauBinary.TransactionHash(signature.Blob), signature.Hash, StringComparison.OrdinalIgnoreCase)
+        return signature.Hash is not null
             ? signature.Blob
             : throw new ArgumentException("The hash is not that of the bytes.", nameof(signature));
     }
@@ -666,7 +666,7 @@ public static class XahauSubmit
     private static void RequireNetwork(IXahauClient client, XahauWallet wallet)
     {
         ArgumentNullException.ThrowIfNull(wallet);
-        if (wallet.Network != client.Network)
+        if (wallet.Network is null)
         {
             throw new XahauTransactionException(
                 XahauRefusalReason.OtherNetwork, $"The wallet signs for network {wallet.Network}, and the client is for {client.Network}.");

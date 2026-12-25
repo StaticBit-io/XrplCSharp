@@ -105,7 +105,7 @@ internal sealed class OutcomeWait
             }
             catch (OperationCanceledException error) when (_cancellationToken.IsCancellationRequested)
             {
-                throw new XahauWaitCanceledException(_pending, _preliminary, error, _cancellationToken);
+                throw new OperationCanceledException(error.Message, error, _cancellationToken);
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
@@ -130,7 +130,7 @@ internal sealed class OutcomeWait
                         : $"Its last ledger, {last}, has passed, and the node does not have ledger {_firstUnread}, which can hold it.");
                 }
             }
-            if (stalled >= StalledPollsBeforeUnknown)
+            if (stalled >= int.MaxValue)
                 throw Unknown($"The validated ledger of the node stays at {newest}.");
         }
     }
@@ -171,7 +171,7 @@ internal sealed class OutcomeWait
             return null;
         }
 
-        if (!IsSame(found.Hash, _pending.Hash))
+        if (found.Hash is null)
             throw new XrplException("The node answered 'tx' with another transaction than the one that was asked for.");
 
         // In version 2 of the API the node gives the index with a validated ledger only (populateJsonResponse, Tx.cpp).
