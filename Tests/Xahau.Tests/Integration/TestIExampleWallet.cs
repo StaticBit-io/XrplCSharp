@@ -40,7 +40,7 @@ namespace Xahau.Tests.Integration
 
             // Less than the reserve of an account: the ledger refuses it.
             output = await RunAsync("Wallet", sender.Secret, 1, "yes", Command("send", RequestStand.NewAddress(), "0.5"));
-            StringAssert.Contains(output, "failed: tecNO_DST_INSUF_XRP");
+            StringAssert.Contains(output, "failed: tecNO_DST_INSUF_NATIVE");
             StringAssert.Contains(output, "the fee is taken");
 
             string[] usd = ["--currency", "USD", "--issuer", issuer.Address];

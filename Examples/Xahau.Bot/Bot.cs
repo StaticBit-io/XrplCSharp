@@ -51,6 +51,7 @@ internal sealed class Bot
     private readonly ulong _maxFee;
     private uint _left;
     private uint _handled;
+    private bool _stopped;
 
     // Only the newest ledger matters.
     private readonly Channel<uint> _ledgers = Channel.CreateBounded<uint>(
@@ -82,7 +83,9 @@ internal sealed class Bot
         client.OnConnected += SubscribeAsync;
         client.OnDisconnect += (closed, _) =>
         {
-            Console.WriteLine($"disconnected (code {closed}), connecting again");
+            // The program closes the connection itself when it ends.
+            if (!_stopped)
+                Console.WriteLine($"disconnected (code {closed}), connecting again");
             return Task.CompletedTask;
         };
     }
@@ -113,6 +116,7 @@ internal sealed class Bot
 
     internal async Task RunAsync(CancellationToken stop)
     {
+        using CancellationTokenRegistration end = stop.Register(() => _stopped = true);
         while (_left > 0 && !stop.IsCancellationRequested)
         {
             try
@@ -128,6 +132,7 @@ internal sealed class Bot
                 Console.WriteLine($"not done, will try again: {error.Message}");
             }
         }
+        _stopped = true;
     }
 
     private async Task SubscribeAsync()

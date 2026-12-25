@@ -50,11 +50,12 @@ namespace Xahau.Tests.Integration
             output = await RunAsync("Bot", bot.Secret, 0, null, Watch("--max", "1"));
             StringAssert.Contains(output, $"recorded: {whileDown}");
 
-            // Without the file of the cursor the same ledgers are read again, and the state says that all is done.
+            // Without the file of the cursor the same ledgers are read again, and the state says what is done. The payment
+            // that funded the bot is among them: it was made before the bot first ran, so it is recorded now.
             string next = await PayAsync(payer, bot);
             foreach (FileInfo cursor in state.GetFiles())
                 cursor.Delete();
-            output = await RunAsync("Bot", bot.Secret, 0, null, Watch("--from", "3", "--max", "1"));
+            output = await RunAsync("Bot", bot.Secret, 0, null, Watch("--from", "3", "--max", "2"));
             StringAssert.Contains(output, $"already recorded: {whileDown}");
             StringAssert.Contains(output, $"recorded: {next}");
 
