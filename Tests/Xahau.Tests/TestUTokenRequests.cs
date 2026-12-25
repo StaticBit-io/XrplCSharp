@@ -135,6 +135,9 @@ namespace Xahau.Tests
             Assert.IsNull(new URITokenMint { Account = Sender, URI = "FF" }.URIText);
             Assert.ThrowsExactly<ArgumentNullException>(() => URITokenMint.UriFromText(null!));
             Assert.Throws<ArgumentException>(() => URITokenMint.UriFromText("\uD800"));
+            URITokenMint changed = new URITokenMint { Account = Sender, URI = "61" } with { URIText = "\u00E9" };
+            Assert.AreEqual("C3A9", changed.URI);
+            Assert.ThrowsExactly<ArgumentNullException>(() => changed with { URIText = null });
 
             MintURIToken minted = new() { URIText = "\u00E9" };
             Assert.AreEqual("C3A9", minted.URI);

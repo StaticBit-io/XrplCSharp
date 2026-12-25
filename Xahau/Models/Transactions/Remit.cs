@@ -31,6 +31,11 @@ namespace Xahau.Models.Transactions;
 /// partial payments, paths or exchange: the sender has to hold what he sends.
 /// </para>
 /// <para>
+/// <b>Tokens of a third account</b> move as in a <see cref="Payment"/>: the issuer has to let them ripple, usually with
+/// <see cref="AccountSetAsfFlag.asfDefaultRipple"/> set before the trust lines were made, or the result is
+/// <c>tecPATH_DRY</c>; a freeze and a missing authorization stop them too.
+/// </para>
+/// <para>
 /// <b>What the receiver can do.</b> The node refuses the whole transaction when the receiver has set
 /// <see cref="AccountSetAsfFlag.asfDisallowIncomingRemit"/>, has <see cref="AccountSetAsfFlag.asfDepositAuth"/> without a
 /// <see cref="DepositPreauth"/> for the sender, asks for a <see cref="DestinationTag"/> that is missing, or has a hook that

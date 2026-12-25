@@ -27,9 +27,18 @@ public sealed record URITokenMint : XahauTransaction
     /// <summary>The URI, 1 to 256 bytes of UTF-8 in hex. <see cref="UriFromText"/> makes it from a text.</summary>
     public required string URI { get; init; }
 
-    /// <summary><see cref="URI"/> as text; <c>null</c> when it is not valid UTF-8.</summary>
+    /// <summary>
+    /// <see cref="URI"/> as text, which is the same value; <c>null</c> when it is not valid UTF-8. <see cref="URI"/> is
+    /// required, so an initializer takes <see cref="UriFromText"/>; this member is for reading and for <c>with</c>.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">It is set to <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The text has half of a surrogate pair.</exception>
     [JsonIgnore]
-    public string? URIText => HexText.Decode(URI);
+    public string? URIText
+    {
+        get => HexText.Decode(URI);
+        init => URI = UriFromText(value!);
+    }
 
     /// <summary>256 bits in hex that the token keeps for ever, by its name a digest of what the URI names.</summary>
     public string? Digest { get; init; }

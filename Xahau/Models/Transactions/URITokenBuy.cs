@@ -18,7 +18,8 @@ namespace Xahau.Models.Transactions;
 /// </para>
 /// <para>
 /// With a price in a token the buyer pays <see cref="Amount"/> and the seller receives it less the transfer fee of the token.
-/// A seller without a trust line gets one, which counts towards his reserve.
+/// A seller without a trust line gets one, which counts towards his reserve. The issuer of the token has to let it ripple
+/// between the two, or the result is <c>tecPATH_DRY</c>.
 /// </para>
 /// </remarks>
 public sealed record URITokenBuy : XahauTransaction

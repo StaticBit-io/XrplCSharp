@@ -159,24 +159,36 @@ namespace Xahau.Tests.Integration
         [TestMethod]
         public async Task TestIRemit_IsRefusedAsAWholeAndByTheReceiversSettings()
         {
-            Party[] parties = await PartiesAsync(3);
+            Party[] parties = await PartiesAsync(4);
             using Party issuer = parties[0];
             using Party sender = parties[1];
             using Party receiver = parties[2];
+            using Party closed = parties[3];
             await using XahauClient client = await RpcStand.ConnectAsync();
-            await SendAsync(client, sender, new TrustSet { Account = sender.Address, LimitAmount = Usd(issuer, "100") });
-            await SendAsync(client, issuer, new Payment
+            await SetAsync(client, issuer, AccountSetAsfFlag.asfDefaultRipple);
+            foreach (Party token in new[] { issuer, closed })
             {
-                Account = issuer.Address,
-                Destination = sender.Address,
-                Amount = Usd(issuer, "10"),
-            });
+                await SendAsync(client, sender, new TrustSet { Account = sender.Address, LimitAmount = Usd(token, "100") });
+                await SendAsync(client, token, new Payment
+                {
+                    Account = token.Address,
+                    Destination = sender.Address,
+                    Amount = Usd(token, "10"),
+                });
+            }
             Remit remit = new()
             {
                 Account = sender.Address,
                 Destination = receiver.Address,
                 Amounts = [new AmountEntry { Amount = Usd(issuer, "1") }],
             };
+
+            // The other issuer does not let his token ripple from one holder to another.
+            await SendAsync(
+                client,
+                sender,
+                remit with { Amounts = [new AmountEntry { Amount = Usd(closed, "1") }] },
+                "tecPATH_DRY");
 
             // XAH that the sender does not have, after a token that he has.
             await SendAsync(
