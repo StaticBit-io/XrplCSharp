@@ -779,7 +779,9 @@ namespace Xahau.Tests
             Assert.AreEqual(expected, Wallet.Sign(new CountingTransaction(transaction)).Blob);
 
             transaction["TransactionType"] = Enum(XahauTransactionType.AccountDelete);
-            AssertRefused(transaction, "TransactionType", reason: XahauRefusalReason.TypeCannotBeSent);
+            Assert.AreEqual(
+                XahauRefusalReason.TypeCannotBeSent,
+                Assert.ThrowsExactly<XahauTransactionException>(() => Wallet.Sign(transaction)).Reason);
         }
 
         [TestMethod]

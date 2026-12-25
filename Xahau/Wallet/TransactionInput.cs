@@ -245,6 +245,7 @@ internal static partial class TransactionInput
             default:
                 // A value from parsed text is an element, and its text is all there is of it.
                 if (node.AsValue().TryGetValue(out object? held) && held is not null and not JsonElement
+                    && !IsNumberOf(held, copy)
                     && !JsonNode.DeepEquals(Value(held, path, depth), copy))
                 {
                     throw XahauTransactionException.Value(path, "The value shows something else in JSON than it holds.");
@@ -252,6 +253,14 @@ internal static partial class TransactionInput
                 break;
         }
     }
+
+    /// <summary>
+    /// Whether the JSON is the number of the type that is held: without a converter an enum is written as its number. Its
+    /// name is what <see cref="Value"/> gives and needs no case of its own.
+    /// </summary>
+    private static bool IsNumberOf(object held, JsonNode copy)
+        => held is XahauTransactionType type && copy is JsonValue shown
+            && shown.TryGetValue(out long number) && number == (long)type;
 
     private static XahauTransactionException Changed(string path)
         => XahauTransactionException.Value(path, "The JSON changed while it was read.");
