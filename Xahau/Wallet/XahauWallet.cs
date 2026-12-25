@@ -357,7 +357,7 @@ public sealed class XahauWallet
         {
             isRight = LedgerKey.Verify(publicKey, message, signature);
         }
-        catch (ArgumentException)
+        catch (ArgumentNullException)
         {
             // Bytes that are no public key, or begin like one and are no point of the curve.
             isRight = false;
