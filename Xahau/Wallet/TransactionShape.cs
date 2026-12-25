@@ -35,49 +35,30 @@ internal sealed class TransactionShape
         ["Remarks"] = "Remark",                     // SetRemarks.cpp:47
         ["Amounts"] = "AmountEntry",                // Remit.cpp:110
         ["PriceDataSeries"] = "PriceData",          // InnerObjectFormats.cpp, SetOracle.cpp
-        ["AuthorizeCredentials"] = "Credential",    // InnerObjectFormats.cpp, CredentialHelpers.cpp:241
-        ["UnauthorizeCredentials"] = "Credential",
     };
 
-    /// <summary>Fields the table has and a signed transaction cannot have on any network, with the reason.</summary>
+    /// <summary>Fields the table has and the node takes from nobody, with the reason.</summary>
     internal static IReadOnlyDictionary<string, string> Refused { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         // Transactor.cpp:232-257: telNON_LOCAL_EMITTED_TXN.
         ["EmitDetails"] = "Only the node gives it, to a transaction that a hook emits. The node refuses one from outside.",
         // Transactor.cpp:758.
         ["FirstLedgerSequence"] = "Only a transaction that a hook emits has it. The node refuses it from outside.",
-        // apply.cpp:59-73: the signature is then checked against a text and never against the bytes this library signs.
-        ["JsonTxDelta"] = "It belongs to transactions that are signed as text, which this library does not do.",
-    };
-
-    /// <summary>
-    /// Fields that wait for an amendment on the main network, with its name. They are refused for that network only: other
-    /// networks have amendments of their own, and there the node decides.
-    /// </summary>
-    internal static IReadOnlyDictionary<string, string> Awaited { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
         // Transactor.cpp:260, SetHook.cpp:842.
-        ["HookName"] = "NamedHooks",
-        // Transactor.cpp:184-187.
-        ["Time"] = "JsonTx",
+        ["HookName"] = Waits("NamedHooks"),
+        // Transactor.cpp:184.
+        ["Time"] = Waits("JsonTx"),
+        ["JsonTxDelta"] = Waits("JsonTx"),
         // Payment.cpp:69, PayChan.cpp:624, Escrow.cpp:408.
-        ["CredentialIDs"] = Credentials,
+        ["CredentialIDs"] = Waits("Credentials"),
         // DepositPreauth.cpp:41.
-        ["AuthorizeCredentials"] = Credentials,
-        ["UnauthorizeCredentials"] = Credentials,
+        ["AuthorizeCredentials"] = Waits("Credentials"),
+        ["UnauthorizeCredentials"] = Waits("Credentials"),
     };
 
     /// <summary>The amendments whose absence is why something is refused here. A test looks them up in <c>source.json</c>.</summary>
     internal static IReadOnlyList<string> AwaitedAmendments { get; } =
-        Awaited.Values.Append(MultiPurposeTokens).Append(DeletableAccounts).Distinct().ToArray();
-
-    private const string Credentials = "Credentials";
-    private const string MultiPurposeTokens = "MPTokensV1";
-    private const string DeletableAccounts = "DeletableAccounts";
-
-    /// <summary><c>MaxPathSize</c> and <c>MaxPathLength</c>, <c>Payment.h:30-34</c>.</summary>
-    private const int MaxPaths = 6;
-    private const int MaxSteps = 8;
+        new[] { "NamedHooks", "JsonTx", "Credentials", "MPTokensV1", "DeletableAccounts" };
 
     /// <summary>The fields that an X-address of an account carries the tag for.</summary>
     private static readonly Dictionary<string, string> TagFields = new(StringComparer.Ordinal)
@@ -95,14 +76,9 @@ internal sealed class TransactionShape
     });
 
     private readonly XahauNetwork? _network;
-    private readonly bool _isMainnet;
     private readonly List<(string Name, uint? Tag)> _tags = new();
 
-    private TransactionShape(XahauNetwork? network, bool isMainnet)
-    {
-        _network = network;
-        _isMainnet = isMainnet;
-    }
+    private TransactionShape(XahauNetwork? network) => _network = network;
 
     /// <summary>
     /// The type of a transaction, which has to be one that a user signs. Its name is written into the transaction where the
@@ -113,17 +89,14 @@ internal sealed class TransactionShape
     {
         const string member = "TransactionType";
         if (transaction[member] is not JsonValue given)
-            throw XahauTransactionException.Field(member, "The type of the transaction is missing or is no text.");
+            throw XahauTransactionException.At(member, "The type of the transaction is missing or is no text.");
 
         XahauTransactionTable table = XahauTransactionTable.Current;
         XahauTransactionFormat? type = given.TryGetValue(out string? name)
             ? table.ByName.GetValueOrDefault(name)
             : given.TryGetValue(out long code) ? table.Types.FirstOrDefault(known => known.Code == code) : null;
         if (type is null)
-        {
-            throw XahauTransactionException.At(
-                XahauRefusalReason.TypeCannotBeSent, member, "There is no such type of transaction. Names are written as the node does.");
-        }
+            throw XahauTransactionException.At(member, $"There is no type of transaction {given.ToJsonString()}.");
 
         string? reason = type.Category switch
         {
@@ -132,12 +105,12 @@ internal sealed class TransactionShape
                 $"{type.Name} is signed with the keys of a validator and not with those of an account. It is sent as it was made.",
             // DeleteAccount.cpp:43.
             XahauCategory.Readable when type.Name == "AccountDelete" =>
-                "AccountDelete is not possible on Xahau: " + Waits(DeletableAccounts),
+                "AccountDelete is not possible on Xahau: " + Waits("DeletableAccounts"),
             XahauCategory.Readable => $"{type.Name} is made by the node itself, which refuses it from outside.",
             _ => $"{type.Name} cannot be sent: " + Waits(type.Amendment!),
         };
         if (reason is not null)
-            throw XahauTransactionException.At(XahauRefusalReason.TypeCannotBeSent, member, reason);
+            throw XahauTransactionException.At(member, reason);
 
         transaction[member] = type.Name;
         return type;
@@ -150,13 +123,12 @@ internal sealed class TransactionShape
     /// The network it is for. Null for a transaction decoded from bytes: that holds no X-address, and its amounts are written
     /// as the codec writes them, not as somebody has to give them.
     /// </param>
-    /// <param name="isMainnet">Whether to refuse what waits for an amendment on the main network.</param>
     /// <returns>A new object.</returns>
     /// <exception cref="XahauTransactionException">A field or a value is not taken. The message has the path.</exception>
-    internal static JsonObject Canonical(JsonObject transaction, XahauTransactionFormat type, XahauNetwork? network, bool isMainnet)
+    internal static JsonObject Canonical(JsonObject transaction, XahauTransactionFormat type, XahauNetwork? network)
     {
         Dictionary<string, XahauField> fields = Named(XahauTransactionTable.Current.CommonFields.Concat(type.Fields));
-        TransactionShape shape = new(network, isMainnet);
+        TransactionShape shape = new(network);
         JsonObject result = shape.Members(transaction, fields, type.Name, string.Empty);
         shape.ApplyTags(result, fields, type.Name);
         return result;
@@ -176,19 +148,17 @@ internal sealed class TransactionShape
             string place = TransactionInput.Join(path, name);
             if (!fields.TryGetValue(name, out XahauField? field))
             {
-                throw XahauTransactionException.Field(place, XahauProtocol.Definitions.TryGetField(name, out _)
+                throw XahauTransactionException.At(place, XahauProtocol.Definitions.TryGetField(name, out _)
                     ? $"{owner} has no such field."
                     : "The field is unknown. Names are written with the case the node uses.");
             }
             if (Refused.TryGetValue(name, out string? reason))
-                throw XahauTransactionException.Field(place, reason);
-            if (_isMainnet && Awaited.TryGetValue(name, out string? amendment))
-                throw XahauTransactionException.Field(place, Waits(amendment));
+                throw XahauTransactionException.At(place, reason);
 
-            JsonNode written = Value(field, value!, place, isTopLevel: path.Length == 0);
+            JsonNode written = Value(name, value!, place, isTopLevel: path.Length == 0);
             // STObject.cpp:160: "may not be explicitly set to default".
             if (field.Presence == XahauPresence.Default && IsDefault(written))
-                throw XahauTransactionException.Field(place, "The node refuses the default value here. Leave the field out.");
+                throw XahauTransactionException.At(place, "The node refuses the default value here. Leave the field out.");
             result[name] = written;
         }
 
@@ -196,7 +166,7 @@ internal sealed class TransactionShape
         {
             // STObject.cpp:171.
             if (field.Presence == XahauPresence.Required && !result.ContainsKey(field.Name))
-                throw XahauTransactionException.Field(TransactionInput.Join(path, field.Name), $"{owner} needs this field.");
+                throw XahauTransactionException.At(TransactionInput.Join(path, field.Name), $"{owner} needs this field.");
         }
         return result;
     }
@@ -204,9 +174,8 @@ internal sealed class TransactionShape
     private static bool IsDefault(JsonNode value)
         => value is JsonArray { Count: 0 } || (value is JsonValue scalar && scalar.TryGetValue(out long number) && number == 0);
 
-    private JsonNode Value(XahauField format, JsonNode value, string path, bool isTopLevel)
+    private JsonNode Value(string name, JsonNode value, string path, bool isTopLevel)
     {
-        string name = format.Name;
         if (isTopLevel && name == "TransactionType")
             return value.DeepClone();
         if (!XahauProtocol.Definitions.TryGetField(name, out Field field))
@@ -230,20 +199,20 @@ internal sealed class TransactionShape
         if (type == FieldType.AccountId)
             return Account(value, path, isTopLevel ? name : null);
         if (type == FieldType.Amount)
-            return Amount(value, path, format.Mpt);
+            return Amount(value, path);
         if (type == FieldType.Currency)
             return Currency(value, path);
         if (type == FieldType.Issue)
             return Issue(value, path);
         if (type == FieldType.PathSet)
-            return Paths(value, path);
+            return Each(value, path, (steps, place) => Each(steps, place, PathStep));
         if (type == FieldType.Vector256)
             return Each(value, path, (hash, place) => Hex(hash, place, 32));
         if (type == FieldType.StArray)
             return Each(value, path, (element, place) => Element(name, element, place));
         if (type == FieldType.StObject)
             return Inner(name, Object(value, path), path);
-        throw XahauTransactionException.Field(path, $"This version of the library cannot write a field of the type {type}.");
+        throw XahauTransactionException.At(path, $"This version of the library cannot write a field of the type {type}.");
     }
 
     private JsonNode Element(string array, JsonNode element, string path)
@@ -254,7 +223,7 @@ internal sealed class TransactionShape
         JsonObject holder = Object(element, path);
         if (holder.Count != 1 || holder[wrapper] is not JsonNode content)
         {
-            throw XahauTransactionException.Value(
+            throw XahauTransactionException.At(
                 holder.Select(member => member.Key).FirstOrDefault(name => name != wrapper) is string other
                     ? TransactionInput.Join(path, other)
                     : path,
@@ -274,7 +243,7 @@ internal sealed class TransactionShape
     private static JsonArray Each(JsonNode value, string path, Func<JsonNode, string, JsonNode> write)
     {
         if (value is not JsonArray items)
-            throw XahauTransactionException.Value(path, "The value has to be a list.");
+            throw XahauTransactionException.At(path, "The value has to be a list.");
         JsonArray result = new();
         foreach (JsonNode? item in items)
             result.Add(write(item!, $"{path}[{result.Count}]"));
@@ -282,18 +251,18 @@ internal sealed class TransactionShape
     }
 
     private static JsonObject Object(JsonNode value, string path)
-        => value as JsonObject ?? throw XahauTransactionException.Value(path, "The value has to be an object.");
+        => value as JsonObject ?? throw XahauTransactionException.At(path, "The value has to be an object.");
 
     /// <summary>The value is left out of the message: somebody may have put a secret into the wrong field.</summary>
     private static string Text(JsonNode value, string path)
         => value is JsonValue scalar && scalar.TryGetValue(out string? text)
             ? text
-            : throw XahauTransactionException.Value(path, "The value has to be a text.");
+            : throw XahauTransactionException.At(path, "The value has to be a text.");
 
     private static JsonValue Whole(JsonNode value, string path, uint largest)
         => value is JsonValue scalar && scalar.TryGetValue(out long number) && number >= 0 && number <= largest
             ? JsonValue.Create(number)
-            : throw XahauTransactionException.Value(path, $"The value has to be a whole number from 0 to {largest}, not a text.");
+            : throw XahauTransactionException.At(path, $"The value has to be a whole number from 0 to {largest}, not a text.");
 
     private static JsonValue HexNumber(JsonNode value, string path)
     {
@@ -305,11 +274,9 @@ internal sealed class TransactionShape
         else if (value is not JsonValue text
             || !text.TryGetValue(out string? digits)
             || digits.Length is 0 or > 16
-            // The parser takes zero characters at the end as well.
-            || !digits.All(char.IsAsciiHexDigit)
             || !ulong.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out number))
         {
-            throw XahauTransactionException.Value(
+            throw XahauTransactionException.At(
                 path, "The value has to be a whole number, or a text of at most 16 hex digits.");
         }
         return JsonValue.Create(number.ToString("X16", CultureInfo.InvariantCulture))!;
@@ -320,7 +287,7 @@ internal sealed class TransactionShape
         string text = Text(value, path);
         if (HexText.Bytes(text) is not byte[] bytes || (length is not null && bytes.Length != length))
         {
-            throw XahauTransactionException.Value(
+            throw XahauTransactionException.At(
                 path, length is null ? "The value has to be whole bytes in hex." : $"The value has to be {length} bytes in hex.");
         }
         return JsonValue.Create(Convert.ToHexString(bytes))!;
@@ -334,7 +301,7 @@ internal sealed class TransactionShape
         string address = Text(value, path);
         // Decoding takes time with the square of the length, and no address comes near this.
         if (address.Length > 64)
-            throw XahauTransactionException.Value(path, "The value is not the address of an account.");
+            throw XahauTransactionException.At(path, "The value is not the address of an account.");
         if (address.StartsWith('r') && XrplCodec.IsValidClassicAddress(address))
             return JsonValue.Create(address)!;
 
@@ -346,18 +313,17 @@ internal sealed class TransactionShape
         catch (Exception e) when (e is AddressCodecException or FormatException)
         {
             // Without the cause, whose text may repeat the value.
-            throw XahauTransactionException.Value(path, "The value is not the address of an account.");
+            throw XahauTransactionException.At(path, "The value is not the address of an account.");
         }
 
         // Decoding ignores four bytes that are zero in every address; one that has them would lose them here.
         if (XrplAddressCodec.ClassicAddressToXAddress(extended.ClassicAddress, extended.Tag, extended.Test) != address)
-            throw XahauTransactionException.Value(path, "The value is not the address of an account.");
+            throw XahauTransactionException.At(path, "The value is not the address of an account.");
         if (_network is null)
-            throw XahauTransactionException.Value(path, "The value is not a classic address.");
+            throw XahauTransactionException.At(path, "The value is not a classic address.");
         if (extended.Test != _network.IsTest)
         {
             throw XahauTransactionException.At(
-                XahauRefusalReason.OtherNetwork,
                 path,
                 $"The X-address is for {(extended.Test ? "a test network" : "a main network")}, the wallet for {_network}.");
         }
@@ -365,7 +331,7 @@ internal sealed class TransactionShape
         if (field is not null && TagFields.ContainsKey(field))
             _tags.Add((field, extended.Tag));
         else if (extended.Tag is not null)
-            throw XahauTransactionException.Value(path, "The X-address has a tag, and there is no field for one here.");
+            throw XahauTransactionException.At(path, "The X-address has a tag, and there is no field for one here.");
         return JsonValue.Create(extended.ClassicAddress)!;
     }
 
@@ -379,126 +345,51 @@ internal sealed class TransactionShape
                 // An X-address without a tag says that none is needed, so a tag beside it contradicts it too.
                 if (tag is null || given.GetValue<long>() != tag)
                 {
-                    throw XahauTransactionException.Rule(
-                        tagField, $"The X-address in {name} has {(tag is null ? "no tag" : "another tag")}.");
+                    throw XahauTransactionException.At(
+                        tagField, $"The tag differs from what the X-address in {name} says: {tag?.ToString(CultureInfo.InvariantCulture) ?? "no tag"}.");
                 }
             }
             else if (tag is uint value)
             {
                 if (!fields.ContainsKey(tagField))
-                    throw XahauTransactionException.Value(name, $"The X-address has a tag, and {owner} has no field for one.");
+                    throw XahauTransactionException.At(name, $"The X-address has a tag, and {owner} has no field for one.");
                 result[tagField] = JsonValue.Create((long)value);
             }
         }
     }
 
-    /// <summary>
-    /// The limits are those of an open ledger (<c>Payment.cpp:315-326</c>, <c>telBAD_PATH_COUNT</c>), which is where a node
-    /// puts what it is sent. An empty path has no place in the bytes (<c>STPathSet.cpp</c>).
-    /// </summary>
-    private JsonArray Paths(JsonNode value, string path)
-    {
-        JsonArray paths = Each(value, path, (steps, place) =>
-        {
-            JsonArray written = Each(steps, place, PathStep);
-            return written.Count is > 0 and <= MaxSteps
-                ? written
-                : throw XahauTransactionException.Rule(place, $"A path has from 1 to {MaxSteps} steps.");
-        });
-        if (paths.Count > MaxPaths)
-            throw XahauTransactionException.Rule(path, $"There are at most {MaxPaths} paths.");
-        return paths;
-    }
-
-    /// <param name="value">The amount.</param>
-    /// <param name="path">Its place.</param>
-    /// <param name="takesMpt">Whether the table lets the field hold a multi-purpose token.</param>
-    private JsonNode Amount(JsonNode value, string path, bool takesMpt)
+    private JsonNode Amount(JsonNode value, string path)
     {
         if (value is JsonValue)
         {
-            const string problem = "An amount of XAH is a text with the whole number of drops, and there are at most 100 billion XAH.";
-            return JsonValue.Create(Refusing(
-                path, problem, () => XahauAmount.Native(Digits(value, path, problem)).Value))!;
+            string text = Text(value, path);
+            // STAmount.cpp reads "1e3" and "+5" too; one spelling is enough, and the codec does not take the others.
+            if (!long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long drops)
+                || drops.ToString(CultureInfo.InvariantCulture) != text)
+            {
+                throw XahauTransactionException.At(path, "An amount of XAH is a text with the whole number of drops.");
+            }
+            return JsonValue.Create(Refusing(path, () => XahauAmount.Native(drops)).Value)!;
         }
 
         JsonObject members = Object(value, path);
         if (members.ContainsKey("mpt_issuance_id"))
-            return MptAmount(members, path, takesMpt);
-
+            throw XahauTransactionException.At(path, "An amount cannot be of a multi-purpose token. " + Waits("MPTokensV1"));
         RequireMembers(members, path, "currency", "issuer", "value");
-        (string currency, string issuer) = Token(members, path);
-        string place = TransactionInput.Join(path, "value");
-        string number = Text(members["value"]!, place);
-        LedgerNumber read = Refusing(
-            place,
-            "The value has to be a number with at most 16 digits in the range of a token, written as the node reads it.",
-            () =>
-            {
-                if (_network is not null)
-                    LedgerText.CheckNodeValue(number);
-                return LedgerText.ParseIssued(number);
-            });
-        return new JsonObject { ["currency"] = currency, ["issuer"] = issuer, ["value"] = Number(read) };
-    }
+        string issuer = Account(members["issuer"]!, TransactionInput.Join(path, "issuer"), null).GetValue<string>();
+        string currency = Text(members["currency"]!, TransactionInput.Join(path, "currency"));
+        string number = Text(members["value"]!, TransactionInput.Join(path, "value"));
 
-    private JsonObject MptAmount(JsonObject members, string path, bool takesMpt)
-    {
-        if (_isMainnet)
-            throw XahauTransactionException.Value(path, "An amount cannot be of a multi-purpose token. " + Waits(MultiPurposeTokens));
-        // STTx.cpp:615-655: "Amount can not be MPT."
-        if (!takesMpt)
-            throw XahauTransactionException.Value(path, "This field does not hold a multi-purpose token.");
-        RequireMembers(members, path, "mpt_issuance_id", "value");
+        XahauAmount amount = Refusing(path, () => _network is null
+            ? XahauAmount.ReadToken(currency, issuer, number)
+            : XahauAmount.Issued(currency, issuer, number));
         return new JsonObject
         {
-            ["mpt_issuance_id"] = Hex(members["mpt_issuance_id"]!, TransactionInput.Join(path, "mpt_issuance_id"), 24),
-            ["value"] = Digits(members["value"]!, TransactionInput.Join(path, "value"), "The value has to be a text with a whole number.")
-                .ToString(CultureInfo.InvariantCulture),
+            ["currency"] = LedgerText.CurrencyBytes(amount.Currency),
+            ["issuer"] = issuer,
+            ["value"] = Number(LedgerText.ParseIssued(amount.Value)),
         };
     }
-
-    /// <summary>
-    /// A whole number as text, in its one spelling. <c>STAmount.cpp</c> reads "1e3" and "+5" too, and the codec does not take
-    /// all of them.
-    /// </summary>
-    private static long Digits(JsonNode value, string path, string problem)
-    {
-        string text = Text(value, path);
-        return long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long number)
-            && number.ToString(CultureInfo.InvariantCulture) == text
-                ? number
-                : throw XahauTransactionException.Value(path, problem);
-    }
-
-    /// <summary>The currency in hex and the issuer of a token. A transaction cannot name XAH with an issuer.</summary>
-    private (string Currency, string Issuer) Token(JsonObject members, string path)
-    {
-        string place = TransactionInput.Join(path, "currency");
-        string currency = CurrencyBytes(Text(members["currency"]!, place), place);
-        if (LedgerText.IsNativeCurrency(currency))
-            throw XahauTransactionException.Value(place, "XAH is the native currency and has no issuer.");
-
-        place = TransactionInput.Join(path, "issuer");
-        string issuer = Account(members["issuer"]!, place, null).GetValue<string>();
-        if (_network is not null)
-        {
-            // Zero: STAmount.cpp:149-155. ACCOUNT_ONE: SetTrust.cpp:118; elsewhere the node takes it and finds no such
-            // issuer, so this is stricter on purpose.
-            Refusing(place, "This account issues nothing.", () =>
-            {
-                LedgerText.CheckCreatedIssuer(issuer);
-                return issuer;
-            });
-        }
-        return (currency, issuer);
-    }
-
-    private string CurrencyBytes(string currency, string path)
-        => Refusing(
-            path,
-            "The value is not a currency code that the node takes: three characters or 40 hex digits.",
-            () => _network is null ? LedgerText.CurrencyBytes(currency) : LedgerText.CreatedCurrencyBytes(currency));
 
     /// <summary>
     /// The number without an exponent, however many zeros that takes. The codec reads the sign of an exponent by the rules of
@@ -524,9 +415,8 @@ internal sealed class TransactionShape
     private JsonNode Issue(JsonNode value, string path)
     {
         JsonObject members = Object(value, path);
-        // Only ClaimCurrency is an issue, and it is never one of a multi-purpose token (ClaimReward.cpp:75-81).
         if (members.ContainsKey("mpt_issuance_id"))
-            throw XahauTransactionException.Value(path, "It cannot be a multi-purpose token.");
+            throw XahauTransactionException.At(path, "It cannot be a multi-purpose token. " + Waits("MPTokensV1"));
         if (members.Count == 1 && members["currency"] is JsonNode native
             && Text(native, TransactionInput.Join(path, "currency")) == LedgerText.NativeCode)
         {
@@ -534,17 +424,21 @@ internal sealed class TransactionShape
         }
 
         RequireMembers(members, path, "currency", "issuer");
-        (string currency, string issuer) = Token(members, path);
-        // Issue.cpp:114.
-        if (_network is not null && LedgerText.IsNoCurrency(currency))
-            throw XahauTransactionException.Value(TransactionInput.Join(path, "currency"), "The node takes no issue of this currency.");
-        return new JsonObject { ["currency"] = currency, ["issuer"] = issuer };
+        string issuer = Account(members["issuer"]!, TransactionInput.Join(path, "issuer"), null).GetValue<string>();
+        string currency = Text(members["currency"]!, TransactionInput.Join(path, "currency"));
+        XahauIssue issue = Refusing(path, () => _network is null
+            ? XahauIssue.Read(currency, issuer)
+            : XahauIssue.Issued(currency, issuer));
+        return new JsonObject { ["currency"] = LedgerText.CurrencyBytes(issue.Currency), ["issuer"] = issuer };
     }
 
     private JsonNode Currency(JsonNode value, string path)
     {
         // "1" is what a node prints for 0x00..01.
-        string bytes = CurrencyBytes(LedgerText.ReadableCurrency(Text(value, path)), path);
+        string currency = LedgerText.ReadableCurrency(Text(value, path));
+        string bytes = Refusing(path, () => _network is null
+            ? LedgerText.CurrencyBytes(currency)
+            : LedgerText.CreatedCurrencyBytes(currency));
         return JsonValue.Create(LedgerText.IsNativeCurrency(bytes) ? LedgerText.NativeCode : bytes)!;
     }
 
@@ -567,16 +461,14 @@ internal sealed class TransactionShape
             else if (name == "type")
                 type = Whole(member!, place, byte.MaxValue).GetValue<long>();
             else
-                throw XahauTransactionException.Field(place, "A step of a path has no such member.");
+                throw XahauTransactionException.At(place, "A step of a path has no such member.");
         }
 
-        const string problem =
-            "A step goes through an account, or changes to a currency, an issuer or both, that a payment can use.";
-        XahauPathStep step = Refusing(path, problem, () => _network is null
+        XahauPathStep step = Refusing(path, () => _network is null
             ? XahauPathStep.Read(account, currency, issuer, null)
             : XahauPathStep.Create(account, currency, issuer));
         if (type is not null && type != step.Type)
-            throw XahauTransactionException.Rule(path, "The type contradicts the members.");
+            throw XahauTransactionException.At(path, $"The type {type} contradicts the members, which make {step.Type}.");
 
         JsonObject result = new();
         if (account is not null)
@@ -596,27 +488,25 @@ internal sealed class TransactionShape
         foreach ((string name, _) in members)
         {
             if (!names.Contains(name))
-                throw XahauTransactionException.Field(TransactionInput.Join(path, name), "There is no such member here.");
+                throw XahauTransactionException.At(TransactionInput.Join(path, name), "There is no such member here.");
         }
         foreach (string name in names)
         {
             if (!members.ContainsKey(name))
-                throw XahauTransactionException.Field(TransactionInput.Join(path, name), "The member is missing.");
+                throw XahauTransactionException.At(TransactionInput.Join(path, name), "The member is missing.");
         }
     }
 
-    /// <summary>
-    /// Gives what a value type refuses the place it stands at. Its own message is left out, because it repeats the value.
-    /// </summary>
-    private static T Refusing<T>(string path, string problem, Func<T> make)
+    /// <summary>Gives what the factory of a value refuses the place it stands at.</summary>
+    private static T Refusing<T>(string path, Func<T> make)
     {
         try
         {
             return make();
         }
-        catch (ArgumentException)
+        catch (ArgumentException e)
         {
-            throw XahauTransactionException.Value(path, problem);
+            throw XahauTransactionException.At(path, e.Message, e);
         }
     }
 }

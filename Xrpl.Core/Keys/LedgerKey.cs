@@ -1,7 +1,6 @@
 #nullable enable
 
 using System;
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Threading;
@@ -135,44 +134,23 @@ namespace Xrpl.Core
             }
         }
 
-        /// <summary>The key of a pair. The public key is derived from the private one and has to be the one given.</summary>
-        /// <remarks>
-        /// With two keys in the wrong order the private one would become <see cref="PublicKey"/>, which everybody may see. For
-        /// Ed25519 only this comparison finds that: both begin with <c>ED</c>.
-        /// </remarks>
+        /// <summary>
+        /// The key of a pair that is taken as given: whether the two belong together is not checked.
+        /// If they do not, signatures do not verify against <see cref="PublicKey"/>.
+        /// </summary>
         /// <param name="publicKey">The public key, hex: 33 bytes.</param>
         /// <param name="privateKey">The private key, hex, as <see cref="FromPrivateKey"/> takes it.</param>
         /// <exception cref="ArgumentNullException">A key is null.</exception>
         /// <exception cref="FormatException">A key is not hex.</exception>
-        /// <exception cref="ArgumentException">
-        /// The public key does not have the form of one, the private key could never sign, or the two do not belong together.
-        /// </exception>
-        public static LedgerKey FromKeyPair(string publicKey, string privateKey) =>
-            FromKeyPair(publicKey, privateKey, mustMatch: true);
-
-        /// <summary>
-        /// <see cref="FromKeyPair(string, string)"/> without the comparison, for <c>XrplWallet</c>: its public fields can be set
-        /// to a pair that does not match. For the client libraries; an application has no use for it.
-        /// </summary>
-        /// <param name="publicKey">The public key, hex: 33 bytes. Anybody can read it from the result.</param>
-        /// <param name="privateKey">The private key, hex.</param>
-        /// <exception cref="ArgumentNullException">A key is null.</exception>
-        /// <exception cref="FormatException">A key is not hex.</exception>
         /// <exception cref="ArgumentException">The public key does not have the form of one, or the private key could never sign.</exception>
-        [EditorBrowsable(EditorBrowsableState.Never)]
-        public static LedgerKey FromUncheckedKeyPair(string publicKey, string privateKey) =>
-            FromKeyPair(publicKey, privateKey, mustMatch: false);
-
-        private static LedgerKey FromKeyPair(string publicKey, string privateKey, bool mustMatch)
+        public static LedgerKey FromKeyPair(string publicKey, string privateKey)
         {
             ArgumentNullException.ThrowIfNull(publicKey);
             byte[] keyBytes = DecodePrivateKey(privateKey);
             try
             {
-                // Also for its check of the scalar: better refused here than at the first signature.
-                byte[] derived = XrplKeypairs.DerivePublicKey(keyBytes);
-                if (mustMatch && !DecodePublicKey(publicKey).AsSpan().SequenceEqual(derived))
-                    throw new ArgumentException("The two keys do not belong together.", nameof(publicKey));
+                // Only for its check of the scalar: better refused here than at the first signature.
+                XrplKeypairs.DerivePublicKey(keyBytes);
                 return new LedgerKey(publicKey, keyBytes);
             }
             finally
@@ -180,6 +158,11 @@ namespace Xrpl.Core
                 CryptographicOperations.ZeroMemory(keyBytes);
             }
         }
+
+        /// <summary>Only so that the tests compile; the next commit tells the two apart.</summary>
+        /// <param name="publicKey">The public key.</param>
+        /// <param name="privateKey">The private key.</param>
+        public static LedgerKey FromUncheckedKeyPair(string publicKey, string privateKey) => FromKeyPair(publicKey, privateKey);
 
         /// <summary>The key of the seed that 16 bytes of entropy make.</summary>
         /// <param name="entropy">The 16 bytes. Not kept and not changed; the caller can clear them afterwards.</param>

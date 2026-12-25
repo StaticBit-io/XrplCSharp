@@ -41,11 +41,6 @@ namespace Xrpl.BinaryCodec.Types
         {
             AmountValue value;
             var mantissa = parser.Read(8);
-            // This codec has always read such bytes for the XRP Ledger, and written others for them.
-            if (!parser.Definitions.IsBuiltIn && !IsCanonical(Bits.ToUInt64(mantissa, 0)))
-            {
-                throw new BinaryCodecException("The bytes of an amount are not the ones a node writes for its value.");
-            }
             var b1 = mantissa[0];
             var b2 = mantissa[1];
 
@@ -66,25 +61,6 @@ namespace Xrpl.BinaryCodec.Types
                 value = new NativeValue(mantissa, sign);
             }
             return value;
-        }
-
-        /// <summary>
-        /// What <c>STAmount(SerialIter)</c> of the servers takes, apart from the ranges of value and exponent, which the
-        /// constructors look at: a zero has one form, and the mantissa of an issued value has 16 digits.
-        /// </summary>
-        private static bool IsCanonical(ulong bits)
-        {
-            const ulong issued = 1UL << 63;
-            if ((bits & issued) == 0)
-            {
-                // A native zero has the sign bit; without it the servers call it a negative zero.
-                return bits != 0;
-            }
-
-            ulong mantissa = bits & ((1UL << 54) - 1);
-            return mantissa == 0
-                ? bits == issued
-                : mantissa >= IouValue.MinMantissa && mantissa <= IouValue.MaxMantissa;
         }
 
         internal static ulong ParseMantissa(byte[] mantissa)
@@ -174,7 +150,7 @@ namespace Xrpl.BinaryCodec.Types
             }
             if (exponentGroup.Success)
             {
-                exponent += int.Parse(exponentGroup.Value, CultureInfo.InvariantCulture);
+                exponent += int.Parse(exponentGroup.Value);
             }
 
             mantissaString = mantissaString.TrimStart('0');

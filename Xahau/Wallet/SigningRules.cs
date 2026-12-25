@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json.Nodes;
 
 using Xahau.Client;
-using Xahau.Json;
 using Xahau.Models.Common;
 using Xahau.Protocol;
 using Xahau.Utils;
@@ -23,10 +22,9 @@ namespace Xahau.Wallet;
 /// for <c>STTx.cpp</c> and <c>STObject.cpp</c> below <c>src/libxrpl/protocol</c>.
 /// </para>
 /// <para>
-/// Not here is what the node can only decide with a ledger. Of what it could refuse without one, the content of these is not
-/// looked at yet: the code of a hook, the proof of an <c>Import</c>, the document of an <c>AppLoader</c>, the condition of an
-/// escrow and the signature of a channel claim. <see cref="TypeRules"/> marks each place with <c>CONTENT</c>. The checks have
-/// to go there, and not into builders only, so that they hold for JSON and dictionaries too.
+/// Not here is what the node can only decide with a ledger, and four checks of content that belong to the builders of those
+/// transactions: the code of a hook, the proof of an <c>Import</c>, the document of an <c>AppLoader</c>, and the condition of
+/// an escrow and the signature of a channel claim.
 /// </para>
 /// </remarks>
 internal static class SigningRules
@@ -37,31 +35,36 @@ internal static class SigningRules
     /// <summary><c>txMaxSizeBytes</c>, <c>Protocol.h:45</c>; <c>STTx.cpp:72</c> refuses more.</summary>
     private const int MaxTransactionBytes = 1024 * 1024;
 
-    internal const string ZeroAccount = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
+    private const string ZeroAccount = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
 
     /// <summary>The characters of URLs, <c>STTx.cpp:571-576</c>.</summary>
     private const string MemoCharacters =
         "0123456789-._~:/?#[]@!$&'()*+,;=%ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
     /// <summary>Checks a transaction that is about to be signed.</summary>
-    /// <param name="transaction">The transaction, from <see cref="TransactionInput.Copy"/>.</param>
+    /// <param name="transaction">Whatever <see cref="TransactionInput"/> takes.</param>
     /// <param name="network">The network it has to be for.</param>
     /// <returns>
-    /// The transaction with every value in one spelling and with classic addresses. It is what was checked, so it is what has
-    /// to be signed, and not <paramref name="transaction"/>.
+    /// A copy, with every value in one spelling and with classic addresses. It is what was checked, so it is what has to be
+    /// signed, and not <paramref name="transaction"/>.
     /// </returns>
     /// <exception cref="XahauTransactionException">The transaction is refused.</exception>
-    internal static JsonObject Check(JsonObject transaction, XahauNetwork network)
+    internal static JsonObject Check(object transaction, XahauNetwork network)
     {
-        XahauTransactionFormat type = TransactionShape.SendableType(transaction);
-        JsonObject result = TransactionShape.Canonical(transaction, type, network, IsMainnet(network.Id));
+        JsonObject copy = TransactionInput.Copy(transaction);
+        XahauTransactionFormat type = TransactionShape.SendableType(copy);
+        JsonObject result = TransactionShape.Canonical(copy, type, network);
 
         // Transactor.cpp:72-80.
-        long id = NetworkId(result, $"The field is missing. This is for network {network}, and nothing in the transaction says so.");
-        if (id != network.Id)
+        if (result["NetworkID"] is not JsonNode id)
         {
             throw XahauTransactionException.At(
-                XahauRefusalReason.OtherNetwork, "NetworkID", $"The transaction is not for network {network}.");
+                "NetworkID", $"The field is missing. This is for network {network}, and nothing in the transaction says so.");
+        }
+        if (id.GetValue<long>() != network.Id)
+        {
+            throw XahauTransactionException.At(
+                "NetworkID", $"The transaction is for network {id.ToJsonString()}, and this is for network {network}.");
         }
 
         CheckRules(result, type);
@@ -74,30 +77,11 @@ internal static class SigningRules
     {
         JsonObject copy = TransactionInput.Copy(transaction);
         XahauTransactionFormat type = TransactionShape.SendableType(copy);
-        bool isMainnet = copy["NetworkID"] is JsonValue given && given.TryGetValue(out long named) && IsMainnet(named);
-        JsonObject result = TransactionShape.Canonical(copy, type, network: null, isMainnet);
-        NetworkId(result, "The field is missing, so the transaction is for no network.");
+        JsonObject result = TransactionShape.Canonical(copy, type, network: null);
+        if (!result.ContainsKey("NetworkID"))
+            throw XahauTransactionException.At("NetworkID", "The field is missing, so the transaction is for no network.");
         CheckRules(result, type);
         return result;
-    }
-
-    private static bool IsMainnet(long id) => id == XahauNetwork.Mainnet.Id;
-
-    private static long NetworkId(JsonObject transaction, string problem)
-        => transaction["NetworkID"]?.GetValue<long>()
-            ?? throw XahauTransactionException.At(XahauRefusalReason.MissingNetwork, "NetworkID", problem);
-
-    /// <summary>Encodes a checked transaction for a signature. What the codec says about a value stays out of the error.</summary>
-    internal static string Encode(Func<string> encode)
-    {
-        try
-        {
-            return encode();
-        }
-        catch (Exception e) when (MemberReader.IsContent(e))
-        {
-            throw XahauTransactionException.Value(string.Empty, "The transaction has no binary form.");
-        }
     }
 
     /// <summary>
@@ -126,16 +110,16 @@ internal static class SigningRules
 
     private static void Compare(JsonObject transaction, string fields)
     {
-        JsonObject? read = XahauBinary.Decode(fields, out _);
+        JsonObject? read = XahauBinary.Decode(fields, out string? error);
         if (read is not null)
         {
             JsonObject copy = TransactionInput.Copy(read);
-            read = TransactionShape.Canonical(copy, TransactionShape.SendableType(copy), network: null, isMainnet: false);
+            read = TransactionShape.Canonical(copy, TransactionShape.SendableType(copy), network: null);
         }
         if (!JsonNode.DeepEquals(transaction, read))
         {
             throw new InvalidOperationException(
-                "The bytes to sign do not say what the transaction says. Nothing was signed.");
+                "The bytes to sign do not say what the transaction says. Nothing was signed. " + error);
         }
     }
 
@@ -145,7 +129,6 @@ internal static class SigningRules
         if (blob.Length / 2 > MaxTransactionBytes)
         {
             throw new XahauTransactionException(
-                XahauRefusalReason.Size,
                 $"The transaction has {blob.Length / 2} bytes, and the node takes at most {MaxTransactionBytes}.");
         }
     }
@@ -177,7 +160,7 @@ internal static class SigningRules
     {
         IReadOnlyList<TransactionFields> parameters = holder.List("HookParameters", "HookParameter");
         if (parameters.Count > 16)
-            throw holder.Refuse("HookParameters", "There are at most 16 parameters.");
+            throw holder.Refuse("HookParameters", $"There are {parameters.Count} parameters, and the node takes at most 16.");
 
         HashSet<string> names = new(StringComparer.Ordinal);
         foreach (TransactionFields parameter in parameters)
@@ -194,35 +177,6 @@ internal static class SigningRules
         }
     }
 
-    /// <summary><c>validateHookName</c>, <c>SetHook.cpp:664-678</c>.</summary>
-    internal static void CheckHookName(TransactionFields holder)
-    {
-        int size = holder.Size("HookName");
-        if (size is not 0 and (< 4 or > 16) || !IsNodeText(holder.Text("HookName")))
-            throw holder.Refuse("HookName", "A name has from 4 to 16 bytes of UTF-8.");
-    }
-
-    /// <summary>A list of ids, each of them once.</summary>
-    internal static void CheckIds(TransactionFields holder, string name, int most)
-    {
-        JsonArray ids = holder.Json[name]!.AsArray();
-        HashSet<string> seen = new(StringComparer.Ordinal);
-        if (ids.Count == 0 || ids.Count > most)
-            throw holder.Refuse(name, $"There are from 1 to {most} ids.");
-        foreach (JsonNode? id in ids)
-        {
-            if (!seen.Add(id!.GetValue<string>()))
-                throw holder.Refuse(name, "An id is there twice.");
-        }
-    }
-
-    /// <summary>
-    /// <c>isValidUTF8</c>, <c>UTF8.cpp:24-103</c>: UTF-8 without U+FFFE and U+FFFF. Other characters that Unicode calls no
-    /// characters are taken there.
-    /// </summary>
-    internal static bool IsNodeText(string hex)
-        => HexText.Decode(hex) is string text && !text.Contains('\uFFFE') && !text.Contains('\uFFFF');
-
     private static void CheckRules(JsonObject transaction, XahauTransactionFormat type)
     {
         TransactionFields fields = new(transaction, string.Empty);
@@ -231,25 +185,18 @@ internal static class SigningRules
         TypeRules.Check(type.Name, fields);
     }
 
-    /// <summary>
-    /// <c>Transactor.cpp:93</c>, with the masks of <c>TxFlags.h</c>. <c>Invoke</c> and <c>Import</c> have none and take every
-    /// flag (<c>Invoke.cpp:30-33</c>, <c>Import.cpp:128-131</c>); a hook can read them.
-    /// </summary>
+    /// <summary><c>Transactor.cpp:93</c>, with the masks of <c>TxFlags.h</c>.</summary>
     private static void CheckFlags(TransactionFields fields, XahauTransactionFormat type)
     {
-        if (type.Name is "Invoke" or "Import")
-            return;
-        uint allowed = AnyOf(XahauTransactionTable.Current.UniversalFlags.Values) | AnyOf(type.Flags.Values);
-        if ((fields.Number("Flags") & ~allowed) != 0)
-            throw fields.Refuse("Flags", $"There is a flag that {type.Name} does not have.");
-    }
+        uint allowed = 0;
+        foreach (uint flag in XahauTransactionTable.Current.UniversalFlags.Values)
+            allowed |= flag;
+        foreach (uint flag in type.Flags.Values)
+            allowed |= flag;
 
-    internal static uint AnyOf(IEnumerable<uint> flags)
-    {
-        uint all = 0;
-        foreach (uint flag in flags)
-            all |= flag;
-        return all;
+        uint others = fields.Number("Flags") & ~allowed;
+        if (others != 0)
+            throw fields.Refuse("Flags", $"{type.Name} has no flag 0x{others:X8}.");
     }
 
     private static void CheckCommon(TransactionFields fields)
@@ -276,20 +223,6 @@ internal static class SigningRules
                 throw fields.Refuse("AccountTxnID", "The node takes no AccountTxnID together with a TicketSequence.");
         }
 
-        // Transactor.cpp:257-269: an empty one is refused here (fix20260929), and is allowed in a hook.
-        if (fields.Has("HookName"))
-        {
-            if (fields.Size("HookName") == 0)
-                throw fields.Refuse("HookName", "It is empty.");
-            CheckHookName(fields);
-        }
-        // Transactor.cpp:200-208, JSONTxSignatures.h:125: the last millisecond of the year 9999.
-        if (fields.Has("Time") && Convert.ToUInt64(fields.Text("Time"), 16) > 252_455_615_999_999)
-            throw fields.Refuse("Time", "It is after the year 9999.");
-        // CredentialHelpers.cpp:122-149.
-        if (fields.Has("CredentialIDs"))
-            CheckIds(fields, "CredentialIDs", 8);
-
         CheckHookParameters(fields, ofHook: false);
         CheckMemos(fields);
     }
@@ -304,7 +237,7 @@ internal static class SigningRules
         string bytes = XahauBinary.Encode(new JsonObject { ["Memos"] = fields.Json["Memos"]!.DeepClone() });
         int size = bytes.Length / 2 - 2;
         if (size > 1024)
-            throw fields.Refuse("Memos", "The memos together have more than 1024 bytes.");
+            throw fields.Refuse("Memos", $"The memos have {size} bytes, and the node takes at most 1024.");
 
         foreach (TransactionFields memo in fields.List("Memos", "Memo"))
         {
@@ -357,34 +290,28 @@ internal readonly record struct TransactionFields(JsonObject Json, string Path)
     }
 
     internal XahauTransactionException Refuse(string name, string problem)
-        => XahauTransactionException.Rule(TransactionInput.Join(Path, name), problem);
+        => XahauTransactionException.At(TransactionInput.Join(Path, name), problem);
 }
 
 /// <summary>An amount as a number that can be compared.</summary>
-/// <param name="Currency"><c>XAH</c>, 40 hex digits, or the 48 of a multi-purpose token.</param>
-/// <param name="Issuer">The issuer; empty for XAH and for a multi-purpose token.</param>
+/// <param name="Currency"><c>XAH</c>, or 40 hex digits.</param>
+/// <param name="Issuer">The issuer; empty for XAH.</param>
 /// <param name="Value">The number: drops, or the value of the token.</param>
 internal readonly record struct Quantity(string Currency, string Issuer, LedgerNumber Value)
 {
-    internal bool IsNative => Currency == LedgerText.NativeCode;
+    internal bool IsNative => Issuer.Length == 0;
 
     internal int Sign => Value.Mantissa == 0 ? 0 : Value.Negative ? -1 : 1;
 
     internal bool IsSameAsset(Quantity other) => Currency == other.Currency && Issuer == other.Issuer;
 
-    internal bool IsMpt => Issuer.Length == 0 && !IsNative;
-
     internal static Quantity Read(JsonNode json)
-    {
-        if (json is not JsonObject token)
-            return new Quantity(LedgerText.NativeCode, string.Empty, Whole(json));
-        if (token["mpt_issuance_id"] is JsonNode id)
-            return new Quantity(id.GetValue<string>(), string.Empty, Whole(token["value"]!));
-        return new Quantity(
-            token["currency"]!.GetValue<string>(),
-            token["issuer"]!.GetValue<string>(),
-            LedgerText.ParseIssued(token["value"]!.GetValue<string>()));
-    }
+        => json is JsonObject token
+            ? new Quantity(
+                token["currency"]!.GetValue<string>(),
+                token["issuer"]!.GetValue<string>(),
+                LedgerText.ParseIssued(token["value"]!.GetValue<string>()))
+            : new Quantity(LedgerText.NativeCode, string.Empty, Drops(LedgerText.ParseDrops(json.GetValue<string>())));
 
     /// <summary>Whether a positive number is larger than another one.</summary>
     internal bool IsMoreThan(Quantity other)
@@ -394,12 +321,12 @@ internal readonly record struct Quantity(string Currency, string Issuer, LedgerN
         return exponent != otherExponent ? exponent > otherExponent : mantissa > otherMantissa;
     }
 
-    /// <summary>The number with a mantissa of 19 digits, which is as many as a multi-purpose token can have.</summary>
+    /// <summary>The number with a mantissa of 18 digits, which the drops of all XAH there is have too.</summary>
     private static (int Exponent, ulong Mantissa) Scaled(LedgerNumber number)
     {
         ulong mantissa = number.Mantissa;
         int exponent = number.Exponent;
-        while (mantissa < 1_000_000_000_000_000_000)
+        while (mantissa < 100_000_000_000_000_000)
         {
             mantissa *= 10;
             exponent--;
@@ -407,10 +334,5 @@ internal readonly record struct Quantity(string Currency, string Issuer, LedgerN
         return (exponent, mantissa);
     }
 
-    private static LedgerNumber Whole(JsonNode text)
-    {
-        long number = LedgerText.ParseDrops(text.GetValue<string>());
-        // long.MinValue has no positive counterpart in a long.
-        return new LedgerNumber(number < 0, number < 0 ? unchecked((ulong)-number) : (ulong)number, 0);
-    }
+    private static LedgerNumber Drops(long drops) => new(drops < 0, (ulong)Math.Abs(drops), 0);
 }

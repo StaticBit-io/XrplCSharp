@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -10,7 +9,6 @@ using System.Text.RegularExpressions;
 using Xahau.Json;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
-using Xahau.Protocol;
 
 namespace Xahau.Wallet;
 
@@ -20,10 +18,9 @@ namespace Xahau.Wallet;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The copy is what is checked and signed, so a caller that changes his object after it was made changes nothing. The copy
-/// also takes away the ways in which one value can be read in two: a member that is there twice, a number such as
-/// <c>21337.0</c>, a <see cref="double"/>, whose text is not always the number that was meant, and a
-/// <see cref="JsonValue"/> that shows another value than it holds.
+/// The copy is what is checked and signed, so a caller that changes his object meanwhile changes nothing. It also takes away
+/// the ways in which one value can be read in two: a member that is there twice, a number such as <c>21337.0</c>, and a
+/// <see cref="double"/>, whose text is not always the number that was meant.
 /// </para>
 /// <para>
 /// Taken are: <see cref="JsonNode"/> and <see cref="JsonElement"/>; dictionaries with text keys; lists; texts; the integer
@@ -39,71 +36,55 @@ internal static partial class TransactionInput
     /// </summary>
     private const int MaxDepth = 24;
 
-    /// <summary>
-    /// How much of a name is shown that is no field: enough to find a misspelled one, and about half of a seed that
-    /// somebody used as a name.
-    /// </summary>
-    private const int MaxUnknownName = 16;
-
     [GeneratedRegex(@"\A(0|-?[1-9][0-9]*)\z")]
     private static partial Regex WholeNumber();
 
-    /// <summary>Reads everything of the caller's object once.</summary>
-    /// <exception cref="XahauTransactionException">Something in it is not taken. The exception has the path.</exception>
+    /// <exception cref="XahauTransactionException">Something in it is not taken. The message has the path.</exception>
     internal static JsonObject Copy(object transaction)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         return Value(transaction, string.Empty, 0) as JsonObject
-            ?? throw XahauTransactionException.Value(string.Empty, "A transaction is an object with named members.");
+            ?? throw new XahauTransactionException("A transaction is an object with named members.");
     }
 
-    /// <summary>The path of a member. A name that no field has is cut, see <see cref="MaxUnknownName"/>.</summary>
-    internal static string Join(string path, string name)
-    {
-        if (!XahauProtocol.Definitions.TryGetField(name, out _))
-        {
-            string shown = string.Concat(name.Take(MaxUnknownName).Select(c => c is > ' ' and < '\x7F' ? c : '?'));
-            name = name.Length > MaxUnknownName ? shown + "..." : shown;
-        }
-        return path.Length == 0 ? name : $"{path}.{name}";
-    }
+    internal static string Join(string path, string name) => path.Length == 0 ? name : $"{path}.{name}";
 
     private static JsonNode Value(object? value, string path, int depth)
     {
         if (depth > MaxDepth)
-            throw XahauTransactionException.Value(path, "The transaction is nested too deeply.");
+            throw XahauTransactionException.At(path, "The transaction is nested too deeply.");
 
         switch (value)
         {
             case null:
-                throw XahauTransactionException.Value(path, "The value is null. Leave the member out instead.");
+                throw XahauTransactionException.At(path, "The value is null. Leave the member out instead.");
             case JsonNode node:
+                RefuseRepeatedMembers(node, path);
                 return Node(node, path, depth);
             case JsonElement element:
                 return Element(element, path, depth);
             case string text:
-                return JsonValue.Create(WellFormed(text, path))!;
+                return JsonValue.Create(text)!;
             case bool flag:
                 return JsonValue.Create(flag);
             case XahauTransactionType type:
                 return Enum.IsDefined(type) && type != XahauTransactionType.Unknown
                     ? JsonValue.Create(type.ToString())!
-                    : throw XahauTransactionException.At(
-                        XahauRefusalReason.TypeCannotBeSent, path, "This is not a type of transaction.");
+                    : throw XahauTransactionException.At(path, "This is not a type of transaction.");
             case sbyte or byte or short or ushort or int or uint or long:
                 return JsonValue.Create(Convert.ToInt64(value, CultureInfo.InvariantCulture));
             case ulong number:
                 return Number(number);
             case float or double or Half:
-                throw XahauTransactionException.Value(
+                throw XahauTransactionException.At(
                     path,
                     $"A {value.GetType().Name} is not taken, because it may not be the number that was meant. Give an "
                     + "amount as text, and any other number as an integer.");
             case decimal:
-                throw XahauTransactionException.Value(
+                throw XahauTransactionException.At(
                     path, "A Decimal is not taken. Give an amount as text, and any other number as an integer.");
             case byte[]:
-                throw XahauTransactionException.Value(path, "Bytes are given as text in hex.");
+                throw XahauTransactionException.At(path, "Bytes are given as text in hex.");
             case XahauAmount or XahauIssue or XahauPathStep:
                 return Element(
                     JsonSerializer.SerializeToElement(value, value.GetType(), XahauJsonOptions.Outgoing), path, depth);
@@ -114,7 +95,7 @@ internal static partial class TransactionInput
             case IEnumerable items:
                 return Items(items, path, depth);
             default:
-                throw XahauTransactionException.Value(path, $"A value of the type {value.GetType().Name} is not taken.");
+                throw XahauTransactionException.At(path, $"A value of the type {value.GetType().Name} is not taken.");
         }
     }
 
@@ -123,7 +104,7 @@ internal static partial class TransactionInput
         foreach (DictionaryEntry entry in dictionary)
         {
             if (entry.Key is not string name)
-                throw XahauTransactionException.Value(path, "The keys of a dictionary have to be texts.");
+                throw XahauTransactionException.At(path, "The keys of a dictionary have to be texts.");
             yield return KeyValuePair.Create(name, entry.Value);
         }
     }
@@ -131,14 +112,11 @@ internal static partial class TransactionInput
     private static JsonObject Members(IEnumerable<KeyValuePair<string, object?>> members, string path, int depth)
     {
         JsonObject copy = new();
-        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
         foreach ((string name, object? value) in members)
         {
             string place = Join(path, name);
             if (copy.ContainsKey(name))
-                throw XahauTransactionException.Field(place, "The member is there twice.");
-            if (!names.Add(name))
-                throw XahauTransactionException.Field(place, "Another member has the same name in another case.");
+                throw XahauTransactionException.At(place, "The member is there twice.");
             copy[name] = Value(value, place, depth + 1);
         }
         return copy;
@@ -148,127 +126,48 @@ internal static partial class TransactionInput
     {
         JsonArray copy = new();
         foreach (object? item in items)
+        {
             copy.Add(Value(item, $"{path}[{copy.Count}]", depth + 1));
+        }
         return copy;
     }
 
-    /// <summary>
-    /// Takes the text of a node, once, and reads that: it is what the caller sees. The text of a <see cref="JsonValue"/> can
-    /// come from a converter, so it is compared with the value inside.
-    /// </summary>
     private static JsonNode Node(JsonNode node, string path, int depth)
-    {
-        JsonNode copy;
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(node.ToJsonString());
-            copy = Element(document.RootElement, path, depth);
-        }
-        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
-        {
-            // Without the cause, whose text may have a value.
-            throw XahauTransactionException.Value(
-                Unwritable(node, path, depth), "The JSON cannot be written as text and read again.");
-        }
-
-        try
-        {
-            RequireShown(node, copy, path, depth);
-        }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
-        {
-            throw Changed(path);
-        }
-        return copy;
-    }
-
-    /// <summary>The deepest place in a node that cannot be written, for the message only.</summary>
-    private static string Unwritable(JsonNode node, string path, int depth)
-    {
-        if (depth > MaxDepth)
-            return path;
-        try
-        {
-            IEnumerable<(string Path, JsonNode? Node)> children = node switch
-            {
-                JsonObject members => members.Select(member => (Join(path, member.Key), member.Value)),
-                JsonArray items => items.Select((item, i) => ($"{path}[{i}]", item)),
-                _ => [],
-            };
-            foreach ((string place, JsonNode? child) in children)
-            {
-                if (child is not null && !CanBeWritten(child))
-                    return Unwritable(child, place, depth + 1);
-            }
-        }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
-        {
-            // The names themselves cannot be read, so this is the place.
-        }
-        return path;
-    }
-
-    private static bool CanBeWritten(JsonNode node)
-    {
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(node.ToJsonString());
-            return true;
-        }
-        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
-        {
-            return false;
-        }
-    }
-
-    private static void RequireShown(JsonNode node, JsonNode copy, string path, int depth)
     {
         switch (node)
         {
             case JsonObject members:
-                if (copy is not JsonObject copied || copied.Count != members.Count)
-                    throw Changed(path);
-                foreach ((string name, JsonNode? member) in members)
-                {
-                    string place = Join(path, name);
-                    if (member is null || copied[name] is not JsonNode shown)
-                        throw Changed(place);
-                    RequireShown(member, shown, place, depth + 1);
-                }
-                break;
+                return Members(NodeMembers(members), path, depth);
             case JsonArray items:
-                if (copy is not JsonArray list || list.Count != items.Count)
-                    throw Changed(path);
-                for (int i = 0; i < items.Count; i++)
-                    RequireShown(items[i] ?? throw Changed(path), list[i]!, $"{path}[{i}]", depth + 1);
-                break;
+                return Items(items, path, depth);
             default:
-                // A value from parsed text is an element, and its text is all there is of it.
-                if (node.AsValue().TryGetValue(out object? held) && held is not null and not JsonElement
-                    && !JsonNode.DeepEquals(Value(held, path, depth), copy))
+                JsonValue scalar = node.AsValue();
+                // The value a program put in keeps its type, so that a double is seen as one. Parsed text is an element.
+                if (scalar.TryGetValue(out object? held) && held is not null and not JsonNode)
+                    return Value(held, path, depth);
+                using (JsonDocument document = JsonDocument.Parse(scalar.ToJsonString()))
                 {
-                    throw XahauTransactionException.Value(path, "The value shows something else in JSON than it holds.");
+                    return Element(document.RootElement, path, depth);
                 }
-                break;
         }
     }
 
-    private static XahauTransactionException Changed(string path)
-        => XahauTransactionException.Value(path, "The JSON changed while it was read.");
+    private static IEnumerable<KeyValuePair<string, object?>> NodeMembers(JsonObject members)
+    {
+        foreach ((string name, JsonNode? value) in members)
+            yield return KeyValuePair.Create<string, object?>(name, value);
+    }
 
     private static JsonNode Element(JsonElement element, string path, int depth)
     {
-        if (depth > MaxDepth)
-            throw XahauTransactionException.Value(path, "The transaction is nested too deeply.");
-
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
-                return Members(ElementMembers(element, path), path, depth);
+                return Members(ElementMembers(element), path, depth);
             case JsonValueKind.Array:
                 return Items(element.EnumerateArray(), path, depth);
             case JsonValueKind.String:
-                return JsonValue.Create(Text(() => element.GetString()!, path))!;
+                return JsonValue.Create(element.GetString()!)!;
             case JsonValueKind.True or JsonValueKind.False:
                 return JsonValue.Create(element.GetBoolean());
             case JsonValueKind.Number:
@@ -280,45 +179,36 @@ internal static partial class TransactionInput
                     if (element.TryGetUInt64(out ulong large))
                         return JsonValue.Create(large);
                 }
-                throw XahauTransactionException.Value(
-                    path, "The number is not a whole one, written in plain digits, that fits into 64 bits.");
+                throw XahauTransactionException.At(
+                    path, $"The number {element.GetRawText()} is not a whole one in plain digits that fits into 64 bits.");
             default:
-                throw XahauTransactionException.Value(path, "The value is null. Leave the member out instead.");
+                throw XahauTransactionException.At(path, "The value is null. Leave the member out instead.");
         }
     }
 
-    private static IEnumerable<KeyValuePair<string, object?>> ElementMembers(JsonElement element, string path)
+    private static IEnumerable<KeyValuePair<string, object?>> ElementMembers(JsonElement element)
     {
         foreach (JsonProperty member in element.EnumerateObject())
-            yield return KeyValuePair.Create<string, object?>(Text(() => member.Name, path), member.Value);
+            yield return KeyValuePair.Create<string, object?>(member.Name, member.Value);
     }
-
-    /// <summary>Half of a surrogate pair, written as an escape, is valid JSON and no text.</summary>
-    private static string Text(Func<string> read, string path)
-    {
-        try
-        {
-            return read();
-        }
-        catch (InvalidOperationException)
-        {
-            throw NoText(path);
-        }
-    }
-
-    private static string WellFormed(string text, string path)
-    {
-        for (int i = 0; i < text.Length; i++)
-        {
-            if (char.IsSurrogate(text[i]) && !char.IsSurrogatePair(text, i++))
-                throw NoText(path);
-        }
-        return text;
-    }
-
-    private static XahauTransactionException NoText(string path)
-        => XahauTransactionException.Value(path, "There is half of a surrogate pair, which is no character.");
 
     private static JsonValue Number(ulong number)
         => number <= long.MaxValue ? JsonValue.Create((long)number) : JsonValue.Create(number);
+
+    /// <summary>
+    /// A <see cref="JsonObject"/> made from text keeps a repeated member until it is read, and then throws or drops one of
+    /// them. Its text still has both.
+    /// </summary>
+    private static void RefuseRepeatedMembers(JsonNode node, string path)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(
+                node.ToJsonString(), new JsonDocumentOptions { AllowDuplicateProperties = false });
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            throw XahauTransactionException.At(path, $"The JSON cannot be read without doubt: {e.Message}", e);
+        }
+    }
 }

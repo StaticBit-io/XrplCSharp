@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using Xahau.Protocol;
+using Xahau.Utils;
 
 namespace Xahau.Wallet;
 
@@ -21,9 +22,6 @@ internal static class TypeRules
     private const uint HookOverride = 1;
     private const uint HookNamespaceDelete = 2;
     private const uint HookCollect = 4;
-
-    /// <summary><c>epoch_offset</c>: the year 2000 in seconds of Unix.</summary>
-    private const uint LedgerEpoch = 946_684_800;
 
     private const uint QualityOne = 1_000_000_000;
 
@@ -79,9 +77,7 @@ internal static class TypeRules
     {
     }
 
-    /// <summary>
-    /// <c>Payment.cpp:88-245</c>. The limits of <c>Paths</c> are in <see cref="TransactionShape"/>.
-    /// </summary>
+    /// <summary><c>Payment.cpp:88-245</c>.</summary>
     private static void Payment(TransactionFields tx)
     {
         uint flags = tx.Number("Flags");
@@ -96,17 +92,7 @@ internal static class TypeRules
         if (tx.Text("Account") == tx.Text("Destination") && source == amount.Currency && !tx.Has("Paths"))
             throw tx.Refuse("Destination", "A payment to oneself in one currency needs Paths.");
 
-        if (amount.IsMpt || (tx.Has("SendMax") && tx.Amount("SendMax").IsMpt))
-        {
-            // Payment.cpp:77-85, 101 and 116: the token itself is sent, so nothing else can be paid with.
-            if (source != amount.Currency)
-                throw tx.Refuse("SendMax", "A multi-purpose token is paid with itself only.");
-            if (tx.Has("Paths"))
-                throw tx.Refuse("Paths", "A payment of a multi-purpose token has no paths.");
-            if ((flags & (Flag("Payment", "tfLimitQuality") | Flag("Payment", "tfNoRippleDirect"))) != 0)
-                throw tx.Refuse("Flags", "A payment of a multi-purpose token has no flag but tfPartialPayment.");
-        }
-        else if (source == amount.Currency && amount.IsNative)
+        if (source == amount.Currency && amount.IsNative)
         {
             // Payment.cpp:168-204: XAH is sent directly.
             foreach (string field in new[] { "SendMax", "Paths" })
@@ -131,7 +117,7 @@ internal static class TypeRules
         }
     }
 
-    /// <summary><c>Escrow.cpp:110-171</c>. CONTENT: the condition, <c>Escrow.cpp:148-168</c>.</summary>
+    /// <summary><c>Escrow.cpp:110-171</c>, without a look into the condition.</summary>
     private static void EscrowCreate(TransactionFields tx)
     {
         Positive(tx, "Amount");
@@ -144,28 +130,16 @@ internal static class TypeRules
             throw tx.Refuse("FinishAfter", "An escrow needs a FinishAfter or a Condition.");
     }
 
-    /// <summary>
-    /// <c>Escrow.cpp:425</c>, and <c>463-467</c>, where the node looks after the signature. CONTENT: condition and fulfillment.
-    /// </summary>
+    /// <summary><c>Escrow.cpp:425</c>.</summary>
     private static void EscrowFinish(TransactionFields tx)
     {
-        ExactlyOne(tx, "EscrowID", "OfferSequence");
         if (tx.Has("Condition") != tx.Has("Fulfillment"))
             throw tx.Refuse("Condition", "A Condition and its Fulfillment come together.");
     }
 
-    /// <summary><c>SetAccount.cpp:92-244</c>. CONTENT: the document of <c>AppLoader</c>, <c>SetAccount.cpp:212-228</c>.</summary>
+    /// <summary><c>SetAccount.cpp:92-244</c>.</summary>
     private static void AccountSet(TransactionFields tx)
     {
-        // Stricter than the node on purpose. It ignores a number it does not know, and the caller would believe that a
-        // setting was made.
-        IReadOnlyDictionary<string, uint> settings = XahauTransactionTable.Current.ByName["AccountSet"].SetFlagValues;
-        foreach (string field in new[] { "SetFlag", "ClearFlag" })
-        {
-            if (tx.Number(field) != 0 && !settings.Values.Contains(tx.Number(field)))
-                throw tx.Refuse(field, "There is no such setting.");
-        }
-
         uint set = tx.Number("SetFlag");
         uint clear = tx.Number("ClearFlag");
         if (set != 0 && set == clear)
@@ -253,7 +227,7 @@ internal static class TypeRules
             weight += entry.Number("SignerWeight");
         }
         if (weight < quorum)
-            throw tx.Refuse("SignerQuorum", "All signers together have less weight.");
+            throw tx.Refuse("SignerQuorum", $"All signers together have the weight {weight}, which is less.");
     }
 
     /// <summary><c>PayChan.cpp:219-244</c>.</summary>
@@ -264,7 +238,7 @@ internal static class TypeRules
         SigningRules.RequirePublicKey(tx, "PublicKey");
     }
 
-    /// <summary><c>PayChan.cpp:636-711</c>. CONTENT: the signature, <c>PayChan.cpp:676-704</c>.</summary>
+    /// <summary><c>PayChan.cpp:636-711</c>, without verifying the signature.</summary>
     private static void PaymentChannelClaim(TransactionFields tx)
     {
         Positive(tx, "Balance");
@@ -300,35 +274,13 @@ internal static class TypeRules
         Positive(tx, "DeliverMin");
     }
 
-    /// <summary><c>DepositPreauth.cpp:48-103</c>.</summary>
+    /// <summary><c>DepositPreauth.cpp:48-103</c>; the two fields for credentials are refused everywhere.</summary>
     private static void DepositPreauth(TransactionFields tx)
     {
-        string[] fields = { "Authorize", "Unauthorize", "AuthorizeCredentials", "UnauthorizeCredentials" };
-        if (fields.Count(tx.Has) != 1)
-            throw tx.Refuse("Authorize", "The transaction has one of the fields that authorize or unauthorize, and only one.");
+        ExactlyOne(tx, "Authorize", "Unauthorize");
         SigningRules.RefuseZeroAccount(tx, "Authorize");
         SigningRules.RefuseZeroAccount(tx, "Unauthorize");
         NotSelf(tx, "Authorize");
-        Credentials(tx, "AuthorizeCredentials");
-        Credentials(tx, "UnauthorizeCredentials");
-    }
-
-    /// <summary><c>checkArray</c>, <c>CredentialHelpers.cpp:229-271</c>, with the limits of <c>Protocol.h:144-147</c>.</summary>
-    private static void Credentials(TransactionFields tx, string name)
-    {
-        if (!tx.Has(name))
-            return;
-        IReadOnlyList<TransactionFields> credentials = tx.List(name, "Credential");
-        if (credentials.Count is 0 or > 8)
-            throw tx.Refuse(name, "There are from 1 to 8 credentials.");
-        HashSet<(string Issuer, string Type)> seen = new();
-        foreach (TransactionFields credential in credentials)
-        {
-            SigningRules.RefuseZeroAccount(credential, "Issuer");
-            NotEmpty(credential, "CredentialType", 64);
-            if (!seen.Add((credential.Text("Issuer"), credential.Text("CredentialType"))))
-                throw credential.Refuse("CredentialType", "The credential is there twice.");
-        }
     }
 
     /// <summary><c>SetTrust.cpp:74-125</c>.</summary>
@@ -337,14 +289,6 @@ internal static class TypeRules
         // The table has the field as optional; without it the node reads zero XAH and refuses that (SetTrust.cpp:96).
         if (!tx.Has("LimitAmount") || tx.Amount("LimitAmount") is { IsNative: true } or { Sign: < 0 })
             throw tx.Refuse("LimitAmount", "A trust line needs a limit in a token, zero or more.");
-
-        // SetTrust.cpp:241-248, tecNO_PERMISSION: the node takes the fee and changes nothing.
-        uint flags = tx.Number("Flags");
-        if ((flags & (Flag("TrustSet", "tfSetFreeze") | Flag("TrustSet", "tfSetDeepFreeze"))) != 0
-            && (flags & (Flag("TrustSet", "tfClearFreeze") | Flag("TrustSet", "tfClearDeepFreeze"))) != 0)
-        {
-            throw tx.Refuse("Flags", "One transaction cannot freeze and unfreeze.");
-        }
     }
 
     /// <summary><c>SetHook.cpp:777-893</c>.</summary>
@@ -365,16 +309,10 @@ internal static class TypeRules
         }
     }
 
-    /// <summary>
-    /// <c>inferOperation</c> and <c>validateHookSetEntry</c>, <c>SetHook.cpp:209-661</c>. CONTENT: the code,
-    /// <c>SetHook.cpp:564-648</c>.
-    /// </summary>
+    /// <summary><c>inferOperation</c> and <c>validateHookSetEntry</c>, <c>SetHook.cpp:209-661</c>.</summary>
     private static void Hook(TransactionFields tx, TransactionFields hook)
     {
         uint flags = hook.Number("Flags");
-        // Stricter than the node on purpose: it writes an unknown flag into the ledger or drops it.
-        if ((flags & ~(HookOverride | HookNamespaceDelete | HookCollect)) != 0)
-            throw hook.Refuse("Flags", "A hook has the flags hsfOVERRIDE, hsfNSDELETE and hsfCOLLECT.");
         // SetHook.cpp:219-225.
         if (hook.Has("HookHash") && hook.Has("CreateCode"))
             throw hook.Refuse("HookHash", "A hook is created from CreateCode or installed by HookHash, not both.");
@@ -387,6 +325,8 @@ internal static class TypeRules
             Only(hook, "deletes a hook", "CreateCode", "Flags");
             if ((flags & HookOverride) == 0)
                 throw hook.Refuse("Flags", "Deleting a hook needs hsfOVERRIDE.");
+            if ((flags & ~(HookOverride | HookNamespaceDelete | HookCollect)) != 0)
+                throw hook.Refuse("Flags", "There are flags that deleting a hook does not take.");
             return;
         }
 
@@ -419,7 +359,6 @@ internal static class TypeRules
                 throw hook.Refuse("HookApiVersion", "Only a new hook has it.");
         }
 
-        SigningRules.CheckHookName(hook);
         SigningRules.CheckHookParameters(hook, ofHook: true);
         HookGrants(tx, hook);
         HookOn(hook, isRequired: hook.Has("CreateCode"));
@@ -448,27 +387,17 @@ internal static class TypeRules
         {
             if (grant.Text("Authorize") == tx.Text("Account"))
                 throw grant.Refuse("Authorize", "The account of the hook needs no grant.");
-            // Stricter than the node on purpose: there is no flag for a grant, and it does not look at the field.
-            if (grant.Number("Flags") != 0)
-                throw grant.Refuse("Flags", "A grant has no flags.");
             if (!seen.Add((grant.Text("HookHash"), grant.Text("Authorize"))))
                 throw grant.Refuse("HookHash", "The grant is there twice.");
         }
     }
 
-    /// <summary><c>Clawback.cpp:35-76</c>.</summary>
+    /// <summary><c>Clawback.cpp:35-52</c>.</summary>
     private static void Clawback(TransactionFields tx)
     {
         Quantity amount = tx.Amount("Amount");
         if (amount.IsNative || amount.Sign <= 0)
             throw tx.Refuse("Amount", "It is a token and more than zero.");
-        if (amount.IsMpt)
-        {
-            if (!tx.Has("Holder"))
-                throw tx.Refuse("Holder", "A multi-purpose token is clawed back from a holder.");
-            NotSelf(tx, "Holder");
-            return;
-        }
         if (amount.Issuer == tx.Text("Account"))
             throw tx.Refuse("Amount.issuer", "The holder of the token stands here, not the account that claws it back.");
         if (tx.Has("Holder"))
@@ -501,31 +430,14 @@ internal static class TypeRules
             throw tx.Refuse("Amount", "It is zero or more.");
     }
 
-    /// <summary>
-    /// <c>SetOracle.cpp:40-59</c>, with the limits of <c>Protocol.h:174-192</c>, and <c>76</c> and <c>94-108</c>, which need no
-    /// ledger either.
-    /// </summary>
+    /// <summary><c>SetOracle.cpp:40-59</c>, with the limits of <c>Protocol.h:174-183</c>.</summary>
     private static void OracleSet(TransactionFields tx)
     {
-        IReadOnlyList<TransactionFields> prices = tx.List("PriceDataSeries", "PriceData");
-        if (prices.Count is 0 or > 10)
+        if (tx.List("PriceDataSeries", "PriceData").Count is 0 or > 10)
             throw tx.Refuse("PriceDataSeries", "There are from 1 to 10 prices.");
         NotEmpty(tx, "Provider", 256);
         NotEmpty(tx, "URI", 256);
         NotEmpty(tx, "AssetClass", 16);
-        if (tx.Number("LastUpdateTime") < LedgerEpoch)
-            throw tx.Refuse("LastUpdateTime", "It is counted in seconds since 1970, not since 2000 as other times of the ledger.");
-
-        HashSet<(string Base, string Quote)> pairs = new();
-        foreach (TransactionFields price in prices)
-        {
-            if (price.Text("BaseAsset") == price.Text("QuoteAsset"))
-                throw price.Refuse("QuoteAsset", "It is the same as BaseAsset.");
-            if (!pairs.Add((price.Text("BaseAsset"), price.Text("QuoteAsset"))))
-                throw price.Refuse("BaseAsset", "The pair is there twice.");
-            if (price.Number("Scale") > 20)
-                throw price.Refuse("Scale", "It is at most 20.");
-        }
     }
 
     /// <summary><c>CronSet.cpp:37-121</c>.</summary>
@@ -609,15 +521,17 @@ internal static class TypeRules
 
         if (tx.Has("URITokenIDs"))
         {
-            SigningRules.CheckIds(tx, "URITokenIDs", 32);
+            string[] ids = tx.Json["URITokenIDs"]!.AsArray().Select(id => id!.GetValue<string>()).ToArray();
+            if (ids.Length is 0 or > 32)
+                throw tx.Refuse("URITokenIDs", "There are from 1 to 32 tokens.");
+            if (ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
+                throw tx.Refuse("URITokenIDs", "A token is there twice.");
         }
     }
 
-    /// <summary><c>Import.cpp:141-172</c>. CONTENT: the proof, <c>Import.cpp:174-900</c>.</summary>
+    /// <summary><c>Import.cpp:141-172</c>, without a look into the proof.</summary>
     private static void Import(TransactionFields tx)
     {
-        if (tx.Has("Time"))
-            throw tx.Refuse("Time", "An Import has no Time.");
         NotSelf(tx, "Issuer");
         AtMost(tx, "Blob", 512 * 1024);
     }
@@ -692,7 +606,7 @@ internal static class TypeRules
     private static void AtMost(TransactionFields fields, string name, int bytes)
     {
         if (fields.Size(name) > bytes)
-            throw fields.Refuse(name, $"The node takes at most {bytes} bytes.");
+            throw fields.Refuse(name, $"It has {fields.Size(name)} bytes, and the node takes at most {bytes}.");
     }
 
     private static void NotEmpty(TransactionFields fields, string name, int bytes)
@@ -706,8 +620,8 @@ internal static class TypeRules
     private static void Uri(TransactionFields fields, string name)
     {
         NotEmpty(fields, name, 256);
-        if (!SigningRules.IsNodeText(fields.Text(name)))
-            throw fields.Refuse(name, "The bytes are not UTF-8 that the node takes.");
+        if (HexText.Decode(fields.Text(name)) is null)
+            throw fields.Refuse(name, "The bytes are not valid UTF-8.");
     }
 
     private static void Only(TransactionFields fields, string operation, params string[] names)

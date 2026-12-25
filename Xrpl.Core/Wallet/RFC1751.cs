@@ -354,7 +354,7 @@ public class RFC1751
         for (int position = 0; position < sublist.Length; position++)
         {
             string w = sublist[position];
-            int idx = Array.IndexOf(rfc1751WordList, w.ToUpperInvariant());
+            int idx = Array.IndexOf(rfc1751WordList, w.ToUpper());
             if (idx == -1)
             {
                 throw new ArgumentException($"Word {index + position + 1} is not an RFC1751 word.");

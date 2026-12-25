@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using Xrpl.BinaryCodec.Binary;
 using Xrpl.BinaryCodec.Util;
@@ -21,7 +20,7 @@ namespace Xrpl.BinaryCodec.Types
 
         public JsonNode ToJson() => JsonValue.Create(Value);
 
-        public override string ToString() => Value.ToString(CultureInfo.InvariantCulture);
+        public override string ToString() => Value.ToString();
 
         public static Int32Type FromJson(JsonNode token) => new Int32Type(token.GetValue<int>());
 
