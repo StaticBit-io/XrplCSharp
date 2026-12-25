@@ -139,15 +139,16 @@ namespace Xrpl.BinaryCodec
         /// <param name="issuer">The classic address of the issuer.</param>
         /// <returns>The bytes in hex.</returns>
         /// <remarks>
-        /// Nothing is compared with a channel, and a negative value has bytes too: what a signature over them gives away is
-        /// for the caller to check.
+        /// Nothing is compared with a channel: what a signature over the bytes gives away is for the caller to check.
         /// </remarks>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         /// <exception cref="NotSupportedException">
         /// The codec is one of the XRP Ledger, where a channel holds XRP only.
         /// </exception>
         /// <exception cref="FormatException"><paramref name="channelId"/> is not hex.</exception>
-        /// <exception cref="ArgumentException"><paramref name="channelId"/> does not have 32 bytes.</exception>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="channelId"/> does not have 32 bytes, or the value is negative.
+        /// </exception>
         /// <exception cref="InvalidJsonException">The currency or the issuer is one a token cannot have.</exception>
         /// <exception cref="InvalidAmountValueException">The value is not a number.</exception>
         /// <exception cref="BinaryCodecException">The value is out of range.</exception>
@@ -170,6 +171,9 @@ namespace Xrpl.BinaryCodec
                     ["issuer"] = issuer ?? throw new ArgumentNullException(nameof(issuer)),
                 },
                 Definitions);
+            // A claim allows a total to be taken. A signature over less than nothing is of no use to anybody who asks for one.
+            if (amount.Value is IouValue { IsNegative: true, IsZero: false })
+                throw new ArgumentException("The value of a claim is not negative.", nameof(value));
 
             // PayChan.h of xahaud, serializePayChanAuthorization.
             var list = new BytesList();

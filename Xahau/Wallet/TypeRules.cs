@@ -32,6 +32,9 @@ internal static class TypeRules
 
     private const uint QualityOne = 1_000_000_000;
 
+    /// <summary>The longest <c>SettleDelay</c> the library takes, in seconds: 68 years.</summary>
+    private const uint LongestSettleDelay = 0x7FFF_FFFF;
+
     private static readonly Dictionary<string, Action<TransactionFields>> Rules = new(StringComparer.Ordinal)
     {
         ["Payment"] = Payment,
@@ -323,6 +326,18 @@ internal static class TypeRules
         Positive(tx, "Amount");
         NotSelf(tx, "Destination");
         SigningRules.RequirePublicKey(tx, "PublicKey");
+
+        if (tx.Number("SettleDelay") > LongestSettleDelay)
+            throw tx.Refuse("SettleDelay", $"The library takes at most {LongestSettleDelay} seconds.");
+
+        // The node takes it, and then closeChannel (PayChan.cpp:133) asks for a trust line of the sender with himself and
+        // answers tecNO_LINE: the channel stays for good. With it neither account can be deleted (DeleteAccount.cpp:226-250).
+        Quantity amount = tx.Amount("Amount");
+        if (!amount.IsNative && amount.Issuer == tx.Text("Account"))
+        {
+            throw tx.Refuse(
+                "Amount", "A channel in a token of the sender can never be closed. Open it from a second account of yours.");
+        }
     }
 
     /// <summary><c>PayChan.cpp:636-711</c>. CONTENT: the signature, <c>PayChan.cpp:676-704</c>.</summary>

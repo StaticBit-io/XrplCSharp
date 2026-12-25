@@ -16,8 +16,9 @@ namespace Xahau.Wallet;
 /// </para>
 /// <para>
 /// <b>Claims add up to nothing.</b> Each names the total to be paid from the start of the channel, so only the largest one
-/// counts: a sender who pays 1 and then 2 more signs 1 and then 3. The destination keeps the largest one; the sender can never
-/// take one back, apart from closing the channel.
+/// counts: a sender who pays 1 and then 2 more signs 1 and then 3. The destination keeps the largest one. The sender takes it
+/// back by closing the channel, or stops it with a hook on his account, which can reject the claim; see
+/// <see cref="XahauWallet.VerifyClaim"/>.
 /// </para>
 /// <para>
 /// <b>A claim holds no network id.</b> It is good for the channel with this id on any network, and the same accounts and

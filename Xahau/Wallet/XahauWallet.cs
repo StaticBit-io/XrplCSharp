@@ -190,7 +190,8 @@ public sealed class XahauWallet
 
     /// <summary>
     /// Signs a claim on a payment channel: the destination of the channel can then take up to <paramref name="amount"/> out of
-    /// it, in all. It is money given away, and it cannot be taken back other than by closing the channel.
+    /// it, in all. It is money given away: to take it back you have to close the channel, or stop the claim with a hook on your
+    /// account.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -258,6 +259,11 @@ public sealed class XahauWallet
     /// <list type="bullet">
     /// <item><description><c>Destination</c> is you, and <c>Account</c> is who you think pays.</description></item>
     /// <item><description>
+    /// <b>The hooks of <c>Account</c></b> run on your <see cref="PaymentChannelClaim"/> and can reject it
+    /// (<c>tecHOOK_REJECTED</c>), also hooks that he installs after he signed the claim. Look at the hooks of his account, and
+    /// take a claim early when it matters.
+    /// </description></item>
+    /// <item><description>
     /// <c>Balance</c>, what was paid already, is below the amount of the claim: you get the difference only. A claim for less
     /// than one that was used is worth nothing.
     /// </description></item>
@@ -266,7 +272,8 @@ public sealed class XahauWallet
     /// </description></item>
     /// <item><description>
     /// <c>SettleDelay</c>: the seconds you have when the sender asks to close. With 0 he can take the money back before your
-    /// claim arrives. Watch <c>Expiration</c>, or take each claim at once.
+    /// claim arrives. Watch <c>Expiration</c>, or take each claim at once. <b>Do not accept a channel with a delay of many
+    /// years</b>: a <c>SettleDelay</c> above 2147483647 seconds does not protect you.
     /// </description></item>
     /// <item><description>
     /// For a token: the transfer fee (<c>TransferRate</c>) is taken from what you claim; a freeze, a ban on rippling or a
@@ -310,6 +317,9 @@ public sealed class XahauWallet
             throw new ArgumentException("The channel has no id of 64 hex digits.", nameof(channel));
         if (channel.Amount is null || channel.PublicKey is null)
             throw new ArgumentException("The channel lacks its Amount or its PublicKey.", nameof(channel));
+        // The form that publicKeyType of the node takes (PublicKey.cpp).
+        if (HexText.Bytes(channel.PublicKey) is not { Length: 33 } key || key[0] is not (0xED or 0x02 or 0x03))
+            throw new ArgumentException("The PublicKey of the channel is not a public key: 33 bytes that start with ED, 02 or 03.", nameof(channel));
         return (id, channel.Amount, channel.PublicKey);
     }
 

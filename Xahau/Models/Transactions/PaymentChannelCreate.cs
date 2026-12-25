@@ -17,8 +17,8 @@ namespace Xahau.Models.Transactions;
 /// <b>When the money comes back.</b> What was not paid out returns to the sender when the channel closes. It closes at once when
 /// the destination asks for it, or when all of it was paid out and the sender asks. Otherwise the sender asks
 /// (<see cref="PaymentChannelClaimFlags.tfClose"/>) and the channel ends <see cref="SettleDelay"/> seconds later; or
-/// <see cref="CancelAfter"/> or an <c>Expiration</c> passes. <b>Nothing closes it by itself</b>: after that time somebody has to
-/// send a <see cref="PaymentChannelClaim"/> or <see cref="PaymentChannelFund"/> for it, and until then the money stays in it.
+/// <see cref="CancelAfter"/> or an <c>Expiration</c> passes. <b>Nothing closes it by itself</b>: after that time the money stays
+/// in it until somebody, anybody at all, sends a <see cref="PaymentChannelClaim"/> with the <c>Channel</c> and nothing else.
 /// </para>
 /// <para>
 /// <b>A token</b> stays on the trust line of the sender and is shown there as <c>LockedBalance</c>. The issuer must not allow
@@ -28,9 +28,14 @@ namespace Xahau.Models.Transactions;
 /// <see cref="PaymentChannelClaim"/> for who pays it.
 /// </para>
 /// <para>
-/// <b>Do not open a channel in a token of your own.</b> The node takes it and claims are paid from it, but such a channel
-/// <b>can never be closed</b> (<c>tecNO_LINE</c>): it keeps a reserve of the issuer for good, and after its end nobody can
-/// claim from it any more.
+/// <b>Not in a token of your own.</b> The wallet refuses it: the node takes such a channel and pays claims from it, but it
+/// <b>can never be closed</b>, and with it neither account can be deleted. Open the channel from a second account of yours that
+/// holds the token.
+/// </para>
+/// <para>
+/// <b>Hooks.</b> The hooks of the destination can reject the creation. The hooks of the sender run on every
+/// <see cref="PaymentChannelFund"/> and <see cref="PaymentChannelClaim"/> for the channel, also on those that the destination
+/// or anybody else sends, and can reject them (<c>tecHOOK_REJECTED</c>); he can install them later.
 /// </para>
 /// <para>A channel counts against the reserve of the sender until it is gone.</para>
 /// </remarks>
@@ -46,7 +51,7 @@ public sealed record PaymentChannelCreate : XahauTransaction
 
     /// <summary>
     /// The seconds the destination has to hand in its claims after the sender asked to close the channel. With 0 it has none:
-    /// the next transaction that touches the channel closes it.
+    /// the next transaction that touches the channel closes it. At most 2147483647, which the wallet checks.
     /// </summary>
     public required uint SettleDelay { get; init; }
 

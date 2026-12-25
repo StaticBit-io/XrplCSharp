@@ -34,6 +34,11 @@ namespace Xahau.Models.Transactions;
 /// the line (<c>tecPATH_DRY</c>).
 /// </para>
 /// <para>
+/// <b>The hooks of the sender of the channel run on this transaction, whoever sends it</b>, and can reject it
+/// (<c>tecHOOK_REJECTED</c>): a claim of the destination, its closing of the channel and the closing of an expired one. He can
+/// install them after he signed the claim.
+/// </para>
+/// <para>
 /// A destination with <see cref="AccountSetAsfFlag.asfDepositAuth"/> can claim itself; the sender of the channel can pay it only
 /// with a preauthorization.
 /// </para>
