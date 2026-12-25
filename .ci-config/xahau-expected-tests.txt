@@ -5,4 +5,5 @@
 #                                    cannot fall behind and hide a test that stopped running.
 #   inconclusive <test>  # <reason>  this test is skipped or inconclusive and not part of n. The name is
 #                                    the full one, Xahau.Tests.Integration.<Class>.<Method>.
-ran 164
+ran 178
+inconclusive Xahau.Tests.Integration.TestITestnetReward.TestIClaimReward_OfXahIsTakenByTheRewardHookOfTheTestNetwork  # needs the public test network, run by devnet-coverage.yml
