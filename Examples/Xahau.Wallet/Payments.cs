@@ -125,14 +125,14 @@ internal static class Payments
 
         try
         {
-            return await FollowAsync(store, record, () => client.SubmitAndWait(signature, cancellationToken: stop));
+            return await FollowAsync(store, record, "resume", () => client.SubmitAndWait(signature, cancellationToken: stop));
         }
         catch (Exception error) when (error is XahauNodeException or XahauTransactionException or UnreadableResultException
             or NotConnectedException or OperationCanceledException)
         {
             // What SubmitAndWait documents as "this call submitted nothing". The two ways to an unknown outcome, a cancelled
             // wait among them, were handled in FollowAsync.
-            store.Remove();
+            store.Remove(record.Pending.Hash);
             Console.Error.WriteLine($"Nothing was sent: {error.Message}");
             return Exit.NotSent;
         }
@@ -151,7 +151,7 @@ internal static class Payments
         Console.WriteLine($"pending: {record.What}, {record.Pending.Hash}, last ledger {record.Pending.LastLedgerSequence}");
         try
         {
-            return await FollowAsync(store, record, () => client.WaitForOutcome(record.Pending, stop));
+            return await FollowAsync(store, record, "resume", () => client.WaitForOutcome(record.Pending, stop));
         }
         catch (OperationCanceledException)
         {
@@ -164,13 +164,13 @@ internal static class Payments
     /// The ways in which a wait ends. The record is removed only where the outcome is certain; whatever is not listed here
     /// leaves it in place.
     /// </summary>
-    private static async Task<int> FollowAsync(
-        PendingStore store, PendingRecord record, Func<Task<XahauTransactionOutcome>> wait)
+    internal static async Task<int> FollowAsync(
+        PendingStore store, PendingRecord record, string again, Func<Task<XahauTransactionOutcome>> wait)
     {
         try
         {
             XahauTransactionOutcome outcome = await wait();
-            store.Remove();
+            store.Remove(record.Pending.Hash);
             XahauTransactionResponse transaction = outcome.Transaction;
             Console.WriteLine(outcome.Outcome == SubmitOutcome.AppliedPartially
                 ? $"partly done: in ledger {transaction.LedgerIndex} with {transaction.Result}; the rest needs a new transaction"
@@ -182,7 +182,7 @@ internal static class Payments
         }
         catch (XahauTransactionFailedException failed)
         {
-            store.Remove();
+            store.Remove(record.Pending.Hash);
             Console.WriteLine($"failed: {failed.EngineResult}");
             Console.WriteLine(failed.ReachedLedger
                 ? "It is in a validated ledger: the fee is taken and nothing else happened."
@@ -193,7 +193,7 @@ internal static class Payments
         }
         catch (XahauTransactionExpiredException expired)
         {
-            store.Remove();
+            store.Remove(record.Pending.Hash);
             Console.WriteLine("expired: it was not applied and never will be. No fee was taken.");
             if (expired.SequenceWasUsed)
             {

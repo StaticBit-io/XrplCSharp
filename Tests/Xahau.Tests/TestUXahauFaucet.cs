@@ -85,6 +85,29 @@ namespace Xahau.Tests
             Assert.IsNull(faucet.Request);
         }
 
+        [TestMethod]
+        public async Task TestUXahauFaucet_AnAnswerWithoutEndIsNotRead()
+        {
+            await using Stand stand = await Stand.ConnectAsync(21338, "1000000000", afterAsking: 0);
+            Faucet faucet = new(HttpStatusCode.OK, Answer(Account) + new string(' ', 100_000), stand.Funded);
+
+            XahauFaucetException error = await Assert.ThrowsExactlyAsync<XahauFaucetException>(() => FundAsync(stand, faucet));
+
+            StringAssert.Contains(error.Message, "too long");
+        }
+
+        [TestMethod]
+        public async Task TestUXahauFaucet_AnErrorAfterTheRequestSaysThatTheFaucetWasAsked()
+        {
+            await using Stand stand = await Stand.ConnectAsync(21338, "1000000000", afterAsking: 0);
+            // The balance cannot be read once the faucet has been asked.
+            Faucet faucet = new(HttpStatusCode.OK, Answer(Account), () => stand.Client.Dispose());
+
+            XahauFaucetException error = await Assert.ThrowsExactlyAsync<XahauFaucetException>(() => FundAsync(stand, faucet));
+
+            StringAssert.Contains(error.Message, "has been asked");
+        }
+
         private static Task<XahauFaucetResult> FundAsync(Stand stand, Faucet faucet, TimeSpan? limit = null)
             => XahauFaucet.FundAsync(
                 stand.Client, Account, new HttpClient(faucet), TimeSpan.FromMilliseconds(1),

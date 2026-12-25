@@ -27,7 +27,7 @@ namespace Xahau.Tests.Integration
         private readonly string _command;
         private readonly string? _seed;
 
-        private ExampleProcess(string example, string? seed, string[] arguments)
+        private ExampleProcess(string example, string? seed, string[] arguments, Action<ProcessStartInfo>? configure = null)
         {
             // One test gives a seed as an argument, to see it refused.
             _command = $"{example} {string.Join(' ', arguments.Select(a => a.Length > 25 && a[0] == 's' ? "<seed>" : a))}";
@@ -42,6 +42,7 @@ namespace Xahau.Tests.Integration
             foreach (string argument in arguments)
                 start.ArgumentList.Add(argument);
             start.Environment["XAHAU_SEED"] = seed ?? string.Empty;
+            configure?.Invoke(start);
             _process = new Process { StartInfo = start };
             _process.OutputDataReceived += (_, line) => Append(line.Data);
             _process.ErrorDataReceived += (_, line) => Append(line.Data);
@@ -64,6 +65,15 @@ namespace Xahau.Tests.Integration
         /// <param name="arguments">Its command line.</param>
         internal static ExampleProcess Start(string example, string? seed, params string[] arguments)
             => new(example, seed, arguments);
+
+        /// <summary>The same in a folder of its own, with another place for what programs keep for their user.</summary>
+        internal static ExampleProcess StartIn(string folder, string data, string example, string? seed, params string[] arguments)
+            => new(example, seed, arguments, start =>
+            {
+                start.WorkingDirectory = folder;
+                // Where LocalApplicationData is on Linux. Windows asks the system and not the environment.
+                start.Environment["XDG_DATA_HOME"] = data;
+            });
 
         /// <summary>Runs to the end and compares the exit code.</summary>
         internal static async Task<string> RunAsync(string example, string? seed, int exit, string? input, params string[] arguments)

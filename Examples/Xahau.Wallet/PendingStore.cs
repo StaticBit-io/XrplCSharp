@@ -40,7 +40,13 @@ internal sealed class PendingStore
 
     internal void Update(PendingRecord record) => Write(record, replace: true);
 
-    internal void Remove() => File.Delete(Path);
+    internal FileStream? TryLock() => null;
+
+    internal bool Remove(string hash)
+    {
+        File.Delete(Path);
+        return true;
+    }
 
     // Through a second file: a crash must not leave half a record.
     private void Write(PendingRecord record, bool replace)

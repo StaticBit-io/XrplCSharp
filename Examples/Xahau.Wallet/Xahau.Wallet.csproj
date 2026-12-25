@@ -13,6 +13,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- TestUExamples looks at the record and at what ends a wait. -->
+    <InternalsVisibleTo Include="Xahau.Tests" />
     <Compile Include="..\Xahau.Shared\Cli.cs" Link="Cli.cs" />
     <ProjectReference Include="..\..\Xahau\Xahau.csproj" />
   </ItemGroup>
