@@ -1032,8 +1032,10 @@ namespace Xrpl.Tests.ClientLib
             Assert.AreEqual(2, connection.Lost);
             Assert.AreEqual("server_info,submit", (await node.SessionAsync(0)).Commands, "written once");
 
+            // On a stack of its own: this code runs on that of the answer above, which the connection would take for a write.
             connection.Losses = 100;
-            await Assert.ThrowsExactlyAsync<DisconnectedException>(() => Within(connection.Request(Command("submit", "tx_blob", Blob()))));
+            await Assert.ThrowsExactlyAsync<DisconnectedException>(
+                () => Within(Task.Run(() => connection.Request(Command("submit", "tx_blob", Blob())))));
             Assert.AreEqual(5, connection.Lost);
             Assert.AreEqual("server_info,submit", (await node.SessionAsync(0)).Commands);
             connection.Losses = 0;

@@ -298,7 +298,7 @@ public class Connection : LedgerConnection
     {
         // With a connection a request has always been written out before the method returned. The caller may use
         // the object again while the node is asked.
-        RequestManager.ComposedRequest composed = CoreAdmittedSessionId is null ? null : Compose();
+        RequestManager.ComposedRequest composed = PresentNode is null ? null : Compose();
         Stopwatch asking = new Stopwatch();
         int attempts = Math.Max(1, config.MaxReconnectAttempts);
 
