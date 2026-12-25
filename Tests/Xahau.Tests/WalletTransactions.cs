@@ -61,7 +61,7 @@ namespace Xahau.Tests
             ["EscrowCreate"] = $$$"""
                 "Destination":"{{{One}}}","Amount":{{{Token}}},"CancelAfter":900,"FinishAfter":800,"DestinationTag":7
                 """,
-            ["EscrowFinish"] = $$$""" "Owner":"{{{One}}}","OfferSequence":5,"Fulfillment":"A0028000","Condition":"A0258020" """,
+            ["EscrowFinish"] = $$$""" "Owner":"{{{One}}}","OfferSequence":5,"Fulfillment":"A0028000","Condition":"A0258020E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855810100" """,
             ["AccountSet"] = $$$"""
                 "EmailHash":"98B4375E4D753221D2C6E8AAB7BD3F24","WalletLocator":"{{{Hash}}}","WalletSize":1,"MessageKey":"{{{Key}}}",
                 "Domain":"6578616D706C652E636F6D","TransferRate":1005000000,"SetFlag":8,"ClearFlag":3,"TickSize":5,

@@ -1,7 +1,23 @@
 [
   {"amendment": "BalanceRewards", "applies": null, "reason": "", "operations": []},
-  {"amendment": "CheckCashMakesTrustLine", "applies": null, "reason": "", "operations": []},
-  {"amendment": "Checks", "applies": null, "reason": "", "operations": []},
+  {"amendment": "CheckCashMakesTrustLine", "applies": true, "reason": "", "operations": [
+    {"name": "CheckCash of a token without a trust line",
+     "succeeds": "Xahau.Tests.Integration.TestIChecks.TestICheck_OfATokenPaysTheFeeOfTheIssuerOutOfSendMax",
+     "refused": "Xahau.Tests.Integration.TestIChecks.TestICheck_OfATokenPaysTheFeeOfTheIssuerOutOfSendMax",
+     "effect": "RippleState made; tecNO_LINE_INSUF_RESERVE without the reserve"}]},
+  {"amendment": "Checks", "applies": true, "reason": "", "operations": [
+    {"name": "CheckCreate",
+     "succeeds": "Xahau.Tests.Integration.TestIChecks.TestICheck_OfXahIsCashedWithAnExactAmountOrALeastOne",
+     "refused": "Xahau.Tests.Integration.TestIChecks.TestICheckCreate_IsRefusedByAnAccountThatTakesNoChecks",
+     "effect": "Check object with the id of LedgerIds.Check; tecNO_PERMISSION"},
+    {"name": "CheckCash with Amount and with DeliverMin",
+     "succeeds": "Xahau.Tests.Integration.TestIChecks.TestICheck_OfXahIsCashedWithAnExactAmountOrALeastOne",
+     "refused": "Xahau.Tests.Integration.TestIChecks.TestICheck_OfXahIsCashedWithAnExactAmountOrALeastOne",
+     "effect": "Balances change and the Check is gone; tecPATH_PARTIAL, tecNO_PERMISSION"},
+    {"name": "CheckCancel",
+     "succeeds": "Xahau.Tests.Integration.TestIChecks.TestICheck_IsCancelledByItsPartiesAndByAnybodyOnceExpired",
+     "refused": "Xahau.Tests.Integration.TestIChecks.TestICheck_IsCancelledByItsPartiesAndByAnybodyOnceExpired",
+     "effect": "The Check is gone and OwnerCount falls; tecNO_PERMISSION, tecNO_ENTRY"}]},
   {"amendment": "Clawback", "applies": true, "reason": "", "operations": [
     {"name": "Clawback of a token",
      "succeeds": "Xahau.Tests.Integration.TestIPayments.TestIClawback_TakesTokensBackIfTheIssuerSaidSoBefore",
@@ -12,7 +28,11 @@
      "refused": "Xahau.Tests.Integration.TestIPayments.TestIClawback_IsRefusedWithoutTheSettingAndTheSettingComesFirst",
      "effect": "AccountRoot allows Clawback; tecOWNERS when the account owns something"}]},
   {"amendment": "Cron", "applies": null, "reason": "", "operations": []},
-  {"amendment": "CryptoConditions", "applies": null, "reason": "", "operations": []},
+  {"amendment": "CryptoConditions", "applies": true, "reason": "", "operations": [
+    {"name": "EscrowCreate and EscrowFinish with a PREIMAGE-SHA-256 pair",
+     "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_WithAConditionNeedsItsFulfillment",
+     "refused": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_WithAConditionNeedsItsFulfillment",
+     "effect": "Escrow.Condition; tecCRYPTOCONDITION_ERROR with another pair"}]},
   {"amendment": "DeepFreeze", "applies": true, "reason": "", "partial": "that the holder can neither send nor receive", "operations": [
     {"name": "TrustSet with tfSetDeepFreeze and tfClearDeepFreeze",
      "succeeds": "Xahau.Tests.Integration.TestIPayments.TestITrustSet_FreezesDeeplyOnlyWhatIsFrozen",
@@ -28,14 +48,34 @@
      "succeeds": "Xahau.Tests.Integration.TestIPayments.TestIDepositPreauth_LetsOneAccountPay",
      "refused": "Xahau.Tests.Integration.TestIPayments.TestIDepositPreauth_LetsOneAccountPay",
      "effect": "DepositPreauth object made and removed; tecDUPLICATE, tecNO_ENTRY"}]},
-  {"amendment": "DisallowIncoming", "applies": true, "reason": "", "partial": "checks and payment channels to such an account (5.5); Remit (6)", "operations": [
+  {"amendment": "DisallowIncoming", "applies": true, "reason": "", "partial": "payment channels to such an account (5.5); Remit (6)", "operations": [
     {"name": "AccountSet with asfDisallowIncomingTrustline",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_TurnsEachSettingOnAndOff",
      "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_KeepsTrustLinesAway",
-     "effect": "AccountRoot flag; a new line gives tecNO_PERMISSION"}]},
+     "effect": "AccountRoot flag; a new line gives tecNO_PERMISSION"},
+    {"name": "AccountSet with asfDisallowIncomingCheck",
+     "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_TurnsEachSettingOnAndOff",
+     "refused": "Xahau.Tests.Integration.TestIChecks.TestICheckCreate_IsRefusedByAnAccountThatTakesNoChecks",
+     "effect": "AccountRoot flag; a check then gives tecNO_PERMISSION"}]},
   {"amendment": "EnforceInvariants", "applies": null, "reason": "", "operations": []},
-  {"amendment": "Escrow", "applies": null, "reason": "", "operations": []},
-  {"amendment": "EscrowDestinationCancel", "applies": null, "reason": "", "operations": []},
+  {"amendment": "Escrow", "applies": true, "reason": "", "operations": [
+    {"name": "EscrowCreate",
+     "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ByTimeGoesToTheDestinationWhoeverFinishes",
+     "refused": "Xahau.Tests.Integration.TestIEscrow.TestIEscrowCreate_TheNodeTakesAConditionThatNothingFulfils",
+     "effect": "Escrow object with the id of LedgerIds.Escrow and a lower balance; temMALFORMED"},
+    {"name": "EscrowFinish",
+     "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ByTimeGoesToTheDestinationWhoeverFinishes",
+     "refused": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ByTimeGoesToTheDestinationWhoeverFinishes",
+     "effect": "The destination gets the amount; tecNO_PERMISSION before the time"},
+    {"name": "EscrowCancel",
+     "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ThatIsNotFinishedGoesBack",
+     "refused": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ThatIsNotFinishedGoesBack",
+     "effect": "The owner gets the amount back; tecNO_PERMISSION before the time"}]},
+  {"amendment": "EscrowDestinationCancel", "applies": true, "reason": "", "operations": [
+    {"name": "EscrowCancel by the destination",
+     "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ThatIsNotFinishedGoesBack",
+     "refused": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ThatIsNotFinishedGoesBack",
+     "effect": "The owner gets the amount back without CancelAfter; tecNO_PERMISSION for the owner"}]},
   {"amendment": "ExpandedSignerList", "applies": true, "reason": "", "operations": [
     {"name": "SignerListSet with 32 signers and WalletLocator",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestISignerListSet_Takes32Signers",
@@ -91,7 +131,11 @@
      "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIAppLoader_HasToBeADocument",
      "effect": "AppLoader object made and removed, AccountRoot.AppLoaderSequence rises; temMALFORMED for a broken document"}]},
   {"amendment": "PayChan", "applies": null, "reason": "", "operations": []},
-  {"amendment": "PaychanAndEscrowForTokens", "applies": null, "reason": "", "operations": []},
+  {"amendment": "PaychanAndEscrowForTokens", "applies": true, "reason": "", "partial": "payment channels in a token (5.5)", "operations": [
+    {"name": "EscrowCreate, EscrowFinish and EscrowCancel of a token",
+     "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_OfATokenLocksItOnTheTrustLine",
+     "refused": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_OfATokenLocksItOnTheTrustLine",
+     "effect": "RippleState.LockedBalance and LockCount; tecINSUFFICIENT_FUNDS, tecNO_LINE"}]},
   {"amendment": "PriceOracle", "applies": true, "reason": "", "operations": [
     {"name": "OracleSet",
      "succeeds": "Xahau.Tests.Integration.TestIOracles.TestIOracleSet_KeepsThePricesThatAreGiven",
@@ -139,7 +183,11 @@
   {"amendment": "fix1523", "applies": null, "reason": "", "operations": []},
   {"amendment": "fix1528", "applies": null, "reason": "", "operations": []},
   {"amendment": "fix1543", "applies": null, "reason": "", "operations": []},
-  {"amendment": "fix1571", "applies": null, "reason": "", "operations": []},
+  {"amendment": "fix1571", "applies": true, "reason": "", "operations": [
+    {"name": "EscrowCreate needs a FinishAfter or a Condition",
+     "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ThatIsNotFinishedGoesBack",
+     "refused": "Xahau.Tests.Integration.TestIEscrow.TestIEscrowCreate_TheNodeTakesAConditionThatNothingFulfils",
+     "effect": "temMALFORMED without both"}]},
   {"amendment": "fix1578", "applies": true, "reason": "", "operations": [
     {"name": "OfferCreate with tfFillOrKill that cannot be filled",
      "succeeds": "Xahau.Tests.Integration.TestIOffers.TestISell_GivesAllAndOtherwiseOnlyWhatIsWantedIsReceived",

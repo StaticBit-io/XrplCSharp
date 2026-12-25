@@ -32,8 +32,7 @@ namespace Xahau.Tests
         /// <summary>The types a user can sign that have no class yet. The change that adds one removes the type here.</summary>
         private const string WithoutClass =
             """
-            EscrowCreate EscrowFinish EscrowCancel PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
-            CheckCreate CheckCash CheckCancel
+            PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
             SetHook Invoke Remit Import ClaimReward CronSet SetRemarks
             URITokenMint URITokenBurn URITokenBuy URITokenCreateSellOffer URITokenCancelSellOffer
             """;
@@ -60,6 +59,7 @@ namespace Xahau.Tests
         private static readonly Dictionary<string, string> NotOffered = new()
         {
             ["Payment.CredentialIDs"] = "amendment Credentials",
+            ["EscrowFinish.CredentialIDs"] = "amendment Credentials",
             ["DepositPreauth.AuthorizeCredentials"] = "amendment Credentials",
             ["DepositPreauth.UnauthorizeCredentials"] = "amendment Credentials",
             ["Clawback.Holder"] = "amendment MPTokensV1",
