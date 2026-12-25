@@ -349,12 +349,15 @@ incoming and outgoing hook masks, and locked balances.
 ### 8.1 Fee
 
 1. `Autofill` fills everything else first. The fee is the last step; nothing changes after it.
+   `LastLedgerSequence` is 20 ledgers after the open one, as in `Xrpl`.
 2. The caller says how the transaction will be signed: with which key, or by how many signers. One multisigner costs more
    than a single signature, and some transactions are free only with the master key.
    The estimate is a complete transaction: `Fee` is `"0"`, `SigningPubKey` is the real one, or empty for
    multisigning, together with one placeholder in `Signers` per expected signer. The node counts them.
 3. `fee` is called with that blob. `drops.open_ledger_fee` is the result; it includes hooks and escalation.
-   `fee_hooks_feeunits` is only the base part.
+   `fee_hooks_feeunits` is only the base part. The node's own load is not in it: such a node refuses with
+   `telINSUF_FEE_P`, which is not final, because the node keeps the transaction and tries it again. There is no extra request
+   for the load; submitting reports the refusal with advice (same transaction, or same `Sequence` and a higher `Fee`).
 4. It covers the sender's hooks and those of parties that can reject the transaction. Parties that merely get
    notified pay for themselves.
 5. Above the limit the call fails and names both numbers. It does not cut the fee, as `Xrpl` does: a cut fee is a
