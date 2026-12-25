@@ -61,5 +61,5 @@ ledger_header           # deprecated: minApiVer = maxApiVer = 1; `ledger` does t
 owner_info              # deprecated: superseded by `account_objects`
 tx_history              # deprecated: minApiVer = maxApiVer = 1; removed in API v2
 
-submit_multisigned      # gap: phase 5 sends it (SubmitMultisigned), not implemented yet
+submit_multisigned      # covered: SubmitMultisigned sends the combined bytes with `submit`
 tx_reduce_relay         # internal: returns overlay relay metrics (TxReduceRelay.cpp), undocumented

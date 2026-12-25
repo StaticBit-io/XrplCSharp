@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 
 using Xahau.Json.Converters;
 using Xahau.Models.Common;
+using Xahau.Utils;
 
 namespace Xahau.Models.Transactions;
 
@@ -50,16 +51,32 @@ public sealed class AmountEntry
 /// <summary>The URI token that a <c>Remit</c> mints.</summary>
 public sealed class MintURIToken
 {
-    /// <summary>The URI, 1 to 256 bytes of UTF-8 in hex.</summary>
+    /// <summary>The URI, 1 to 256 bytes of UTF-8 in hex; <see cref="URIText"/> takes it as text.</summary>
     public string? URI { get; init; }
+
+    /// <summary><see cref="URI"/> as text, which is the same value: of the two, the one that is set last counts.</summary>
+    /// <exception cref="ArgumentException">The text has half of a surrogate pair.</exception>
+    [JsonIgnore]
+    public string? URIText
+    {
+        get => HexText.Decode(URI);
+        init => URI = value is null ? null : HexText.Encode(value);
+    }
 
     /// <summary>A 256-bit number in hex that the token keeps, by its name a digest of what the URI names.</summary>
     public string? Digest { get; init; }
 
-    /// <summary>The flags of the token as a number.</summary>
+    /// <summary>
+    /// The flags of the token as a number. To send, only <see cref="URITokenMintFlags.tfBurnable"/>: with it the issuer can
+    /// destroy the token at any time, whoever owns it.
+    /// </summary>
     public uint? Flags { get; init; }
 
     /// <summary><see cref="Flags"/> by name; bits without a name are kept.</summary>
     [JsonIgnore]
-    public URITokenMintFlags? EntryFlags => (URITokenMintFlags?)Flags;
+    public URITokenMintFlags? EntryFlags
+    {
+        get => (URITokenMintFlags?)Flags;
+        init => Flags = (uint?)value;
+    }
 }
