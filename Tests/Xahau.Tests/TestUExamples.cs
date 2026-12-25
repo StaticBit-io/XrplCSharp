@@ -195,11 +195,14 @@ namespace Xahau.Tests
 
         /// <summary>The library gives the record, and the wallet has it on the disk before anything arrives.</summary>
         [TestMethod]
-        public async Task TestUWallet_TheRecordIsThereBeforeTheTransactionIsSent()
+        [DataRow("testnet", 20u)]
+        [DataRow("mainnet", 100u)]
+        public async Task TestUWallet_TheRecordIsThereBeforeTheTransactionIsSent(string name, uint ledgers)
         {
-            await using LedgerNode node = new(XahauNetwork.Testnet);
+            XahauNetwork network = name == "mainnet" ? XahauNetwork.Mainnet : XahauNetwork.Testnet;
+            await using LedgerNode node = new(network);
             (string seed, string account) = NewAccount();
-            PendingStore store = new(_folder.FullName, XahauNetwork.Testnet, account);
+            PendingStore store = new(_folder.FullName, network, account);
             XahauPendingTransaction? stored = null;
             node.OnSubmit = (session, request) =>
             {
@@ -208,13 +211,14 @@ namespace Xahau.Tests
             };
 
             await ExampleProcess.RunAsync(
-                "Wallet", seed, Exit.Unknown, null, "send", Receiver, "1", "--server", node.Url, "--state", _folder.FullName);
+                "Wallet", seed, Exit.Unknown, "yes", "send", Receiver, "1", "--network", name, "--server", node.Url, "--state",
+                _folder.FullName);
 
             Assert.IsNotNull(stored);
             Assert.AreEqual(node.Sent("submit")["tx_blob"]!.GetValue<string>(), stored.Blob);
             Assert.AreEqual(account, stored.Account);
-            // Time to read and to answer.
-            Assert.AreEqual(LedgerNode.Before + 2 + 100, stored.LastLedgerSequence);
+            // The main network is asked about, and that takes time.
+            Assert.AreEqual(LedgerNode.Before + 2 + ledgers, stored.LastLedgerSequence);
         }
 
         [TestMethod]

@@ -73,8 +73,10 @@ internal sealed record Transfer(string Destination, decimal Value, string? Curre
 /// <summary>Sends, and finds out what became of what was sent.</summary>
 internal static class Payments
 {
-    // A person has to read and to answer before it is signed: about five minutes instead of one.
+    // A person has to read and to answer before it is signed: about five minutes. Without a question one minute is enough, and a
+    // lost transaction is known to be expired that much sooner.
     private const uint LedgersToConfirm = 100;
+    private const uint LedgersToSend = 20;
 
     /// <param name="client">The client.</param>
     /// <param name="key">The key of the account.</param>
@@ -108,6 +110,7 @@ internal static class Payments
             return Exit.NotSent;
         }
 
+        bool asks = client.Network != XahauNetwork.Testnet;
         // Fill in first and sign last: the fee is shown before there is anything that could be sent.
         Payment payment = await client.Autofill(
             new Payment
@@ -117,7 +120,7 @@ internal static class Payments
                 Amount = amount,
                 DestinationTag = transfer.DestinationTag,
             },
-            AutofillOptions.SignedBy(key) with { LastLedgerDistance = LedgersToConfirm },
+            AutofillOptions.SignedBy(key) with { LastLedgerDistance = asks ? LedgersToConfirm : LedgersToSend },
             stop);
 
         string tag = transfer.DestinationTag is uint given ? $", tag {given}" : string.Empty;
@@ -127,7 +130,7 @@ internal static class Payments
         Console.WriteLine($"amount:      {Cli.Amount(amount)}");
         Console.WriteLine($"fee:         {Cli.Amount(payment.Fee)}");
         Console.WriteLine($"last ledger: {payment.LastLedgerSequence}");
-        if (client.Network != XahauNetwork.Testnet && !Confirmed(stop))
+        if (asks && !Confirmed(stop))
         {
             Console.WriteLine("Nothing was sent.");
             return Exit.NotSent;
