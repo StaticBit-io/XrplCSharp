@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 
 namespace XahauProtocolTool;
 
@@ -15,15 +14,15 @@ internal sealed class TxFlagsFile
 
     private readonly Dictionary<string, Constant> _constants = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> _enumerations = new(StringComparer.Ordinal);
-    private readonly string _ledgerFormats;
+    private readonly IReadOnlyDictionary<string, uint> _ledgerFlags;
 
-    private TxFlagsFile(string ledgerFormats) => _ledgerFormats = ledgerFormats;
+    private TxFlagsFile(IReadOnlyDictionary<string, uint> ledgerFlags) => _ledgerFlags = ledgerFlags;
 
     /// <param name="txFlags">The text of <c>TxFlags.h</c>.</param>
     /// <param name="ledgerFormats">The text of <c>LedgerFormats.h</c>, whose <c>lsf</c> values some flags take.</param>
     internal static TxFlagsFile Parse(string txFlags, string ledgerFormats)
     {
-        TxFlagsFile result = new TxFlagsFile(CppReader.WithoutComments(ledgerFormats));
+        TxFlagsFile result = new TxFlagsFile(LedgerEntryTable.Flags(ledgerFormats));
         CppReader reader = CppReader.Open(File, CppReader.WithoutComments(txFlags), out var directives);
 
         // Only the include guard: a condition around a flag would make this reader take it regardless.
@@ -168,10 +167,7 @@ internal sealed class TxFlagsFile
     }
 
     private uint LedgerFlag(CppReader reader, string name)
-    {
-        MatchCollection matches = Regex.Matches(_ledgerFormats, $@"\b{name}\s*=\s*(\w+)");
-        if (matches.Count != 1 || !CppReader.TryNumber(matches[0].Groups[1].Value, out uint value))
-            throw reader.Error($"{name} is neither declared before nor a value of LedgerFormats.h.");
-        return value;
-    }
+        => _ledgerFlags.TryGetValue(name, out uint value)
+            ? value
+            : throw reader.Error($"{name} is neither declared before nor a value of LedgerFormats.h.");
 }
