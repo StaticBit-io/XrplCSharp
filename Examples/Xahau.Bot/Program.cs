@@ -67,6 +67,7 @@ try
     key = Cli.ReadKey();
     string directory = Cli.StateDirectory(options.GetValueOrDefault("--state"));
     // For the whole run: neither a second bot nor the wallet may send with this key meanwhile.
+    using FileStream held = Cli.Lock(directory, network, key.DerivedAddress);
 
     // The client reconnects by itself. By default it gives up after five attempts, which a bot must not.
     await using XahauClient client = new(server, network, new TransportOptions { StopAfterMaxAttempts = false });

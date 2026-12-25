@@ -517,6 +517,8 @@ public static class XahauSubmit
             MayHaveBeenAppliedBefore = MayHaveBeenApplied(transaction, before),
         };
         Sent sent = new(pending);
+        if (options.Store is { } store)
+            await store(pending, cancellationToken).ConfigureAwait(false);
         // The last moment at which it is certain that nothing has been sent. What the step takes in time changes nothing about the
         // record: the search begins at a ledger from before it.
         cancellationToken.ThrowIfCancellationRequested();

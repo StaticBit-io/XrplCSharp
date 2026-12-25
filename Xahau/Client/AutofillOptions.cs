@@ -96,7 +96,10 @@ public sealed record AutofillOptions
             : throw new ArgumentOutOfRangeException(
                 nameof(signers), signers, $"There are from 1 to {SigningRules.MaxSigners} signers.");
 
-    internal static uint CheckedDistance(uint value) => value;
+    internal static uint CheckedDistance(uint value) => value is >= MinDistance and <= MaxDistance
+        ? value
+        : throw new ArgumentOutOfRangeException(
+            nameof(value), value, $"The last ledger is from {MinDistance} to {MaxDistance} ledgers after the open one.");
 
     /// <summary>How the transaction is signed, and the limits.</summary>
     public override string ToString()

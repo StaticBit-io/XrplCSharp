@@ -178,7 +178,7 @@ public static class XahauAutofill
         if (needsLastLedger)
         {
             openLedger ??= await OpenLedgerAsync(client, cancellationToken).ConfigureAwait(false);
-            json["LastLedgerSequence"] = (long)checked(openLedger.Value + AutofillOptions.DefaultDistance);
+            json["LastLedgerSequence"] = (long)checked(openLedger.Value + options.LastLedgerDistance);
         }
 
         // Last, because the fee is that of a complete transaction.

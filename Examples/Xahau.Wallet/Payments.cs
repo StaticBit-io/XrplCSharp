@@ -41,9 +41,11 @@ internal static class Exit
     internal static (string Line, int Code) After(string command, bool began, Exception error)
     {
         // Something was sent once, whatever went wrong now.
-        if (command == "resume")
+        if (began || command == "resume")
             return ("The record of a pending transaction stays.", Unknown);
         // Any other exception of the library comes from before the request to the faucet.
+        if (command == "faucet" && error is XahauFaucetException or OperationCanceledException)
+            return ("The faucet may have been asked: look at the balance before you ask again.", Unknown);
         return ("Nothing was sent.", NotSent);
     }
 }

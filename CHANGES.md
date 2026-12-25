@@ -13,6 +13,14 @@
 * `SubmitAndWait` and `WaitForTransactionOutcome`: when the client reconnects to a node of Xahau while it waits, the outcome is a `TransactionOutcomeUnknownException` with the `ForeignNetworkException` inside. A "not found" of such a node used to count as proof that the transaction has expired. A "not found" counts only if the client was on one node before and after it
 * `LedgerConnection.CoreAdmittedSessionId`, `CoreWaitForSessionAsync`, `PendingRequest.SessionId` (new, for client libraries)
 * Tests: `TestUForeignNetwork`, `TestUForeignNode`, `WalletSignerTests`
+* `Xahau`, submitting (not released yet, so nothing published breaks):
+  * `XahauSubmitOptions` (new) is a required argument of `Submit`, `SubmitAndWait` and `SubmitMultisigned`, in place of `failHard` and `maxFeeDrops`. `RecordWith(store)` gives the caller the `XahauPendingTransaction` of the signed transaction before anything is sent, and an exception of the step means that nothing was sent; `WithoutRecord` says that there is no record. `FailHard`, `MaxFeeDrops`, `LastLedgerDistance`
+  * `AutofillOptions.LastLedgerDistance` (new): how many ledgers after the open one the transaction can be applied, from 4 to 200, 20 by default
+  * `XahauPendingTransaction.Blob` (new): the signed transaction
+  * `XahauSubmittedException` (new): the base of `XahauTransactionFailedException`, `XahauTransactionExpiredException` and `XahauOutcomeUnknownException`. Every other exception says that the call submitted nothing
+  * `XahauWaitCanceledException` is gone: a cancellation after the submission may have begun is an `XahauOutcomeUnknownException` with the `OperationCanceledException` inside
+  * Tests: `TestUSubmitRecord`
+* `Xahau`: `XahauAmount.Xah(decimal)` and `XahauAmount.TryGetXah` (new): an amount in XAH, never rounded
 * `Xahau`: `XahauFaucet.FundAsync`, `XahauFaucetResult` and `XahauFaucetException` (new): test XAH from the faucet of the Xahau test network
 * `Field.FromJson` and `Field.FromParser`: assigning only one of them keeps it. Reading the other one used to put the codec's own delegate back over it
 * `Xrpl.BinaryCodec`: a currency whose bytes hold `XRP` in the ISO position (`0000000000000000000000005852500000000000`) decodes to its 40 hex digits, as rippled writes it (`UintTypes.cpp`, `to_string`). It decoded to `XRP`, and encoding that text again gave the native currency. This covers amounts, issues, path steps and currency fields, `Currency.ToString`, and `Currency.IsoCode` and `Currency.GetCurrencyCodeFromTlcBytes`, which are now `null` for it. The bytes such a value encodes to are the same

@@ -26,6 +26,8 @@ namespace Xahau.Models.Common;
 [JsonConverter(typeof(XahauAmountConverter))]
 public sealed class XahauAmount : IEquatable<XahauAmount>
 {
+    private const long DropsPerXah = 1_000_000;
+
     private readonly LedgerNumber _number;
     private readonly string _currencyBytes;
 
@@ -71,7 +73,17 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
     /// <exception cref="ArgumentOutOfRangeException">
     /// It is negative, more than there is, or no whole number of drops.
     /// </exception>
-    public static XahauAmount Xah(decimal xah) => FromDrops("0", 0);
+    public static XahauAmount Xah(decimal xah)
+    {
+        if (xah is < 0 or > LedgerText.MaxDrops / DropsPerXah)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(xah), xah, $"An amount of XAH is from 0 to {LedgerText.MaxDrops / DropsPerXah}.");
+        }
+        return decimal.Round(xah, 6) == xah
+            ? Native((long)(xah * DropsPerXah))
+            : throw new ArgumentOutOfRangeException(nameof(xah), xah, "An amount of XAH has at most 6 decimal places.");
+    }
 
     /// <summary>An amount of a token.</summary>
     /// <remarks>
@@ -161,8 +173,9 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
     /// <returns><c>false</c>, with <paramref name="xah"/> zero, for a token.</returns>
     public bool TryGetXah(out decimal xah)
     {
-        xah = 0;
-        return false;
+        bool isNative = TryGetDrops(out long drops);
+        xah = (decimal)drops / DropsPerXah;
+        return isNative;
     }
 
     /// <summary>
