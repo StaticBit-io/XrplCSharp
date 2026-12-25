@@ -159,19 +159,23 @@ namespace Xahau.Tests
             Assert.AreEqual(28061721u, message.Transaction.LedgerIndex);
         }
 
-        /// <summary>Only the word of the node makes a transaction final, and nothing else has a delivered amount.</summary>
+        /// <summary>
+        /// Only the word of the node makes a transaction final, and nothing else has a delivered amount. A message without
+        /// that word is reported too: whoever waits for final ones would not learn that it came.
+        /// </summary>
         [TestMethod]
-        [DataRow("\"validated\":false,")]
-        [DataRow("\"validated\":\"true\",")]
-        [DataRow("\"validated\":1,")]
-        [DataRow("\"status\":\"closed\",")]
-        [DataRow("\"validated\":false,\"meta\":{\"TransactionResult\":\"tesSUCCESS\",\"delivered_amount\":\"5\"},")]
-        public async Task TestUProposedTransaction_IsNeverTakenForAFinalOne(string members)
+        [DataRow("\"validated\":false,", 0)]
+        [DataRow("\"validated\":\"true\",", 1)]
+        [DataRow("\"validated\":1,", 1)]
+        [DataRow("\"validated\":null,", 1)]
+        [DataRow("\"status\":\"closed\",", 1)]
+        [DataRow("\"validated\":false,\"meta\":{\"TransactionResult\":\"tesSUCCESS\",\"delivered_amount\":\"5\"},", 0)]
+        public async Task TestUProposedTransaction_IsNeverTakenForAFinalOne(string members, int reports)
         {
             string message = $"{{\"type\":\"transaction\",{members}\"engine_result\":\"tesSUCCESS\",\"ledger_current_index\":8,"
                 + "\"hash\":\"AB\",\"tx_json\":{\"TransactionType\":\"Payment\",\"DeliverMax\":\"5\"}}";
 
-            (_, ProposedTransactionStream proposed) = await ReceiveAsync(message, isFinal: false);
+            (_, ProposedTransactionStream proposed) = await ReceiveAsync(message, isFinal: false, reports);
 
             Assert.AreEqual("AB", proposed.Transaction.Hash);
             Assert.AreNotEqual(true, proposed.Transaction.Validated);
@@ -328,10 +332,17 @@ namespace Xahau.Tests
             using XahauClient client = new(node.Url, XahauNetwork.Testnet, options);
             TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Observed<uint?> begun = new();
+            Observed<string> seen = new();
             client.OnLedgerClosed += async ledger =>
             {
                 begun.Add(ledger.LedgerIndex);
+                seen.Add($"{ledger.LedgerIndex}");
                 await release.Task;
+            };
+            client.OnError += (_, code, _, data) =>
+            {
+                seen.Add($"{code} {data}");
+                return Task.CompletedTask;
             };
             await Within(client.Connect());
             NodeSession session = await node.SessionAsync(0);
@@ -347,7 +358,8 @@ namespace Xahau.Tests
             Assert.AreEqual(3, client.DroppedStreamMessages);
             release.SetResult();
             await begun.WaitAsync(index => index == 6);
-            CollectionAssert.AreEqual(new uint?[] { 1, 5, 6 }, begun.Items.ToArray());
+            // Told before the first message after the gap, and once.
+            Assert.AreEqual("1,streamMessagesDropped 3,5,6", string.Join(",", seen.Items));
         }
 
         /// <summary>A handler can await a request: its answer does not wait for the handler.</summary>
@@ -522,7 +534,12 @@ namespace Xahau.Tests
                 return Task.CompletedTask;
             };
             client.OnWarning += (_, _) => throw new InvalidOperationException("broken");
-            Observed<string> errors = Errors(client);
+            Observed<string> errors = new();
+            client.OnError += (_, code, message, data) =>
+            {
+                errors.Add($"{code}|{message}|{data}");
+                return Task.CompletedTask;
+            };
             Observed<uint?> ledgers = new();
             client.OnLedgerClosed += ledger =>
             {
@@ -543,11 +560,115 @@ namespace Xahau.Tests
                 StringAssert.StartsWith(entry, "1004 blocked {");
                 Assert.IsFalse(entry.Contains("hidden", StringComparison.Ordinal), entry);
             }
-            await errors.WaitAsync(code => code == "streamHandlerError", occurrence: 2);
+            await errors.WaitAsync(entry => entry.StartsWith("streamHandlerError|", StringComparison.Ordinal), occurrence: 2);
+            foreach (string entry in errors.Items)
+            {
+                StringAssert.Contains(entry, "\"secret\":\"<masked>\"");
+                Assert.IsFalse(entry.Contains("hidden", StringComparison.Ordinal), entry);
+            }
+        }
+
+        /// <summary>
+        /// No report shows a secret: neither the message it is about, readable or not, nor the text of an exception that
+        /// quotes one. The third message is read by the transport and not by the dispatch.
+        /// </summary>
+        [TestMethod]
+        [DataRow("{\"type\":\"ledgerClosed\",\"ledger_index\":[1],\"secret\":\"hidden\"}", "badMessage")]
+        [DataRow("{\"type\":\"ledgerClosed\",\"ledger_index\":1,\"secret\":\"hidden\"}", "streamHandlerError")]
+        [DataRow("{\"id\":\"x\",\"status\":7,\"secret\":\"hidden\"}", "badMessage")]
+        [DataRow("{\"type\":\"ledgerClosed\",\"\\u0073ecret\":\"hidden\"", "badMessage")]
+        public async Task TestUReports_ShowNoSecret(string message, string expected)
+        {
+            using ScriptedNode node = Node();
+            using XahauClient client = Client(node);
+            client.OnLedgerClosed += ledger => throw new InvalidOperationException($"cannot use {ledger.Raw}");
+            Observed<string> errors = new();
+            client.OnError += (_, code, text, data) =>
+            {
+                errors.Add($"{code}|{text}|{data}");
+                return Task.CompletedTask;
+            };
+            await Within(client.Connect());
+
+            await (await node.SessionAsync(0)).SendAsync(message);
+
+            string entry = await errors.WaitAsync(_ => true);
+            StringAssert.StartsWith(entry, expected + "|");
+            Assert.IsFalse(entry.Contains("hidden", StringComparison.Ordinal), entry);
+        }
+
+        /// <summary>
+        /// A handler can close the client or move it. Closing is the end of the message too: the handlers after it do not
+        /// run. In every case nothing more of the old connection arrives.
+        /// </summary>
+        [TestMethod]
+        [DataRow("disconnect")]
+        [DataRow("disconnect and wait")]
+        [DataRow("dispose")]
+        [DataRow("dispose and wait")]
+        [DataRow("change server")]
+        public async Task TestUHandler_CanCloseTheClient(string way)
+        {
+            using ScriptedNode node = Node();
+            using ScriptedNode other = Node();
+            using XahauClient client = Client(node);
+            Observed<string> seen = new();
+            TaskCompletionSource queued = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.OnLedgerClosed += async ledger =>
+            {
+                seen.Add($"first {ledger.LedgerIndex}");
+                await queued.Task;
+                switch (way)
+                {
+                    case "disconnect": await client.Disconnect(); break;
+                    case "disconnect and wait": await client.DisconnectAndWaitAsync(Observed<int>.Limit); break;
+                    case "dispose": client.Dispose(); break;
+                    case "dispose and wait": await client.DisposeAsync(); break;
+                    default: await client.ChangeServer(other.Url); break;
+                }
+                seen.Add("done");
+            };
+            client.OnLedgerClosed += ledger =>
+            {
+                seen.Add($"second {ledger.LedgerIndex}");
+                return Task.CompletedTask;
+            };
+            await Within(client.Connect());
+            NodeSession session = await node.SessionAsync(0);
+            await session.SendAsync(Ledger(1));
+            await session.SendAsync(Ledger(2));
+            await Within(client.Request<JsonElement>("fee"));
+            queued.SetResult();
+
+            await seen.WaitAsync(entry => entry == "done");
+            await Within(session.Left.Task);
+            await Task.Delay(100);
+
+            bool moved = way == "change server";
+            Assert.AreEqual(moved ? "first 1,done,second 1" : "first 1,done", string.Join(",", seen.Items));
+            Assert.AreEqual(moved, client.IsConnected());
+        }
+
+        /// <summary>A hook sent it: no proposed message came before, and the parent is named.</summary>
+        [TestMethod]
+        public async Task TestUEmittedPayment_ArrivesWithItsParent()
+        {
+            const string message = "{\"type\":\"transaction\",\"validated\":true,\"engine_result\":\"tesSUCCESS\",\"hash\":\"AB\","
+                + "\"meta\":{\"AffectedNodes\":[],\"TransactionIndex\":1,\"TransactionResult\":\"tesSUCCESS\",\"delivered_amount\":\"5\"},"
+                + "\"tx_json\":{\"TransactionType\":\"Payment\",\"Account\":\"" + Account + "\",\"DeliverMax\":\"5\",\"Sequence\":0,"
+                + "\"EmitDetails\":{\"EmitGeneration\":1,\"EmitBurden\":\"1\",\"EmitParentTxnID\":\"CD\",\"EmitNonce\":\"BB\","
+                + "\"EmitHookHash\":\"CC\"}}}";
+
+            (TransactionStream received, _) = await ReceiveAsync(message);
+
+            PaymentResponse payment = Assert.IsInstanceOfType<PaymentResponse>(received.Transaction);
+            Assert.IsTrue(payment.IsEmitted);
+            Assert.AreEqual("CD", payment.EmitDetails!.EmitParentTxnId);
+            Assert.AreEqual(XahauAmount.Native(5), payment.DeliveredAmount!.Amount);
         }
 
         private static async Task<(TransactionStream Final, ProposedTransactionStream Proposed)> ReceiveAsync(
-            string message, bool isFinal = true)
+            string message, bool isFinal = true, int reports = 0)
         {
             using ScriptedNode node = Node();
             using XahauClient client = Client(node);
@@ -565,7 +686,8 @@ namespace Xahau.Tests
             await session.SendAsync(Ledger(1));
             await ledgers.WaitAsync(_ => true);
 
-            Assert.AreEqual(0, errors.Items.Count, string.Join("\n", errors.Items));
+            Assert.AreEqual(reports, errors.Items.Count(code => code == "badMessage"));
+            Assert.AreEqual(reports, errors.Items.Count, string.Join("\n", errors.Items));
             Assert.AreEqual(isFinal ? 1 : 0, final.Items.Count);
             Assert.AreEqual(isFinal ? 0 : 1, proposed.Items.Count);
             return (final.Items.FirstOrDefault()!, proposed.Items.FirstOrDefault()!);

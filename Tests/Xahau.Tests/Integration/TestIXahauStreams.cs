@@ -100,6 +100,127 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(1, offers.Items.Count);
         }
 
+        /// <summary>
+        /// The node sends the offers of the direction opposite to the one that was named, while its snapshot has the named
+        /// one. A book without a word about <c>Both</c> therefore means both.
+        /// </summary>
+        [TestMethod]
+        public async Task TestIBook_OneSideAloneIsTheOpposite()
+        {
+            (TestAccount issuer, TestAccount holder) = await IssuedAsync();
+            TestAccount taker = await XahauStand.FundAsync(50_000_000);
+            JsonNode earlier = await SubmitAsync(holder, "OfferCreate", Offer(issuer, "3000000", "1"));
+            await using XahauClient oneSided = await ConnectAsync();
+            await using XahauClient standard = await ConnectAsync();
+            Observed<TransactionStream> alone = new();
+            oneSided.OnTransaction += Adding(alone);
+            Observed<TransactionStream> all = new();
+            standard.OnTransaction += Adding(all);
+            Observed<LedgerStream>[] ledgers = { new(), new() };
+            oneSided.OnLedgerClosed += Adding(ledgers[0]);
+            standard.OnLedgerClosed += Adding(ledgers[1]);
+            XahauBook book = new()
+            {
+                TakerPays = XahauIssue.Native,
+                TakerGets = XahauIssue.Issued("USD", issuer.Address),
+                Snapshot = true,
+            };
+
+            SubscribeResponse answer = (await CallAsync<SubscribeResponse>(
+                standard, new SubscribeRequest { Books = new[] { book }, Streams = new[] { XahauStreams.Ledger } })).Result;
+            book.Both = false;
+            SubscribeResponse oneSide = (await CallAsync<SubscribeResponse>(
+                oneSided, new SubscribeRequest { Books = new[] { book }, Streams = new[] { XahauStreams.Ledger } })).Result;
+            Assert.AreEqual(SequenceOf(earlier), oneSide.Offers!.Single().Sequence);
+
+            string named = HashOf(await SubmitAsync(holder, "OfferCreate", Offer(issuer, "2000000", "1")));
+            JsonNode last = await SubmitAsync(taker, "OfferCreate", new JsonObject
+            {
+                ["TakerPays"] = Issued("1", issuer),
+                ["TakerGets"] = "500000",
+            });
+            uint index = last["ledger_index"]!.GetValue<uint>();
+            foreach (Observed<LedgerStream> closed in ledgers)
+                await closed.WaitAsync(ledger => ledger.LedgerIndex > index);
+
+            CollectionAssert.AreEqual(new[] { HashOf(last) }, alone.Items.Select(message => message.Transaction.Hash).ToArray());
+            CollectionAssert.AreEqual(new[] { named, HashOf(last) }, all.Items.Select(message => message.Transaction.Hash).ToArray());
+            Assert.AreEqual(SequenceOf(earlier), answer.Bids!.Single().Sequence);
+        }
+
+        [TestMethod]
+        public async Task TestIPayments_SayWhatTheyDelivered()
+        {
+            (TestAccount issuer, TestAccount holder) = await IssuedAsync();
+            await using XahauClient client = await ConnectAsync();
+            Observed<TransactionStream> payments = new();
+            client.OnTransaction += Adding(payments);
+            await CallAsync<SubscribeResponse>(client, new SubscribeRequest { Accounts = new[] { holder.Address } });
+
+            await SubmitAsync(issuer, "Payment", new JsonObject
+            {
+                ["Destination"] = holder.Address,
+                ["Amount"] = Issued("2", issuer),
+            });
+            // The holder has 12 and takes no more than 100.
+            await SubmitAsync(issuer, "Payment", new JsonObject
+            {
+                ["Destination"] = holder.Address,
+                ["Amount"] = Issued("1000", issuer),
+                ["Flags"] = 131072,
+            });
+            JsonNode failed = await XahauStand.SubmitAsync(
+                new JsonObject
+                {
+                    ["TransactionType"] = "Payment",
+                    ["Account"] = holder.Address,
+                    ["Destination"] = issuer.Address,
+                    ["Amount"] = Issued("500", issuer),
+                },
+                holder.Secret);
+
+            await payments.WaitAsync(_ => true, occurrence: 3);
+            XahauTransactionResponse[] received = payments.Items.Select(message => message.Transaction).ToArray();
+            Assert.AreEqual(XahauAmount.Issued("USD", issuer.Address, "2"), received[0].DeliveredAmount!.Amount);
+            Assert.AreEqual(XahauAmount.Issued("USD", issuer.Address, "88"), received[1].DeliveredAmount!.Amount);
+            Assert.AreEqual("1000", ((PaymentResponse)received[1]).Amount!.Value);
+            Assert.AreEqual("tesSUCCESS", payments.Items[1].EngineResult);
+            Assert.AreEqual(HashOf(failed), received[2].Hash);
+            StringAssert.StartsWith(payments.Items[2].EngineResult, "tec");
+            Assert.AreEqual(true, received[2].Validated);
+            Assert.IsNull(received[2].DeliveredAmount);
+            foreach (TransactionStream message in payments.Items)
+                AssertKnown(message);
+        }
+
+        /// <summary>As the documentation says: once for each kind of subscription, and not once for both accounts.</summary>
+        [TestMethod]
+        public async Task TestIOverlappingSubscriptions_SendATransactionTwice()
+        {
+            TestAccount[] accounts = await Task.WhenAll(XahauStand.FundAsync(50_000_000), XahauStand.FundAsync(50_000_000));
+            await using XahauClient client = await ConnectAsync();
+            Observed<string?> hashes = new();
+            client.OnTransaction += message =>
+            {
+                hashes.Add(message.Transaction.Hash);
+                return Task.CompletedTask;
+            };
+            Observed<LedgerStream> ledgers = new();
+            client.OnLedgerClosed += Adding(ledgers);
+            await CallAsync<SubscribeResponse>(client, new SubscribeRequest
+            {
+                Streams = new[] { XahauStreams.Ledger, XahauStreams.Transactions },
+                Accounts = accounts.Select(account => account.Address).ToArray(),
+            });
+
+            JsonNode payment = await SubmitAsync(
+                accounts[0], "Payment", new JsonObject { ["Destination"] = accounts[1].Address, ["Amount"] = "7" });
+            uint index = payment["ledger_index"]!.GetValue<uint>();
+            await ledgers.WaitAsync(ledger => ledger.LedgerIndex > index);
+
+            Assert.AreEqual(2, hashes.Items.Count(hash => hash == HashOf(payment)));
+        }
+
         [TestMethod]
         public async Task TestIStreams_AreKnownToTheLastMember()
         {
