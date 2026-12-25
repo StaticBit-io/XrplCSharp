@@ -45,8 +45,8 @@ namespace Xahau.Tests
                     HookOperation.Keep(),
                     HookOperation.Install(
                         WalletTransactions.Hash, HookTriggers.ByDirection(Payments, Invokes), Space, replaceExisting: true),
-                    HookOperation.Update(Payments, parameters: [], grants: []),
-                    HookOperation.Delete(deleteState: true),
+                    HookOperation.Update(collect: false, triggers: Payments, parameters: [], grants: []),
+                    HookOperation.Delete(),
                     HookOperation.ClearNamespace(Space),
                 ],
             },
@@ -63,9 +63,10 @@ namespace Xahau.Tests
         public void TestUEachOperation_WritesItsFieldsAndNoOther()
         {
             string created = $"'CreateCode':'{ModuleHex}','HookNamespace':'{Space}','HookApiVersion':0";
-            AssertJson($"{{{created},'HookOn':'{Payments}'}}", HookOperation.Create(Module, Space, Payments));
+            // Flags are written also when there is none: a definition that exists would give its own to what has none.
+            AssertJson($"{{{created},'HookOn':'{Payments}','Flags':0}}", HookOperation.Create(Module, Space, Payments));
             AssertJson(
-                $"{{{created},'HookOnIncoming':'{Payments}','HookOnOutgoing':'{Invokes}'}}",
+                $"{{{created},'HookOnIncoming':'{Payments}','HookOnOutgoing':'{Invokes}','Flags':0}}",
                 HookOperation.Create(Module, Space, HookTriggers.ByDirection(incoming: Payments, outgoing: Invokes)));
             AssertJson(
                 $"{{{created},'HookOn':'{Payments}','HookCanEmit':'{Invokes}','Flags':7}}",
@@ -78,9 +79,11 @@ namespace Xahau.Tests
             AssertJson(
                 $"{{'HookHash':'{WalletTransactions.Hash}','Flags':0}}",
                 HookOperation.Install(WalletTransactions.Hash, collect: false));
-            AssertJson($"{{'HookOn':'{Payments}'}}", HookOperation.Update(Payments));
-            AssertJson($"{{'HookNamespace':'{Space}'}}", HookOperation.Update(hookNamespace: Space));
-            AssertJson("{'HookParameters':[],'HookGrants':[]}", HookOperation.Update(parameters: [], grants: []));
+            AssertJson($"{{'HookOn':'{Payments}','Flags':0}}", HookOperation.Update(collect: false, triggers: Payments));
+            AssertJson($"{{'HookNamespace':'{Space}','Flags':0}}", HookOperation.Update(collect: false, hookNamespace: Space));
+            AssertJson(
+                "{'HookParameters':[],'HookGrants':[],'Flags':0}",
+                HookOperation.Update(collect: false, parameters: [], grants: []));
             AssertJson("{'Flags':4}", HookOperation.Update(collect: true));
             AssertJson("{'Flags':0}", HookOperation.Update(collect: false));
             AssertJson("{'CreateCode':'','Flags':1}", HookOperation.Delete());
@@ -97,7 +100,7 @@ namespace Xahau.Tests
             {
                 HookOperation.Create(Module, Space, HookTriggers.ByDirection(Payments, Invokes), Parameters, Grants),
                 HookOperation.Install(WalletTransactions.Hash, parameters: Parameters, collect: true),
-                HookOperation.Update(parameters: [new HookParameter { HookParameterName = "4E" }]),
+                HookOperation.Update(collect: false, parameters: [new HookParameter { HookParameterName = "4E" }]),
                 HookOperation.Update(collect: false),
                 HookOperation.Delete(),
                 HookOperation.ClearNamespace(Space),
@@ -137,8 +140,63 @@ namespace Xahau.Tests
                 () => HookOperation.Create(Module, Space, Payments, deleteReplacedState: true));
             Assert.ThrowsExactly<ArgumentException>(
                 () => HookOperation.Install(WalletTransactions.Hash, deleteReplacedState: true));
-            Assert.ThrowsExactly<ArgumentException>(() => HookOperation.Update());
             Assert.ThrowsExactly<ArgumentNullException>(() => { HookTriggers _ = (HookMask)null!; });
+        }
+
+        /// <summary>An update cannot keep the flags, so the caller has to say what they are to be.</summary>
+        [TestMethod]
+        public void TestUUpdate_AsksForCollect()
+        {
+            System.Reflection.ParameterInfo collect = typeof(HookOperation).GetMethod(nameof(HookOperation.Update))!
+                .GetParameters()
+                .Single(parameter => parameter.Name == "collect");
+
+            Assert.AreEqual(typeof(bool), collect.ParameterType);
+            Assert.IsFalse(collect.HasDefaultValue);
+        }
+
+        /// <summary>
+        /// The node answers for the last namespace only that a <c>SetHook</c> deletes, so <c>tesSUCCESS</c> could leave state
+        /// of an earlier one behind. A transaction with more than one is not signed.
+        /// </summary>
+        [TestMethod]
+        [DataRow("{'HookNamespace':'@one','Flags':2}", "{'HookNamespace':'@two','Flags':2}")]
+        [DataRow("{'CreateCode':'','Flags':3}", "{'CreateCode':'','Flags':3}")]
+        [DataRow("{'CreateCode':'','Flags':3}", "{'HookNamespace':'@one','Flags':2}")]
+        [DataRow("{'HookHash':'@one','Flags':3}", "{'HookNamespace':'@one','Flags':2}")]
+        [DataRow("{'CreateCode':'0061736D01000000','HookNamespace':'@one','HookApiVersion':0,'HookOn':'@one','Flags':3}", "{'CreateCode':'','Flags':3}")]
+        public void TestUTwoDeletionsOfState_AreNotSignedTogether(string first, string second)
+        {
+            XahauTransactionException error = Assert.ThrowsExactly<XahauTransactionException>(
+                () => Wallet.Sign(TwoPositions(first, second)));
+
+            Assert.AreEqual("Hooks[1].Hook.Flags", error.Path);
+            StringAssert.Contains(error.Message, "one transaction for each");
+        }
+
+        [TestMethod]
+        [DataRow("{'HookNamespace':'@one','Flags':2}", "{'HookNamespace':'@one','Flags':2}")]
+        [DataRow("{'CreateCode':'','Flags':3}", "{'CreateCode':'','Flags':1}")]
+        // Without hsfOVERRIDE nothing is replaced, so nothing is deleted.
+        [DataRow("{'HookHash':'@one','Flags':2}", "{'HookNamespace':'@two','Flags':2}")]
+        public void TestUOneDeletionOfState_IsSigned(string first, string second)
+            => Wallet.Sign(TwoPositions(first, second));
+
+        private static JsonObject TwoPositions(string first, string second)
+        {
+            string Hook(string json) => "{\"Hook\":" + json.Replace('\'', '"')
+                .Replace("@one", WalletTransactions.Hash)
+                .Replace("@two", new string('0', 63) + "1") + "}";
+            JsonObject transaction = new SetHook
+            {
+                Account = Key.DerivedAddress,
+                Hooks = [HookOperation.Keep()],
+                Fee = XahauAmount.Native(12),
+                Sequence = 1,
+                NetworkId = 21337,
+            }.ToJson();
+            transaction["Hooks"] = JsonNode.Parse($"[{Hook(first)},{Hook(second)}]");
+            return transaction;
         }
 
         /// <summary>

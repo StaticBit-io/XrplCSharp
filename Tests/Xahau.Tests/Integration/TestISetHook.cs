@@ -127,7 +127,7 @@ namespace Xahau.Tests.Integration
             await SendAsync(client, hooked, new AccountSet { Account = hooked.Address });
 
             // Invoke is type 99, beyond the first 64 bits.
-            await SendAsync(client, hooked, Set(hooked, HookOperation.Update(Invokes)));
+            await SendAsync(client, hooked, Set(hooked, HookOperation.Update(collect: false, triggers: Invokes)));
 
             Assert.AreEqual(Invokes, HookMask.Parse((await HooksAsync(client, hooked))[0].HookOn!));
             await SendAsync(client, hooked, Pay(hooked, other));
@@ -208,7 +208,7 @@ namespace Xahau.Tests.Integration
                 new[] { null, rejectHash, rejectHash }, hooks.Take(3).Select(hook => hook.HookHash).ToArray());
 
             // There is no hook at position 0 to change.
-            await SendAsync(client, owner, Set(owner, HookOperation.Update(canEmit: Payments)), "tecNO_ENTRY");
+            await SendAsync(client, owner, Set(owner, HookOperation.Update(collect: false, canEmit: Payments)), "tecNO_ENTRY");
 
             // Every hook gone, the object and the definition that nobody else has are gone too.
             await SendAsync(client, owner, Set(owner, HookOperation.AtPositions(
@@ -252,19 +252,26 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual((uint)HookSetFlags.hsfCOLLECT, hook.Flags);
 
             // Without collect the flags of the installation are gone; a value of null takes the parameter away.
-            await SendAsync(client, owner, Set(owner, HookOperation.Update(parameters: [Named("51")])));
+            await SendAsync(client, owner, Set(owner, HookOperation.Update(collect: false, parameters: [Named("51")])));
             hook = (await HooksAsync(client, owner))[0];
             CollectionAssert.AreEquivalent(new[] { "50=01" }, Parameters(hook));
             Assert.AreEqual(1, hook.HookGrants!.Count, "grants that are not named stay");
             Assert.AreEqual(0u, (hook.Flags ?? 0) & (uint)HookSetFlags.hsfCOLLECT);
 
-            await SendAsync(client, owner, Set(owner, HookOperation.Update(parameters: [Named("50", "03")], grants: [])));
+            await SendAsync(client, owner, Set(owner, HookOperation.Update(collect: false, parameters: [Named("50", "03")], grants: [])));
             hook = (await HooksAsync(client, owner))[0];
             CollectionAssert.AreEquivalent(new[] { "50=03" }, Parameters(hook));
             Assert.AreEqual(0, hook.HookGrants?.Count ?? 0);
 
             // An empty list takes away what the account set, and the definition applies again.
-            await SendAsync(client, owner, Set(owner, HookOperation.Update(parameters: [])));
+            await SendAsync(client, owner, Set(owner, HookOperation.Update(collect: false, parameters: [])));
+            CollectionAssert.AreEquivalent(new[] { "50=01" }, Parameters((await HooksAsync(client, owner))[0]));
+
+            // An empty value blanks that of the definition, and null brings it back.
+            await SendAsync(client, owner, Set(owner, HookOperation.Update(collect: false, parameters: [Named("50", "")])));
+            Assert.IsFalse((await HooksAsync(client, owner))[0].HookParameters?.Any(
+                parameter => parameter.HookParameterValue == "01") ?? false);
+            await SendAsync(client, owner, Set(owner, HookOperation.Update(collect: false, parameters: [Named("50")])));
             CollectionAssert.AreEquivalent(new[] { "50=01" }, Parameters((await HooksAsync(client, owner))[0]));
 
             JsonObject toOneself = new()
@@ -324,7 +331,7 @@ namespace Xahau.Tests.Integration
         }
 
         [TestMethod]
-        public async Task TestIClearNamespace_TakesSeveralTransactionsForAManyEntries()
+        public async Task TestIDeleteWithState_IsFinishedByClearNamespace()
         {
             const int entries = 300;
             TestAccount[] accounts = await Task.WhenAll(XahauStand.FundAsync(100_000_000), XahauStand.FundAsync(200_000_000));
@@ -333,17 +340,110 @@ namespace Xahau.Tests.Integration
             await HookFixtures.WriteStateAsync(sender, account, entries, Limit);
             using Party hooked = new(account);
             await using XahauClient client = await ConnectAsync();
+            SetHook delete = Set(hooked, HookOperation.Delete(deleteState: true));
+            async Task<uint?> CountAsync() => (await AccountAsync(client, hooked)).HookStateCount;
+            Assert.AreEqual((uint)entries, await CountAsync());
+
+            await SendAsync(client, hooked, delete, "tesPARTIAL");
+            Assert.IsTrue((await HooksAsync(client, hooked))[0].IsEmpty, "the hook is gone already");
+            Assert.AreEqual((uint)(entries - 256), await CountAsync());
+
+            // The same again reports success and leaves the state: the position names no namespace any more.
+            await SendAsync(client, hooked, delete);
+            Assert.AreEqual((uint)(entries - 256), await CountAsync());
+
             SetHook clear = Set(hooked, HookOperation.ClearNamespace(HookNamespace.Parse(HookFixtures.Namespace)));
-            Assert.AreEqual((uint)entries, (await AccountAsync(client, hooked)).HookStateCount);
-
-            await SendAsync(client, hooked, clear, "tesPARTIAL");
-            Assert.AreEqual((uint)(entries - 256), (await AccountAsync(client, hooked)).HookStateCount);
-
             await SendAsync(client, hooked, clear);
-            Assert.IsNull((await AccountAsync(client, hooked)).HookStateCount);
-            // The hook is still there, and a namespace without state is no error.
-            Assert.IsFalse((await HooksAsync(client, hooked))[0].IsEmpty);
+            Assert.IsNull(await CountAsync());
+            // A namespace without state is no error.
             await SendAsync(client, hooked, clear);
+        }
+
+        [TestMethod]
+        public async Task TestIHookOnSetHook_RefusesItsOwnRemoval()
+        {
+            using Party owner = await FundAsync(100_000_000);
+            using Party other = await FundAsync(50_000_000);
+            await using XahauClient client = await ConnectAsync();
+            byte[] code = OwnRejectCode();
+
+            await SendAsync(client, owner, Set(owner, HookOperation.Create(
+                code, OwnNamespace(), HookMask.RunOn(XahauTransactionType.SetHook))));
+
+            await SendAsync(client, owner, Pay(owner, other));
+            await SendAsync(client, owner, Set(owner, HookOperation.Delete()), "tecHOOK_REJECTED");
+            await SendAsync(
+                client, owner, Set(owner, HookOperation.Update(collect: false, triggers: HookMask.RunOn())), "tecHOOK_REJECTED");
+            Assert.AreEqual(HookHashes.OfCode(code), (await HooksAsync(client, owner))[0].HookHash);
+        }
+
+        /// <summary>Code that the ledger has brings the defaults of whoever created it first.</summary>
+        [TestMethod]
+        public async Task TestIInstall_TakesTheDefaultsOfTheDefinition()
+        {
+            using Party creator = await FundAsync(100_000_000);
+            using Party other = await FundAsync(100_000_000);
+            await using XahauClient client = await ConnectAsync();
+            byte[] code = OwnRejectCode();
+            HookNamespace space = OwnNamespace();
+            HookMask mayEmit = HookMask.MayEmit(XahauTransactionType.Payment);
+
+            await SendAsync(client, creator, Set(creator, HookOperation.Create(
+                code, space, HookMask.RunOn(),
+                parameters: [new HookParameter { HookParameterName = "50", HookParameterValue = "01" }],
+                canEmit: mayEmit,
+                collect: true)));
+            await SendAsync(client, other, Set(other, HookOperation.Install(HookHashes.OfCode(code))));
+
+            InstalledHook installed = (await HooksAsync(client, other))[0];
+            Assert.AreEqual(space.ToString(), installed.HookNamespace);
+            Assert.AreEqual("01", installed.HookParameters!.Single().HookParameterValue);
+            Assert.AreEqual(mayEmit, HookMask.Parse(installed.HookCanEmit!));
+            Assert.AreEqual((uint)HookSetFlags.hsfCOLLECT, installed.Flags);
+        }
+
+        /// <summary>Creating code that exists installs it, and <c>collect: false</c> has to hold there too.</summary>
+        [TestMethod]
+        public async Task TestICreate_WithoutCollectDoesNotTakeTheFlagOfTheDefinition()
+        {
+            using Party creator = await FundAsync(100_000_000);
+            using Party other = await FundAsync(100_000_000);
+            await using XahauClient client = await ConnectAsync();
+            byte[] code = OwnRejectCode();
+
+            await SendAsync(client, creator, Set(creator, HookOperation.Create(
+                code, OwnNamespace(), HookMask.RunOn(), collect: true)));
+            await SendAsync(client, other, Set(other, HookOperation.Create(code, OwnNamespace(), HookMask.RunOn())));
+
+            Assert.AreEqual((uint)HookSetFlags.hsfCOLLECT, (await HooksAsync(client, creator))[0].Flags);
+            Assert.AreEqual(0u, (await HooksAsync(client, other))[0].Flags ?? 0);
+        }
+
+        [TestMethod]
+        public async Task TestIUpdate_GoesToAPairOfMasksAndBack()
+        {
+            using Party hooked = await FundAsync(100_000_000);
+            using Party other = await FundAsync(50_000_000);
+            await using XahauClient client = await ConnectAsync();
+            await SendAsync(client, hooked, Set(hooked, HookOperation.Create(OwnRejectCode(), OwnNamespace(), Payments)));
+
+            await SendAsync(client, hooked, Set(hooked, HookOperation.Update(
+                collect: false, triggers: HookTriggers.ByDirection(incoming: HookMask.RunOn(), outgoing: Payments))));
+
+            InstalledHook hook = (await HooksAsync(client, hooked))[0];
+            Assert.IsNull(hook.HookOn);
+            Assert.AreEqual(HookMask.RunOn(), HookMask.Parse(hook.HookOnIncoming!));
+            Assert.AreEqual(Payments, HookMask.Parse(hook.HookOnOutgoing!));
+            await SendAsync(client, hooked, Pay(hooked, other), "tecHOOK_REJECTED");
+            await SendAsync(client, other, Pay(other, hooked));
+
+            await SendAsync(client, hooked, Set(hooked, HookOperation.Update(collect: false, triggers: Payments)));
+
+            hook = (await HooksAsync(client, hooked))[0];
+            Assert.AreEqual(Payments, HookMask.Parse(hook.HookOn!));
+            Assert.IsNull(hook.HookOnIncoming);
+            Assert.IsNull(hook.HookOnOutgoing);
+            await SendAsync(client, other, Pay(other, hooked), "tecHOOK_REJECTED");
         }
     }
 }
