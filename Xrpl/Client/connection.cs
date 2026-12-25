@@ -143,7 +143,10 @@ public class Connection : LedgerConnection
         RequestFailurePolicy? policyOverride = null,
         CancellationToken cancellationToken = default)
     {
-        object resolved = await CoreSendAsync(
+        object resolved = await SendToXrplAsync(
+            request,
+            CommandOf(request),
+            request is not null && request.TryGetValue("api_version", out object version) && Models.Transactions.Common.TryGetUInt32(version, out uint known) ? known : null,
             options => requestManager.Prepare(request, timeout ?? options.RequestTimeout, cancellationToken, CoreGetAdminCredentials(options)),
             policyOverride,
             cancellationToken);
@@ -156,11 +159,240 @@ public class Connection : LedgerConnection
         RequestFailurePolicy? policyOverride = null,
         CancellationToken cancellationToken = default)
     {
-        object resolved = await CoreSendAsync(
+        BaseRequest known = request as BaseRequest;
+        object resolved = await SendToXrplAsync(
+            request,
+            known is not null ? known.Command : RequestManager.CommandOf(request),
+            known?.ApiVersion,
             options => requestManager.PrepareG<T, R>(request, timeout ?? options.RequestTimeout, cancellationToken, CoreGetAdminCredentials(options)),
             policyOverride,
             cancellationToken);
         return XrplResponse.From<T>(resolved);
+    }
+
+    // A node takes the name of the command from "method" when there is no "command".
+    private static string CommandOf(Dictionary<string, object> request) =>
+        request is not null && (request.TryGetValue("command", out object name) || request.TryGetValue("method", out name))
+            ? name?.ToString()
+            : null;
+
+    // The node of the newest session. A subclass that decides about sessions itself and does not call this
+    // class leaves it null, or on an earlier session: its nodes are not asked.
+    private SessionNode _node;
+
+    /// <summary>The session the newest node was met on, whether it is still there or not.</summary>
+    internal long? NewestSessionId => Volatile.Read(ref _node)?.SessionId;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Admits at once and sends nothing. It keeps the way to ask this very node what network it belongs to, which
+    /// is done when the first transaction needs to know: a client that only reads sends no request for it.
+    /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected override ValueTask<SessionAdmission> CoreAdmitSessionAsync(ISessionRequests session, CancellationToken cancellationToken)
+    {
+        SessionNode node = new SessionNode(session);
+        SessionNode before = Volatile.Read(ref _node);
+        // An attempt that was overtaken can come here late, and must not hide the newer session.
+        while (before is null || before.SessionId < node.SessionId)
+        {
+            SessionNode found = Interlocked.CompareExchange(ref _node, node, before);
+            if (ReferenceEquals(found, before))
+            {
+                break;
+            }
+
+            before = found;
+        }
+
+        return base.CoreAdmitSessionAsync(session, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sends a request. A transaction goes only to a node that does not belong to Xahau, on the session the node was
+    /// asked on: the client can be on another node by the time it writes.
+    /// </summary>
+    private async Task<object> SendToXrplAsync(
+        object request,
+        string command,
+        uint? apiVersion,
+        Func<TransportOptions, PendingRequest> prepare,
+        RequestFailurePolicy? policyOverride,
+        CancellationToken cancellationToken)
+    {
+        if (!ForeignNetwork.IsSubmission(command))
+        {
+            return command is "server_info" or "server_state"
+                ? await SendAndLearnAsync(prepare, policyOverride, cancellationToken)
+                : await CoreSendAsync(prepare, policyOverride, cancellationToken);
+        }
+
+        ForeignNetwork.ThrowIfForeignSubmission(request);
+
+        while (true)
+        {
+            SessionNode node = await RequireXrplNodeAsync(wait: true, apiVersion, policyOverride, cancellationToken);
+            if (node is null)
+            {
+                return await CoreSendAsync(prepare, policyOverride, cancellationToken);
+            }
+
+            bool prepared = false;
+            try
+            {
+                return await CoreSendAsync(node.SessionId, options =>
+                {
+                    prepared = true;
+                    return prepare(options);
+                });
+            }
+            catch (DisconnectedException) when (!prepared)
+            {
+                // The session ended after the question, and nothing was written: the next node is asked.
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sends <c>server_info</c> or <c>server_state</c> and keeps what the answer says about the node, so that nobody has
+    /// to ask again.
+    /// </summary>
+    private async Task<object> SendAndLearnAsync(
+        Func<TransportOptions, PendingRequest> prepare,
+        RequestFailurePolicy? policyOverride,
+        CancellationToken cancellationToken)
+    {
+        // A request is written on the session that is there, or on a later one. If this one is still the
+        // newest when the answer is in, it is the one that answered.
+        SessionNode node = Volatile.Read(ref _node);
+        bool isPresent = node is not null && CoreAdmittedSessionId == node.SessionId;
+        object resolved = await CoreSendAsync(prepare, policyOverride, cancellationToken);
+
+        if (isPresent && ReferenceEquals(node, Volatile.Read(ref _node)))
+        {
+            if (node.Known is null && (resolved as ResolvedResponse)?.Envelope?.RawResult is { IsEmpty: false } result)
+            {
+                node.Learn(NodeIdentity.Read(result.ToJsonElement()));
+            }
+
+            WarnIfForeign(node);
+        }
+
+        return resolved;
+    }
+
+    /// <summary>
+    /// Makes sure that the node of the present session does not belong to Xahau, and asks it if that is not known.
+    /// </summary>
+    /// <remarks>
+    /// A node that answers with an error, not at all, or without saying what it is, is not refused: many proxies and
+    /// older servers do not say. The transaction itself is checked in any case.
+    /// </remarks>
+    /// <param name="wait">
+    /// Waits for the connection by the policy. Otherwise there is nothing to refuse while there is no session, and the
+    /// answer is null.
+    /// </param>
+    /// <param name="apiVersion">Sent with the question.</param>
+    /// <param name="policyOverride">Used instead of the policy of the options.</param>
+    /// <param name="cancellationToken">Gives the wait up.</param>
+    /// <returns>The node, or null when the session is not known to this class.</returns>
+    /// <exception cref="ForeignNetworkException">The node belongs to Xahau.</exception>
+    internal async Task<SessionNode> RequireXrplNodeAsync(
+        bool wait,
+        uint? apiVersion,
+        RequestFailurePolicy? policyOverride,
+        CancellationToken cancellationToken)
+    {
+        int attempts = Math.Max(1, config.MaxReconnectAttempts);
+        for (int attempt = 1; ; attempt++)
+        {
+            long? sessionId = wait
+                ? await CoreWaitForSessionAsync(policyOverride, cancellationToken)
+                : CoreAdmittedSessionId;
+            SessionNode node = Volatile.Read(ref _node);
+            if (sessionId is null || node is null || node.SessionId < sessionId)
+            {
+                return null;
+            }
+
+            // A later one means that the session has just been replaced.
+            if (node.SessionId == sessionId)
+            {
+                NodeIdentity identity = default;
+                try
+                {
+                    identity = await node.ReadAsync(apiVersion).WaitAsync(cancellationToken);
+                }
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    if (CoreAdmittedSessionId != sessionId)
+                    {
+                        if (!wait)
+                        {
+                            return null;
+                        }
+
+                        if (attempt >= attempts)
+                        {
+                            throw;
+                        }
+
+                        continue;
+                    }
+                }
+
+                if (identity.IsForeign)
+                {
+                    WarnIfForeign(node);
+                    throw ForeignNetwork.NodeRefusal(identity);
+                }
+
+                return node;
+            }
+
+            if (!wait)
+            {
+                return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Asks the node what it is for <c>Connect()</c>, and fails when that fails.
+    /// </summary>
+    /// <returns>What it says, or null when the session is not known to this class.</returns>
+    internal async Task<NodeIdentity?> ReadNodeForConnectAsync(uint? apiVersion, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            long? sessionId = await CoreWaitForSessionAsync(policyOverride: null, cancellationToken);
+            SessionNode node = Volatile.Read(ref _node);
+            if (sessionId is null || node is null || node.SessionId < sessionId)
+            {
+                return null;
+            }
+
+            if (node.SessionId == sessionId)
+            {
+                NodeIdentity identity = await node.ReadForConnectAsync(apiVersion).WaitAsync(cancellationToken);
+                WarnIfForeign(node);
+                return identity;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Tells <c>OnWarning</c> once per session that the node belongs to Xahau. Without a handler the warning is kept for
+    /// one that comes later.
+    /// </summary>
+    private void WarnIfForeign(SessionNode node)
+    {
+        if (node.Known is { IsForeign: true } identity && CoreHasWarningHandler && node.TryTakeWarning())
+        {
+            // Not on the way of the caller, as with the warnings of a response.
+            _ = Task.Run(() => CoreRaiseWarningAsync(ForeignNetwork.WarningCode, ForeignNetwork.ReadingWarning(identity)));
+        }
     }
 
     /// <inheritdoc/>

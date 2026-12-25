@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+* **Breaking**: `Xrpl` neither signs nor submits for Xahau (network ids 21337 and 21338). It throws the new `ForeignNetworkException` before anything is signed or sent
+  * `XrplWallet`, `XrplSigningKey`, `Signer.Multisign`, `SignatureComposer`, `SponsorSigningHelper` and `LoanSigningHelper`: a transaction whose `NetworkID`, or that of an inner transaction of a `Batch`, is one of the two. It used to be signed with the field codes of the XRP Ledger, which Xahau reads differently
+  * `XrplClient`: `Autofill`, every `Submit*` method, and `submit` and `submit_multisigned` through `GRequest`, `AnyRequest` and `Request`, for such a transaction, blobs included, and for any transaction while the node is one of Xahau: it reports one of the two ids, or `XAH` as its `native_currency_code`. `Submit` used to replace the `NetworkID` of the transaction with the one of the node
+  * Migration: use `XahauWallet` and `XahauClient` of the package `Xahau`
+  * Not covered: payment channel claims, which name no network, and what is written to the socket directly
+* Reading from a node of Xahau works as before. `OnWarning` tells once per session (`foreignNetwork`) that binary answers are decoded wrongly
+* `XrplClient` asks a node what it is with the `server_info` that `Connect()` has always sent, now without the admin credentials. After an automatic reconnect the first transaction asks once more, and `networkID` follows the answer unless the application has set another id. Clients that only read send no additional request. A node that does not answer the question, or not with a network, is used as before
+* `SubmitAndWait` and `WaitForTransactionOutcome`: when the client reconnects to a node of Xahau while it waits, the outcome is a `TransactionOutcomeUnknownException` with the `ForeignNetworkException` inside. A "not found" of such a node used to count as proof that the transaction has expired
+* `LedgerConnection.CoreAdmittedSessionId`, `CoreWaitForSessionAsync` (new, for client libraries)
+* Tests: `TestUForeignNetwork`, `TestUForeignNode`, `WalletSignerTests`
 * `Field.FromJson` and `Field.FromParser`: assigning only one of them keeps it. Reading the other one used to put the codec's own delegate back over it
 * `Xrpl.BinaryCodec`: a currency whose bytes hold `XRP` in the ISO position (`0000000000000000000000005852500000000000`) decodes to its 40 hex digits, as rippled writes it (`UintTypes.cpp`, `to_string`). It decoded to `XRP`, and encoding that text again gave the native currency. This covers amounts, issues, path steps and currency fields, `Currency.ToString`, and `Currency.IsoCode` and `Currency.GetCurrencyCodeFromTlcBytes`, which are now `null` for it. The bytes such a value encodes to are the same
 * `ProtocolCodec` (new): `Decode`, `Encode`, `EncodeForSigning`, `EncodeForMultiSigning` and `EncodeForSigningClaim` for the network of a `ProtocolDefinitions`. `XrplBinaryCodec` calls the one for `ProtocolDefinitions.Xrpl`. For a parsed set `Decode` refuses bytes that are not exactly one object: a missing or misplaced end marker, bytes after the end, a field given twice

@@ -160,7 +160,7 @@ namespace Xrpl.Client
 
         // For the text of a timeout: the command and id only, never the body. A request can carry a
         // secret or seed (channel_authorize), and an exception message ends up in logs and crash reports.
-        private static string? CommandOf(object request)
+        internal static string? CommandOf(object request)
         {
             return request switch
             {

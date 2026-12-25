@@ -9,6 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xrpl.BinaryCodec;
 using Xrpl.Client.Exceptions;
 using Xrpl.Client.Json;
+using Xrpl.Keypairs;
 using Xrpl.Models.Common;
 using Xrpl.Models.Transactions;
 using Xrpl.Wallet;
@@ -78,13 +79,16 @@ namespace Xrpl.Tests.Wallet.Tests
         {
             JsonObject tx = Payment(networkId);
             tx["SigningPubKey"] = "";
+            // Made without the wallet, which would refuse it. The composer verifies it.
+            string signature = XrplKeypairs.Sign(
+                global::Xrpl.AddressCodec.Utils.FromHex(XrplBinaryCodec.EncodeForMultiSigning(tx, Other.ClassicAddress)), Other.PrivateKey);
             tx["Signers"] = new JsonArray(new JsonObject
             {
                 ["Signer"] = new JsonObject
                 {
                     ["Account"] = Other.ClassicAddress,
                     ["SigningPubKey"] = Other.PublicKey,
-                    ["TxnSignature"] = "00",
+                    ["TxnSignature"] = signature,
                 },
             });
             return tx;

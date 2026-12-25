@@ -126,7 +126,10 @@ public static class SubmitSugar
     /// <see cref="WaitForTransactionOutcome"/> before sending a replacement. Any failure of the submit
     /// request other than an error answer from the node ends here, with the cause inside;</description></item>
     /// <item><description>an error answer to the submit request (<see cref="RippledException"/>), or any
-    /// failure before it - autofill, signing, reading the validated ledger: nothing was submitted.</description></item>
+    /// failure before it - autofill, signing, reading the validated ledger: nothing was submitted;</description></item>
+    /// <item><description><see cref="ForeignNetworkException"/>: the transaction or the node belongs to Xahau, and nothing
+    /// was submitted. If the client finds itself on such a node after the submission, that is a
+    /// <see cref="TransactionOutcomeUnknownException"/> with this one inside.</description></item>
     /// </list>
     /// A cancelled <paramref name="cancellationToken"/> raises <see cref="OperationCanceledException"/>.
     /// Once the submit request is sent it is a <see cref="TransactionWaitCanceledException"/>, whose
@@ -136,6 +139,8 @@ public static class SubmitSugar
     public static async Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
     {
         var signedTx = GetTxBlob(signedTransaction);
+        ForeignNetwork.ThrowIfForeignBlob(signedTx);
+        await client.RequireXrplNodeAsync(cancellationToken);
         var decoded = XrplBinaryCodec.Decode(signedTx).ToString();
         var tx = JsonNode.Parse(decoded)?.AsObject();
         var lastLedger = GetLastLedgerSequence(tx);
@@ -275,7 +280,8 @@ public static class SubmitSugar
     /// Whether a failed submit request certainly left nothing on the network.
     /// </summary>
     /// <remarks>
-    /// Only an error answer from the node is certain: it refused the request. The connection
+    /// Only an error answer from the node is certain, because it refused the request, and the refusal of
+    /// a node of another network, which comes before the request is written. The connection
     /// rejects a request it already wrote to the socket with the same types it uses for one it
     /// never sent - <see cref="DisconnectedException"/> on a close, the not-connected family when
     /// a reconnect gives up - so none of those tells the two apart. Nor does an <c>internal</c>
@@ -283,43 +289,100 @@ public static class SubmitSugar
     /// <c>internalJson</c> after it was processed.
     /// </remarks>
     internal static bool WasNotSubmitted(Exception exception) =>
-        exception is RippledException rippled
+        exception is ForeignNetworkException
+        || exception is RippledException rippled
         && !(rippled.Response?.Error?.StartsWith("internal", StringComparison.Ordinal) ?? false);
 
     private static Func<TxRequest, CancellationToken, Task<TransactionSummary>> Lookup(IXrplClient client) =>
-        (request, cancellationToken) => client.TxV2(request, cancellationToken).Typed();
+        (request, cancellationToken) => ReadOnXrplAsync(
+            client,
+            () => client.TxV2(request, cancellationToken).Typed(),
+            isNegative: _ => false,
+            cancellationToken);
+
+    /// <summary>
+    /// Reads something that decides about a transaction from a node that does not belong to Xahau.
+    /// </summary>
+    /// <remarks>
+    /// The client can reconnect to another node while it waits, and a node of another network has none of the ledgers and
+    /// none of the transactions asked for: taken for an answer, that would prove that the transaction has expired.
+    /// </remarks>
+    /// <param name="isNegative">Whether a result says that the transaction is not there.</param>
+    private static async Task<T> ReadOnXrplAsync<T>(
+        IXrplClient client,
+        Func<Task<T>> read,
+        Func<T, bool> isNegative,
+        CancellationToken cancellationToken)
+    {
+        if (client is not XrplClient known)
+            return await read();
+
+        long? asked = await known.RequireXrplNodeAsync(wait: false, cancellationToken);
+        T result;
+        try
+        {
+            result = await read();
+        }
+        catch (RippledException)
+        {
+            await RequireSameNodeAsync();
+            throw;
+        }
+
+        if (isNegative(result))
+            await RequireSameNodeAsync();
+        return result;
+
+        // The answer can have come from a session that did not exist when the node was asked.
+        async Task RequireSameNodeAsync()
+        {
+            if (known.connection.NewestSessionId != asked)
+                await known.RequireXrplNodeAsync(wait: true, cancellationToken);
+        }
+    }
 
     /// <summary>
     /// Whether validated ledger <c>index</c> holds the transaction; <c>null</c> when the server
     /// does not have that ledger validated.
     /// </summary>
     private static Func<uint, CancellationToken, Task<bool?>> LedgerHoldsTransaction(IXrplClient client, string txHash) =>
-        async (index, cancellationToken) =>
+        (index, cancellationToken) => ReadOnXrplAsync(
+            client,
+            () => ReadWhetherLedgerHoldsAsync(client, txHash, index, cancellationToken),
+            isNegative: holds => holds == false,
+            cancellationToken);
+
+    private static async Task<bool?> ReadWhetherLedgerHoldsAsync(
+        IXrplClient client,
+        string txHash,
+        uint index,
+        CancellationToken cancellationToken)
+    {
+        LOLedger response;
+        try
         {
-            LOLedger response;
-            try
-            {
-                response = await client.Ledger(
-                    new LedgerRequest { LedgerIndex = new LedgerIndex(index), Transactions = true, Expand = false },
-                    cancellationToken).Typed();
-            }
-            catch (RippledException)
-            {
-                // lgrNotFound and its kin: the server does not hold this ledger.
-                return null;
-            }
+            response = await client.Ledger(
+                new LedgerRequest { LedgerIndex = new LedgerIndex(index), Transactions = true, Expand = false },
+                cancellationToken).Typed();
+        }
+        catch (RippledException)
+        {
+            // lgrNotFound and its kin: the server does not hold this ledger.
+            return null;
+        }
 
-            if (!response.Validated || response.LedgerEntity is not LedgerEntity ledger || ledger.Transactions == null)
-                return null;
+        if (!response.Validated || response.LedgerEntity is not LedgerEntity ledger || ledger.Transactions == null)
+            return null;
 
-            foreach (HashOrTransaction transaction in ledger.Transactions)
-            {
-                if (string.Equals(transaction?.TransactionHash, txHash, StringComparison.OrdinalIgnoreCase))
-                    return true;
-            }
+        foreach (HashOrTransaction transaction in ledger.Transactions)
+        {
+            if (string.Equals(transaction?.TransactionHash, txHash, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
 
-            return false;
-        };
+        return false;
+    }
+
     /// <summary>
     /// Encodes and submits a signed transaction.
     /// </summary>
@@ -327,9 +390,11 @@ public static class SubmitSugar
     /// <param name="signedTransaction">signed Transaction</param>
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <returns></returns>
+    /// <exception cref="ForeignNetworkException">The transaction or the node belongs to Xahau. Nothing was sent.</exception>
     public static async Task<Submit> SubmitRequest(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
     {
         var signedTxEncoded = GetTxBlob(signedTransaction);
+        ForeignNetwork.ThrowIfForeignBlob(signedTxEncoded);
 
         var request = new SubmitRequest
         {
@@ -406,6 +471,9 @@ public static class SubmitSugar
             throw new ValidationException("Wallets must be provided when submitting an unsigned transaction");
         }
 
+        ForeignNetwork.ThrowIfForeign(tx);
+        await client.RequireXrplNodeAsync(cancellationToken);
+
         var xrplWallets = wallets as XrplWallet[] ?? wallets.ToArray();
         if (autofill)
         {
@@ -442,6 +510,9 @@ public static class SubmitSugar
         {
             throw new ValidationException("No wallets provided");
         } 
+        ForeignNetwork.ThrowIfForeign(txJson);
+        await client.RequireXrplNodeAsync(cancellationToken);
+
         var walletByAddr = walletList.ToDictionary(w => w.ClassicAddress, StringComparer.Ordinal);
 
         if (!txJson.TryGetValue("Account", out var mainAccObj))
@@ -920,6 +991,9 @@ public static class SubmitSugar
             throw new ValidationException("Wallet must be provided when submitting an unsigned transaction");
         }
 
+        ForeignNetwork.ThrowIfForeign(transaction);
+        await client.RequireXrplNodeAsync(cancellationToken);
+
         var tx = transaction;
 
         bool isSponsored = tx.TryGetValue("Sponsor", out var sponsorField) && sponsorField is string;
@@ -991,6 +1065,9 @@ public static class SubmitSugar
         {
             throw new ValidationException("Both the sponsee and the sponsor wallets must be provided.");
         }
+
+        ForeignNetwork.ThrowIfForeign(transaction);
+        await client.RequireXrplNodeAsync(cancellationToken);
 
         var tx = transaction;
         if (autofill)

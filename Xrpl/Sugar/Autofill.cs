@@ -75,8 +75,11 @@ namespace Xrpl.Sugar
         /// <param name="transaction">A {@link Transaction} in JSON format</param>
         /// <param name="signersCount">The expected number of signers for this transaction. Only used for multisigned transactions.</param>
         /// <returns>The autofilled transaction.</returns>
+        /// <exception cref="ForeignNetworkException">The transaction, or the node the client is connected to, belongs to Xahau.</exception>
         public static async Task<Dictionary<string, object>> Autofill(this IXrplClient client, Dictionary<string, object> transaction, int? signersCount, CancellationToken cancellationToken = default)
         {
+            ForeignNetwork.ThrowIfForeign(transaction);
+            await client.RequireXrplNodeAsync(cancellationToken);
 
             Dictionary<string, object> tx = transaction;
 
@@ -139,6 +142,10 @@ namespace Xrpl.Sugar
             {
                 tx.TryAdd("LastLedgerSequence", lastLedgerSequenceTask.Result);
             }
+
+            // Again, for the node that answered: without a connection the first look found none, and the
+            // requests above waited for one.
+            await client.RequireXrplNodeAsync(cancellationToken);
             return tx;
         }
 
