@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 using Xahau.Client;
+using Xahau.Models.Common;
 using Xahau.Protocol;
 using Xahau.Utils;
 
@@ -310,6 +312,10 @@ internal static class TypeRules
     }
 
     /// <summary><c>PayChan.cpp:636-711</c>. CONTENT: the signature, <c>PayChan.cpp:676-704</c>.</summary>
+    /// <remarks>
+    /// Everything that is signed is in the transaction, so the signature is checked in full. Whether the key is the one of the
+    /// channel only the ledger knows.
+    /// </remarks>
     private static void PaymentChannelClaim(TransactionFields tx)
     {
         Positive(tx, "Balance");
@@ -326,6 +332,20 @@ internal static class TypeRules
             if (!tx.Has("PublicKey") || !tx.Has("Balance"))
                 throw tx.Refuse("Signature", "It needs a PublicKey and a Balance.");
             SigningRules.RequirePublicKey(tx, "PublicKey");
+
+            XahauAmount authorized = tx.Json[tx.Has("Amount") ? "Amount" : "Balance"]!.Deserialize<XahauAmount>()!;
+            if (!XahauWallet.IsClaimSignature(
+                tx.Text("PublicKey"), XahauBinary.EncodeForSigningClaim(tx.Text("Channel"), authorized), tx.Text("Signature")))
+            {
+                throw tx.Refuse(
+                    "Signature",
+                    "It is not the signature of this PublicKey for this Channel and Amount, or Balance without an Amount.");
+            }
+        }
+        // PayChan.cpp: Amount is read only next to a Signature, which needs a Balance. Alone it does nothing.
+        else if (tx.Has("Amount") && !tx.Has("Balance"))
+        {
+            throw tx.Refuse("Amount", "Without a Balance nothing is paid. Name the Balance, and sign the claim for the Amount.");
         }
     }
 

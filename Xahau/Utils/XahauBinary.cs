@@ -89,6 +89,14 @@ public static class XahauBinary
     internal static string EncodeForMultiSigning(object transaction, string signer)
         => XahauProtocol.Codec.EncodeForMultiSigning(Outgoing(transaction), signer);
 
+    /// <summary>The bytes that the key of a payment channel signs for a claim, in hex.</summary>
+    /// <param name="channelId">The id of the channel, 64 hex digits.</param>
+    /// <param name="amount">The total of the claim. A negative number of drops has no bytes: the callers refuse it before.</param>
+    internal static string EncodeForSigningClaim(string channelId, XahauAmount amount)
+        => amount.TryGetDrops(out long drops)
+            ? XahauProtocol.Codec.EncodeForSigningClaim(channelId, checked((ulong)drops))
+            : XahauProtocol.Codec.EncodeForSigningClaim(channelId, amount.Value, amount.Currency, amount.Issuer!);
+
     /// <summary>The id of a transaction with these bytes; <c>null</c> when they are not hex.</summary>
     internal static string? TransactionHash(string blob)
         => HexText.Bytes(IdPrefix + blob) is byte[] bytes ? Convert.ToHexString(SHA512.HashData(bytes), 0, 32) : null;

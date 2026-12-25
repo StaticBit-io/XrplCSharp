@@ -1,7 +1,4 @@
-using System;
-
 using Xahau.Models.Common;
-using Xahau.Protocol;
 
 namespace Xahau.Wallet;
 
@@ -37,11 +34,4 @@ public sealed record ChannelClaim
 
     /// <summary>The signature in hex, by the key of the channel.</summary>
     public required string Signature { get; init; }
-
-    /// <summary>The bytes that the key of a channel signs for a claim, in hex.</summary>
-    internal static string Preimage(string channelId, XahauAmount amount)
-        => amount.TryGetDrops(out long drops)
-            // A negative number of drops has no bytes; the callers refuse it before.
-            ? XahauProtocol.Codec.EncodeForSigningClaim(channelId, checked((ulong)drops))
-            : XahauProtocol.Codec.EncodeForSigningClaim(channelId, amount.Value, amount.Currency, amount.Issuer!);
 }

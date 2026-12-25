@@ -38,7 +38,8 @@ namespace Xahau.Wallet;
 /// </para>
 /// <para>
 /// <b>The same key on two networks.</b> The signature of a transaction is good for one network only, because the network is
-/// in it. That of a payment channel claim is not: use different keys for channels on mainnet and testnet.
+/// in it. That of a payment channel claim (<see cref="SignClaim"/>) is not: use different keys for channels on mainnet and
+/// testnet.
 /// </para>
 /// </remarks>
 public sealed class XahauWallet
@@ -187,20 +188,161 @@ public sealed class XahauWallet
         return Finish(whole);
     }
 
-    /// <summary>Not written yet.</summary>
-    public ChannelClaim SignClaim(PayChannelEntry channel, XahauAmount amount) => throw new NotImplementedException();
+    /// <summary>
+    /// Signs a claim on a payment channel: the destination of the channel can then take up to <paramref name="amount"/> out of
+    /// it, in all. It is money given away, and it cannot be taken back other than by closing the channel.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>The amount is a total</b>, from the start of the channel, and not an addition to what was claimed or paid before:
+    /// after a claim for 1, a claim for 3 pays 2 more. Only the largest one counts. Keep the last one you signed, and sign the
+    /// next one as that plus what is now to be paid.
+    /// </para>
+    /// <para>
+    /// <b>The channel is the object of a validated ledger</b>, read by the id that you know is your channel, such as with
+    /// <c>XahauLedgerEntrySelector.Index</c>. The claim is for that id, and the amount is checked against what that object
+    /// says.
+    /// </para>
+    /// <para>
+    /// <b>A claim holds no network id.</b> The same accounts and sequence give the same channel id on mainnet and testnet, and
+    /// a claim of the one is then good on the other. Use different keys for channels on the two networks; the
+    /// <see cref="Network"/> of the wallet cannot protect you here. <see cref="Account"/> plays no part either: the key of the
+    /// channel signs.
+    /// </para>
+    /// </remarks>
+    /// <param name="channel">
+    /// The channel, with its <c>Index</c> or <c>LedgerIndex</c>, <c>Amount</c> and <c>PublicKey</c>, which has to be
+    /// <see cref="PublicKey"/>.
+    /// </param>
+    /// <param name="amount">
+    /// The total, in the currency and of the issuer of the channel; not negative and not above <c>Amount</c> of the channel.
+    /// </param>
+    /// <returns>The claim, to send to the destination.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="channel"/> or <paramref name="amount"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The channel lacks one of the three, its key is another one, or the amount is not one that this channel can pay. The
+    /// message says which. Nothing was signed.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The key has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The signature that the key made does not fit its public key or is not in the form that the node takes.
+    /// </exception>
+    public ChannelClaim SignClaim(PayChannelEntry channel, XahauAmount amount)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        ArgumentNullException.ThrowIfNull(amount);
+        (string id, XahauAmount held, string key) = Parts(channel);
+        if (!string.Equals(key, PublicKey, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "The channel has another PublicKey than the key of this wallet, and the node pays no claim of another key.",
+                nameof(channel));
+        }
+        if (Problem(held, amount) is string problem)
+            throw new ArgumentException(problem, nameof(amount));
 
-    /// <summary>Not written yet.</summary>
-    public static bool VerifyClaim(PayChannelEntry channel, ChannelClaim claim) => throw new NotImplementedException();
+        string signature = Signature(XahauBinary.EncodeForSigningClaim(id, amount));
+        return new ChannelClaim { ChannelId = id, Amount = amount, Signature = signature };
+    }
+
+    /// <summary>
+    /// Whether a claim is one that the key of this channel signed for it, in its currency and within its amount. For the
+    /// destination, before it gives anything in return.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Read the channel yourself</b>, from a validated ledger, by <see cref="ChannelClaim.ChannelId"/>. An object that the
+    /// sender of the claim gave you says whatever he likes.
+    /// </para>
+    /// <para><b><c>true</c> does not say that you will be paid.</b> Before you rely on a claim, look at the channel:</para>
+    /// <list type="bullet">
+    /// <item><description><c>Destination</c> is you, and <c>Account</c> is who you think pays.</description></item>
+    /// <item><description>
+    /// <c>Balance</c>, what was paid already, is below the amount of the claim: you get the difference only. A claim for less
+    /// than one that was used is worth nothing.
+    /// </description></item>
+    /// <item><description>
+    /// <c>Expiration</c> and <c>CancelAfter</c>: after either, the claim pays nothing, although its transaction succeeds.
+    /// </description></item>
+    /// <item><description>
+    /// <c>SettleDelay</c>: the seconds you have when the sender asks to close. With 0 he can take the money back before your
+    /// claim arrives. Watch <c>Expiration</c>, or take each claim at once.
+    /// </description></item>
+    /// <item><description>
+    /// For a token: the transfer fee (<c>TransferRate</c>) is taken from what you claim; a freeze, a ban on rippling or a
+    /// missing authorization by the issuer stops the claim; and without a trust line you need the reserve for one.
+    /// </description></item>
+    /// </list>
+    /// <para>Any of this can change with the next ledger: take a claim that matters to you at once.</para>
+    /// </remarks>
+    /// <param name="channel">
+    /// The channel, with its <c>Index</c> or <c>LedgerIndex</c>, <c>Amount</c> and <c>PublicKey</c>.
+    /// </param>
+    /// <param name="claim">The claim that was received.</param>
+    /// <returns>
+    /// <c>false</c> when the claim is for another channel, another currency or issuer, for a negative amount or more than the
+    /// channel holds, or its signature is not the one of the channel's key in the form that the node takes.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument or a member of the claim is null.</exception>
+    /// <exception cref="ArgumentException">The channel lacks one of the three members, or they are not what a ledger has.</exception>
+    public static bool VerifyClaim(PayChannelEntry channel, ChannelClaim claim)
+    {
+        ArgumentNullException.ThrowIfNull(channel);
+        ArgumentNullException.ThrowIfNull(claim);
+        ArgumentNullException.ThrowIfNull(claim.ChannelId);
+        ArgumentNullException.ThrowIfNull(claim.Amount);
+        ArgumentNullException.ThrowIfNull(claim.Signature);
+        (string id, XahauAmount held, string key) = Parts(channel);
+
+        return string.Equals(id, claim.ChannelId, StringComparison.OrdinalIgnoreCase)
+            && Problem(held, claim.Amount) is null
+            && IsClaimSignature(key, XahauBinary.EncodeForSigningClaim(id, claim.Amount), claim.Signature);
+    }
+
+    /// <summary>Whether a signature over the bytes of a claim is one that the node takes.</summary>
+    internal static bool IsClaimSignature(string publicKey, string preimage, string signature)
+    {
+        if (HexText.Bytes(signature) is not byte[] bytes)
+            return false;
+        try
+        {
+            return CanonicalSignature.Is(publicKey, bytes)
+                && LedgerKey.Verify(publicKey, Convert.FromHexString(preimage), bytes);
+        }
+        catch (ArgumentException)
+        {
+            // Bytes that are no public key, or begin like one and are no point of the curve.
+            return false;
+        }
+    }
+
+    private static (string Id, XahauAmount Amount, string PublicKey) Parts(PayChannelEntry channel)
+    {
+        string? id = channel.Id;
+        if (id is null || id.Length != 64 || HexText.Bytes(id) is null)
+            throw new ArgumentException("The channel has no id of 64 hex digits.", nameof(channel));
+        if (channel.Amount is null || channel.PublicKey is null)
+            throw new ArgumentException("The channel lacks its Amount or its PublicKey.", nameof(channel));
+        return (id, channel.Amount, channel.PublicKey);
+    }
+
+    /// <summary>Why a channel cannot pay a total, or null when it can.</summary>
+    private static string? Problem(XahauAmount held, XahauAmount claimed)
+    {
+        if (!claimed.IsSameAsset(held))
+            return $"The claim is for {claimed}, and the channel holds {held}: the currency and the issuer have to be the same.";
+        if (claimed.IsNegative)
+            return "The amount of a claim is not negative.";
+        return claimed.IsAbove(held) ? $"The claim is for {claimed}, and the channel holds {held}." : null;
+    }
 
     /// <summary>Applies the rules that <see cref="Sign(IXahauTransaction)"/> has for the transaction, without a key.</summary>
     /// <remarks>
     /// For telling a user of a mistake early. <c>NetworkID</c>, <c>Sequence</c>, <c>LastLedgerSequence</c> and <c>Fee</c>, which
     /// autofill fills in, may be missing; what is there is checked. The first problem is reported. That a transaction passes does
     /// not mean that it will succeed. Not covered: what only the ledger knows, such as the balance; whether a key can sign for the
-    /// account; and content that the library does not look at yet, which is the code of a hook, the proof of an <c>Import</c>, the
-    /// document of an <c>AppLoader</c>, the condition of an escrow and the signature of a channel claim. The size is checked with
-    /// room for one signature.
+    /// account; and content that the library does not look at yet, which is the code of a hook, the proof of an <c>Import</c> and
+    /// the document of an <c>AppLoader</c>. The size is checked with room for one signature.
     /// </remarks>
     /// <param name="transaction">The transaction, without a signature.</param>
     /// <param name="network">The network it is for.</param>
