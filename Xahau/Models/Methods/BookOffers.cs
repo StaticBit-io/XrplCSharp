@@ -134,8 +134,8 @@ public sealed class BookOffer : XahauListEntry
     public string? Quality { get; init; }
 
     /// <summary>
-    /// What the owner has of what the offer gives, in drops or units of the token; for XAH what is free of the reserve,
-    /// for a frozen token 0. Only on the first offer of each owner in the answer. The issuer of the token is given the
+    /// What the owner can spend of what the offer gives, in drops or units of the token: for XAH what is above the
+    /// reserve, for a token what is not locked, and 0 when it is frozen. Only on the first offer of each owner in the answer. The issuer of the token is given the
     /// amount of the offer here.
     /// </summary>
     [JsonPropertyName("owner_funds")]
@@ -156,11 +156,11 @@ public sealed class BookOffer : XahauListEntry
     /// (<see cref="XahauListEntry.DecodeError"/>), because a missing funded amount would then look like a full one.
     /// </summary>
     [JsonIgnore]
-    public XahauAmount? FundedTakerGets => IsFundedInPart ? TakerGetsFunded : TakerGets;
+    public XahauAmount? FundedTakerGets => DecodeError is not null ? null : IsFundedInPart ? TakerGetsFunded : TakerGets;
 
     /// <summary>What <see cref="FundedTakerGets"/> costs, under the same rules.</summary>
     [JsonIgnore]
-    public XahauAmount? FundedTakerPays => IsFundedInPart ? TakerPaysFunded : TakerPays;
+    public XahauAmount? FundedTakerPays => DecodeError is not null ? null : IsFundedInPart ? TakerPaysFunded : TakerPays;
 
     /// <summary>
     /// Whether nothing can be bought from the offer: one of the funded amounts is zero. A dust balance can leave

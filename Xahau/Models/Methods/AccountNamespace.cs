@@ -38,7 +38,7 @@ public sealed class AccountNamespaceRequest : XahauPagedRequest<AccountNamespace
 
     internal override void Check(AccountNamespaceResponse page)
     {
-        if (page.MarkerNotFound && page.Marker is not null)
+        if (page.MarkerNotFound)
         {
             throw new XrplException(
                 "The node does not find the marker of 'account_namespace' in the namespace, so what was read is not the "

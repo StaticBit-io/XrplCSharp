@@ -260,6 +260,7 @@ namespace Xahau.Tests.Integration
             PathFindResponse closed = (await CallAsync<PathFindResponse>(client, new PathFindCloseRequest())).Result;
 
             Assert.AreEqual(sender.Address, created.SourceAccount);
+            Assert.AreEqual(XahauAmount.Native(2_000_000), created.Alternatives!.Single().SourceAmount);
             Assert.AreEqual(receiver.Address, status.DestinationAccount);
             Assert.AreEqual(true, closed.Closed);
             XahauNodeException gone = await Assert.ThrowsExactlyAsync<XahauNodeException>(
@@ -270,8 +271,18 @@ namespace Xahau.Tests.Integration
         /// <summary>A sender with XAH, a receiver with a line for USD, and an offer that sells USD for XAH one for one.</summary>
         private static async Task<(TestAccount Sender, TestAccount Receiver, TestAccount Issuer)> MarketAsync()
         {
-            (TestAccount issuer, TestAccount maker) = await IssuedAsync();
-            TestAccount[] accounts = await Task.WhenAll(XahauStand.FundAsync(50_000_000), XahauStand.FundAsync(50_000_000));
+            TestAccount[] accounts = await Task.WhenAll(
+                XahauStand.FundAsync(50_000_000), XahauStand.FundAsync(50_000_000),
+                XahauStand.FundAsync(50_000_000), XahauStand.FundAsync(50_000_000));
+            (TestAccount issuer, TestAccount maker) = (accounts[2], accounts[3]);
+            // DefaultRipple, before any line: without it a payment cannot go from an order book on to the receiver.
+            await SubmitAsync(issuer, "AccountSet", new JsonObject { ["SetFlag"] = 8 });
+            await SubmitAsync(maker, "TrustSet", new JsonObject { ["LimitAmount"] = Issued("100", issuer) });
+            await SubmitAsync(issuer, "Payment", new JsonObject
+            {
+                ["Destination"] = maker.Address,
+                ["Amount"] = Issued("10", issuer),
+            });
             await SubmitAsync(accounts[1], "TrustSet", new JsonObject { ["LimitAmount"] = Issued("100", issuer) });
             await SubmitAsync(maker, "OfferCreate", new JsonObject
             {
