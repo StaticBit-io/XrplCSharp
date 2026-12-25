@@ -129,9 +129,6 @@ public static class XahauAutofill
     private static async Task<XahauFilledFields> FillAsync(
         IXahauClient client, JsonObject json, AutofillOptions options, CancellationToken cancellationToken)
     {
-        await Task.CompletedTask.ConfigureAwait(false);
-        if (json is not null)
-            throw new NotImplementedException();
         bool needsSequence = !json.ContainsKey("Sequence");
         bool needsLastLedger = !json.ContainsKey("LastLedgerSequence");
         bool needsFee = !json.ContainsKey("Fee");
