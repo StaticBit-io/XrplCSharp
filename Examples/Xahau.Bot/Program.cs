@@ -25,11 +25,11 @@ const string Usage = """
       --state <dir>        where the last handled ledger is kept (default: a folder of the user)
       --from <ledger>      first ledger to look at, when nothing is kept yet (default: from now on)
       --max <n>            stop after n payments are recorded
-  --min <XAH>          record only payments of XAH of at least this much (default: every payment)
+      --min <XAH>          record only payments of XAH of at least this much (default: every payment)
       --max-fee <drops>    the most that one Invoke may cost (default 100000)
 
     'install' puts the hook on the account of the seed it is given, once, before the bot runs. It asks first, and it does
-not work on the main network: the hook is a test hook.
+    not work on the main network: the hook is a test hook.
     The seed comes from XAHAU_SEED, or is asked for without being shown. Never from the command line.
     One bot, one key, one process. The first Ctrl+C finishes the transaction in flight and stops.
     Exit code: 0 stopped, 1 something needs a person, 2 it did not start.
