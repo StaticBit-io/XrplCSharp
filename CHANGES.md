@@ -9,6 +9,7 @@
 * A close after which the client does not reconnect (codes 1002, 1003, 1007 and 1010) also ends a reconnect that is still running. The client used to announce `ClosedPermanently` and dial again. `Connect()` starts again
 * Callers of `AwaitConnection` are ended with an exception when the client stops for good (`ClosedPermanently`, `ReconnectExhausted`). They used to wait until the next `Connect()`, `ChangeServer` or `Disconnect()`
 * `LedgerConnection.CoreAdmitSessionAsync`, `CoreAdmissionTimeout`, `CoreSendAsync(sessionId, create)`, `CoreGetAdminCredentials`, `SessionAdmission`, `ISessionRequests`, `SessionRejectedException` (new, for client libraries): a session can be checked before anything else is sent on it. `Connection` admits every session at once
+* `LedgerConnection.CoreIsAdmitted`, `CoreIgnoresFramesBeforeAdmission`, `CoreIgnoredFrames` (new, for client libraries): whether the present session is open and admitted; what a node sends before its session is admitted is dropped
 * `ConnectionStopReason.Rejected`, `ConnectionWaitOutcome.Rejected` (new, last members). `XrplClient` does not report them
 * `Xrpl.BinaryCodec`: the exponent of an issued value (`15e-1`) and negative `Int32` and `Int64` values are read and written the same in every culture. In cultures with another minus sign, such as `ar-SA`, encoding threw and `Int64Type.ToJson` gave another text
 * `XrplWallet.FromMnemonic` with `rfc1751`: words in lower case are found in Turkish cultures too

@@ -32,6 +32,9 @@ internal static class Secrets
 
     private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    /// <summary>Whether a member of this name holds a secret.</summary>
+    internal static bool IsName(string name) => Names.Contains(name);
+
     /// <summary>Copies a JSON value with every secret in it, at any depth, replaced.</summary>
     /// <exception cref="JsonException">It is not one JSON value.</exception>
     internal static byte[] Mask(ReadOnlySpan<byte> json)

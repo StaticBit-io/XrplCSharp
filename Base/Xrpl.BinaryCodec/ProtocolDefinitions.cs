@@ -136,7 +136,8 @@ namespace Xrpl.BinaryCodec
         /// <item><description>an amount in the native currency given as an object without an issuer;</description></item>
         /// <item><description>a native amount or issue that names the zero account as its issuer, and an issued one that
         /// names no issuer;</description></item>
-        /// <item><description>an amount whose <see cref="Amount.Value"/> was replaced by one of another kind;</description></item>
+        /// <item><description>an amount whose <see cref="Amount.Value"/> was replaced by one of another kind, or an issued
+        /// one whose issuer was made the zero account by changing its bytes;</description></item>
         /// <item><description>a currency whose bytes were changed.</description></item>
         /// </list>
         /// The other way round, this set refuses an empty string in a <c>Currency</c> field, where a parsed set reads the
