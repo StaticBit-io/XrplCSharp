@@ -292,11 +292,11 @@ namespace Xahau.Tests
         [DataRow(6_999_999ul, 6_999_999ul)]
         public async Task TestUSetHook_MayCostWhatItsCodeCosts(ulong? given, ulong limit)
         {
-            string hooks = $$"""
-                "Hooks":[{"Hook":{"CreateCode":"{{new string('A', 2 * 6000)}}","HookOn":"{{WalletTransactions.Mask}}",
-                "HookNamespace":"{{WalletTransactions.Hash}}","HookApiVersion":0}},{"Hook":{}},
-                {"Hook":{"CreateCode":"{{new string('B', 2 * 4000)}}","HookOn":"{{WalletTransactions.Mask}}",
-                "HookNamespace":"{{WalletTransactions.Hash}}","HookApiVersion":0}}]
+            string hooks = $$$"""
+                "Hooks":[{"Hook":{"CreateCode":"{{{new string('A', 2 * 6000)}}}","HookOn":"{{{WalletTransactions.Mask}}}",
+                "HookNamespace":"{{{WalletTransactions.Hash}}}","HookApiVersion":0}},{"Hook":{}},
+                {"Hook":{"CreateCode":"{{{new string('B', 2 * 4000)}}}","HookOn":"{{{WalletTransactions.Mask}}}",
+                "HookNamespace":"{{{WalletTransactions.Hash}}}","HookApiVersion":0}}]
                 """;
             await using Setup atLimit = await Setup.CreateAsync(openLedgerFee: $"{limit}");
             await using Setup above = await Setup.CreateAsync(openLedgerFee: $"{limit + 1}");
