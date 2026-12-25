@@ -13,12 +13,14 @@ namespace Xahau.Hooks;
 /// <para>
 /// <b>The bits are the wrong way round, and one is the other way round again.</b> A <b>zero</b> bit puts a type into the set;
 /// bit 22, <c>SetHook</c>, does so with a one (<c>canHookTT</c>, <c>applyHook.cpp:796-805</c> of <c>xahaud</c>). So 64 zeros
-/// mean every type but <c>SetHook</c>. Make a mask from the names of the types, with <see cref="RunOn"/> or
-/// <see cref="MayEmit"/>, and ask <see cref="Triggers"/>; never write the digits by hand.
+/// mean every type but <c>SetHook</c>. Make a mask from the names of the types and ask <see cref="Triggers"/>; never write
+/// the digits by hand.
 /// </para>
 /// <para>
-/// A type that the network gets later has a zero bit in a mask that was made now, as in every mask that has no one there.
-/// <see cref="RunOn"/> and <see cref="MayEmit"/> set the bit of every number that is not named, so such a type stays out.
+/// <b>Types that the network gets later</b> make the difference between the two ways. <see cref="RunOn"/> and
+/// <see cref="MayEmit"/> name what is in the set: they set the bit of every other number, so such a type stays out.
+/// <see cref="RunOnAllExcept"/> and <see cref="MayEmitAllExcept"/> name what is not: every other number has a zero bit, so
+/// such a type is in.
 /// </para>
 /// </remarks>
 public sealed class HookMask : IEquatable<HookMask>
@@ -59,6 +61,74 @@ public sealed class HookMask : IEquatable<HookMask>
         }
         return new HookMask(bits);
     }
+
+    /// <summary>
+    /// The mask of a hook that runs on every type but these, also on the types that the network gets after this library was
+    /// made. <see cref="XahauTransactionType.SetHook"/> has to be one of them.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>This is the mask of a guard.</b> A hook that is to stop money or anything else from leaving has to see every type
+    /// that can do it. With <see cref="RunOn"/> and a list of the types of today, a type that the network adds later passes
+    /// it by, although nobody decided that.
+    /// </para>
+    /// <para>
+    /// <b>The other side of it:</b> the hook then runs on types that its code does not know. A hook that refuses what it does
+    /// not recognise refuses such a type, which is safe and can block what you wanted to do; one that accepts it lets it
+    /// through. Read the code for which of the two it is.
+    /// </para>
+    /// <para>
+    /// <b>Why <c>SetHook</c> is named in the call.</b> A hook that runs on it can lock the account, see <see cref="RunOn"/>.
+    /// The mask leaves it out, and the call says so: <c>RunOnAllExcept(XahauTransactionType.SetHook)</c>. A hook that is to
+    /// run on <c>SetHook</c> too cannot be made with this method.
+    /// </para>
+    /// </remarks>
+    /// <param name="types">The types it does not run on, <see cref="XahauTransactionType.SetHook"/> among them.</param>
+    /// <returns>The mask.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="types"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <c>SetHook</c> is not among them, or a type is <see cref="XahauTransactionType.Unknown"/> or no type at all.
+    /// </exception>
+    public static HookMask RunOnAllExcept(params XahauTransactionType[] types)
+    {
+        ArgumentNullException.ThrowIfNull(types);
+        if (Array.IndexOf(types, XahauTransactionType.SetHook) < 0)
+        {
+            throw new ArgumentException(
+                "SetHook has to be among the types that are left out: a hook that runs on it can refuse its own removal.",
+                nameof(types));
+        }
+
+        // All zeros: every number is in but SetHook, whose bit says the opposite.
+        byte[] bits = new byte[Length];
+        foreach (XahauTransactionType type in types)
+        {
+            Require(type, nameof(types));
+            if (type == XahauTransactionType.SetHook)
+                continue;
+            (int index, byte bit) = Place(type);
+            bits[index] |= bit;
+        }
+        return new HookMask(bits);
+    }
+
+    /// <summary>
+    /// The mask for <c>HookCanEmit</c> of a hook that may emit every type but these, also those the network gets later. It is
+    /// the encoding of <see cref="RunOnAllExcept"/>, and <see cref="XahauTransactionType.SetHook"/> has to be among the types
+    /// here too.
+    /// </summary>
+    /// <remarks>
+    /// Without a <c>HookCanEmit</c> a hook may emit <c>SetHook</c> and so change the hooks of the account;
+    /// <c>MayEmitAllExcept(XahauTransactionType.SetHook)</c> takes that away and nothing else. To allow a few types only, use
+    /// <see cref="MayEmit"/>: it also keeps out what the network adds later.
+    /// </remarks>
+    /// <param name="types">The types it may not emit, <c>SetHook</c> among them.</param>
+    /// <returns>The mask.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="types"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <c>SetHook</c> is not among them, or a type is <see cref="XahauTransactionType.Unknown"/> or no type at all.
+    /// </exception>
+    public static HookMask MayEmitAllExcept(params XahauTransactionType[] types) => RunOnAllExcept(types);
 
     /// <summary>
     /// The mask for <c>HookCanEmit</c>: the hook may emit these types and no other. It is the same encoding as
