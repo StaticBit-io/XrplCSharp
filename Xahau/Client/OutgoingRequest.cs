@@ -29,8 +29,6 @@ internal static class OutgoingRequest
         }
 
         CheckAddresses(request, network);
-        if (command == "simulate")
-            CheckUnsigned(request);
         return command;
     }
 

@@ -156,11 +156,11 @@ public sealed class BookOffer : XahauListEntry
     /// (<see cref="XahauListEntry.DecodeError"/>), because a missing funded amount would then look like a full one.
     /// </summary>
     [JsonIgnore]
-    public XahauAmount? FundedTakerGets => DecodeError is not null ? null : IsFundedInPart ? TakerGetsFunded : TakerGets;
+    public XahauAmount? FundedTakerGets => IsFundedInPart ? TakerGetsFunded : TakerGets;
 
     /// <summary>What <see cref="FundedTakerGets"/> costs, under the same rules.</summary>
     [JsonIgnore]
-    public XahauAmount? FundedTakerPays => DecodeError is not null ? null : IsFundedInPart ? TakerPaysFunded : TakerPays;
+    public XahauAmount? FundedTakerPays => IsFundedInPart ? TakerPaysFunded : TakerPays;
 
     /// <summary>
     /// Whether nothing can be bought from the offer: one of the funded amounts is zero. A dust balance can leave
