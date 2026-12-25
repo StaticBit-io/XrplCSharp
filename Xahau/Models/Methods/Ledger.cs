@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
+using Xahau.Json;
 using Xahau.Models.Common;
 using Xahau.Models.Ledger;
 using Xahau.Models.Transactions;
@@ -14,6 +16,11 @@ namespace Xahau.Models.Methods;
 /// <c>ledger</c>: a ledger and, when asked for, its contents. The answer is a <see cref="LedgerResponse"/>. Without
 /// <see cref="XahauLedgerRequest.Ledger"/> the node gives the headers of the closed and the open ledger.
 /// </summary>
+/// <remarks>
+/// <b>Name a ledger to get its contents.</b> Without one a node ignores <see cref="Transactions"/>, <see cref="Expand"/>,
+/// <see cref="Binary"/> and <see cref="Queue"/> without an error. A gateway can behave otherwise: the public address of the
+/// main network answered such a request with the validated ledger and its transactions.
+/// </remarks>
 public sealed class LedgerRequest : XahauLedgerRequest
 {
     /// <summary>Creates the request.</summary>
@@ -46,9 +53,13 @@ public sealed class LedgerRequest : XahauLedgerRequest
     [JsonPropertyName("queue")]
     public bool? Queue { get; set; }
 
-    /// <summary>With <see cref="Accounts"/>, only objects of this type.</summary>
-    [JsonPropertyName("type")]
+    /// <summary>With <see cref="Accounts"/>, only objects of this type, named as in <see cref="XahauLedgerEntryType"/> or as the node does.</summary>
+    [JsonIgnore]
     public string? Type { get; set; }
+
+    [JsonInclude]
+    [JsonPropertyName("type")]
+    internal string? TypeMember => XahauTypeFilter.Sent(Type);
 }
 
 /// <summary>The answer to <c>ledger</c>.</summary>
@@ -222,7 +233,17 @@ public sealed class LedgerQueueEntry
     /// <summary>The transaction; <c>null</c> when the node sent none.</summary>
     [JsonIgnore]
     public XahauTransactionResponse? Transaction
-        => Version1 ?? Version2 ?? (Blob is null ? null : XahauBinary.ReadTransaction(Blob));
+        => Version1 ?? WithHash(Version2) ?? (Blob is null ? null : XahauBinary.ReadTransaction(Blob));
+
+    /// <summary>Version 2 gives the hash beside the transaction; the other forms give it inside.</summary>
+    private XahauTransactionResponse? WithHash(XahauTransactionResponse? transaction)
+    {
+        if (transaction is not { Hash: null, Raw: JsonElement { ValueKind: JsonValueKind.Object } fields } || Hash is null)
+            return transaction;
+        JsonObject whole = JsonObject.Create(fields)!;
+        whole["hash"] = Hash;
+        return whole.Deserialize<XahauTransactionResponse>(XahauJsonOptions.Default);
+    }
 }
 
 /// <summary><c>ledger_closed</c>: the last closed ledger. The answer is a <see cref="LedgerClosedResponse"/>.</summary>
@@ -281,10 +302,15 @@ public sealed class LedgerDataRequest : XahauPagedRequest<LedgerDataResponse>
     public bool? Binary { get; set; }
 
     /// <summary>
-    /// Only objects of this type. The node filters what it has looked at, so pages can be empty and there are many of them.
+    /// Only objects of this type, named as in <see cref="XahauLedgerEntryType"/> or as the node does. The node filters what
+    /// it has looked at, so pages can be empty and there are many of them.
     /// </summary>
-    [JsonPropertyName("type")]
+    [JsonIgnore]
     public string? Type { get; set; }
+
+    [JsonInclude]
+    [JsonPropertyName("type")]
+    internal string? TypeMember => XahauTypeFilter.Sent(Type);
 }
 
 /// <summary>A page of <c>ledger_data</c>.</summary>

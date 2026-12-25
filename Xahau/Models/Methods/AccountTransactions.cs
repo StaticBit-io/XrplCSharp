@@ -15,12 +15,21 @@ namespace Xahau.Models.Methods;
 /// <see cref="AccountTransactionsResponse"/>.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The range is <see cref="LedgerIndexMin"/> to <see cref="LedgerIndexMax"/>, or one ledger in
 /// <see cref="XahauLedgerRequest.Ledger"/>, not both; without either it is all the history the node has. A node of version
-/// 2 of the API refuses a bound outside that history.
+/// 2 of the API refuses a bound outside that history, and version 1 moves it inside without saying so.
+/// </para>
+/// <para>
+/// A walk over the pages keeps the range of its first page. A node that deletes old history can have dropped its first
+/// ledger before the walk ends; version 2 then answers <c>lgrIdxMalformed</c>, and a page with other bounds is an error
+/// of the walk.
+/// </para>
 /// </remarks>
 public sealed class AccountTransactionsRequest : XahauPagedRequest<AccountTransactionsResponse>
 {
+    private bool _pinned;
+
     /// <summary>Creates the request.</summary>
     public AccountTransactionsRequest()
         : base("account_tx")
@@ -50,8 +59,16 @@ public sealed class AccountTransactionsRequest : XahauPagedRequest<AccountTransa
     internal override void Complete(JsonObject json, XahauNetwork network) => XahauAccounts.Classic(json, network, "account");
 
     // No ledger is put in: without one the node reads its whole history, which the range of the first page then fixes.
-    internal override void BeginPages()
+    internal override void BeginPages() => _pinned = false;
+
+    internal override void CheckPage(AccountTransactionsResponse page)
     {
+        if (_pinned && (page.LedgerIndexMin != LedgerIndexMin || page.LedgerIndexMax != LedgerIndexMax))
+        {
+            throw new XrplException(
+                $"The node searched ledgers {page.LedgerIndexMin} to {page.LedgerIndexMax} for a walk of {LedgerIndexMin} to "
+                + $"{LedgerIndexMax}: it has lost history, and what was read is not all of it.");
+        }
     }
 
     internal override void Pin(AccountTransactionsResponse first)
@@ -61,6 +78,7 @@ public sealed class AccountTransactionsRequest : XahauPagedRequest<AccountTransa
         Ledger = null;
         LedgerIndexMin = min;
         LedgerIndexMax = max;
+        _pinned = true;
     }
 }
 

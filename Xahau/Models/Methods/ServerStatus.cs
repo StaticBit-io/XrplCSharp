@@ -177,19 +177,31 @@ public abstract class XahauServerStatus
     [JsonPropertyName("load_factor")]
     public double? LoadFactor { get; init; }
 
-    /// <summary>The part of <see cref="LoadFactor"/> from the load of the servers.</summary>
+    /// <summary>
+    /// The factor from the load of the servers, in the unit of <see cref="LoadFactor"/>, which is this one or that of the
+    /// fee, whichever is larger. <c>server_info</c> gives it only when the two differ.
+    /// </summary>
     [JsonPropertyName("load_factor_server")]
     public double? LoadFactorServer { get; init; }
 
-    /// <summary>The level of the fee that gets into the open ledger.</summary>
+    /// <summary>
+    /// What the open ledger asks because it is full. <c>server_info</c> gives a multiple of the cheapest fee, and only
+    /// while it is raised; <c>server_state</c> gives a fee level, to be divided by <c>load_factor_fee_reference</c>.
+    /// </summary>
     [JsonPropertyName("load_factor_fee_escalation")]
     public double? LoadFactorFeeEscalation { get; init; }
 
-    /// <summary>The level of the fee that gets into the queue.</summary>
+    /// <summary>
+    /// What it takes to get into the queue. <c>server_info</c> gives a multiple of the cheapest fee, and only while it is
+    /// raised; <c>server_state</c> gives a fee level, to be divided by <c>load_factor_fee_reference</c>.
+    /// </summary>
     [JsonPropertyName("load_factor_fee_queue")]
     public double? LoadFactorFeeQueue { get; init; }
 
-    /// <summary>The newest validated ledger's index, or <c>none</c>, when it differs from the one above.</summary>
+    /// <summary>
+    /// The index of the last ledger the node has published to subscribers, or <c>none</c> when there is none yet. Left out
+    /// while it is the ledger of <c>validated_ledger</c> or <c>closed_ledger</c>.
+    /// </summary>
     [JsonPropertyName("published_ledger")]
     [JsonConverter(typeof(ScalarTextConverter))]
     public string? PublishedLedger { get; init; }
@@ -247,15 +259,15 @@ public sealed class XahauServerInfo : XahauServerStatus
     [JsonPropertyName("closed_ledger")]
     public XahauServerInfoLedger? ClosedLedger { get; init; }
 
-    /// <summary>The local, remote and cluster parts of the load factor. Administrators only.</summary>
+    /// <summary>The multiple from the load of this server. Administrators only, and only while raised.</summary>
     [JsonPropertyName("load_factor_local")]
     public double? LoadFactorLocal { get; init; }
 
-    /// <summary>The part of the load factor from the network.</summary>
+    /// <summary>The multiple that other servers report. Administrators only, and only while raised.</summary>
     [JsonPropertyName("load_factor_net")]
     public double? LoadFactorNet { get; init; }
 
-    /// <summary>The part of the load factor from the cluster.</summary>
+    /// <summary>The multiple of the cluster of the node. Administrators only, and only while raised.</summary>
     [JsonPropertyName("load_factor_cluster")]
     public double? LoadFactorCluster { get; init; }
 }
@@ -319,8 +331,12 @@ public sealed class XahauServerInfoLedger
     [JsonPropertyName("reserve_inc_native")]
     public decimal? ReserveIncrementNative { get; init; }
 
-    /// <summary>The offset of the clock in seconds, when it is a minute or more.</summary>
+    /// <summary>
+    /// The offset of the clock in seconds, negative or positive, given when it is a minute or more. The node writes a
+    /// negative one as a large unsigned number; it is read back as signed.
+    /// </summary>
     [JsonPropertyName("close_time_offset")]
+    [JsonConverter(typeof(SignedOffsetConverter))]
     public long? CloseTimeOffset { get; init; }
 }
 

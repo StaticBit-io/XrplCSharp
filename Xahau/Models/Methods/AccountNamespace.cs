@@ -36,7 +36,7 @@ public sealed class AccountNamespaceRequest : XahauPagedRequest<AccountNamespace
 
     internal override void Complete(JsonObject json, XahauNetwork network) => XahauAccounts.Classic(json, network, "account");
 
-    internal override void Check(AccountNamespaceResponse page)
+    internal override void CheckPage(AccountNamespaceResponse page)
     {
         if (page.MarkerNotFound)
         {

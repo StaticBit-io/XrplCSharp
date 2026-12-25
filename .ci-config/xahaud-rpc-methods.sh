@@ -38,7 +38,10 @@ registered=$(awk '
 
   line ~ /^Handler const handlerArray[[][]][{][ \t]*$/ { tables++; inside = 1; next }
   # Another array would be a second place where methods are registered.
-  line ~ /Handler const [A-Za-z0-9_]+[ \t]*[[]/ { fail("unrecognized array of handlers: " $0) }
+  line ~ /(^|[^A-Za-z0-9_])(const[ \t]+)?Handler([ \t]+const)?[ \t]+[A-Za-z0-9_]+[ \t]*[[]/ ||
+  line ~ /(array|vector|initializer_list)<[ \t]*(const[ \t]+)?([A-Za-z0-9_]+::)*Handler[ \t]*(const[ \t]*)?[,>]/ {
+    fail("unrecognized array of handlers: " $0)
+  }
   inside && line ~ /^[}];[ \t]*$/ { inside = 0; closed++; next }
   inside { table = table " " line; next }
 

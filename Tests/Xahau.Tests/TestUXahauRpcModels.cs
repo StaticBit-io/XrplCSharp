@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -235,6 +236,93 @@ namespace Xahau.Tests
                 """{"transactions":[{"tx_blob":"12","ledger_index":3},5]}""");
             Assert.AreEqual(2, history.Transactions!.Count);
             Assert.IsTrue(history.Transactions.All(tx => tx is XahauTransactionUnknown));
+        }
+
+        [TestMethod]
+        public void TestUOneAmendment_KeepsTheMajorityBesideIt()
+        {
+            // The shape of Feature1.cpp for one amendment that has a majority: the time is next to the entry.
+            const string Json = """{"AB":{"enabled":false,"name":"Some","supported":true},"majority":800000000}""";
+            List<string> unknown = new();
+
+            ServerFeaturesResponse strict =
+                JsonSerializer.Deserialize<ServerFeaturesResponse>(Json, XahauJsonOptions.CreateStrict(unknown))!;
+
+            Assert.AreEqual(0, unknown.Count, string.Join("\n", unknown));
+            XahauAmendment amendment = strict.Features.Single().Value;
+            Assert.AreEqual(800000000u, amendment.Majority);
+            Assert.AreEqual("Some", amendment.Name);
+        }
+
+        [TestMethod]
+        [DataRow(4294967236L, -60L)]
+        [DataRow(75L, 75L)]
+        public void TestUCloseTimeOffset_IsReadAsSigned(long sent, long expected)
+        {
+            // NetworkOPs.cpp casts the offset to an unsigned 32-bit number.
+            ServerInfoResponse info = XahauRead<ServerInfoResponse>(
+                """{"info":{"validated_ledger":{"close_time_offset":SENT}}}"""
+                    .Replace("SENT", sent.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+
+            Assert.AreEqual(expected, info.Info!.ValidatedLedger!.CloseTimeOffset);
+        }
+
+        [TestMethod]
+        [DataRow("Hook", "hook")]
+        [DataRow("hook", "hook")]
+        [DataRow("HOOK", "hook")]
+        [DataRow("RippleState", "state")]
+        [DataRow("state", "state")]
+        [DataRow("PayChannel", "payment_channel")]
+        [DataRow("Payment_Channel", "payment_channel")]
+        [DataRow("URIToken", "uri_token")]
+        [DataRow("uri_token", "uri_token")]
+        [DataRow("AccountRoot", "account")]
+        [DataRow("something_new", "something_new")]
+        public void TestUTypeFilter_IsSentUnderTheNameOfTheNode(string given, string sent)
+        {
+            foreach (XahauApiRequest request in new XahauApiRequest[]
+            {
+                new AccountObjectsRequest { Type = given },
+                new LedgerDataRequest { Type = given },
+                new LedgerRequest { Type = given },
+            })
+            {
+                Assert.AreEqual(sent, Written(request, XahauNetwork.Mainnet)["type"]!.GetValue<string>(), request.Command);
+            }
+        }
+
+        [TestMethod]
+        public void TestUDeletionBlockersOfAnUnknownType_AreRefused()
+        {
+            // The node answers an empty list, which reads as "nothing blocks the deletion".
+            Assert.ThrowsExactly<ArgumentException>(() => Written(
+                new AccountObjectsRequest { Type = "hooks", DeletionBlockersOnly = true }, XahauNetwork.Mainnet));
+        }
+
+        [TestMethod]
+        public void TestUAQueuedTransaction_HasTheHashOfItsEntry()
+        {
+            string hash = new('A', 64);
+            JsonObject queued = new()
+            {
+                ["hash"] = hash,
+                ["tx_json"] = new JsonObject
+                {
+                    ["TransactionType"] = "AccountSet",
+                    ["Account"] = Genesis,
+                    ["Fee"] = "10",
+                    ["Sequence"] = 1,
+                    ["SigningPubKey"] = "",
+                },
+            };
+            LedgerResponse ledger = XahauRead<LedgerResponse>(
+                new JsonObject { ["queue_data"] = new JsonArray(queued) }.ToJsonString());
+
+            XahauTransactionResponse transaction = ledger.QueueData!.Single().Transaction!;
+
+            Assert.AreEqual(hash, transaction.Hash);
+            Assert.AreEqual(Genesis, transaction.Account);
         }
 
         [TestMethod]

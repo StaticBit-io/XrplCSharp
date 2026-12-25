@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using Xahau.Json;
@@ -75,11 +76,13 @@ public sealed class XahauAmendment
 }
 
 /// <summary>
-/// All amendments come as <c>{"features": {id: ...}}</c>, a single one as <c>{id: ...}</c> with no member around it.
+/// All amendments come as <c>{"features": {id: ...}}</c>, a single one as <c>{id: ...}</c> with no member around it,
+/// and with its <c>majority</c> beside it and not inside (<c>Feature1.cpp</c>).
 /// </summary>
 internal sealed class ServerFeaturesConverter : JsonConverter<ServerFeaturesResponse>, IStrictShape
 {
     private const string All = "features";
+    private const string Majority = "majority";
 
     public void Walk(JsonElement element, string path, UnknownMemberWalker walker)
     {
@@ -99,7 +102,7 @@ internal sealed class ServerFeaturesConverter : JsonConverter<ServerFeaturesResp
         {
             if (amendment.Value.ValueKind == JsonValueKind.Object)
                 walker.Walk(amendment.Value, typeof(XahauAmendment), path.Length == 0 ? amendment.Name : $"{path}.{amendment.Name}");
-            else
+            else if (amendment.Name != Majority || amendment.Value.ValueKind != JsonValueKind.Number)
                 walker.Unknown(path, amendment.Name);
         }
     }
@@ -109,13 +112,20 @@ internal sealed class ServerFeaturesConverter : JsonConverter<ServerFeaturesResp
         JsonElement result = JsonElement.ParseValue(ref reader);
         if (result.ValueKind != JsonValueKind.Object)
             throw new JsonException("The amendments are an object.");
+        JsonElement? majority = null;
         if (result.TryGetProperty(All, out JsonElement list))
             result = list;
+        else if (result.TryGetProperty(Majority, out JsonElement time) && time.ValueKind == JsonValueKind.Number)
+            majority = time;
         Dictionary<string, XahauAmendment> features = new(StringComparer.Ordinal);
         foreach (JsonProperty amendment in result.EnumerateObject())
         {
-            if (amendment.Value.ValueKind == JsonValueKind.Object)
-                features[amendment.Name] = amendment.Value.Deserialize<XahauAmendment>(options)!;
+            if (amendment.Value.ValueKind != JsonValueKind.Object)
+                continue;
+            JsonObject entry = JsonObject.Create(amendment.Value)!;
+            if (majority is JsonElement since)
+                entry[Majority] = JsonValue.Create(since);
+            features[amendment.Name] = entry.Deserialize<XahauAmendment>(options)!;
         }
         return new ServerFeaturesResponse { Features = features };
     }

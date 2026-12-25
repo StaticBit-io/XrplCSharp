@@ -34,7 +34,10 @@ public abstract class XahauPagedRequest<TResponse> : XahauLedgerRequest
     {
     }
 
-    /// <summary>The most entries of a page. The node has a lower and an upper bound of its own.</summary>
+    /// <summary>
+    /// How much one page may cover. A node has bounds of its own for each method, which do not bind an administrator, and
+    /// several methods count what they look at and not what they return, so that a page can have fewer entries, or none.
+    /// </summary>
     [JsonPropertyName("limit")]
     public uint? Limit { get; set; }
 
@@ -51,8 +54,8 @@ public abstract class XahauPagedRequest<TResponse> : XahauLedgerRequest
         Ledger ??= XahauLedgerSpecifier.Validated;
     }
 
-    /// <summary>Throws for a page after which the walk would end without having read everything.</summary>
-    internal virtual void Check(TResponse page)
+    /// <summary>Refuses a page that does not belong to the walk, or would end it short, before the caller gets it.</summary>
+    internal virtual void CheckPage(TResponse page)
     {
     }
 
@@ -94,7 +97,8 @@ public static class XahauPaging
     /// <exception cref="ArgumentException">The request asks for the open ledger.</exception>
     /// <exception cref="XahauNodeException">The node answered with an error.</exception>
     /// <exception cref="XrplException">
-    /// The node gave a marker it had given before, so that the walk would not end, or a first page that names no ledger.
+    /// The node gave a marker it had given before, so that the walk would not end, a first page that names no ledger, or
+    /// a later page of <c>account_tx</c> with another range than the first: history was lost.
     /// </exception>
     public static async IAsyncEnumerable<XahauResponse<TResponse>> RequestPages<TResponse>(
         this IXahauClient client,
@@ -117,7 +121,7 @@ public static class XahauPaging
             XahauResponse<TResponse> response =
                 await client.Request<TResponse>(next, cancellationToken).ConfigureAwait(false);
             TResponse page = response.Result;
-            next.Check(page);
+            next.CheckPage(page);
             yield return response;
 
             if (page.Marker is not JsonElement { ValueKind: not JsonValueKind.Null } marker)
