@@ -33,14 +33,27 @@ internal sealed class AffectedNodesConverter : JsonConverter<IReadOnlyList<Affec
                 {
                     continue;
                 }
-                string? type = body.TryGetProperty("LedgerEntryType", out JsonElement name) && name.ValueKind == JsonValueKind.String
-                    ? name.GetString()
+                // The node writes the number of a type that it has no name for.
+                string? type = body.TryGetProperty("LedgerEntryType", out JsonElement name)
+                    ? name.ValueKind switch
+                    {
+                        JsonValueKind.String => name.GetString(),
+                        JsonValueKind.Number => name.GetRawText(),
+                        _ => null,
+                    }
                     : null;
+                bool described = false;
                 foreach (string part in Parts)
                 {
                     if (body.TryGetProperty(part, out JsonElement fields) && fields.ValueKind == JsonValueKind.Object)
+                    {
+                        described = true;
                         LedgerEntryConverter.WalkPart(fields, type, $"{place}.{kind}.{part}", walker);
+                    }
                 }
+                // A node that was only touched can come without fields; its type has to be known all the same.
+                if (!described)
+                    LedgerEntryConverter.WalkType(type, $"{place}.{kind}", walker);
             }
         }
     }
