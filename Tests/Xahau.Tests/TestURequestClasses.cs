@@ -33,7 +33,7 @@ namespace Xahau.Tests
         private const string WithoutClass =
             """
             PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
-            SetHook Import ClaimReward CronSet SetRemarks
+            SetHook ClaimReward CronSet SetRemarks
             """;
 
         /// <summary>The fields of every transaction that the classes do not offer, with the reason.</summary>

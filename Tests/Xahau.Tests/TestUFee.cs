@@ -440,7 +440,7 @@ namespace Xahau.Tests
             // The open ledger asks for more than usual, and the node then prices even a free transaction.
             await using Setup setup = await Setup.CreateAsync(accountError: "\"error\":\"actNotFound\"", openLedgerFee: "5");
 
-            JsonObject filled = await setup.Client.Autofill(Make("Import", "\"Blob\":\"7B7D\"" + more), Signed);
+            JsonObject filled = await setup.Client.Autofill(Make("Import", "\"Blob\":\"\"" + more), Signed);
 
             Assert.AreEqual(0, filled["Sequence"]!.GetValue<int>());
             Assert.AreEqual("0", filled["Fee"]!.GetValue<string>());
@@ -453,7 +453,7 @@ namespace Xahau.Tests
         {
             await using Setup setup = await Setup.CreateAsync(openLedgerFee: "100");
 
-            JsonObject filled = await setup.Client.Autofill(Make("Import", "\"Blob\":\"7B7D\""), Signed);
+            JsonObject filled = await setup.Client.Autofill(Make("Import", "\"Blob\":\"\""), Signed);
 
             Assert.AreEqual(7, filled["Sequence"]!.GetValue<int>());
             Assert.AreEqual("100", filled["Fee"]!.GetValue<string>());
@@ -461,7 +461,7 @@ namespace Xahau.Tests
 
         [TestMethod]
         [DataRow("Payment", Payment)]
-        [DataRow("Import", "\"Blob\":\"7B7D\",\"Issuer\":\"" + WalletTransactions.One + "\"")]
+        [DataRow("Import", "\"Blob\":\"\",\"Issuer\":\"" + WalletTransactions.One + "\"")]
         public async Task TestUMissingAccount_IsAnErrorOtherwise(string type, string fields)
         {
             await using Setup setup = await Setup.CreateAsync(accountError: "\"error\":\"actNotFound\"");
@@ -511,8 +511,8 @@ namespace Xahau.Tests
             $$"""{"account_data":{"Sequence":7},"ledger_current_index":{{OpenLedger}},"queue_data":{{queue}},"validated":false}""";
 
         /// <summary>A transaction with nothing but its type, its account and these members.</summary>
-        private static JsonObject Make(string type, string fields) => JsonNode.Parse(
-            $$"""{"TransactionType":"{{type}}","Account":"{{Key.DerivedAddress}}",{{fields}}}""")!.AsObject();
+        private static JsonObject Make(string type, string fields) => WalletTransactions.Prove(JsonNode.Parse(
+            $$"""{"TransactionType":"{{type}}","Account":"{{Key.DerivedAddress}}",{{fields}}}""")!.AsObject());
 
         private static async Task<JsonObject> FillAsync(
             IXahauClient client, JsonObject given, string way, AutofillOptions? options = null)

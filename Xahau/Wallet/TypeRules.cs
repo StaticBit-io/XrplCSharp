@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Cryptography;
 
 using Xahau.Client;
+using Xahau.Imports;
 using Xahau.Protocol;
 using Xahau.Utils;
 
@@ -694,7 +695,26 @@ internal static class TypeRules
         if (tx.Has("Time"))
             throw tx.Refuse("Time", "An Import has no Time.");
         NotSelf(tx, "Issuer");
-        AtMost(tx, "Blob", 512 * 1024);
+        AtMost(tx, "Blob", XpopReader.MaxBytes);
+
+        Xpop proof;
+        try
+        {
+            proof = XpopReader.Read(tx.Text("Blob"));
+        }
+        catch (XpopException e)
+        {
+            throw tx.Refuse("Blob", $"It is no proof (XPOP) that the node can read. {e.Message}");
+        }
+        // Only what follows from the proof, the sender and the network. What the ledger decides is left to the node.
+        if (ImportAnalysis.ProofProblems(proof, tx.Text("Account"), tx.Number("NetworkID")).FirstOrDefault() is string problem)
+            throw tx.Refuse("Blob", problem);
+        // Stricter than the node on purpose: it takes this first import, and the account is lost.
+        if (tx.Has("Sequence") && tx.Number("Sequence") == 0 && !tx.Has("Issuer") && !tx.Has("TicketSequence")
+            && ImportAnalysis.LocksTheNewAccount(proof))
+        {
+            throw tx.Refuse("Blob", ImportAnalysis.Lock);
+        }
     }
 
     /// <summary><c>ClaimReward.cpp:49-120</c>, and <c>133-135</c>, where the node looks at the flags again.</summary>

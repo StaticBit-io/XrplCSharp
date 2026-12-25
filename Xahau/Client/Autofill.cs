@@ -54,7 +54,9 @@ namespace Xahau.Client;
 /// </para>
 /// <para>
 /// <b>First import.</b> An <c>Import</c> without <c>Issuer</c> for an account that does not exist gets the <c>Sequence</c> 0 and
-/// the <c>Fee</c> 0, the only ones the node takes. For any other transaction the account has to exist.
+/// the <c>Fee</c> 0, the only ones the node takes. For any other transaction the account has to exist, an <c>Import</c> with an
+/// <c>Issuer</c> too; for an account that exists, an <c>Import</c> is filled in like any transaction. When the <c>Sequence</c> is 0,
+/// the wallet refuses a proof that would make an account nobody can sign for.
 /// </para>
 /// </remarks>
 public static class XahauAutofill

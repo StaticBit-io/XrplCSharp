@@ -1078,7 +1078,7 @@ namespace Xahau.Tests
             node.AppliedIn = LedgerNode.Before + 2;
             await node.ConnectAsync();
 
-            XahauTransactionOutcome outcome = await WaitAsync(node, Sign("Import", "\"Blob\":\"7B7D\",\"Sequence\":0,\"Fee\":\"0\""));
+            XahauTransactionOutcome outcome = await WaitAsync(node, Sign("Import", "\"Blob\":\"\",\"Sequence\":0,\"Fee\":\"0\""));
 
             Assert.AreEqual(SubmitOutcome.Succeeded, outcome.Outcome);
         }
@@ -1092,7 +1092,7 @@ namespace Xahau.Tests
         [DataRow(false)]
         public async Task TestUMissingAccount_IsAProofOnlyWithItsLedger(bool namesTheLedger)
         {
-            string blob = Sign("Import", "\"Blob\":\"7B7D\",\"Sequence\":0,\"Fee\":\"0\"");
+            string blob = Sign("Import", "\"Blob\":\"\",\"Sequence\":0,\"Fee\":\"0\"");
             await using LedgerNode node = Mainnet("tesSUCCESS");
             node.Sequence = null;
             node.Intercept = async (session, request) =>

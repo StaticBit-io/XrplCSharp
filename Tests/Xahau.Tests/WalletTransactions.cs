@@ -124,7 +124,8 @@ namespace Xahau.Tests
                 "URITokenIDs":["{{{Hash}}}"],"MintURIToken":{"URI":"697066733A2F2F61","Digest":"{{{Hash}}}","Flags":1},
                 "InvoiceID":"{{{Hash}}}","DestinationTag":7,"Blob":"AB","Inform":"{{{Two}}}"
                 """,
-            ["Import"] = $$$""" "Blob":"7B7D","Issuer":"{{{One}}}" """,
+            // An empty Blob gets a proof for the sender, see Prove.
+            ["Import"] = $$$""" "Blob":"","Issuer":"{{{One}}}" """,
             ["ClaimReward"] = $$$""" "Issuer":"{{{Genesis}}}" """,
             ["Invoke"] = $$$""" "Blob":"AB","Destination":"{{{One}}}","InvoiceID":"{{{Hash}}}","DestinationTag":7 """,
         };
@@ -146,6 +147,17 @@ namespace Xahau.Tests
             return Change(transaction, fields);
         }
 
+        /// <summary>Gives an <c>Import</c> whose <c>Blob</c> is empty a proof for its account.</summary>
+        internal static JsonObject Prove(JsonObject transaction)
+        {
+            if (transaction["TransactionType"]?.GetValue<string>() == "Import"
+                && transaction["Blob"] is JsonValue blob && blob.GetValue<string>().Length == 0)
+            {
+                transaction["Blob"] = ImportProofs.For(transaction["Account"]!.GetValue<string>());
+            }
+            return transaction;
+        }
+
         internal static JsonObject Change(JsonObject transaction, string fields)
         {
             foreach ((string name, JsonNode? value) in JsonNode.Parse("{" + fields + "}")!.AsObject())
@@ -155,7 +167,7 @@ namespace Xahau.Tests
                 else
                     transaction[name] = value.DeepClone();
             }
-            return transaction;
+            return Prove(transaction);
         }
 
         /// <summary>The same as nested dictionaries and lists of plain values.</summary>
