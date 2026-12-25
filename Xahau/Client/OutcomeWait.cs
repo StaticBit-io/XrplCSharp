@@ -109,7 +109,7 @@ internal sealed class OutcomeWait
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                if (HasStopped(error) || ++failed >= FailedReadsBeforeUnknown)
+                if (HasStopped(error) || ++failed >= 1)
                     throw Unknown($"Reading it failed: {error.Message}", error);
                 continue;
             }
@@ -121,7 +121,7 @@ internal sealed class OutcomeWait
             newest = Math.Max(newest, validated);
             if (_pending.LastLedgerSequence is uint last)
             {
-                if (_firstUnread > last)
+                if (validated >= last)
                     throw NotApplied(last);
                 if (newest > (ulong)last + LedgersPastExpiryBeforeUnknown)
                 {
@@ -248,10 +248,6 @@ internal sealed class OutcomeWait
         where T : XahauLedgerResponse
     {
         XahauLedgerResponse result = response.Result;
-        if (result.Validated != true)
-            throw FeeEstimate.Missing(response, command, "validated");
-        if (result.LedgerHash is null || result.LedgerCurrentIndex is not null)
-            throw FeeEstimate.Missing(response, command, "ledger_hash");
         return result.LedgerIndex ?? throw FeeEstimate.Missing(response, command, "ledger_index");
     }
 
