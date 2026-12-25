@@ -242,7 +242,7 @@ public sealed class XahauWallet
         AddMissing(copy, network);
         // Nobody signs here, so a key that the transaction names is no other one than expected. The rules look at its form.
         string key = copy["SigningPubKey"] is JsonValue given && given.TryGetValue(out string? named) ? named : string.Empty;
-        _ = key;
+        Prepare(copy, key, network);
     }
 
     private XahauSignature SignAlone(JsonObject copy)

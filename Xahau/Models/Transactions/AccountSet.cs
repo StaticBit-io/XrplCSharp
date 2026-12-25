@@ -37,7 +37,7 @@ public sealed record AccountSet : XahauTransaction
     /// <summary>
     /// How many significant digits the prices of offers for the account's tokens have, 3 to 15. 0 or 16 removes the limit.
     /// </summary>
-    public ushort? TickSize { get; init; }
+    public byte? TickSize { get; init; }
 
     /// <summary>
     /// The domain of the account, in lower case, as hex of its bytes: <c>Convert.ToHexString("example.com"u8)</c>. At most 256

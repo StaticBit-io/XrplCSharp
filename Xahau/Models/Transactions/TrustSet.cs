@@ -34,6 +34,6 @@ public sealed record TrustSet : XahauTransaction
     public TrustSetFlags? TypeFlags
     {
         get => (TrustSetFlags?)Flags;
-        init => Flags = null;
+        init => Flags = (uint?)value;
     }
 }
