@@ -141,7 +141,7 @@ public sealed class PriceData
     [JsonConverter(typeof(HexUInt64Converter))]
     public ulong? AssetPrice { get; init; }
 
-    /// <summary>How many decimal places <see cref="AssetPrice"/> has; absent means 0.</summary>
+    /// <summary>How many decimal places <see cref="AssetPrice"/> has; absent means 0. Not in an entry that removes its pair.</summary>
     public byte? Scale { get; init; }
 }
 

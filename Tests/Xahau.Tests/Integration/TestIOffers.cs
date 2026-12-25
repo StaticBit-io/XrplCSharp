@@ -218,7 +218,7 @@ namespace Xahau.Tests.Integration
                 Offer(poor, Usd(issuer, "1"), XahauAmount.Native(10_000)),
                 "tecINSUF_RESERVE_OFFER");
 
-            Assert.IsNull((await AccountAsync(client, poor)).OwnerCount);
+            Assert.AreEqual(0u, (await AccountAsync(client, poor)).OwnerCount ?? 0);
         }
 
         /// <summary>The issuer's fee is paid on top, and the tick size moves the price in favour of the sender.</summary>

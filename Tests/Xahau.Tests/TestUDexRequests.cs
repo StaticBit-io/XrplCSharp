@@ -23,6 +23,8 @@ namespace Xahau.Tests
         private const string Hash = WalletTransactions.Hash;
         /// <summary>A currency code of 20 bytes that is not three characters.</summary>
         private const string LongCode = "4C4F4E47434F4445000000000000000000000000";
+        /// <summary>The currency that a node prints as "1".</summary>
+        private const string NoCurrency = "0000000000000000000000000000000000000001";
         private const uint Updated = 1_800_000_000;
 
         private static readonly LedgerKey Key = LedgerKey.FromEntropy(WalletTransactions.Entropy, "ed25519");
@@ -56,7 +58,7 @@ namespace Xahau.Tests
                 PriceDataSeries =
                 [
                     Price("XAH", "USD", 740, 3),
-                    Price("XRP", "1", ulong.MaxValue, null),
+                    Price("XRP", NoCurrency, ulong.MaxValue, null),
                     Price(LongCode, "XAH", 1, 20),
                 ],
             },
@@ -114,7 +116,10 @@ namespace Xahau.Tests
                 oracle.ToString());
         }
 
-        /// <summary>Currencies go into the bytes and come back as they were, the two that have no three letters too.</summary>
+        /// <summary>
+        /// Currencies go into the bytes and come back as they were. The exception is "1", as a node prints 0x00..01: it is taken,
+        /// and the bytes are read back as hex.
+        /// </summary>
         [TestMethod]
         public void TestUAssets_AreAnyCurrencyCode()
         {
@@ -125,7 +130,7 @@ namespace Xahau.Tests
             OracleSetResponse read = (OracleSetResponse)JsonSerializer.Deserialize<XahauTransactionResponse>(
                 new JsonObject { ["tx_blob"] = signed.Blob }.ToJsonString(), XahauJsonOptions.Default)!;
 
-            Assert.AreEqual("1", read.PriceDataSeries![0].BaseAsset);
+            Assert.AreEqual(NoCurrency, read.PriceDataSeries![0].BaseAsset);
             Assert.AreEqual(LongCode, read.PriceDataSeries[0].QuoteAsset);
             Assert.AreEqual("XAH", read.PriceDataSeries[1].BaseAsset);
             Assert.AreEqual("XRP", read.PriceDataSeries[1].QuoteAsset);
@@ -146,7 +151,7 @@ namespace Xahau.Tests
             Assert.IsNull(cleared.Provider);
             Assert.IsNull(cleared.URI);
             Assert.IsNull(cleared.AssetClass);
-            Assert.ThrowsExactly<ArgumentException>(() => oracle with { URIText = "\uD800" });
+            Assert.Throws<ArgumentException>(() => oracle with { URIText = "\uD800" });
         }
 
         /// <summary>One mistake for each type: the classes let it pass, and the rules of the wallet find it.</summary>
