@@ -23,16 +23,13 @@ dotnet run --project Examples/Xahau.Bot -- install Tests/Xahau.Tests/Fixtures/Ho
 dotnet run --project Examples/Xahau.Bot -- --hook rRegistry...
 ```
 
-To remove the hook, sign this with the key of the registry and submit it (`SetHook` with an empty `CreateCode` and the flag
-`hsfOVERRIDE`, which the hook does not run on):
+To remove the hook, sign this with the key of the registry and submit it (a `SetHook`, which the hook does not run on):
 
 ```csharp
-await client.SubmitAndWait(new JsonObject
-{
-    ["TransactionType"] = "SetHook",
-    ["Account"] = wallet.Account,
-    ["Hooks"] = new JsonArray(new JsonObject { ["Hook"] = new JsonObject { ["CreateCode"] = "", ["Flags"] = 1 } }),
-}, wallet, XahauSubmitOptions.WithoutRecord);
+await client.SubmitAndWait(
+    new SetHook { Account = wallet.Account, Hooks = [HookOperation.Delete()] },
+    wallet,
+    XahauSubmitOptions.WithoutRecord);
 ```
 
 The entries of the state stay, and so does their reserve.

@@ -108,7 +108,7 @@ namespace Xahau.Tests
                          "HookGrants":[{"HookGrant":{"HookHash":"{{{Hash}}}","Authorize":"{{{One}}}"}}],
                          "HookParameters":[{"HookParameter":{"HookParameterName":"4E"}}]}},
                 {"Hook":{"HookHash":"{{{Hash}}}","HookOnIncoming":"{{{Mask}}}","HookOnOutgoing":"{{{Hash}}}"}},
-                {"Hook":{"CreateCode":"","Flags":3}},{"Hook":{"HookNamespace":"{{{Hash}}}","Flags":2}}]
+                {"Hook":{"CreateCode":"","Flags":1}},{"Hook":{"HookNamespace":"{{{Hash}}}","Flags":2}}]
                 """,
             ["Clawback"] = $$$""" "Amount":{{{Token}}} """,
             ["URITokenMint"] = $$$"""
