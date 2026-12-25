@@ -15,8 +15,8 @@ namespace Xahau.Client;
 
 /// <summary>Has the node calculate what one transaction costs, and holds the result against the limit.</summary>
 /// <remarks>
-/// The node runs the same function for <c>fee</c> with a <c>tx_blob</c> (<c>Fee1.cpp:49</c>) as for a transaction that comes in
-/// (<c>applySteps.cpp:165</c>): hooks, parameters, memos, signers and what single types add. <c>TxQ.cpp:2199-2210</c> then
+/// The node runs the same function for <c>fee</c> with a <c>tx_blob</c> (<c>Fee1.cpp:52</c>) as for a transaction that comes in
+/// (<c>applySteps.cpp:165</c>): hooks, parameters, memos, signers and what single types add. <c>TxQ.cpp:2190-2208</c> then
 /// raises it to what the open ledger asks. Nothing of that is calculated here.
 /// </remarks>
 internal static class FeeEstimate
