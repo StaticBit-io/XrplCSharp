@@ -25,6 +25,13 @@ namespace Xahau.Models.Transactions;
 /// and nothing that was paid for them comes back.
 /// </para>
 /// <para>
+/// <b>Seeing where it stands.</b> While runs are left, <see cref="Ledger.AccountRootEntry.Cron"/> of the account is the id of the
+/// schedule, a <see cref="Ledger.CronEntry"/>; its <see cref="Ledger.CronEntry.RepeatCount"/> is the number of runs after the
+/// next one, and its <see cref="Ledger.CronEntry.StartTime"/> the time of the next one. Every run makes a new object with a new
+/// id. Without the member nothing is scheduled: the last run has happened, or the schedule was removed. Neither says whether a
+/// run called any hook; the <c>HookExecutions</c> of the <c>Cron</c> transaction say that.
+/// </para>
+/// <para>
 /// <b>Times</b> are whole seconds since 2000-01-01T00:00:00Z, not since 1970. <see cref="StartTime"/> is 0 for the next ledger, or
 /// a time that is not before the last ledger and at most 365 days after it (<c>tecEXPIRED</c>). A run can come later than
 /// planned: a ledger takes one run of an account and a limited number in all. The following runs are counted from the planned

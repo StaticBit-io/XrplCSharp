@@ -1,5 +1,5 @@
 [
-  {"amendment": "BalanceRewards", "applies": true, "reason": "", "partial": "the fields of AccountRoot that a claim of XAH writes and the hook of the genesis account: TestITestnetReward, run by hand with devnet-coverage.yml (xahau-testnet), not run yet; the payment of a reward", "operations": [
+  {"amendment": "BalanceRewards", "applies": true, "reason": "", "partial": "a payout, which needs the waiting time of the reward hook. The stand has no such hook; on the public test network TestITestnetReward showed on 2026-12-25 (https://github.com/StaticBit-io/XrplCSharp/actions/runs/51847824703) that a claim of XAH reaches the hook of the genesis account and is accepted, the count starts, an early second claim gives tecHOOK_REJECTED and tfOptOut clears the fields", "operations": [
     {"name": "ClaimReward of XAH and tfOptOut",
      "succeeds": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfXahNeedsTheHookOfTheGenesisAccount",
      "refused": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfXahTakesNoOtherIssuer",
@@ -39,7 +39,7 @@
     {"name": "Cron",
      "succeeds": "Xahau.Tests.Integration.TestICron.TestICron_RunsTheCollectHooksOfTheAccountAndTakesTheirFees",
      "refused": "Xahau.Tests.Integration.TestICron.TestICron_WithoutTshCollectRunsNothing",
-     "effect": "The collect hook of the owner runs and its fee is taken; nothing runs without asfTshCollect or without the balance"}]},
+     "effect": "The collect hook of the owner runs and its fee is taken. Nothing is refused: without asfTshCollect or hsfCOLLECT the run succeeds and runs nothing, and so it does without the balance (Xahau.Tests.Integration.TestICron.TestICron_SkipsTheHooksOfAnAccountThatCannotPay)"}]},
   {"amendment": "CryptoConditions", "applies": true, "reason": "", "operations": [
     {"name": "EscrowCreate and EscrowFinish with a PREIMAGE-SHA-256 pair",
      "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_WithAConditionNeedsItsFulfillment",

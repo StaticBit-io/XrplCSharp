@@ -104,6 +104,24 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(0L, PaidByOwner(run, party));
         }
 
+        [TestMethod]
+        public async Task TestICron_DoesNotRunAHookWithoutHsfCollect()
+        {
+            TestAccount account = await XahauStand.FundAsync(50_000_000);
+            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept);
+            using Party party = new(account);
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            await SendAsync(client, party, new AccountSet { Account = party.Address, SetFlag = AccountSetAsfFlag.asfTshCollect });
+
+            await SendAsync(client, party, new CronSet { Account = party.Address, StartTime = 0 });
+            List<JsonNode> runs = await RunsAsync(client, party);
+
+            JsonNode run = runs.Single();
+            Assert.AreEqual("tesSUCCESS", run["meta"]!["TransactionResult"]!.GetValue<string>(), run.ToJsonString());
+            Assert.IsNull(run["meta"]!["HookExecutions"], run.ToJsonString());
+            Assert.AreEqual(0L, PaidByOwner(run, party));
+        }
+
         /// <summary>
         /// The account is left with its reserve alone, so it cannot pay for the hook of a run. The last run frees the reserve
         /// of the cron before the hook is called, and the hook is paid from it.

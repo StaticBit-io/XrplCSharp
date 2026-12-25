@@ -53,6 +53,26 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual("2", kept.ValueText);
         }
 
+        [TestMethod]
+        public async Task TestISetRemarks_TheSameValueWithTheImmutableFlagMakesARemarkImmutable()
+        {
+            using Party party = (await PartiesAsync(1))[0];
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            SetRemarks set = new()
+            {
+                Account = party.Address,
+                ObjectId = LedgerIds.AccountRoot(party.Address),
+                Remarks = [Remark.FromText("k", "v")],
+            };
+            await SendAsync(client, party, set);
+            Assert.IsNull((await AccountAsync(client, party)).Remarks!.Single().Flags);
+
+            await SendAsync(client, party, set with { Remarks = [Remark.FromText("k", "v", isImmutable: true)] });
+
+            Assert.AreEqual(RemarkFlags.Immutable, (await AccountAsync(client, party)).Remarks!.Single().EntryFlags);
+            await SendAsync(client, party, set with { Remarks = [Remark.FromText("k", "w")] }, "tecIMMUTABLE");
+        }
+
         /// <summary>The issuer of a URI token has the say, not its owner, and the owner can still burn it.</summary>
         [TestMethod]
         public async Task TestISetRemarks_OnAUriTokenIsForItsIssuerAndDoesNotHoldIt()
