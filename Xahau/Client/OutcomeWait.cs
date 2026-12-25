@@ -453,9 +453,11 @@ internal sealed class OutcomeWait
                 string hooks = found.Meta?.HookExecutions is { Count: > 0 }
                     ? $" What the hooks said is in {nameof(XahauTransactionFailedException.HookExecutions)}."
                     : string.Empty;
+                // A SetManifest uses up no Sequence (Transactor.cpp:948).
+                string used = found is SetManifestResponse ? string.Empty : $" and {number} is used up";
                 throw new XahauTransactionFailedException(
                     $"Transaction {_pending.Hash} failed with {found.Result} in ledger {found.LedgerIndex}. Its fee of {found.Fee} is "
-                    + $"taken and {number} is used up.{hooks}",
+                    + $"taken{used}.{hooks}",
                     _pending.Hash,
                     found.Result!,
                     found);

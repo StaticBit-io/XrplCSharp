@@ -941,7 +941,7 @@ namespace Xahau.Tests
 
             Assert.AreEqual(0, failures.Count, $"{failures.Count} fail:\n{string.Join('\n', failures.Take(30))}");
             // No vector holds an Issue field, so those are covered by hand above.
-            Assert.AreEqual(1636, found["Amount"]);
+            Assert.AreEqual(1648, found["Amount"]);
             Assert.AreEqual(3, found["PathSet"]);
             Assert.AreEqual(0, found["Issue"]);
             Assert.AreEqual(14, found["delivered_amount"]);

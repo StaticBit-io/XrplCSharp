@@ -55,7 +55,7 @@ namespace Xahau.Tests
 
         [TestMethod]
         public void TestUAccountRoot_OfEveryVector()
-            => AssertIds("AccountRoot", 20, 382, o => o.Fields.ContainsKey("Account")
+            => AssertIds("AccountRoot", 20, 386, o => o.Fields.ContainsKey("Account")
                 ? LedgerIds.AccountRoot(o.Text("Account"))
                 : null);
 
@@ -261,6 +261,13 @@ namespace Xahau.Tests
         public void TestUEmittedDirectory_OfTheVectors()
             => AssertIds("DirectoryNode", 3, 55, o => PageNumbers(o.Text("RootIndex"))
                 .Select(page => LedgerIds.EmittedDirectory(page))
+                .FirstOrDefault(id => id == o.Id));
+
+        [TestMethod]
+        public void TestUManifest_OfEveryVector()
+            // Each manifest is there twice: under its master key and under the key it signs with.
+            => AssertIds("Manifest", 8, 8, o => new[] { "PublicKey", "SigningPubKey" }
+                .Select(field => LedgerIds.Manifest(o.Text(field)))
                 .FirstOrDefault(id => id == o.Id));
 
         /// <summary>No later page of the manifests was found: it is checked against the formula only.</summary>

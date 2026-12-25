@@ -156,7 +156,15 @@
      "effect": "SignerList made and removed; tefBAD_QUORUM, tecNO_ALTERNATIVE_KEY"}]},
   {"amendment": "MultiSignReserve", "applies": null, "reason": "", "operations": []},
   {"amendment": "NegativeUNL", "applies": null, "reason": "", "operations": []},
-  {"amendment": "OnChainManifests", "applies": null, "reason": "", "operations": []},
+  {"amendment": "OnChainManifests", "applies": true, "reason": "", "operations": [
+    {"name": "SetManifest",
+     "succeeds": "Xahau.Tests.Integration.TestISetManifest.TestISetManifest_PutsTheManifestOnTheLedger",
+     "refused": "Xahau.Tests.Integration.TestISetManifest.TestISetManifest_InAnotherFormIsRefused",
+     "effect": "Manifest objects under both keys and AccountRoot.ManifestID; invalidTransaction with one more field, a bad signature or another fee"},
+    {"name": "SetManifest that replaces one, and a revocation",
+     "succeeds": "Xahau.Tests.Integration.TestISetManifest.TestISetManifest_TakesOnlyAHigherNumberAndNothingAfterARevocation",
+     "refused": "Xahau.Tests.Integration.TestISetManifest.TestISetManifest_TakesOnlyAHigherNumberAndNothingAfterARevocation",
+     "effect": "The old copy is gone; tefPAST_MANIFEST_SEQ, tefREVOKED_MANIFEST"}]},
   {"amendment": "PWALoader", "applies": true, "reason": "", "operations": [
     {"name": "AccountSet with AppLoader",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_WritesAndRemovesTheAppLoader",

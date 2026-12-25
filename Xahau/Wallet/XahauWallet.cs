@@ -615,7 +615,7 @@ public sealed class XahauWallet
     }
 
     /// <summary>What is wrong with a signature, as the end of a sentence; null when nothing is.</summary>
-    private static string? SignatureProblem(string publicKey, string message, byte[] signature)
+    internal static string? SignatureProblem(string publicKey, string message, byte[] signature)
     {
         bool isRight;
         try
