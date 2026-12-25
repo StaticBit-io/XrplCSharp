@@ -26,8 +26,9 @@ namespace Xahau.Client;
 /// <b>Sequence.</b> The next number of the account in the open ledger that no transaction in the queue of the node uses, or 0
 /// with a <c>TicketSequence</c>. Nothing is reserved: transactions that are filled in one after the other without being
 /// submitted get the same number, and the ledger takes one of them. Submit each before the next is filled in, give the numbers
-/// yourself, or use tickets. A <c>TicketCreate</c> in the queue takes more numbers than the node tells; until it is in a
-/// ledger, the next transaction can get one that the node refuses.
+/// yourself, or use tickets. <b>Do not fill in a transaction again while the outcome of its submission is unknown</b>, see
+/// below: it can get the next number, and then both can be carried out. A <c>TicketCreate</c> in the queue takes more numbers
+/// than the node tells; until it is in a ledger, the next transaction can get one that the node refuses.
 /// </para>
 /// <para>
 /// <b>LastLedgerSequence.</b> 20 ledgers after the open one, which is a little more than a minute. Then the transaction can no
@@ -36,9 +37,19 @@ namespace Xahau.Client;
 /// <para>
 /// <b>Fee.</b> What the node asks for this very transaction to get into the open ledger now, with the hooks of the sender and
 /// of those who can reject it. On a busy network that is many times the usual fee, and it can rise before the transaction
-/// arrives; the node then puts it into its queue. The answer of the node does not include a surcharge for its own load. A node
-/// that has one refuses the transaction with <c>telINSUF_FEE_P</c>, which costs nothing. Above
-/// <see cref="AutofillOptions.MaxFeeDrops"/> there is an exception.
+/// arrives; the node then puts it into its queue. A <c>SetRegularKey</c> that is free gets a few drops at such a time, which
+/// buy it no place in the open ledger, so it waits in the queue as well. Above <see cref="AutofillOptions.MaxFeeDrops"/> there
+/// is an exception. The answer of the node does not include a surcharge for its own load: a node that has one refuses the
+/// transaction with <c>telINSUF_FEE_P</c>.
+/// </para>
+/// <para>
+/// <b>After a refusal, or without an answer.</b> A result that begins with <c>tel</c> or <c>ter</c>, such as
+/// <c>telINSUF_FEE_P</c> or <c>terQUEUED</c>, is not final. Unless it was submitted with <c>fail_hard</c>, the node keeps
+/// the transaction and tries it again in the next ledgers, and it may have passed it on to others. The same goes for a
+/// submission that ended without an answer. To try again, send the <b>same</b> signed transaction, or a new one with the
+/// <b>same</b> <c>Sequence</c> or <c>TicketSequence</c> and a higher <c>Fee</c>: the ledger takes one of them at most. Fill
+/// in the original again only when the outcome is known, or when a validated ledger has passed the
+/// <c>LastLedgerSequence</c> and the transaction is in none.
 /// </para>
 /// <para>
 /// <b>First import.</b> An <c>Import</c> without <c>Issuer</c> for an account that does not exist gets the <c>Sequence</c> 0 and
@@ -60,7 +71,8 @@ public static class XahauAutofill
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="XahauTransactionException">
     /// The transaction is one that the wallet would not sign: it is for another network, for example, is signed already, or is a
-    /// <c>SetManifest</c>. The node was not asked for anything.
+    /// <c>SetManifest</c>. That is found before the node is asked for anything. Only a value that comes from the answers, such
+    /// as a fee of more XAH than there is, is refused later.
     /// </exception>
     /// <exception cref="FeeLimitExceededException">The transaction costs more than the limit.</exception>
     /// <exception cref="XahauNodeException">
@@ -69,7 +81,8 @@ public static class XahauAutofill
     /// </exception>
     /// <exception cref="UnreadableResultException">An answer lacks a member that is needed; the message names it.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <see cref="IXahauTransaction.WithFilled"/> gave something else than the transaction with the fields filled in.
+    /// <see cref="IXahauTransaction.WithFilled"/> gave the same object, or something else than the transaction with the fields
+    /// filled in.
     /// </exception>
     public static async Task<T> Autofill<T>(
         this IXahauClient client, T transaction, AutofillOptions options, CancellationToken cancellationToken = default)
@@ -81,12 +94,29 @@ public static class XahauAutofill
         XahauFilledFields fields = await FillAsync(client, json, options, cancellationToken).ConfigureAwait(false);
 
         // The class is not from here, and the fee is right for these fields only.
-        return transaction.WithFilled(fields) is T filled
-            && JsonNode.DeepEquals(Checked(client, json, options), Checked(client, XahauWallet.Json(filled), options))
-                ? filled
-                : throw new InvalidOperationException(
-                    $"{transaction.GetType().Name}.{nameof(IXahauTransaction.WithFilled)} gave another transaction than the one "
-                    + "that was filled in, or the transaction was changed meanwhile.");
+        IXahauTransaction result = transaction.WithFilled(fields);
+        string method = $"{transaction.GetType().Name}.{nameof(IXahauTransaction.WithFilled)}";
+        if (ReferenceEquals(result, transaction))
+            throw new InvalidOperationException($"{method} gave the same object. It has to make a copy.");
+
+        bool isSame;
+        XahauTransactionException? problem = null;
+        try
+        {
+            isSame = result is T && JsonNode.DeepEquals(
+                Checked(client, json, options), Checked(client, XahauWallet.Json(result), options));
+        }
+        catch (XahauTransactionException e)
+        {
+            // Without one of the fields it is no transaction that can be signed.
+            isSame = false;
+            problem = e;
+        }
+        return isSame
+            ? (T)result
+            : throw new InvalidOperationException(
+                $"{method} gave another transaction than the one that was filled in, or the transaction was changed meanwhile.",
+                problem);
     }
 
     /// <inheritdoc cref="Autofill{T}(IXahauClient, T, AutofillOptions, CancellationToken)" />
@@ -207,10 +237,11 @@ public static class XahauAutofill
         // Without the queue the number could be that of a transaction in it. The new one would then replace the old one there
         // or be refused.
         uint count = info.QueueData?.TxnCount ?? throw Missing("queue_data.txn_count");
+        IReadOnlyList<AccountQueueTransaction> queued = info.QueueData.Transactions ?? [];
+        if (queued.Count != count)
+            throw Missing("queue_data.transactions");
         if (count > 0)
         {
-            IReadOnlyList<AccountQueueTransaction> queued =
-                info.QueueData.Transactions ?? throw Missing("queue_data.transactions");
             if (queued.Any(entry => entry.Sequence is null && entry.Ticket is null))
                 throw Missing("queue_data.transactions[].seq");
 
