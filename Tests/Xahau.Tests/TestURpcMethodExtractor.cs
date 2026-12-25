@@ -43,6 +43,11 @@ namespace Xahau.Tests
         [DataRow(Handler, "addHandler<VersionHandler>();", "table_.emplace(\"extra\", extra);", "table_")]
         [DataRow(Handler, "#include <xrpld/rpc/handlers/Version.h>", "", "VersionHandler")]
         [DataRow(Version, "name = \"version\"", "name = kVersion", "VersionHandler")]
+        [DataRow(Handler, "addHandler<VersionHandler>();", "addHandler<VersionHandler>();\n        table_.insert({extra.name_, extra});", "table_")]
+        [DataRow(Handler, "class HandlerTable", "Handler const moreHandlers[]{\n    {\"extra\", byRef(&doExtra), Role::USER, NO_CONDITION},\n};\n\nclass HandlerTable", "moreHandlers")]
+        [DataRow(Handler, "class HandlerTable", "static const Handler extraHandlers [] = {};\nclass HandlerTable", "extraHandlers")]
+        [DataRow(Handler, "class HandlerTable", "constexpr RPC::Handler const rest[2]{};\nclass HandlerTable", "rest")]
+        [DataRow(Handler, "class HandlerTable", "std::array<Handler, 1> const more{};\nclass HandlerTable", "std::array")]
         public async Task TestUExtractor_RefusesWhatItDoesNotUnderstand(
             string file, string line, string changed, string named)
         {
@@ -65,6 +70,29 @@ namespace Xahau.Tests
 
                 Assert.AreEqual(2, exitCode, error);
                 StringAssert.Contains(error, named);
+            }
+            finally
+            {
+                Directory.Delete(copy, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        [DataRow("")]
+        [DataRow("<!DOCTYPE html>\n<html><body>404: Not Found</body></html>\n")]
+        public async Task TestUExtractor_RefusesAFileThatIsNotTheSource(string content)
+        {
+            string copy = Directory.CreateTempSubdirectory("xahaud-rpc-").FullName;
+            try
+            {
+                string path = Path.Combine(copy, Handler);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, content);
+
+                (int exitCode, _, string error) = await Extract(copy);
+
+                Assert.AreEqual(2, exitCode, error);
+                StringAssert.Contains(error, "handlerArray");
             }
             finally
             {

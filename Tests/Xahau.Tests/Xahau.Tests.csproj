@@ -17,7 +17,7 @@
     <None Include="Fixtures\Hooks\*.wasm" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\Rpc\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\.ci-config\xahaud-rpc-methods.sh" Link="xahaud-rpc-methods.sh" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\Responses\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\Responses\**\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Xahau\Protocol\xahaud\*" Link="xahaud\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

@@ -16,7 +16,7 @@
 #
 # rippled names every method it accepts in src/xrpld/rpc/MethodNames.h, shared by the dispatch
 # table and the command-line parser. The SDK names a method through `Command = "..."` in its
-# request models under Xrpl/. A method in the first list and not the second is either a gap or
+# request models under Xrpl/; those of Xahau through `: base("...")` under Models/Methods/. A method in the first list and not the second is either a gap or
 # a deliberate exclusion; exclusions live in .ci-config/rpc-methods-ignore.txt with a reason.
 #
 # The protocol-watch diff only reports changes after its baseline, so a method added before the
@@ -107,6 +107,20 @@ fi
 # `Command = "account_info"`, not `SubCommand = "create"`: path_find subcommands are not methods.
 sdk=$( (grep -rhoE --include='*.cs' '(^|[^A-Za-z0-9_])Command[[:space:]]*=[[:space:]]*"[a-z0-9_]+"' "$sdk_dir" || true) \
   | sed -E 's/.*"([a-z0-9_]+)"$/\1/' | sort -u)
+# The request classes of Xahau pass the name to the constructor of their base class. Only that counts: the
+# initializer `: base("name")` that follows a `public ...Request()` line. Comments are left out.
+if [ -d "$sdk_dir/Models/Methods" ]; then
+  sdk=$( { echo "$sdk"
+      find "$sdk_dir/Models/Methods" -name '*.cs' -exec cat {} + | tr -d '\r' | awk '
+        /^[ \t]*\/\// { next }
+        /^[ \t]*public [A-Za-z0-9_]+Request[(][)]/ { constructor = 1 }
+        constructor && match($0, /: *base[(]"[a-z0-9_]+"[)]/) {
+          split(substr($0, RSTART, RLENGTH), quoted, "\""); print quoted[2]; constructor = 0; next
+        }
+        constructor && /[{;]/ { constructor = 0 }
+      '
+    } | grep . | sort -u || true)
+fi
 # Xahau may still have none, and then every method is reported as missing.
 [ -n "$sdk" ] || [ "$node" = xahaud ] || { echo "no Command = \"...\" values found under $sdk_dir" >&2; exit 2; }
 
