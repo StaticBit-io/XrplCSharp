@@ -15,9 +15,10 @@ internal static class OutgoingRequest
     // another name for the command. Beside it, the node takes only the same text (ServerHandler.cpp:1719).
     private static readonly string[] Reserved = ["id", "method", "admin_user", "admin_password"];
 
-    /// <summary>Checks a request.</summary>
+    /// <summary>Checks a request. One that sends a transaction is written anew from what was checked.</summary>
     /// <returns>Its command.</returns>
     /// <exception cref="ArgumentException">It must not be sent to <paramref name="network"/>.</exception>
+    /// <exception cref="Wallet.XahauTransactionException">The transaction in it must not be sent.</exception>
     internal static string Check(JsonObject request, XahauNetwork network)
     {
         if (request["command"] is not JsonValue value || !value.TryGetValue(out string? command) || command.Length == 0)

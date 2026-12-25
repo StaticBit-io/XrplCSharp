@@ -205,7 +205,7 @@ namespace Xahau.Tests
             Observed<string> requests = new();
             client.OnSessionEnded += (_, _) =>
             {
-                _ = client.Request<JsonElement>("submit").ContinueWith(
+                _ = client.Request<JsonElement>("random").ContinueWith(
                     sent => requests.Add(sent.Exception?.InnerException?.GetType().Name ?? "sent"), TaskScheduler.Default);
                 return Task.CompletedTask;
             };
@@ -213,7 +213,7 @@ namespace Xahau.Tests
             await Within(client.Connect());
             (await node.SessionAsync(0)).Drop();
             await requests.WaitAsync(outcome => outcome == "sent");
-            Assert.AreEqual("server_info,submit", (await node.SessionAsync(1)).Commands);
+            Assert.AreEqual("server_info,random", (await node.SessionAsync(1)).Commands);
 
             (await node.SessionAsync(1)).Drop();
             await requests.WaitAsync(outcome => outcome == nameof(NetworkMismatchException));
@@ -584,7 +584,7 @@ namespace Xahau.Tests
             await Within(client.Connect());
 
             await Assert.ThrowsAsync<OperationCanceledException>(
-                () => Within(client.Request<JsonElement>("submit", cancellationToken: new CancellationToken(canceled: true))));
+                () => Within(client.Request<JsonElement>("random", cancellationToken: new CancellationToken(canceled: true))));
 
             await Within(client.Request<JsonElement>("fee"));
             Assert.AreEqual("server_info,fee", (await node.SessionAsync(0)).Commands);
@@ -759,7 +759,7 @@ namespace Xahau.Tests
             await Within(client.Connect());
 
             await Assert.ThrowsExactlyAsync<global::Xrpl.Client.Exceptions.TimeoutException>(
-                () => Within(client.Request<JsonElement>("submit")));
+                () => Within(client.Request<JsonElement>("random")));
 
             StringAssert.StartsWith(await errors.WaitAsync(_ => true), "badMessage|");
         }

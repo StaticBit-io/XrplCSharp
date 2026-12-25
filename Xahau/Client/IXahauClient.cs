@@ -268,13 +268,22 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <remarks>
     /// While the client connects, the request waits, unless <see cref="TransportOptions.RequestPolicy"/> says otherwise.
     /// If the connection ends after the request was written, it may have been carried out all the same.
+    /// <para>
+    /// A transaction in <c>submit</c>, <c>submit_multisigned</c> or <c>inject</c> is read and checked before it is sent, with the
+    /// rules described at <see cref="XahauSubmit"/>. These commands take <c>tx_blob</c>, or <c>tx_json</c> for
+    /// <c>submit_multisigned</c>, with <c>fail_hard</c> and <c>api_version</c>. Every other member is refused: the forms of
+    /// <c>submit</c> in which the node gets a secret and signs, or makes the transaction itself, are not used.
+    /// </para>
     /// </remarks>
     /// <typeparam name="T">The type of the result.</typeparam>
     /// <param name="request">The request.</param>
     /// <param name="cancellationToken">Gives the request up. The node may still carry it out.</param>
     /// <exception cref="ArgumentException">
-    /// The request holds an X-address whose flag "test" is not that of <see cref="Network"/>, or a member that only the
-    /// client sets. Nothing was sent.
+    /// The request holds an X-address whose flag "test" is not that of <see cref="Network"/>, a member that only the
+    /// client sets, or one that a command that sends a transaction does not take here. Nothing was sent.
+    /// </exception>
+    /// <exception cref="Wallet.XahauTransactionException">
+    /// The transaction in the request is for another network, cannot be read, or breaks a rule. Nothing was sent.
     /// </exception>
     /// <exception cref="XahauNodeException">The node answered with an error.</exception>
     /// <exception cref="NetworkMismatchException">The node serves another network. Nothing was sent.</exception>

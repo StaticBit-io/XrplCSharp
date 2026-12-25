@@ -231,8 +231,6 @@ namespace Xahau.Tests
                 ArgumentException error = Assert.ThrowsExactly<ArgumentException>(() => Check(request), request.ToJsonString());
                 Assert.IsFalse(error.Message.Contains("DEADBEEF", StringComparison.Ordinal));
             }
-            // Other methods carry signed transactions.
-            Check(new JsonObject { ["command"] = "submit", ["tx_blob"] = XahauBinary.Encode(signed) });
         }
 
         [TestMethod]
