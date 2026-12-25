@@ -19,4 +19,12 @@ public interface IXahauTransaction
     /// </summary>
     /// <returns>An object of its own, which later changes of the transaction do not touch.</returns>
     JsonObject ToJson();
+
+    /// <summary>
+    /// Makes a copy with these four fields set to the values given. <see cref="Client.XahauAutofill"/> calls it, also for a field
+    /// that was there already, with the value it had. Everything else stays as it is.
+    /// </summary>
+    /// <param name="fields">The values.</param>
+    /// <returns>An object of the same class. This one is not changed.</returns>
+    IXahauTransaction WithFilled(XahauFilledFields fields);
 }
