@@ -11,6 +11,9 @@
 * `LedgerConnection.CoreAdmitSessionAsync`, `CoreAdmissionTimeout`, `CoreSendAsync(sessionId, create)`, `CoreGetAdminCredentials`, `SessionAdmission`, `ISessionRequests`, `SessionRejectedException` (new, for client libraries): a session can be checked before anything else is sent on it. `Connection` admits every session at once
 * `LedgerConnection.CoreIsAdmitted`, `CoreIgnoresFramesBeforeAdmission`, `CoreIgnoredFrames` (new, for client libraries): whether the present session is open and admitted; what a node sends before its session is admitted is dropped
 * `ConnectionStopReason.Rejected`, `ConnectionWaitOutcome.Rejected` (new, last members). `XrplClient` does not report them
+* `Xrpl.BinaryCodec`: the exponent of an issued value (`15e-1`) and negative `Int32` and `Int64` values are read and written the same in every culture. In cultures with another minus sign, such as `ar-SA`, encoding threw and `Int64Type.ToJson` gave another text
+* `XrplWallet.FromMnemonic` with `rfc1751`: words in lower case are found in Turkish cultures too
+* `ProtocolCodec` for a network other than the XRP Ledger refuses an amount whose bytes are not the ones a node writes for its value, such as a zero with other bits. The XRP Ledger's side reads them as before
 * Tests: `TestUDefinitionsFirstTouch.TestUCallerFields_KeepWorking`, `TestUNativeCurrency`, `TestUProtocolCodec`, `TestUSessionAdmission`
 
 ## 11.33.0.0 24/12/2026

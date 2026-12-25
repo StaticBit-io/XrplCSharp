@@ -207,14 +207,17 @@ internal static class Program
     }
 
     /// <summary>
-    /// Replaces files that describe each other. All are written beside their targets first, so that a write that fails
-    /// leaves the old set.
+    /// Replaces files that describe each other: all of them, or none. They are written beside their targets first. Each
+    /// target is then renamed before its place is taken, so that a rename that fails can be undone for those before it.
     /// </summary>
+    /// <exception cref="AggregateException">A file failed, and the old files could not all be put back.</exception>
     private static async Task ReplaceTogetherAsync(
         string folder, CancellationToken cancellationToken, params (string Name, string Text)[] files)
     {
         string Target(string name) => Path.Combine(folder, name);
         string Temporary(string name) => Target(name) + ".tmp";
+        string Previous(string name) => Target(name) + ".old";
+        List<(string Name, bool Existed)> replaced = new List<(string Name, bool Existed)>();
 
         try
         {
@@ -223,8 +226,27 @@ internal static class Program
                 Directory.CreateDirectory(Path.GetDirectoryName(Target(name))!);
                 await File.WriteAllTextAsync(Temporary(name), text, cancellationToken);
             }
-            foreach ((string name, _) in files)
-                File.Move(Temporary(name), Target(name), overwrite: true);
+            try
+            {
+                foreach ((string name, _) in files)
+                {
+                    bool exists = File.Exists(Target(name));
+                    if (exists)
+                        File.Move(Target(name), Previous(name), overwrite: true);
+                    replaced.Add((name, exists));
+                    File.Move(Temporary(name), Target(name));
+                }
+            }
+            catch (Exception failure)
+            {
+                PutBack(failure);
+                throw;
+            }
+            foreach ((string name, bool existed) in replaced)
+            {
+                if (existed)
+                    File.Delete(Previous(name));
+            }
         }
         finally
         {
@@ -233,6 +255,27 @@ internal static class Program
                 if (File.Exists(Temporary(name)))
                     File.Delete(Temporary(name));
             }
+        }
+
+        void PutBack(Exception failure)
+        {
+            List<Exception> failures = new List<Exception> { failure };
+            foreach ((string name, bool existed) in replaced)
+            {
+                try
+                {
+                    if (existed)
+                        File.Move(Previous(name), Target(name), overwrite: true);
+                    else if (File.Exists(Target(name)))
+                        File.Delete(Target(name));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    failures.Add(e);
+                }
+            }
+            if (failures.Count > 1)
+                throw new AggregateException("The old files are in part still under their names with .old.", failures);
         }
     }
 

@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
+using Xahau.Json;
 using Xahau.Models.Common;
+using Xahau.Models.Subscriptions;
 
 namespace Xahau.Models.Methods;
 
@@ -20,8 +22,17 @@ public sealed class BookChangesRequest : XahauLedgerRequest
 }
 
 /// <summary>The answer to <c>book_changes</c>.</summary>
-public sealed class BookChangesResponse : XahauLedgerResponse
+public sealed class BookChangesResponse : XahauLedgerResponse, IStreamMessage
 {
+    /// <summary>
+    /// The whole message as it came, when it came through the stream. Empty in the answer to a request, whose bytes are in
+    /// <see cref="Xahau.Client.XahauResponse{T}.Raw"/>.
+    /// </summary>
+    [JsonIgnore]
+    public XahauRawJson Raw { get; internal set; }
+
+    void IStreamMessage.Keep(XahauRawJson raw) => Raw = raw;
+
     /// <summary><c>bookChanges</c>.</summary>
     [JsonPropertyName("type")]
     public string? Type { get; init; }

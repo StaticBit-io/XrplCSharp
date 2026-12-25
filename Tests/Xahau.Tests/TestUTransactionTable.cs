@@ -163,6 +163,38 @@ namespace Xahau.Tests
         public void TestUGenerator_RefusesFlagsItDoesNotUnderstand(string part, string replacement, string message)
             => Refuses(_sources with { TxFlags = Change(_sources.TxFlags, part, replacement) }, message);
 
+        /// <summary>The value before the operator is the right one, so reading only that far would go unnoticed.</summary>
+        [TestMethod]
+        [DataRow("lsfMPTCanLock = 0x00000002,", "lsfMPTCanLock = 0x00000002 | 0x00000100,")]
+        [DataRow("lsfMPTCanLock = 0x00000002,", "lsfMPTCanLock = 0x00000002 << 1,")]
+        public void TestUGenerator_RefusesALedgerFlagItDoesNotUnderstand(string part, string replacement)
+            => Refuses(
+                _sources with { LedgerFormats = Change(_sources.LedgerFormats, part, replacement) }, "LedgerFormats.h");
+
+        /// <summary>The rules before signing are read from the shared tables.</summary>
+        [TestMethod]
+        public void TestUTables_CannotBeChangedByACast()
+        {
+            XahauTransactionFormat payment = Table.ByName["Payment"];
+            XahauLedgerEntryFormat root = XahauLedgerEntryTable.Current.ByName["AccountRoot"];
+            object[] collections =
+            {
+                Table.CommonFields, Table.Types, Table.UniversalFlags, Table.ByName, payment.Fields, payment.Flags,
+                payment.SetFlagValues, XahauInnerObjectTable.Current.Objects, XahauInnerObjectTable.Current.ByName,
+                XahauInnerObjectTable.Current.ByName["Signer"].Fields, XahauLedgerEntryTable.Current.CommonFields,
+                XahauLedgerEntryTable.Current.RemarkFlags, XahauLedgerEntryTable.Current.Types,
+                XahauLedgerEntryTable.Current.ByName, root.Fields, root.Flags, XahauSource.Current.Amendments,
+            };
+
+            foreach (object collection in collections)
+            {
+                bool isReadOnly = collection is System.Collections.IDictionary dictionary
+                    ? dictionary.IsReadOnly
+                    : ((System.Collections.IList)collection).IsReadOnly;
+                Assert.IsTrue(isReadOnly, collection.GetType().ToString());
+            }
+        }
+
         [TestMethod]
         public void TestUGenerator_RefusesATypeWithoutACategory()
         {

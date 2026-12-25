@@ -64,7 +64,8 @@ internal static class Secrets
     }
 
     /// <summary>
-    /// The same for a text. One that is not JSON is given as it is, unless it has the name of a secret in it.
+    /// The same for a text. One that is not JSON is given as it is, unless it has the name of a secret in it, or escaped
+    /// characters, behind which such a name can hide.
     /// </summary>
     internal static string Mask(string text)
     {
@@ -74,7 +75,8 @@ internal static class Secrets
         }
         catch (JsonException)
         {
-            return HasLogin(text) || Names.Any(name => text.Contains(name, StringComparison.OrdinalIgnoreCase))
+            return HasLogin(text) || text.Contains("\\u", StringComparison.Ordinal)
+                || Names.Any(name => text.Contains(name, StringComparison.OrdinalIgnoreCase))
                 ? Withheld
                 : text;
         }

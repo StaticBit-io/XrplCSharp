@@ -1,15 +1,18 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Xahau.Json;
+using Xahau.Models.Common;
 using Xahau.Models.Ledger;
 using Xahau.Models.Transactions;
 using Xahau.Protocol;
 
 using Xrpl.BinaryCodec;
+using Xrpl.BinaryCodec.Enums;
 
 namespace Xahau.Utils;
 
@@ -168,6 +171,42 @@ public static class XahauBinary
         ArgumentNullException.ThrowIfNull(transaction);
         if (transaction is XahauTransactionUnknown)
             throw new InvalidOperationException("A transaction that could not be read into its class cannot be written.");
-        return JsonSerializer.SerializeToNode(transaction, transaction.GetType(), XahauJsonOptions.Outgoing)!;
+        JsonNode json = JsonSerializer.SerializeToNode(transaction, transaction.GetType(), XahauJsonOptions.Outgoing)!;
+        WriteCurrencies(json);
+        return json;
+    }
+
+    /// <summary>
+    /// Writes the currency 0x00..01, which a node prints as <c>1</c>, in a form that is read, wherever a field holds a
+    /// currency alone. The converters of <see cref="XahauJsonOptions.Outgoing"/> do it for amounts and issues, and they are
+    /// not asked for a text.
+    /// </summary>
+    private static void WriteCurrencies(JsonNode? json)
+    {
+        if (json is JsonArray items)
+        {
+            foreach (JsonNode? item in items)
+                WriteCurrencies(item);
+        }
+        else if (json is JsonObject members)
+        {
+            // A list, because the object cannot be changed while it is walked through.
+            foreach ((string name, JsonNode? value) in members.ToList())
+            {
+                if (value is JsonValue scalar)
+                {
+                    if (scalar.TryGetValue(out string? text)
+                        && XahauProtocol.Definitions.TryGetField(name, out Field field)
+                        && field.Type == FieldType.Currency)
+                    {
+                        members[name] = LedgerText.ReadableCurrency(text);
+                    }
+                }
+                else
+                {
+                    WriteCurrencies(value);
+                }
+            }
+        }
     }
 }

@@ -246,8 +246,9 @@ Then come, as separate commits, preparing the boundary inside `Xrpl`, moving, an
 ### 5.4 Keys
 
 `LedgerKey` in the core: algorithm, public key, and either a private key or an external signer; created from a seed, entropy,
-private key, mnemonic, secret numbers, text, or a pair that is taken as given; signs and verifies raw bytes; gives the address
+private key, mnemonic, secret numbers, text, or a pair whose keys belong together; signs and verifies raw bytes; gives the address
 derived from the key. It erases its private key when disposed.
+Only `XrplWallet` makes one from a pair that does not match, through a factory of its own.
 
 Derivation itself is a separate static class that returns seed and key pair, because `XrplWallet` has public fields to fill.
 `LedgerKey` shows no secret.
@@ -418,7 +419,9 @@ on the transaction id, since there is no `LastLedgerSequence`.
 - **RPC.** Every method of the handler table is implemented or listed with a reason. Implemented beyond the usual ones:
   `account_namespace`, `hook_validate`, `simulate`, `random`, `server_definitions`, `pwa_validate`, `fee` with `tx_blob`, new
   `ledger_entry` selectors. Not implemented: `catalogue_*`, `pwa_info`, `pwa_list`, `unl_list` and other admin methods.
-- **Streams:** the same set, with Xahau models.
+- **Streams:** the same set, with Xahau models. Proposed transactions have an event and a class of their own, so that none is
+  taken for a final one. The client does not subscribe again after a reconnect; `IXahauClient` says how to fill the gap.
+  `url` subscriptions and the experimental `account_history_tx_stream` have no model.
 - **X-addresses** say "test" or "not test", not which network. A flag that contradicts the client's network is an error.
 - A **faucet helper** if the testnet has a documented one; phase 5 finds out.
 

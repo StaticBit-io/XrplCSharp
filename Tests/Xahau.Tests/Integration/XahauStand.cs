@@ -127,6 +127,16 @@ namespace Xahau.Tests.Integration
             return await WaitUntilValidatedAsync(await SignAndSubmitAsync(tx, secret));
         }
 
+        /// <summary>Submits a transaction that is signed already, and waits for its ledger.</summary>
+        /// <param name="blob">Its bytes in hex.</param>
+        /// <returns>What <see cref="SubmitAsync"/> returns.</returns>
+        internal static async Task<JsonNode> SubmitBlobAsync(string blob)
+        {
+            await Ready.Value;
+            return await WaitUntilValidatedAsync(
+                Succeeded("submit", await CallAsync("submit", new JsonObject { ["tx_blob"] = blob })));
+        }
+
         /// <summary>Calls a method of the node and returns its <c>result</c>, which may be an error.</summary>
         internal static async Task<JsonObject> CallAsync(string method, JsonObject parameters)
         {

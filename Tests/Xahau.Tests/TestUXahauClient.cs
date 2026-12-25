@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -14,6 +15,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xahau.Client;
 using Xahau.Json;
 using Xahau.Models.Common;
+using Xahau.Models.Methods;
+using Xahau.Models.Subscriptions;
 
 using Xrpl.AddressCodec;
 using Xrpl.Client;
@@ -848,7 +851,7 @@ namespace Xahau.Tests
             Assert.IsFalse(XahauNetwork.Mainnet.IsTest);
             Assert.AreEqual(21338u, XahauNetwork.Testnet.Id);
             Assert.IsTrue(XahauNetwork.Testnet.IsTest);
-            foreach (uint id in new uint[] { 0, 1, 1024, 21337, 21338 })
+            foreach (uint id in new uint[] { 0, 1, 1024, 21337, 21338, 65535 })
             {
                 Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => XahauNetwork.Custom(id, isTest: true));
                 Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => XahauNetwork.Custom(id, isTest: false));
@@ -960,6 +963,18 @@ namespace Xahau.Tests
             public event OnSessionEnded? OnSessionEnded;
             public event OnPing? OnPing;
             public event Action<ConnectionStatusInfo>? OnConnectionStatus;
+            public event Func<IReadOnlyList<XahauWarning>, string, Task>? OnServerWarning;
+            public event Func<LedgerStream, Task>? OnLedgerClosed;
+            public event Func<TransactionStream, Task>? OnTransaction;
+            public event Func<ProposedTransactionStream, Task>? OnProposedTransaction;
+            public event Func<BookChangesResponse, Task>? OnBookChanges;
+            public event Func<XahauPathFindUpdate, Task>? OnPathFind;
+            public event Func<ServerStatusStream, Task>? OnServerStatus;
+            public event Func<ValidationStream, Task>? OnValidationReceived;
+            public event Func<ManifestStream, Task>? OnManifestReceived;
+            public event Func<ConsensusStream, Task>? OnConsensusPhase;
+            public event Func<PeerStatusStream, Task>? OnPeerStatusChange;
+            public event Func<UnknownStream, Task>? OnUnknownStream;
 
             public XahauNetwork Network => XahauNetwork.Testnet;
             public XrpConnectionState ConnectionState => XrpConnectionState.Connected;
