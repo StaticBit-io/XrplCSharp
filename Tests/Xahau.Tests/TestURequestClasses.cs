@@ -32,7 +32,6 @@ namespace Xahau.Tests
         /// <summary>The types a user can sign that have no class yet. The change that adds one removes the type here.</summary>
         private const string WithoutClass =
             """
-            OfferCreate OfferCancel OracleSet OracleDelete
             EscrowCreate EscrowFinish EscrowCancel PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
             CheckCreate CheckCash CheckCancel
             SetHook Invoke Remit Import ClaimReward CronSet SetRemarks
