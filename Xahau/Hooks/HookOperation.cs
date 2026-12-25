@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Xahau.Client;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
 
@@ -22,7 +23,8 @@ namespace Xahau.Hooks;
 /// <b>One transaction deletes at most 256 entries</b> of a namespace. With more, the result is <c>tesPARTIAL</c>: what else
 /// the transaction did is done, and the rest of the state is still there. Send <see cref="ClearNamespace"/> with that
 /// namespace again, in a new transaction, until the result is <c>tesSUCCESS</c>. Sending the same delete again does not
-/// finish it: the position is empty then, and the node finds no namespace to delete.
+/// finish it: the position is empty then, and the node finds no namespace to delete. <c>SubmitAndWait</c> reports such a result as
+/// <see cref="SubmitOutcome.AppliedPartially"/>.
 /// </para>
 /// </remarks>
 public static class HookOperation
