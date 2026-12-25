@@ -54,7 +54,7 @@ public abstract class XahauPagedRequest<TResponse> : XahauLedgerRequest
         Ledger ??= XahauLedgerSpecifier.Validated;
     }
 
-    /// <summary>Refuses a later page that does not belong to the walk, before the caller gets it.</summary>
+    /// <summary>Refuses a page that does not belong to the walk, or would end it short, before the caller gets it.</summary>
     internal virtual void CheckPage(TResponse page)
     {
     }
@@ -97,8 +97,9 @@ public static class XahauPaging
     /// <exception cref="ArgumentException">The request asks for the open ledger.</exception>
     /// <exception cref="XahauNodeException">The node answered with an error.</exception>
     /// <exception cref="XrplException">
-    /// The node gave a marker it had given before, so that the walk would not end, a first page that names no ledger, or
-    /// a later page of <c>account_tx</c> with another range than the first: history was lost.
+    /// The node gave a marker it had given before, so that the walk would not end, a first page that names no ledger, a
+    /// later page of <c>account_tx</c> has another range than the first (history was lost), or the node does not find the
+    /// marker of <c>account_namespace</c> in the namespace.
     /// </exception>
     public static async IAsyncEnumerable<XahauResponse<TResponse>> RequestPages<TResponse>(
         this IXahauClient client,
@@ -121,8 +122,7 @@ public static class XahauPaging
             XahauResponse<TResponse> response =
                 await client.Request<TResponse>(next, cancellationToken).ConfigureAwait(false);
             TResponse page = response.Result;
-            if (!first)
-                next.CheckPage(page);
+            next.CheckPage(page);
             yield return response;
 
             if (page.Marker is not JsonElement { ValueKind: not JsonValueKind.Null } marker)

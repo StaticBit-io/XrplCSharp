@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Xahau.Json.Converters;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
+using Xahau.Utils;
 
 namespace Xahau.Models.Ledger;
 
@@ -89,6 +90,14 @@ public sealed class HookStateEntry : XahauThreadedEntry
 
     /// <summary>The value, bytes in hex with a meaning the hook chose.</summary>
     public string? HookStateData { get; init; }
+
+    /// <summary>The 32 bytes of <see cref="HookStateKey"/>; <c>null</c> when it is missing or not hex.</summary>
+    [JsonIgnore]
+    public byte[]? Key => HookStateKey is null ? null : HexText.Bytes(HookStateKey);
+
+    /// <summary>The bytes of <see cref="HookStateData"/>; <c>null</c> when it is missing or not hex.</summary>
+    [JsonIgnore]
+    public byte[]? Data => HookStateData is null ? null : HexText.Bytes(HookStateData);
 }
 
 /// <summary>A transaction that a hook emitted and that waits to enter a ledger.</summary>

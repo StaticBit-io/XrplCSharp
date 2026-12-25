@@ -1,5 +1,8 @@
 using System;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+
+using Xahau.Utils;
 
 using Xrpl.AddressCodec;
 
@@ -27,7 +30,65 @@ internal static class OutgoingRequest
         }
 
         CheckAddresses(request, network);
+        if (command == "simulate")
+            CheckUnsigned(request);
         return command;
+    }
+
+    /// <summary>
+    /// Refuses a <c>simulate</c> with a signed transaction or a secret, whoever wrote it. The node refuses them too, but
+    /// by then they have been sent.
+    /// </summary>
+    private static void CheckUnsigned(JsonObject request)
+    {
+        // The text that will be sent: a value in a request written by hand can wrap any object, which the nodes of the
+        // tree do not show.
+        using JsonDocument sent = JsonDocument.Parse(request.ToJsonString());
+        CheckUnsignedMembers(sent.RootElement);
+        foreach (JsonProperty member in sent.RootElement.EnumerateObject())
+        {
+            if (member.Name.Equals("tx_json", StringComparison.OrdinalIgnoreCase)
+                && member.Value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null))
+            {
+                throw new ArgumentException("'tx_json' has to be an object.", "request");
+            }
+            if (!member.Name.Equals("tx_blob", StringComparison.OrdinalIgnoreCase)
+                || member.Value.ValueKind == JsonValueKind.Null)
+                continue;
+            JsonObject fields = member.Value.ValueKind == JsonValueKind.String
+                    && XahauBinary.Decode(member.Value.GetString()!, out _) is JsonObject decoded
+                ? decoded
+                : throw new ArgumentException(
+                    "The bytes in 'tx_blob' cannot be decoded, so it cannot be told that they hold no signature.",
+                    "request");
+            using JsonDocument bytes = JsonDocument.Parse(fields.ToJsonString());
+            CheckUnsignedMembers(bytes.RootElement);
+        }
+    }
+
+    private static void CheckUnsignedMembers(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in element.EnumerateArray())
+                CheckUnsignedMembers(item);
+        }
+        if (element.ValueKind != JsonValueKind.Object)
+            return;
+        foreach (JsonProperty member in element.EnumerateObject())
+        {
+            // Without the value: the message ends up in logs.
+            if (Secrets.IsName(member.Name))
+                throw new ArgumentException($"'{member.Name}' must not be sent with 'simulate'.", "request");
+            if (member.Name.Equals("TxnSignature", StringComparison.OrdinalIgnoreCase)
+                && !(member.Value.ValueKind == JsonValueKind.String && member.Value.ValueEquals("")))
+            {
+                throw new ArgumentException(
+                    "'simulate' takes a transaction without a signature; a signed one can be submitted by anyone who sees it.",
+                    "request");
+            }
+            CheckUnsignedMembers(member.Value);
+        }
     }
 
     /// <summary>
