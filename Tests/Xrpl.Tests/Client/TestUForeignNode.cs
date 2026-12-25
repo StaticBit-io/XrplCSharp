@@ -427,12 +427,12 @@ namespace Xrpl.Tests.ClientLib
                 await Within(connection.Connect(CancellationToken.None));
 
                 Task submit = connection.Request(Command("submit", "tx_blob", Blob()));
-                Exception refused = await Assert.ThrowsAsync<XrplException>(() => Within(submit));
+                Exception refused = await Assert.ThrowsAsync<Exception>(() => Within(submit));
 
-                if (!answersFirst)
-                    Assert.IsInstanceOfType<ForeignNetworkException>(refused);
-                else
-                    Assert.IsTrue(refused is ForeignNetworkException or DisconnectedException, refused.ToString());
+                // After the answer the transaction can be on its way to the first node when that goes: the request then
+                // fails as every request in flight does, with an exception that depends on who notices the end first.
+                bool inFlight = answersFirst && refused is (DisconnectedException or OperationCanceledException);
+                Assert.IsTrue(refused is ForeignNetworkException || inFlight, refused.ToString());
                 await connection.Disconnect();
                 Assert.IsFalse(node.Sessions.Items.Skip(1).Any(session => session.Commands.Contains("submit")));
             }
