@@ -32,7 +32,7 @@ namespace Xahau.Tests
         /// <summary>The types a user can sign that have no class yet. The change that adds one removes the type here.</summary>
         private const string WithoutClass =
             """
-            SetHook Import ClaimReward CronSet SetRemarks
+            SetHook Import
             """;
 
         /// <summary>The fields of every transaction that the classes do not offer, with the reason.</summary>
