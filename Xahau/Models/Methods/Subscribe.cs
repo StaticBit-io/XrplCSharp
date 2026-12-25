@@ -73,7 +73,11 @@ public sealed class XahauBook
     [JsonPropertyName("taker")]
     public string? Taker { get; set; }
 
-    /// <summary>Whether the answer has the offers that are in the book now, at most 60 for each side.</summary>
+    /// <summary>
+    /// Whether the answer has the offers that are in the book now, at most 60 for each side. They are in
+    /// <see cref="SubscribeResponse.Bids"/> and <see cref="SubscribeResponse.Asks"/>, and in
+    /// <see cref="SubscribeResponse.Offers"/> only with <see cref="Both"/> set to <c>false</c> or <c>null</c>.
+    /// </summary>
     [JsonPropertyName("snapshot")]
     public bool? Snapshot { get; set; }
 
@@ -260,8 +264,9 @@ public sealed class SubscribeResponse
     public bool? StandAlone { get; init; }
 
     /// <summary>
-    /// The offers of the books with <see cref="XahauBook.Snapshot"/> and without <see cref="XahauBook.Both"/>. With several
-    /// books they stand one after another without a mark where one ends.
+    /// The offers of the books with <see cref="XahauBook.Snapshot"/>, only with <see cref="XahauBook.Both"/> set to
+    /// <c>false</c> or <c>null</c>; otherwise they are in <see cref="Bids"/> and <see cref="Asks"/>. With several books they
+    /// stand one after another without a mark where one ends.
     /// </summary>
     [JsonPropertyName("offers")]
     [JsonConverter(typeof(XahauListConverter<BookOffer>))]

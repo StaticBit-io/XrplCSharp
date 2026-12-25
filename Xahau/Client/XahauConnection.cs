@@ -151,7 +151,8 @@ internal sealed class XahauConnection : LedgerConnection
     protected override string CoreDescribeError(Exception error) => error.Message;
 
     /// <inheritdoc/>
-    protected override Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame) => RaiseWarningsAsync(frame);
+    protected override Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame) =>
+        RaiseWarningsAsync(frame, Volatile.Read(ref _closes));
 
     /// <inheritdoc/>
     /// <remarks>
@@ -160,6 +161,8 @@ internal sealed class XahauConnection : LedgerConnection
     /// </remarks>
     protected override async Task CoreDispatchStreamAsync(byte[]? frame)
     {
+        // Before anything is told: a handler of a report or a warning can close the client too.
+        int closes = Volatile.Read(ref _closes);
         await ReportDropsAsync().ConfigureAwait(false);
 
         ResponseEnvelope envelope;
@@ -174,26 +177,26 @@ internal sealed class XahauConnection : LedgerConnection
         }
 
         if (envelope.HasWarnings)
-            await RaiseWarningsAsync(frame!).ConfigureAwait(false);
+            await RaiseWarningsAsync(frame!, closes).ConfigureAwait(false);
 
         await (envelope.Type switch
         {
-            StreamTypes.LedgerClosed => RaiseAsync(OnLedgerClosed, frame!),
-            StreamTypes.Transaction => RaiseTransactionAsync(frame!),
-            StreamTypes.ServerStatus => RaiseAsync(OnServerStatus, frame!),
-            StreamTypes.ValidationReceived => RaiseAsync(OnValidationReceived, frame!),
-            StreamTypes.ManifestReceived => RaiseAsync(OnManifestReceived, frame!),
-            StreamTypes.ConsensusPhase => RaiseAsync(OnConsensusPhase, frame!),
-            StreamTypes.PeerStatusChange => RaiseAsync(OnPeerStatusChange, frame!),
-            StreamTypes.BookChanges => RaiseAsync(OnBookChanges, frame!),
+            StreamTypes.LedgerClosed => RaiseAsync(OnLedgerClosed, frame!, closes),
+            StreamTypes.Transaction => RaiseTransactionAsync(frame!, closes),
+            StreamTypes.ServerStatus => RaiseAsync(OnServerStatus, frame!, closes),
+            StreamTypes.ValidationReceived => RaiseAsync(OnValidationReceived, frame!, closes),
+            StreamTypes.ManifestReceived => RaiseAsync(OnManifestReceived, frame!, closes),
+            StreamTypes.ConsensusPhase => RaiseAsync(OnConsensusPhase, frame!, closes),
+            StreamTypes.PeerStatusChange => RaiseAsync(OnPeerStatusChange, frame!, closes),
+            StreamTypes.BookChanges => RaiseAsync(OnBookChanges, frame!, closes),
             // Its errors as well: they are about the search and not about the connection.
-            StreamTypes.PathFind => RaiseAsync(OnPathFind, frame!),
-            _ => DispatchOtherAsync(envelope, frame!),
+            StreamTypes.PathFind => RaiseAsync(OnPathFind, frame!, closes),
+            _ => DispatchOtherAsync(envelope, frame!, closes),
         }).ConfigureAwait(false);
     }
 
     /// <summary>What is no stream message this library knows: errors, late answers and what is new.</summary>
-    private async Task DispatchOtherAsync(ResponseEnvelope envelope, byte[] frame)
+    private async Task DispatchOtherAsync(ResponseEnvelope envelope, byte[] frame, int closes)
     {
         if (envelope.HasError)
         {
@@ -212,11 +215,11 @@ internal sealed class XahauConnection : LedgerConnection
         if (!isLateAnswer)
         {
             UnknownStream message = new() { Type = envelope.Type, Raw = XahauRawJson.Own(frame) };
-            await InvokeAsync(OnUnknownStream, handler => handler(message), frame).ConfigureAwait(false);
+            await InvokeAsync(OnUnknownStream, handler => handler(message), frame, closes).ConfigureAwait(false);
         }
     }
 
-    private async Task RaiseTransactionAsync(byte[] frame)
+    private async Task RaiseTransactionAsync(byte[] frame, int closes)
     {
         if (OnTransaction is null && OnProposedTransaction is null)
             return;
@@ -244,13 +247,13 @@ internal sealed class XahauConnection : LedgerConnection
 
         await (message switch
         {
-            TransactionStream validated => InvokeAsync(OnTransaction, handler => handler(validated), frame),
-            ProposedTransactionStream proposed => InvokeAsync(OnProposedTransaction, handler => handler(proposed), frame),
+            TransactionStream validated => InvokeAsync(OnTransaction, handler => handler(validated), frame, closes),
+            ProposedTransactionStream proposed => InvokeAsync(OnProposedTransaction, handler => handler(proposed), frame, closes),
             _ => Task.CompletedTask,
         }).ConfigureAwait(false);
     }
 
-    private async Task RaiseAsync<T>(Func<T, Task>? handlers, byte[] frame)
+    private async Task RaiseAsync<T>(Func<T, Task>? handlers, byte[] frame, int closes)
         where T : class
     {
         if (handlers is null)
@@ -269,18 +272,17 @@ internal sealed class XahauConnection : LedgerConnection
 
         if (message is IStreamMessage stream)
             stream.Keep(XahauRawJson.Own(frame));
-        await InvokeAsync(handlers, handler => handler(message), frame).ConfigureAwait(false);
+        await InvokeAsync(handlers, handler => handler(message), frame, closes).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Calls the handlers of an event one after another. The base class would await only the last of several, and says
-    /// nothing about one that ends with a cancellation, as a request that ran out of time does. When the application closes
-    /// the client meanwhile, the rest is not called.
+    /// nothing about one that ends with a cancellation, as a request that ran out of time does. When the application has closed
+    /// the client since <paramref name="closes"/> was read, the rest is not called.
     /// </summary>
-    private async Task InvokeAsync<THandler>(THandler? handlers, Func<THandler, Task> call, byte[] frame)
+    private async Task InvokeAsync<THandler>(THandler? handlers, Func<THandler, Task> call, byte[] frame, int closes)
         where THandler : Delegate
     {
-        int closes = Volatile.Read(ref _closes);
         foreach (THandler handler in Delegate.EnumerateInvocationList(handlers))
         {
             if (Volatile.Read(ref _closes) != closes)
@@ -297,7 +299,7 @@ internal sealed class XahauConnection : LedgerConnection
         }
     }
 
-    private async Task RaiseWarningsAsync(byte[] frame)
+    private async Task RaiseWarningsAsync(byte[] frame, int closes)
     {
         if (!CoreHasWarningHandler && OnServerWarning is null)
             return;
@@ -328,7 +330,7 @@ internal sealed class XahauConnection : LedgerConnection
             }
         }
         if (warnings.Count > 0)
-            await InvokeAsync(OnServerWarning, handler => handler(warnings, text), frame).ConfigureAwait(false);
+            await InvokeAsync(OnServerWarning, handler => handler(warnings, text), frame, closes).ConfigureAwait(false);
     }
 
     /// <summary>
