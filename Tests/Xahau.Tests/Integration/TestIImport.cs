@@ -151,8 +151,8 @@ namespace Xahau.Tests.Integration
             AccountRootEntry root = await AccountAsync(client, account);
             Assert.AreEqual(regular, root.RegularKey);
             Assert.AreEqual(7u, root.ImportSequence);
-            Assert.IsTrue(refused.Fee!.Value.TryGetDrops(out long first));
-            Assert.IsTrue(taken.Fee!.Value.TryGetDrops(out long second));
+            Assert.IsTrue(refused.Fee!.TryGetDrops(out long first));
+            Assert.IsTrue(taken.Fee!.TryGetDrops(out long second));
             // Nothing is added to an account that exists.
             Assert.AreEqual(before - first - second, await DropsAsync(client, account));
         }
@@ -221,11 +221,11 @@ namespace Xahau.Tests.Integration
         }
 
         /// <summary>The base reserve and five times the reserve of an object, <c>Import.h:35-92</c>.</summary>
-        private static async Task<ulong> StartingBonusAsync()
+        private static async Task<long> StartingBonusAsync()
         {
             JsonObject state = await XahauStand.CallAsync("server_state", new JsonObject());
             JsonNode ledger = state["state"]!["validated_ledger"]!;
-            return ledger["reserve_base"]!.GetValue<ulong>() + 5 * ledger["reserve_inc"]!.GetValue<ulong>();
+            return ledger["reserve_base"]!.GetValue<long>() + 5 * ledger["reserve_inc"]!.GetValue<long>();
         }
     }
 }
