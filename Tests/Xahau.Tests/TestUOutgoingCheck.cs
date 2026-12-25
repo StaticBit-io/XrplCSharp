@@ -219,6 +219,16 @@ namespace Xahau.Tests
         [DataRow("account_info", "\"a\":[{\"b\":{\"secret\":{\"c\":\"@\"}}}]")]
         [DataRow("no_such_command", "\"a\":[{\"b\":{\"seed\":\"@\"}}]")]
         [DataRow("account_info", "\"api_version\":{\"a\":\"@\"}")]
+        [DataRow("simulate", "\"tx_json\":{\"password\":\"x\"}")]
+        [DataRow("ping", "\"data\":{\"admin_password\":\"x\"}")]
+        [DataRow("ping", "\"private_key_hex\":\"x\"")]
+        [DataRow("subscribe", "\"url_password\":\"x\"")]
+        [DataRow("account_info", "\"account\":\"@\"")]
+        [DataRow("account_info", "\"account\":\" @\\n\"")]
+        [DataRow("account_info", "\"account\":\"sEdTM1uX8pu2do5XvTnutH6HsouMaM2\"")]
+        [DataRow("ping", "\"a\":[{\"b\":[\"@\"]}]")]
+        [DataRow("ping", "\"@\":1")]
+        [DataRow("simulate", "\"tx_json\":{\"TransactionType\":\"Payment\",\"Destination\":\"@\"}")]
         public async Task TestUSecret_IsNotSent(string command, string members)
         {
             const string secret = "snoPBrXtMeMyMHUVTgbuqAfg1SUTb";
@@ -228,7 +238,31 @@ namespace Xahau.Tests
             ArgumentException refused = await Assert.ThrowsExactlyAsync<ArgumentException>(
                 () => node.Client.Request<JsonElement>(command, parameters).WaitAsync(Observed<int>.Limit));
 
-            Assert.IsFalse(refused.ToString().Contains(secret, StringComparison.Ordinal));
+            foreach (string hidden in new[] { secret, "sEdTM1uX8pu2do5XvTnutH6HsouMaM2" })
+                Assert.IsFalse(refused.ToString().Contains(hidden, StringComparison.Ordinal));
+            await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>A text that only looks like a seed is none: the checksum decides.</summary>
+        [TestMethod]
+        public async Task TestUTextLikeASeed_IsSent()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+
+            await node.Client.Request<JsonElement>("random", new JsonObject { ["a"] = "snoPBrXtMeMyMHUVTgbuqAfg1SUTc" })
+                .WaitAsync(Observed<int>.Limit);
+
+            Assert.AreEqual(1, node.Count("random"));
+        }
+
+        [TestMethod]
+        public async Task TestUTypedRequestWithASeedForAnAccount_IsNotSent()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+
+            await Assert.ThrowsExactlyAsync<ArgumentException>(() => node.Client.Request<JsonElement>(
+                new AccountInfoRequest { Account = "snoPBrXtMeMyMHUVTgbuqAfg1SUTb" }).WaitAsync(Observed<int>.Limit));
+
             await node.AssertNothingArrivedAsync();
         }
 
@@ -275,6 +309,10 @@ namespace Xahau.Tests
                 () => node.Client.Request<JsonElement>(new FeeRequest { TxBlob = Signed(21338) }),
                 () => node.Client.Request<JsonElement>(new FeeRequest { TxBlob = Signed(21338).ToLowerInvariant() }),
                 () => node.Client.Request<JsonElement>(new FeeRequest { TxBlob = "1200FF" }),
+                () => node.Client.Request<JsonElement>(new FeeRequest { TxBlob = "120000" }),
+                // One of the XRP Ledger's main network names none, and it is valid there.
+                () => node.Client.Request<JsonElement>(new FeeRequest { TxBlob = Signed(null) }),
+                () => node.Client.Request<JsonElement>("fee", new JsonObject { ["tx_json"] = Decoded(Signed(null)) }),
                 () => node.Client.Request<JsonElement>("fee", new JsonObject { ["TX_BLOB"] = Signed(21338) }),
                 () => node.Client.Request<JsonElement>("fee", new JsonObject { ["tx_json"] = unsigned.DeepClone() }),
                 () => node.Client.Request<JsonElement>("fee", new JsonObject { ["tx_blob"] = 5 }),
@@ -299,6 +337,11 @@ namespace Xahau.Tests
                 JsonObject request = new() { ["command"] = "fee", ["tx_blob"] = FeeEstimate.Blob(prepared, options) };
                 Assert.AreEqual("fee", OutgoingRequest.Check(request, XahauNetwork.Mainnet));
             }
+
+            // Without a signature nobody can submit it anywhere.
+            JsonObject unsigned = Payment(null);
+            unsigned["SigningPubKey"] = "";
+            OutgoingRequest.Check(new JsonObject { ["command"] = "fee", ["tx_blob"] = XahauBinary.Encode(unsigned) }, XahauNetwork.Mainnet);
         }
 
         /// <summary>

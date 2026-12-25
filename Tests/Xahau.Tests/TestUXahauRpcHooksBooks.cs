@@ -199,7 +199,7 @@ namespace Xahau.Tests
             unsigned["TxnSignature"] = "";
             unsigned["SigningPubKey"] = "";
             Check(new JsonObject { ["command"] = "simulate", ["tx_json"] = unsigned });
-            Check(new JsonObject { ["command"] = "simulate", ["tx_blob"] = XahauBinary.Encode(Payment()) });
+            Check(new JsonObject { ["command"] = "simulate", ["tx_blob"] = XahauBinary.Encode(unsigned.DeepClone()) });
 
             JsonObject signed = Payment();
             signed["TxnSignature"] = "DEADBEEF";

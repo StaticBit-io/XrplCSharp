@@ -94,7 +94,7 @@ namespace Xahau.Tests.Integration
         [TestMethod]
         [DataRow(false)]
         [DataRow(true)]
-        public async Task TestIRefusal_IsFinalOnlyWithFailHard(bool failHard)
+        public async Task TestIRefusal_IsKeptOnlyWithoutFailHard(bool failHard)
         {
             await using Setup setup = await Setup.CreateAsync();
             JsonObject filled = await setup.Client.Autofill(setup.Payment(), AutofillOptions.SignedBy(setup.Wallet.PublicKey));
@@ -105,16 +105,6 @@ namespace Xahau.Tests.Integration
             XahauSubmitResult refused = await setup.Client.Submit(tooEarly, failHard).WaitAsync(Limit);
             Assert.AreEqual("terPRE_SEQ", refused.EngineResult);
             Assert.AreEqual(!failHard, refused.Response.Kept);
-            if (failHard)
-            {
-                // Made in the call itself, so no other node can have it.
-                JsonObject again = filled.DeepClone().AsObject();
-                again.Remove("LastLedgerSequence");
-                again["Amount"] = "1000001";
-                XahauTransactionFailedException failed = await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(
-                    () => setup.Client.SubmitAndWait(again, setup.Wallet, failHard: true).WaitAsync(Limit));
-                Assert.AreEqual("terPRE_SEQ", failed.EngineResult);
-            }
             await setup.Client.SubmitAndWait(before).WaitAsync(Limit);
 
             // 20 ledgers of four seconds.
@@ -139,11 +129,11 @@ namespace Xahau.Tests.Integration
             JsonObject cheap = setup.Payment();
             cheap["Fee"] = "9";
 
-            XahauTransactionFailedException failed = await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(
-                () => setup.Client.SubmitAndWait(cheap, setup.Wallet, failHard: true).WaitAsync(Limit));
+            XahauSubmitResult refused = await setup.Client.Submit(cheap, setup.Wallet, failHard: true).WaitAsync(Limit);
 
-            Assert.AreEqual("telINSUF_FEE_P", failed.EngineResult);
-            StringAssert.Contains(failed.Message, "Fee of 9 drops");
+            Assert.AreEqual("telINSUF_FEE_P", refused.EngineResult);
+            Assert.IsFalse(refused.Response.Kept);
+            StringAssert.Contains(refused.Advice!, "Fee of 9 drops");
         }
 
         /// <summary>
@@ -192,6 +182,7 @@ namespace Xahau.Tests.Integration
             XahauTransactionExpiredException expired =
                 await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(() => waiting);
             Assert.AreEqual(isUsed, expired.SequenceWasUsed);
+            Assert.IsTrue(expired.SequenceLedger >= refused.Pending.LastLedgerSequence);
         }
 
         /// <summary>The bytes go out with <c>submit</c>; the node also takes the same transaction as JSON.</summary>

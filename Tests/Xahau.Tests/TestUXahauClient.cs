@@ -841,6 +841,7 @@ namespace Xahau.Tests
         [DataRow("{\"url\":\"http://a:b/c@d@host:1/x\"}", "{\"url\":\"http://<masked>@host:1/x\"}")]
         [DataRow("{\"url\":\"http://host/x\",\"b\":{\"url\":7}}", "{\"url\":\"http://host/x\",\"b\":{\"url\":7}}")]
         [DataRow("cut http://a:b@host", Secrets.Withheld)]
+        [DataRow("{\"privateKey\":\"a\",\"private_key_hex\":\"a\"}", "{\"privateKey\":\"<masked>\",\"private_key_hex\":\"<masked>\"}")]
         [DataRow("{\"value\":\"{}\",\"a\":{\"value\":\"5\"}}", "{\"value\":\"<masked>\",\"a\":{\"value\":\"5\"}}")]
         [DataRow("{\"seed\":{\"b\":[1,{}]},\"c\":\"\\ud800\"} ", "{\"seed\":\"<masked>\",\"c\":\"\\ud800\"} ")]
         public void TestUMask_ChangesSecretsOnly(string text, string expected) =>

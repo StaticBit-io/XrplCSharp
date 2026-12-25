@@ -87,6 +87,7 @@ namespace Xahau.Tests
                 node.Received.Where(request => request.Command == "transaction_entry")
                     .Select(request => JsonNode.Parse(request.Text)!["ledger_hash"]!.GetValue<string>()).ToArray());
             Assert.AreEqual(2, node.Count("account_info"));
+            Assert.AreEqual("account_info", node.Received[^1].Command, "the number is not read last");
             Assert.AreEqual(1, node.Count("submit"));
             if (answer == "telINSUF_FEE_P")
                 StringAssert.Contains(expired.Message, "Fee of 12 drops");
@@ -157,6 +158,56 @@ namespace Xahau.Tests
             }
         }
 
+        /// <summary>
+        /// The node calls a field malformed whose amendment is not enabled (<c>Transactor.cpp:260</c>), and it can be enabled in the
+        /// next ledger. The main network's fields are known here, those of another network are not.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUTemWithAFieldThatWaitsForAnAmendment_IsNotFinal()
+        {
+            await using LedgerNode node =
+                await new LedgerNode(Private) { EngineResult = "temMALFORMED", AppliedIn = Last }.ConnectAsync();
+
+            Assert.AreEqual(SubmitOutcome.Succeeded, (await WaitAsync(node, SignPrivate("\"HookName\":\"74657374\""))).Outcome);
+        }
+
+        /// <summary>
+        /// With a <c>Time</c> and the <c>Sequence</c> 0 the number protects nothing (<c>STTx.cpp:203</c>): two such payments are both
+        /// applied, and the advice to replace one with the same <c>Sequence</c> would be wrong.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUTransactionThatIsOrderedByTime_IsNotSubmitted()
+        {
+            string blob = SignPrivate("\"Sequence\":0,\"Time\":\"0000000BA43B7400\"");
+            await using LedgerNode node = await new LedgerNode(Private).ConnectAsync();
+
+            foreach (Func<Task> submit in new Func<Task>[] { () => node.Client.Submit(blob), () => WaitAsync(node, blob) })
+            {
+                XahauTransactionException refused =
+                    await Assert.ThrowsExactlyAsync<XahauTransactionException>(() => submit().WaitAsync(Observed<int>.Limit));
+                Assert.AreEqual("Time", refused.Path);
+            }
+            await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>The look for an earlier copy waits for a busy node like any other.</summary>
+        [TestMethod]
+        public async Task TestUBusyNodeAfterAFinalRefusal_IsAskedAgain()
+        {
+            await using LedgerNode node = Mainnet("temBAD_AMOUNT");
+            int refused = 0;
+            node.Intercept = async (session, request) =>
+            {
+                if (request.Command != "tx" || Interlocked.Increment(ref refused) > 15)
+                    return false;
+                await session.FailAsync(request, "tooBusy");
+                return true;
+            };
+            await node.ConnectAsync();
+
+            await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(() => WaitAsync(node));
+        }
+
         /// <summary>An earlier copy of the same bytes can be in a ledger that is not looked at.</summary>
         [TestMethod]
         [DataRow("temBAD_AMOUNT", false)]
@@ -169,43 +220,28 @@ namespace Xahau.Tests
             await node.ConnectAsync();
 
             XahauOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
-                () => WaitAsync(node, failHard: failHard, isNew: true));
+                () => WaitAsync(node, failHard: failHard));
 
             Assert.IsTrue(unknown.Pending.MayHaveBeenAppliedBefore);
         }
 
         // fail_hard
 
+        /// <summary>
+        /// Filled in and signed in this very call, and still not new: another process with the same key, or a raw request, can have
+        /// made the same bytes from the same open ledger.
+        /// </summary>
         [TestMethod]
         [DataRow("telINSUF_FEE_P")]
-        [DataRow("telCAN_NOT_QUEUE")]
-        [DataRow("terPRE_SEQ")]
         [DataRow("tecPATH_DRY")]
-        [DataRow("temBAD_AMOUNT")]
-        public async Task TestURefusalWithFailHard_IsFinalForWhatWasMadeInThisCall(string answer)
+        public async Task TestURefusalWithFailHard_IsNeverFinal(string answer)
         {
-            JsonObject payment = NewPayment();
             await using LedgerNode node = await Mainnet(answer).ConnectAsync();
-            // The node keeps even a transaction that it has dropped in its cache.
-            node.HasItInTheCache = true;
+            node.AppliedIn = LedgerNode.Before + 1;
 
-            XahauTransactionFailedException failed =
-                await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(() => PayAsync(node, payment, failHard: true));
+            Assert.AreEqual(SubmitOutcome.Succeeded, (await PayAsync(node, NewPayment(), failHard: true)).Outcome);
 
             Assert.IsTrue(node.Sent("submit")["fail_hard"]!.GetValue<bool>());
-            Assert.AreEqual(answer, failed.EngineResult);
-            Assert.IsFalse(failed.ReachedLedger);
-            Assert.AreEqual(1, node.Count("tx"));
-            Assert.AreEqual(0, node.Count("ledger"));
-            StringAssert.Contains(failed.Message, "same Sequence 7");
-            if (answer == "telINSUF_FEE_P")
-            {
-                foreach (string expected in new[] { "same signed transaction", "no fee", "Fee of 10 drops", "loaded" })
-                    StringAssert.Contains(failed.Message, expected);
-            }
-
-            // It left nothing behind, so the next call can say the same.
-            await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(() => PayAsync(node, payment, failHard: true));
         }
 
         /// <summary>
@@ -228,37 +264,6 @@ namespace Xahau.Tests
                 await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(() => WaitAsync(node, failHard: true));
         }
 
-        /// <summary>With a last ledger of the caller, signing again gives the same bytes at any time.</summary>
-        [TestMethod]
-        public async Task TestURefusalWithFailHard_IsNotFinalWhenTheCallerGaveTheLastLedger()
-        {
-            JsonObject payment = NewPayment();
-            payment["LastLedgerSequence"] = Last;
-            await using LedgerNode node = await Mainnet("telINSUF_FEE_P").ConnectAsync();
-            node.AppliedIn = LedgerNode.Before + 1;
-
-            Assert.AreEqual(SubmitOutcome.Succeeded, (await PayAsync(node, payment, failHard: true)).Outcome);
-        }
-
-        /// <summary>
-        /// Two calls with the same open ledger fill in the same values and sign the same bytes. The first left a copy with the
-        /// node.
-        /// </summary>
-        [TestMethod]
-        public async Task TestURefusalWithFailHard_IsNotFinalAfterACallThatMadeTheSameBytes()
-        {
-            JsonObject payment = NewPayment();
-            await using LedgerNode first = await Mainnet("telINSUF_FEE_P").ConnectAsync();
-            await using LedgerNode second = await Mainnet("telINSUF_FEE_P").ConnectAsync();
-            second.AppliedIn = LedgerNode.Before + 1;
-
-            string hash = (await first.Client.Submit(payment, Wallet()).WaitAsync(Observed<int>.Limit)).Hash;
-            XahauTransactionOutcome outcome = await PayAsync(second, payment, failHard: true);
-
-            Assert.AreEqual(hash, outcome.Transaction.Hash);
-            Assert.AreEqual(SubmitOutcome.Succeeded, outcome.Outcome);
-        }
-
         /// <summary>A result of a later release, or none at all: nobody knows whether the transaction was dropped.</summary>
         [TestMethod]
         [DataRow("telNOBODY_KNOWS")]
@@ -270,7 +275,7 @@ namespace Xahau.Tests
             await using LedgerNode node = await Mainnet(answer).ConnectAsync();
             node.AppliedIn = Last;
 
-            Assert.AreEqual(SubmitOutcome.Succeeded, (await WaitAsync(node, failHard: true, isNew: true)).Outcome);
+            Assert.AreEqual(SubmitOutcome.Succeeded, (await WaitAsync(node, failHard: true)).Outcome);
         }
 
         [TestMethod]
@@ -336,7 +341,8 @@ namespace Xahau.Tests
                 await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => WaitAsync(node));
 
             StringAssert.Contains(unknown.Message, "has been applied");
-            Assert.IsTrue(unknown.Pending.MayHaveBeenAppliedBefore);
+            Assert.IsTrue(unknown.Pending.WasSeen);
+            Assert.AreEqual(LedgerNode.Before + 1, unknown.Pending.SeenInLedger);
         }
 
         /// <summary>It is in a ledger: advice to replace it, or to send the rest, would have the caller pay again.</summary>
@@ -760,6 +766,8 @@ namespace Xahau.Tests
                 await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(() => WaitAsync(node));
 
             Assert.IsTrue(expired.SequenceWasUsed);
+            Assert.AreEqual(node.Validated, expired.SequenceLedger);
+            StringAssert.Contains(expired.Message, $"ledger {node.Validated}");
             StringAssert.Contains(expired.Message, "Sequence 7");
             StringAssert.Contains(expired.Message, "may have paid already");
         }
@@ -792,37 +800,103 @@ namespace Xahau.Tests
                 await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => WaitAsync(node));
         }
 
+        /// <summary>
+        /// The replacement paid after the last ledger of the original. A node that is behind the one that answered before does not
+        /// know that yet.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUSequence_IsReadFromALedgerAsNewAsTheNewestOne()
+        {
+            await using LedgerNode node = new(XahauNetwork.Mainnet, validated: Last + 10) { UsedIn = Last + 6 };
+            int asked = 0;
+            node.Intercept = async (session, request) =>
+            {
+                if (request.Command != "account_info" || Interlocked.Increment(ref asked) > 1)
+                    return false;
+                await session.AnswerAsync(request, "{\"account_data\":{\"Sequence\":7}," + LedgerNode.Source(Last + 5) + "}");
+                return true;
+            };
+            await node.ConnectAsync();
+
+            XahauTransactionExpiredException expired =
+                await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(() => LookAsync(node, Pending()));
+
+            Assert.IsTrue(expired.SequenceWasUsed);
+            Assert.AreEqual(node.Validated, expired.SequenceLedger);
+        }
+
+        /// <summary>An account that does not exist has used no number.</summary>
+        [TestMethod]
+        public async Task TestUAccountThatIsNotThere_ConfirmsTheExpiry()
+        {
+            await using LedgerNode node = Mainnet("terNO_ACCOUNT");
+            node.Sequence = null;
+            await node.ConnectAsync();
+
+            XahauTransactionExpiredException expired =
+                await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(() => WaitAsync(node));
+
+            Assert.IsFalse(expired.SequenceWasUsed);
+            Assert.AreEqual(Last, expired.SequenceLedger);
+        }
+
+        /// <summary>Only the ticket itself says that it is there.</summary>
+        [TestMethod]
+        [DataRow("nothing")]
+        [DataRow("another account")]
+        [DataRow("another number")]
+        [DataRow("another id")]
+        public async Task TestUAnswerWithoutTheTicket_IsNoProof(string answer)
+        {
+            string blob = Sign("Payment", "\"Sequence\":0,\"TicketSequence\":3");
+            await using LedgerNode node = Mainnet("telINSUF_FEE_P");
+            node.Intercept = async (session, request) =>
+            {
+                if (request.Command != "ledger_entry")
+                    return false;
+                string id = LedgerIds.Ticket(Key.DerivedAddress, 3);
+                string ticket = answer switch
+                {
+                    "nothing" => $"\"index\":\"{id}\"",
+                    "another account" => LedgerNode.Ticket(WalletTransactions.One, 3, id),
+                    "another number" => LedgerNode.Ticket(Key.DerivedAddress, 4, id),
+                    _ => LedgerNode.Ticket(Key.DerivedAddress, 3, OtherHash),
+                };
+                await session.AnswerAsync(request, $"{{{ticket},{LedgerNode.Source(node.Validated)}}}");
+                return true;
+            };
+            await node.ConnectAsync();
+
+            await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => WaitAsync(node, blob));
+        }
+
         // The proof for each ledger
 
         /// <summary>
         /// The node writes the list until something is thrown, and then answers with what it has (<c>LedgerToJson.cpp:237-257</c>).
         /// </summary>
         [TestMethod]
-        [DataRow(true)]
-        [DataRow(false)]
-        public async Task TestUListThatIsCut_IsNoProof(bool isFoundLater)
+        [DataRow("tesSUCCESS")]
+        [DataRow("tecKILLED")]
+        public async Task TestUListThatIsCut_IsNoProofAndTheLedgerItselfSettlesIt(string result)
         {
             const uint index = LedgerNode.Before + 3;
-            await using LedgerNode node = Mainnet("tesSUCCESS");
+            await using LedgerNode node = await Mainnet("tesSUCCESS").ConnectAsync();
             node.AppliedIn = index;
+            node.FinalResult = result;
             node.Ledgers[index] = LedgerNode.Ledger(index, OtherHash);
             node.FindsTransactions = false;
-            node.Intercept = (_, request) =>
-            {
-                node.FindsTransactions |= isFoundLater && request.Command == "transaction_entry";
-                return Task.FromResult(false);
-            };
-            await node.ConnectAsync();
 
-            if (isFoundLater)
+            if (result == "tesSUCCESS")
             {
-                Assert.AreEqual(SubmitOutcome.Succeeded, (await WaitAsync(node)).Outcome);
+                XahauTransactionOutcome outcome = await WaitAsync(node);
+                Assert.AreEqual(SubmitOutcome.Succeeded, outcome.Outcome);
+                Assert.AreEqual(index, outcome.Transaction.LedgerIndex);
                 return;
             }
-            XahauOutcomeUnknownException unknown =
-                await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => WaitAsync(node));
-            StringAssert.Contains(unknown.Message, $"in the validated ledger {index}");
-            Assert.IsTrue(unknown.Pending.MayHaveBeenAppliedBefore);
+            XahauTransactionFailedException failed =
+                await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(() => WaitAsync(node));
+            Assert.IsTrue(failed.ReachedLedger);
         }
 
         [TestMethod]
@@ -851,9 +925,10 @@ namespace Xahau.Tests
 
         /// <summary>Several nodes answer behind one address. What one of them has shown is not undone by another.</summary>
         [TestMethod]
-        [DataRow("ledger")]
-        [DataRow("tx")]
-        public async Task TestUTransactionThatWasSeenOnce_IsNeverExpired(string command)
+        [DataRow("ledger", true)]
+        [DataRow("tx", true)]
+        [DataRow("tx", false)]
+        public async Task TestUTransactionThatWasSeenOnce_IsNeverExpired(string command, bool isValidated)
         {
             await using LedgerNode node = Mainnet("tesSUCCESS");
             int shown = 0;
@@ -863,7 +938,7 @@ namespace Xahau.Tests
                     return false;
                 await session.AnswerAsync(request, command == "ledger"
                     ? LedgerNode.Ledger(LedgerNode.Before + 2, OtherHash, Hash)
-                    : $$$"""{"tx_json":{"TransactionType":"Payment"},"hash":"{{{Hash}}}","validated":true}""");
+                    : $$$"""{"tx_json":{"TransactionType":"Payment"},"hash":"{{{Hash}}}",{{{(isValidated ? "\"validated\":true" : "\"ledger_index\":102")}}}}""");
                 return true;
             };
             await node.ConnectAsync();
@@ -872,7 +947,15 @@ namespace Xahau.Tests
                 await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => WaitAsync(node));
 
             Assert.AreEqual(1, shown);
-            Assert.IsTrue(unknown.Pending.MayHaveBeenAppliedBefore);
+            Assert.IsTrue(unknown.Pending.WasSeen);
+            Assert.AreEqual(isValidated, unknown.Message.Contains("has been applied", StringComparison.Ordinal), unknown.Message);
+            StringAssert.Contains(unknown.Message, "do not send another one");
+
+            // The next wait is told, whatever it is shown.
+            XahauOutcomeUnknownException again = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
+                () => LookAsync(node, Pending() with { WasSeen = true, SeenInLedger = 102 }));
+            Assert.AreEqual(102u, again.Pending.SeenInLedger);
+            StringAssert.Contains(again.Message, "102");
         }
 
         // The chain that is looked at
@@ -900,6 +983,37 @@ namespace Xahau.Tests
             await Assert.ThrowsExactlyAsync<ArgumentException>(() => LookAsync(node, Pending() with { NetworkId = 21338 }));
 
             await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>The ledger before is read also when no ledger can take the transaction.</summary>
+        [TestMethod]
+        public async Task TestUAnchor_IsNeededAlsoWithoutALedgerToSearch()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet, validated: Last + 20).ConnectAsync();
+            XahauPendingTransaction pending = Pending() with { LedgerBefore = Last + 5, LedgerBeforeHash = LedgerNode.LedgerHash(Last + 5) };
+
+            await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
+                () => LookAsync(node, pending with { LedgerBeforeHash = OtherHash }));
+            await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(() => LookAsync(node, pending));
+        }
+
+        /// <summary>The caller comes back much later, and the node needs a moment to fetch an old ledger.</summary>
+        [TestMethod]
+        public async Task TestULateWait_GivesTheNodeAFewPolls()
+        {
+            await using LedgerNode node = new(XahauNetwork.Mainnet, validated: Last + 50);
+            int asked = 0;
+            node.Intercept = async (session, request) =>
+            {
+                if (request.Command != "ledger" || !request.Text.Contains($"\"ledger_index\":{LedgerNode.Before + 3}", StringComparison.Ordinal)
+                    || Interlocked.Increment(ref asked) > 5)
+                    return false;
+                await session.FailAsync(request, "lgrNotFound");
+                return true;
+            };
+            await node.ConnectAsync();
+
+            await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(() => LookAsync(node, Pending()));
         }
 
         /// <summary>A record that a caller has put together without the account cannot be looked at twice.</summary>
@@ -1173,6 +1287,20 @@ namespace Xahau.Tests
             Assert.AreEqual(2, priced["Signers"]!.AsArray().Count);
         }
 
+        /// <summary>What was priced and checked is what is signed. The class of a caller can say something else each time.</summary>
+        [TestMethod]
+        public async Task TestUTransactionOfTheCaller_IsReadOnce()
+        {
+            await using LedgerNode node = await Mainnet("tesSUCCESS").ConnectAsync();
+            Restless payment = new();
+
+            await node.Client.Submit(payment, Wallet()).WaitAsync(Observed<int>.Limit);
+
+            JsonObject sent = XahauBinary.Decode(node.Sent("submit")["tx_blob"]!.GetValue<string>(), out _)!;
+            Assert.AreEqual("1", sent["Amount"]!.GetValue<string>());
+            Assert.AreEqual(1, payment.Reads);
+        }
+
         [TestMethod]
         public async Task TestUArguments_AreChecked()
         {
@@ -1234,7 +1362,7 @@ namespace Xahau.Tests
 
         private static int _amount = 1000;
 
-        /// <summary>A payment that no other test makes: the library remembers what it has sent in this process.</summary>
+        /// <summary>A payment without the fields that are filled in. No other test makes the same.</summary>
         private static JsonObject NewPayment() => new()
         {
             ["TransactionType"] = "Payment",
@@ -1244,6 +1372,35 @@ namespace Xahau.Tests
         };
 
         private static XahauWallet Wallet() => new(Key, XahauNetwork.Mainnet);
+
+        /// <summary>A network with amendments that the main one does not have.</summary>
+        private static XahauNetwork Private => XahauNetwork.Custom(5000, isTest: false);
+
+        private static string SignPrivate(string fields)
+        {
+            JsonObject payment = WalletTransactions.Make(
+                "Payment",
+                Key.DerivedAddress,
+                $"\"NetworkID\":5000,\"LastLedgerSequence\":{Last},\"Destination\":\"{WalletTransactions.One}\",\"Amount\":\"5\"");
+            return new XahauWallet(Key, Private).Sign(WalletTransactions.Change(payment, fields)).Blob;
+        }
+
+        /// <summary>A payment of one drop more each time it is read.</summary>
+        private sealed class Restless : IXahauTransaction
+        {
+            internal int Reads { get; private set; }
+
+            public XahauTransactionType TransactionType => XahauTransactionType.Payment;
+
+            public JsonObject ToJson()
+            {
+                JsonObject payment = NewPayment();
+                payment["Amount"] = (++Reads).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return payment;
+            }
+
+            public IXahauTransaction WithFilled(XahauFilledFields fields) => new TypedTransaction(ToJson(), TransactionType).WithFilled(fields);
+        }
 
         private static Task<XahauTransactionOutcome> PayAsync(LedgerNode node, JsonObject payment, bool failHard)
             => node.Client.SubmitAndWait(payment, Wallet(), failHard).WaitAsync(Observed<int>.Limit);
@@ -1289,8 +1446,8 @@ namespace Xahau.Tests
         }
 
         private static Task<XahauTransactionOutcome> WaitAsync(
-            LedgerNode node, string? blob = null, bool failHard = false, CancellationToken token = default, bool isNew = false)
-            => XahauSubmit.SubmitAndWaitAsync(node.Client, blob ?? Blob, failHard, TimeSpan.Zero, token, isNew)
+            LedgerNode node, string? blob = null, bool failHard = false, CancellationToken token = default)
+            => XahauSubmit.SubmitAndWaitAsync(node.Client, blob ?? Blob, failHard, TimeSpan.Zero, token)
                 .WaitAsync(Observed<int>.Limit);
 
         private static Task<XahauSubmitResult> SubmitAsync(LedgerNode node) => node.Client.Submit(Blob).WaitAsync(Observed<int>.Limit);

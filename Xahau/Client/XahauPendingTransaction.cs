@@ -36,9 +36,18 @@ public sealed record XahauPendingTransaction(
 
     /// <summary>
     /// Whether the same bytes may have been applied in <see cref="LedgerBefore"/> or an earlier ledger, from a submission before
-    /// this one, or were seen in a ledger already. Then a transaction that is not found stays unknown, because it may be in a
+    /// this one. Then a transaction that is not found stays unknown, because it may be in a
     /// ledger that was not looked at. Only a ticket that is still there after the last ledger proves the opposite, so with
     /// a ticket this is always <c>true</c>. With a <c>Sequence</c> the client sets it when the account had used the number.
     /// </summary>
     public bool MayHaveBeenAppliedBefore { get; init; }
+
+    /// <summary>
+    /// Whether an answer has shown the transaction in a ledger, without a result that can be used. Then it is never reported as
+    /// expired. A wait sets it in the record of its exception, so that the next one knows it.
+    /// </summary>
+    public bool WasSeen { get; init; }
+
+    /// <summary>The ledger in which it was seen; <c>null</c> when it was not, or the answer did not say.</summary>
+    public uint? SeenInLedger { get; init; }
 }

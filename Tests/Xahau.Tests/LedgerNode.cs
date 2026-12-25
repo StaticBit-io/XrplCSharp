@@ -140,6 +140,12 @@ namespace Xahau.Tests
         internal static string Source(uint index)
             => $"\"ledger_hash\":\"{LedgerHash(index)}\",\"ledger_index\":{index},\"validated\":true";
 
+        /// <summary>The members with which the node answers for a ticket.</summary>
+        internal static string Ticket(string account, uint number, string? id = null) => $$"""
+            "index":"{{id ?? LedgerIds.Ticket(account, number)}}","node":{"LedgerEntryType":"Ticket","Account":"{{account}}",
+            "TicketSequence":{{number}},"Flags":0,"OwnerNode":"0","PreviousTxnID":"{{new string('E', 64)}}","PreviousTxnLgrSeq":5}
+            """;
+
         /// <summary>An error with further members beside it, as the node sends those of a ledger that it has found.</summary>
         internal static Task FailAsync(NodeSession session, NodeRequest request, string error, string members)
             => session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"{error}\",{members}}}");
@@ -175,7 +181,7 @@ namespace Xahau.Tests
                         $$"""{"account_data":{"Sequence":{{Sequence + (UsedIn <= Validated ? 1 : 0)}}},{{Source(Validated)}}}""");
                     break;
                 case "ledger_entry" when HasTicket:
-                    await session.AnswerAsync(request, $$$"""{"index":"{{{new string('D', 64)}}}","node_binary":"00",{{{Source(Validated)}}}}""");
+                    await session.AnswerAsync(request, $"{{{Ticket(text["ticket"]!["account"]!.GetValue<string>(), text["ticket"]!["ticket_seq"]!.GetValue<uint>())},{Source(Validated)}}}");
                     break;
                 case "ledger_entry":
                     await session.FailAsync(request, "entryNotFound");
@@ -224,7 +230,10 @@ namespace Xahau.Tests
             }
             return AppliedIn == index
                 ? session.AnswerAsync(
-                    request, $$$"""{"tx_json":{"TransactionType":"Payment"},"hash":"{{{text["tx_hash"]!.GetValue<string>()}}}",{{{Source(index)}}}}""")
+                    request, $$$"""
+                    {"tx_json":{"TransactionType":"Payment","Fee":"12","Sequence":7},"hash":"{{{text["tx_hash"]!.GetValue<string>()}}}",{{{Source(index)}}},
+                     "meta":{"TransactionResult":"{{{FinalResult}}}",{{{Metadata}}}{{{MoreMetadata}}}}}
+                    """)
                 : FailAsync(session, request, "transactionNotFound", Source(index));
         }
 

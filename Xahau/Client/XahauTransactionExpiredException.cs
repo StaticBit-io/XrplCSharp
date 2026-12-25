@@ -24,11 +24,14 @@ public sealed class XahauTransactionExpiredException : XrplException
     /// <param name="pending">The transaction, and the ledgers that were read.</param>
     /// <param name="preliminaryResult">What the node answered to the submission; null when that is not known.</param>
     /// <param name="sequenceWasUsed">Whether another transaction has used its number.</param>
+    /// <param name="sequenceLedger">The validated ledger that says so; null when the transaction has no number.</param>
     public XahauTransactionExpiredException(
-        string message, XahauPendingTransaction pending, string? preliminaryResult = null, bool sequenceWasUsed = false)
+        string message, XahauPendingTransaction pending, string? preliminaryResult = null, bool sequenceWasUsed = false,
+        uint? sequenceLedger = null)
         : base(message)
     {
         SequenceWasUsed = sequenceWasUsed;
+        SequenceLedger = sequenceLedger;
         Pending = pending;
         PreliminaryResult = preliminaryResult;
     }
@@ -44,6 +47,12 @@ public sealed class XahauTransactionExpiredException : XrplException
     /// be a replacement which has paid already</b>. Look at what the account did before you send one more.
     /// </summary>
     public bool SequenceWasUsed { get; }
+
+    /// <summary>
+    /// The validated ledger from which <see cref="SequenceWasUsed"/> was read. What the account did after it is not known here.
+    /// <c>null</c> for a first import, which has no number.
+    /// </summary>
+    public uint? SequenceLedger { get; }
 
     /// <summary>What the node answered to the submission, such as <c>telINSUF_FEE_P</c>; <c>null</c> when that is not known.</summary>
     public string? PreliminaryResult { get; }
