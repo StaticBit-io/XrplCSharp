@@ -20,6 +20,16 @@ namespace Xahau.Models.Transactions;
 /// check can find such a condition: a condition is a hash, and nobody can see whether anybody knows what it is the hash of.
 /// </para>
 /// <para>
+/// <b>A time alone can lock money for good too.</b> Without <see cref="CancelAfter"/> somebody has to finish the escrow. When
+/// the destination has deposit authorization, that is the destination or an account that it authorized; for a token it has no
+/// trust line for, it is the destination only, unless it is the issuer. If it has lost its keys, and there is nobody else who
+/// can, the money stays locked.
+/// </para>
+/// <para>
+/// <b>Hooks</b> of the sender and of the destination can reject the finishing (<c>tecHOOK_REJECTED</c>), also hooks that are
+/// installed after the escrow was made. Hooks of the destination can reject the creation.
+/// </para>
+/// <para>
 /// <b>The destination can decline at any time</b>, before <see cref="CancelAfter"/> and before <see cref="FinishAfter"/> too:
 /// its <see cref="EscrowCancel"/> gives the money back to the sender. An escrow to oneself has no such way.
 /// </para>

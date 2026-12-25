@@ -17,12 +17,16 @@ namespace Xahau.Models.Transactions;
 /// finish (<c>tecNO_PERMISSION</c>).
 /// </para>
 /// <para>
-/// <b>A token.</b> Who is not the destination can finish only when the destination has a trust line for the token
-/// (<c>tecNO_LINE</c>) and stays within its limit (<c>tecPATH_DRY</c>). When the destination finishes itself, a missing line is
+/// <b>A token.</b> Who is not the destination can finish only when the destination has a trust line for the token,
+/// unless the destination is the issuer (<c>tecNO_LINE</c>), and stays within its limit (<c>tecPATH_DRY</c>). When the destination finishes itself, a missing line is
 /// made, which adds to its reserve, and the limit does not count. A freeze of the issuer (<c>tecFROZEN</c>) or an approval that
 /// it requires and has not given (<c>tecNO_AUTH</c>) stops both. When neither the sender of the escrow nor the
 /// destination is the issuer, the transfer fee is taken out of the amount, so <b>less arrives than was locked</b>. The rate is
 /// the one noted in the escrow, or the current one of the issuer if that is lower.
+/// </para>
+/// <para>
+/// <b>Hooks.</b> Those of the creator of the escrow and those of the destination can reject it (<c>tecHOOK_REJECTED</c>), as
+/// can those of the account that sends it.
 /// </para>
 /// <para>
 /// <b>Fee.</b> A <see cref="Fulfillment"/> makes the transaction cost more, the more the longer it is.

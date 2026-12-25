@@ -14,7 +14,8 @@ namespace Xahau.Utils;
 /// </para>
 /// <para>
 /// <b>Store the fulfillment, or the bytes, before you send the <c>EscrowCreate</c>.</b> Nobody can get them back from the
-/// condition, and an escrow without <c>CancelAfter</c> whose fulfillment is lost keeps the money.
+/// condition, and an escrow without <c>CancelAfter</c> whose fulfillment is lost keeps the money unless the destination
+/// cancels it.
 /// </para>
 /// </remarks>
 public sealed class PreimageCondition
@@ -48,12 +49,15 @@ public sealed class PreimageCondition
     public string Fulfillment { get; }
 
     /// <summary>Makes the pair for some secret bytes.</summary>
-    /// <param name="preimage">At most <see cref="MaxPreimageBytes"/> bytes; see the remarks of the class.</param>
-    /// <exception cref="ArgumentException">There are more bytes.</exception>
+    /// <param name="preimage">From 1 to <see cref="MaxPreimageBytes"/> bytes; see the remarks of the class.</param>
+    /// <exception cref="ArgumentException">
+    /// There are no bytes, so that everybody could fulfil the condition, or there are more than the node takes.
+    /// </exception>
     public static PreimageCondition FromPreimage(ReadOnlySpan<byte> preimage)
     {
-        if (preimage.Length > MaxPreimageBytes)
-            throw new ArgumentException($"A preimage has at most {MaxPreimageBytes} bytes.", nameof(preimage));
+        // The node takes an empty one, but everybody knows it, so it guards nothing.
+        if (preimage.Length is 0 or > MaxPreimageBytes)
+            throw new ArgumentException($"A preimage has from 1 to {MaxPreimageBytes} bytes.", nameof(preimage));
 
         // The cost, a DER integer: the length of the preimage, with a zero byte in front when the top bit is set.
         ReadOnlySpan<byte> cost = preimage.Length < 0x80 ? [(byte)preimage.Length] : [0, (byte)preimage.Length];

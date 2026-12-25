@@ -92,10 +92,6 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUPreimageCondition_IsTheOneOfTheNode()
         {
-            PreimageCondition empty = PreimageCondition.FromPreimage([]);
-            Assert.AreEqual(EmptyCondition, empty.Condition);
-            Assert.AreEqual(EmptyFulfillment, empty.Fulfillment);
-
             PreimageCondition pair = PreimageCondition.FromPreimage("aaa"u8);
             Assert.AreEqual(Condition, pair.Condition);
             Assert.AreEqual(Fulfillment, pair.Fulfillment);
@@ -119,9 +115,20 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
-        public void TestUPreimageCondition_TakesNoLongerPreimage()
-            => Assert.ThrowsExactly<ArgumentException>(
+        public void TestUPreimageCondition_TakesNoLongerAndNoEmptyPreimage()
+        {
+            Assert.ThrowsExactly<ArgumentException>(
                 () => PreimageCondition.FromPreimage(new byte[PreimageCondition.MaxPreimageBytes + 1]));
+            Assert.ThrowsExactly<ArgumentException>(() => PreimageCondition.FromPreimage([]));
+        }
+
+        /// <summary>The helper makes no empty pair, and a transaction that has the one of the node is taken.</summary>
+        [TestMethod]
+        public void TestUCondition_OfNoBytesFromTheNodeIsTaken()
+        {
+            XahauWallet.Check(Escrow(EmptyCondition), XahauNetwork.Mainnet);
+            XahauWallet.Check(Finish(EmptyCondition, EmptyFulfillment), XahauNetwork.Mainnet);
+        }
 
         /// <summary>Each is refused by the decoder of the node, <c>Condition.cpp</c> and <c>utils.h</c>.</summary>
         [TestMethod]
@@ -166,7 +173,6 @@ namespace Xahau.Tests
         public void TestUCondition_ThatNothingCanFulfilIsRefused()
         {
             AssertRefused(Escrow("A0258020" + Fingerprint + "810100"), XahauRefusalReason.Rule, "Condition");
-            XahauWallet.Check(Escrow(EmptyCondition), XahauNetwork.Mainnet);
         }
 
         [TestMethod]

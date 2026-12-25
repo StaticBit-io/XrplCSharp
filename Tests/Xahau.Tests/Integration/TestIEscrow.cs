@@ -21,10 +21,10 @@ namespace Xahau.Tests.Integration
     internal static class LedgerClock
     {
         /// <summary>
-        /// The stand rounds close times to 10 seconds or more, so a time has to be this far ahead to still be in the future two
-        /// ledgers later.
+        /// The stand rounds close times to 10 seconds or more and closes a ledger every 4 seconds, so a time has to be this far
+        /// ahead to still be in the future after a few transactions, on a slow machine too.
         /// </summary>
-        internal const uint Ahead = 25;
+        internal const uint Ahead = 45;
 
         /// <summary>The close time of the last validated ledger.</summary>
         internal static async Task<uint> NowAsync()
@@ -154,7 +154,9 @@ namespace Xahau.Tests.Integration
             uint cancelAfter = await LedgerClock.NowAsync() + LedgerClock.Ahead;
             XahauTransactionResponse timed = (await SendAsync(
                 client, owner, Create(owner, receiver) with { Condition = pair.Condition, CancelAfter = cancelAfter }))!;
-            EscrowCancel cancel = new() { Account = other.Address, Owner = owner.Address, OfferSequence = timed.Sequence };
+            // By the id of the object here, by the sequence above.
+            string timedId = LedgerIds.Escrow(owner.Address, timed.Sequence!.Value);
+            EscrowCancel cancel = new() { Account = other.Address, Owner = owner.Address, EscrowId = timedId };
             await SendAsync(client, other, cancel, "tecNO_PERMISSION");
             before = await DropsAsync(client, owner);
             await LedgerClock.WaitPastAsync(cancelAfter);
@@ -169,7 +171,7 @@ namespace Xahau.Tests.Integration
             await SendAsync(client, other, cancel);
 
             Assert.AreEqual(before + Locked, await DropsAsync(client, owner));
-            Assert.IsNull(await EscrowAsync(client, LedgerIds.Escrow(owner.Address, timed.Sequence!.Value)));
+            Assert.IsNull(await EscrowAsync(client, timedId));
         }
 
         /// <summary>
@@ -269,6 +271,47 @@ namespace Xahau.Tests.Integration
             RippleStateEntry line = (await LineAsync(client, owner, issuer))!;
             Assert.IsNull(line.LockedBalance);
             Assert.IsNull(line.LockCount);
+        }
+
+        /// <summary>A condition needs no waiting: the escrow can be finished at once.</summary>
+        [TestMethod]
+        public async Task TestIEscrow_OfATokenMakesTheLineOfADestinationThatFinishesItself()
+        {
+            Party[] parties = await PartiesAsync(4);
+            using Party issuer = parties[0];
+            using Party owner = parties[1];
+            using Party receiver = parties[2];
+            using Party other = parties[3];
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            await SendAsync(
+                client, issuer, new AccountSet { Account = issuer.Address, SetFlag = AccountSetAsfFlag.asfDefaultRipple });
+            await SendAsync(client, owner, new TrustSet { Account = owner.Address, LimitAmount = Usd(issuer, "100") });
+            await SendAsync(
+                client, issuer, new Payment { Account = issuer.Address, Destination = owner.Address, Amount = Usd(issuer, "5") });
+            PreimageCondition pair = PreimageCondition.FromPreimage(RandomNumberGenerator.GetBytes(32));
+            XahauTransactionResponse created = (await SendAsync(client, owner, new EscrowCreate
+            {
+                Account = owner.Address,
+                Destination = receiver.Address,
+                Amount = Usd(issuer, "3"),
+                Condition = pair.Condition,
+                CancelAfter = await LedgerClock.NowAsync() + 3600,
+            }))!;
+            EscrowFinish finish = new()
+            {
+                Account = other.Address,
+                Owner = owner.Address,
+                OfferSequence = created.Sequence,
+                Condition = pair.Condition,
+                Fulfillment = pair.Fulfillment,
+            };
+
+            await SendAsync(client, other, finish, "tecNO_LINE");
+            Assert.IsNull(await LineAsync(client, receiver, issuer));
+            await SendAsync(client, receiver, finish with { Account = receiver.Address });
+
+            Assert.AreEqual(3m, await HeldAsync(client, receiver, issuer));
+            Assert.AreEqual(2m, await HeldAsync(client, owner, issuer));
         }
 
         private static EscrowCreate Create(Party owner, Party receiver)
