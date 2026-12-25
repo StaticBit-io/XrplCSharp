@@ -209,6 +209,7 @@ namespace Xahau.Tests
             ("Remit", "'MintURIToken':{'Digest':'@hash'}", "MintURIToken.URI"),
             ("Remit", "'MintURIToken':{'URI':'FF'}", "MintURIToken.URI"),
             ("Remit", "'MintURIToken':{'URI':'61','Flags':2}", "MintURIToken.Flags"),
+            ("Remit", "'MintURIToken':{'URI':'61','Flags':2147483649}", "MintURIToken.Flags"),
             ("Import", "'Issuer':'@self'", "Issuer"),
             ("Import", "'Blob':'@hex524289'", "Blob"),
 

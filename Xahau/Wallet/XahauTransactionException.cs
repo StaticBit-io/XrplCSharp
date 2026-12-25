@@ -8,7 +8,7 @@ public enum XahauRefusalReason
     /// <summary>The transaction does not name its network.</summary>
     MissingNetwork,
 
-    /// <summary>The transaction, or an X-address in it, is for another network than the wallet.</summary>
+    /// <summary>The transaction, an X-address in it, or the wallet is for another network than it has to be.</summary>
     OtherNetwork,
 
     /// <summary>There is no such type of transaction, or nobody can sign and send one of it.</summary>
@@ -34,9 +34,14 @@ public enum XahauRefusalReason
 
     /// <summary>A part of a multisignature cannot be combined with the others.</summary>
     Part,
+
+    /// <summary>A transaction that is to be sent has no signature, one and several at once, or one that is wrong.</summary>
+    Signature,
 }
 
-/// <summary>A transaction was refused before a signature was made for it, or signed parts cannot be combined.</summary>
+/// <summary>
+/// A transaction was refused before a signature was made for it or before it was sent, or signed parts cannot be combined.
+/// </summary>
 /// <remarks>
 /// Neither the message nor <see cref="Path"/> holds a value of the transaction, because somebody may have put a secret into
 /// the wrong place. The name of a member that is no field is cut.

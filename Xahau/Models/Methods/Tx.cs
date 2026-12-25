@@ -67,9 +67,11 @@ public sealed class TransactionEntryRequest : XahauLedgerRequest
 public static class XahauNodeErrors
 {
     /// <summary>
-    /// For <c>txnNotFound</c> after a search of a range: <c>true</c> when the node has every ledger of it, so that the
-    /// transaction is in none of them; <c>false</c> when some are missing, so that it may still be there.
-    /// <c>null</c> when the node did not search a range, which says nothing about whether the transaction exists.
+    /// For <c>txnNotFound</c> after a search of a range: <c>true</c> when the node says that it has every ledger of it, <c>false</c>
+    /// when some are missing. <c>null</c> when the node did not search a range. <b><c>true</c> is no proof that the transaction is in
+    /// none of them</b>: the node looks for it before it counts the ledgers, so one that is saved in between is missed, and it counts
+    /// only ledgers that have a transaction. Do not send a payment again because of it. <see cref="XahauSubmit.WaitForOutcome"/>
+    /// finds out what became of a transaction.
     /// </summary>
     /// <param name="error">The error.</param>
     public static bool? SearchedAll(this XahauNodeException error)

@@ -18,7 +18,8 @@ public sealed class FeeRequest : XahauApiRequest
 
     /// <summary>
     /// The bytes of a transaction in hex. It needs no signature; the node computes what the transactors and hooks it would
-    /// set off cost. A blob the node cannot read is the error <c>invalidTransaction</c>.
+    /// set off cost. The client refuses one that is no whole transaction, is for another network, or is signed
+    /// and names none.
     /// </summary>
     [JsonPropertyName("tx_blob")]
     public string? TxBlob { get; set; }
