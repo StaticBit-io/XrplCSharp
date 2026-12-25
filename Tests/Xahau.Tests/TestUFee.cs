@@ -78,7 +78,7 @@ namespace Xahau.Tests
         {
             await using Setup setup = await Setup.CreateAsync();
             JsonObject given = Make(
-                "Payment", Payment + ",\"NetworkID\":21337,\"Sequence\":3,\"LastLedgerSequence\":5,\"Fee\":\"9000000\",\"Flags\":131072");
+                "Payment", Payment + ",\"NetworkID\":21337,\"Sequence\":3,\"LastLedgerSequence\":5,\"Fee\":\"9000000\",\"Flags\":2147483648");
 
             // The limit is for the estimate, and there is none.
             JsonObject filled = await FillAsync(setup.Client, given, way, Signed with { MaxFeeDrops = 1 });
