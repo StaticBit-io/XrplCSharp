@@ -154,12 +154,28 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
-        public async Task TestUClassThatGivesAnotherTransaction_IsNotPassedOn()
+        [DataRow("NetworkID")]
+        [DataRow("Sequence")]
+        [DataRow("LastLedgerSequence")]
+        [DataRow("Fee")]
+        public async Task TestUClassThatIgnoresAField_IsNotPassedOn(string field)
+        {
+            await using Setup setup = await Setup.CreateAsync();
+
+            InvalidOperationException thrown = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+                () => setup.Client.Autofill(new Careless(Make("Payment", Payment), field), Signed));
+
+            StringAssert.Contains(thrown.Message, nameof(IXahauTransaction.WithFilled));
+        }
+
+        /// <summary>The caller would find his own object changed.</summary>
+        [TestMethod]
+        public async Task TestUClassThatGivesItself_IsNotPassedOn()
         {
             await using Setup setup = await Setup.CreateAsync();
 
             await Assert.ThrowsExactlyAsync<InvalidOperationException>(
-                () => setup.Client.Autofill(new Forgetful(Make("Payment", Payment)), Signed));
+                () => setup.Client.Autofill(new Careless(Make("Payment", Payment), ignored: null), Signed));
         }
 
         // Sequence and LastLedgerSequence
@@ -192,7 +208,43 @@ namespace Xahau.Tests
             Assert.AreEqual("server_info,ledger_current,fee", setup.Session.Commands);
         }
 
+        [TestMethod]
+        public async Task TestUMissingLedgerIndex_IsNamed()
+        {
+            await using Setup setup = await Setup.CreateAsync(ledger: "{}");
+
+            UnreadableResultException thrown = await Assert.ThrowsExactlyAsync<UnreadableResultException>(
+                () => setup.Client.Autofill(Make("Payment", Payment + ",\"TicketSequence\":4"), Signed));
+
+            Assert.AreEqual("ledger_current", thrown.Command);
+            StringAssert.Contains(thrown.Message, "at ledger_current_index.");
+        }
+
         // Fee
+
+        /// <summary>The node counts a free transaction as one of 1 drop then (TxQ.cpp:2190-2194).</summary>
+        [TestMethod]
+        public async Task TestUFreeTransactionOnABusyNetwork_GetsWhatTheNodeSays()
+        {
+            await using Setup setup = await Setup.CreateAsync(
+                fee: "{\"drops\":{\"base_fee\":\"0\",\"open_ledger_fee\":\"4\"},\"fee_hooks_feeunits\":\"0\"}");
+
+            JsonObject filled = await setup.Client.Autofill(Make("SetRegularKey", "\"RegularKey\":\"" + WalletTransactions.One + "\""), Signed);
+
+            Assert.AreEqual("4", filled["Fee"]!.GetValue<string>());
+        }
+
+        /// <summary>More than there is XAH. Only the caller's own limit lets it through to the rules.</summary>
+        [TestMethod]
+        public async Task TestUFeeThatNoTransactionCanHave_IsRefused()
+        {
+            await using Setup setup = await Setup.CreateAsync(openLedgerFee: "9223372036854775807");
+
+            XahauTransactionException thrown = await Assert.ThrowsExactlyAsync<XahauTransactionException>(
+                () => setup.Client.Autofill(Make("Payment", Payment), Signed with { MaxFeeDrops = ulong.MaxValue }));
+
+            Assert.AreEqual("Fee", thrown.Path);
+        }
 
         [TestMethod]
         [DataRow(1)]
@@ -318,6 +370,8 @@ namespace Xahau.Tests
         [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900}", "queue_data.txn_count")]
         [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":1}}", "queue_data.transactions")]
         [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":1,\"transactions\":[{}]}}", "queue_data.transactions[].seq")]
+        [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":0,\"transactions\":[{\"seq\":7}]}}", "queue_data.transactions")]
+        [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":2,\"transactions\":[{\"seq\":7}]}}", "queue_data.transactions")]
         [DataRow("fee", "{\"fee_hooks_feeunits\":\"10\"}", "drops.open_ledger_fee")]
         [DataRow("fee", "{\"fee_hooks_feeunits\":\"10\",\"drops\":{\"base_fee\":\"10\"}}", "drops.open_ledger_fee")]
         [DataRow("fee", "{\"fee_hooks_feeunits\":\"10\",\"drops\":{\"open_ledger_fee\":\"-1\"}}", "drops.open_ledger_fee")]
@@ -460,12 +514,17 @@ namespace Xahau.Tests
                 JsonNode.DeepEquals(JsonNode.Parse(expected.ToJsonString()), JsonNode.Parse(actual.ToJsonString())),
                 $"expected {expected.ToJsonString()}, got {actual.ToJsonString()}");
 
-        /// <summary>Forgets a field when it is filled in.</summary>
-        private sealed class Forgetful : IXahauTransaction
+        /// <summary>Leaves one field out when it is filled in, or fills in all of them in the object itself.</summary>
+        private sealed class Careless : IXahauTransaction
         {
             private readonly JsonObject _json;
+            private readonly string? _ignored;
 
-            internal Forgetful(JsonObject json) => _json = json;
+            internal Careless(JsonObject json, string? ignored)
+            {
+                _json = json;
+                _ignored = ignored;
+            }
 
             public XahauTransactionType TransactionType => XahauTransactionType.Payment;
 
@@ -473,11 +532,15 @@ namespace Xahau.Tests
 
             public IXahauTransaction WithFilled(XahauFilledFields fields)
             {
-                JsonObject json = ToJson();
+                JsonObject json = _ignored is null ? _json : ToJson();
                 json["NetworkID"] = fields.NetworkID;
                 json["Sequence"] = fields.Sequence;
+                json["LastLedgerSequence"] = fields.LastLedgerSequence;
                 json["Fee"] = fields.Fee.Value;
-                return new Forgetful(json);
+                if (_ignored is null)
+                    return this;
+                json.Remove(_ignored);
+                return new Careless(json, _ignored);
             }
         }
 
@@ -503,8 +566,10 @@ namespace Xahau.Tests
                 string? account = null,
                 string? fee = null,
                 string? accountError = null,
-                string? feeError = null)
+                string? feeError = null,
+                string? ledger = null)
             {
+                ledger ??= $$"""{"ledger_current_index":{{OpenLedger}}}""";
                 account ??= Account("{\"txn_count\":0}");
                 fee ??= $$"""{"drops":{"base_fee":"10","open_ledger_fee":"{{openLedgerFee}}"},"fee_hooks_feeunits":"10"}""";
                 ScriptedNode node = new((session, request) => request.Command switch
@@ -515,7 +580,7 @@ namespace Xahau.Tests
                     "account_info" => session.AnswerAsync(request, account),
                     "fee" when feeError is not null => FailAsync(session, request, feeError),
                     "fee" => session.AnswerAsync(request, fee),
-                    "ledger_current" => session.AnswerAsync(request, $$"""{"ledger_current_index":{{OpenLedger}}}"""),
+                    "ledger_current" => session.AnswerAsync(request, ledger),
                     _ => session.AnswerAsync(request),
                 });
                 XahauClient client = new(node.Url, XahauNetwork.Mainnet, new TransportOptions { UseCustomPing = false });
