@@ -286,7 +286,7 @@ public class Connection : LedgerConnection
     /// asked on, because the client can be on another node by then.
     /// </summary>
     /// <remarks>
-    /// The time the question takes comes off the timeout of the call, and never uses more than half of it.
+    /// The time the question takes comes off the timeout of the call, see <see cref="SessionNode.TimeForQuestion"/>.
     /// </remarks>
     private async Task<object> SubmitAsync<T>(
         object request,
@@ -315,7 +315,7 @@ public class Connection : LedgerConnection
             if (!node.IsSettled)
             {
                 asking.Start();
-                await AskWithinAsync(node, QuestionLimit(timeout ?? config.RequestTimeout) - asking.Elapsed);
+                await AskWithinAsync(node, SessionNode.TimeForQuestion(timeout ?? config.RequestTimeout, asking.Elapsed));
                 asking.Stop();
             }
 
@@ -359,16 +359,13 @@ public class Connection : LedgerConnection
         {
             try
             {
-                await node.AskAsync(apiVersion).WaitAsync(limit > TimeSpan.Zero ? limit : TimeSpan.Zero, cancellationToken);
+                await node.AskAsync(apiVersion).WaitAsync(limit, cancellationToken);
             }
             catch (System.TimeoutException)
             {
                 // The question goes on for others; this transaction does not wait for it.
             }
         }
-
-        static TimeSpan QuestionLimit(TimeSpan call) =>
-            call > TimeSpan.Zero && call < 2 * SessionNode.QuestionLimit ? call / 2 : SessionNode.QuestionLimit;
     }
 
     /// <summary>

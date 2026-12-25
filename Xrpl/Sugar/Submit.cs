@@ -306,9 +306,20 @@ public static class SubmitSugar
             }
             catch (RippledException ex) when (ex.Response?.Error == XrplErrorCodes.TxnNotFound && !IsSameNode(client, asked))
             {
-                return null;
+                throw new NodeChangedException();
             }
         };
+
+    /// <summary>
+    /// A read whose negative answer does not count, see <see cref="IsSameNode"/>: the wait goes on and reads again.
+    /// </summary>
+    internal sealed class NodeChangedException : Exception
+    {
+        public NodeChangedException()
+            : base("The client was on another node before or after the answer.")
+        {
+        }
+    }
 
     /// <summary>
     /// Whether the node that was asked before a read is the one that has answered it.
@@ -331,7 +342,9 @@ public static class SubmitSugar
         {
             long? asked = await client.RequireXrplNodeAsync(cancellationToken);
             bool? holds = await ReadWhetherLedgerHoldsAsync(client, txHash, index, cancellationToken);
-            return holds == false && !IsSameNode(client, asked) ? null : holds;
+
+            // "Does not have the ledger" of another node counts as little as "is not in it".
+            return holds == true || IsSameNode(client, asked) ? holds : throw new NodeChangedException();
         };
 
     private static async Task<bool?> ReadWhetherLedgerHoldsAsync(
@@ -735,7 +748,9 @@ public static class SubmitSugar
         // changes, so none of them is read twice.
         uint firstUnread = minLedger;
 
-        int unusableAnswers = 0;
+        // In a row, each: a node that changes with every answer must not keep the wait going for ever.
+        int unusableLookups = 0;
+        int unusableLedgerReads = 0;
         uint lastValidated = 0;
         int stalledPolls = 0;
 
@@ -752,15 +767,12 @@ public static class SubmitSugar
             try
             {
                 found = await lookup(LookupRequest(txHash, minLedger, lastLedgerSequence), cancellationToken);
-                if (found is null)
-                {
-                    // No answer that counts, see IsSameNode: the same question again.
-                    if (++unusableAnswers >= ValidatedStallPollsBeforeUnknown)
-                        throw new XrplException("the node changed with every answer.");
-                    if (notHeld)
-                        await Task.Delay(pollInterval, cancellationToken);
-                    continue;
-                }
+            }
+            catch (NodeChangedException) when (++unusableLookups < ValidatedStallPollsBeforeUnknown)
+            {
+                if (notHeld)
+                    await Task.Delay(pollInterval, cancellationToken);
+                continue;
             }
             catch (RippledException ex) when (ex.Response?.Error == XrplErrorCodes.TxnNotFound)
             {
@@ -770,6 +782,8 @@ public static class SubmitSugar
             {
                 throw Unknown($"Looking up transaction {txHash} failed: {ex.Message}", ex);
             }
+
+            unusableLookups = 0;
 
             if (found != null)
             {
@@ -831,10 +845,16 @@ public static class SubmitSugar
                     while (firstUnread <= lastLedgerSequence)
                     {
                         holds = await ledgerHoldsTransaction(firstUnread, cancellationToken);
+                        unusableLedgerReads = 0;
                         if (holds != false)
                             break;
                         firstUnread++;
                     }
+                }
+                catch (NodeChangedException) when (++unusableLedgerReads < ValidatedStallPollsBeforeUnknown)
+                {
+                    // Not the same as a ledger the server does not have, which ends the wait below.
+                    continue;
                 }
                 catch (Exception ex) when (!IsCallerCancellation(ex, cancellationToken))
                 {

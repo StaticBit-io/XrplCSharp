@@ -783,6 +783,27 @@ namespace Xrpl.Tests.ClientLib
             await connection.Disconnect();
         }
 
+        /// <summary>
+        /// Each node a transaction meets gets time to answer, also after a slow one has used up the time meant for all, and the
+        /// transaction keeps at least half of what is left.
+        /// </summary>
+        [TestMethod]
+        [DataRow(60, 0, 5)]
+        [DataRow(60, 4.5, 1)]
+        [DataRow(60, 5, 1)]
+        [DataRow(4, 0, 2)]
+        [DataRow(4, 2, 1)]
+        [DataRow(4, 3, 0.5)]
+        [DataRow(4, 4, 0)]
+        [DataRow(1, 0, 0.5)]
+        [DataRow(-0.001, 0, 5, DisplayName = "no timeout")]
+        [DataRow(-0.001, 7, 1, DisplayName = "no timeout, time used up")]
+        public void TestUTimeForTheQuestion(double call, double spent, double expected)
+        {
+            Assert.AreEqual(
+                TimeSpan.FromSeconds(expected), SessionNode.TimeForQuestion(TimeSpan.FromSeconds(call), TimeSpan.FromSeconds(spent)));
+        }
+
         /// <summary>The time for the question comes off the time for the transaction.</summary>
         [TestMethod]
         public async Task TestUTimeoutOfACall_IncludesTheQuestion()

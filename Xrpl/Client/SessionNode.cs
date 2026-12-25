@@ -21,6 +21,27 @@ internal sealed class SessionNode
     /// </summary>
     internal static readonly TimeSpan QuestionLimit = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// How long a transaction may wait for the answer of a node: half of the timeout of its call, up to
+    /// <see cref="QuestionLimit"/>, for all the nodes it meets together. A node met after that time was used up
+    /// still gets a second, so that a slow node before it does not make it one that was never asked; but never more than half of
+    /// what is left of the timeout, because the transaction itself needs the rest.
+    /// </summary>
+    /// <param name="call">The timeout of the call; one that is not positive means none.</param>
+    /// <param name="spent">What earlier questions of the same call have taken.</param>
+    internal static TimeSpan TimeForQuestion(TimeSpan call, TimeSpan spent)
+    {
+        TimeSpan least = TimeSpan.FromSeconds(1);
+        if (call <= TimeSpan.Zero)
+            return Max(QuestionLimit - spent, least);
+
+        TimeSpan left = Max(call - spent, TimeSpan.Zero);
+        return Max(Min(QuestionLimit, call / 2) - spent, Min(least, left / 2));
+
+        static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
+        static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
+    }
+
     private readonly ISessionRequests _requests;
     private readonly object _gate = new object();
     private NodeIdentity? _known;
