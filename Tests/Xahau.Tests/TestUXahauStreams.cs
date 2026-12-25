@@ -671,6 +671,46 @@ namespace Xahau.Tests
             Assert.AreEqual(moved, client.IsConnected());
         }
 
+        /// <summary>What is told before a message is told before its handlers: closing there stops them as well.</summary>
+        [TestMethod]
+        [DataRow("error")]
+        [DataRow("warning")]
+        [DataRow("server warning")]
+        public async Task TestUReport_CanCloseTheClientBeforeTheMessage(string from)
+        {
+            using ScriptedNode node = Node();
+            using XahauClient client = Client(node);
+            Observed<string> seen = new();
+            client.OnProposedTransaction += _ => Add("transaction");
+            client.OnError += (_, _, _, _) => from == "error" ? CloseAsync() : Task.CompletedTask;
+            client.OnWarning += (_, _) => from == "warning" ? CloseAsync() : Task.CompletedTask;
+            client.OnServerWarning += (_, _) => from == "server warning" ? CloseAsync() : Task.CompletedTask;
+            await Within(client.Connect());
+            NodeSession session = await node.SessionAsync(0);
+
+            // It does not say whether it is validated, which is reported.
+            await session.SendAsync(
+                "{\"type\":\"transaction\",\"warning\":\"load\",\"warnings\":[{\"id\":1,\"message\":\"blocked\"}],"
+                + "\"tx_json\":{\"TransactionType\":\"Payment\"}}");
+
+            await seen.WaitAsync(entry => entry == "closed");
+            await Within(session.Left.Task);
+            await Task.Delay(100);
+            Assert.AreEqual(1, seen.Items.Count, string.Join(",", seen.Items));
+
+            async Task CloseAsync()
+            {
+                await client.Disconnect();
+                await Add("closed");
+            }
+
+            Task Add(string entry)
+            {
+                seen.Add(entry);
+                return Task.CompletedTask;
+            }
+        }
+
         /// <summary>A hook sent it: no proposed message came before, and the parent is named.</summary>
         [TestMethod]
         public async Task TestUEmittedPayment_ArrivesWithItsParent()
