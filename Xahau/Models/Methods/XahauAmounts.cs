@@ -20,4 +20,16 @@ internal static class XahauAmounts
             return null;
         }
     }
+
+    internal static XahauAmount? Drops(string value)
+    {
+        try
+        {
+            return XahauAmount.Drops(value);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
 }
