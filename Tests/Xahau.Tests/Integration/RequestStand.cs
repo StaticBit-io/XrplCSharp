@@ -42,6 +42,9 @@ namespace Xahau.Tests.Integration
         /// <summary>An address that has no account on the stand.</summary>
         internal static string Nobody { get; } = LedgerKey.FromEntropy(Guid.NewGuid().ToByteArray(), "ed25519").DerivedAddress;
 
+        /// <summary>A new address that has no account on the stand.</summary>
+        internal static string NewAddress() => LedgerKey.FromEntropy(Guid.NewGuid().ToByteArray(), "ed25519").DerivedAddress;
+
         /// <summary>New accounts with 50 XAH each.</summary>
         internal static async Task<Party[]> PartiesAsync(int count)
             => (await Task.WhenAll(Enumerable.Range(0, count).Select(_ => XahauStand.FundAsync(50_000_000))))

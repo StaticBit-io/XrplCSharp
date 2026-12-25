@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>Xahau.Examples.Wallet</RootNamespace>
+    <AssemblyName>Xahau.Examples.Wallet</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Xahau.Shared\Cli.cs" Link="Cli.cs" />
+    <ProjectReference Include="..\..\Xahau\Xahau.csproj" />
+  </ItemGroup>
+
+</Project>

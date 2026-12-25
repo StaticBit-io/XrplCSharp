@@ -35,5 +35,8 @@
     <ProjectReference Include="..\..\Xrpl\Xrpl.csproj" />
     <!-- TestUExplorer runs the example against a scripted node. -->
     <ProjectReference Include="..\..\Examples\Xahau.Explorer\Xahau.Explorer.csproj" />
+    <!-- TestIExampleWallet and TestIExampleBot run these two against the stand. -->
+    <ProjectReference Include="..\..\Examples\Xahau.Wallet\Xahau.Wallet.csproj" />
+    <ProjectReference Include="..\..\Examples\Xahau.Bot\Xahau.Bot.csproj" />
   </ItemGroup>
 </Project>
