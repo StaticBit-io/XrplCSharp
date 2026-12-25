@@ -303,8 +303,10 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(transaction);
         // Read before it is filled in: afterwards nobody can tell who gave the value.
-        bool isNew = transaction is not null && !XahauWallet.Json(transaction).ContainsKey("LastLedgerSequence");
+        bool isNew = !XahauWallet.Json(transaction).ContainsKey("LastLedgerSequence");
         XahauSignature signature = await SignAsync(client, wallet, maxFeeDrops,
             options => client.Autofill(transaction, options, cancellationToken),
             filled => wallet.Sign(filled)).ConfigureAwait(false);
@@ -321,8 +323,10 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(transaction);
         // Read before it is filled in: afterwards nobody can tell who gave the value.
-        bool isNew = transaction?.ContainsKey("LastLedgerSequence") == false;
+        bool isNew = !transaction.ContainsKey("LastLedgerSequence");
         XahauSignature signature = await SignAsync(client, wallet, maxFeeDrops,
             options => client.Autofill(transaction, options, cancellationToken),
             filled => wallet.Sign(filled)).ConfigureAwait(false);
@@ -339,8 +343,10 @@ public static class XahauSubmit
         ulong? maxFeeDrops = null,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(transaction);
         // Read before it is filled in: afterwards nobody can tell who gave the value.
-        bool isNew = transaction?.ContainsKey("LastLedgerSequence") == false;
+        bool isNew = !transaction.ContainsKey("LastLedgerSequence");
         XahauSignature signature = await SignAsync(client, wallet, maxFeeDrops,
             options => client.Autofill(transaction, options, cancellationToken),
             filled => wallet.Sign(filled)).ConfigureAwait(false);
