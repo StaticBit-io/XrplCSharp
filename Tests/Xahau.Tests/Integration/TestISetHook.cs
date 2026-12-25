@@ -113,8 +113,7 @@ namespace Xahau.Tests.Integration
         [TestMethod]
         public async Task TestIMask_RunsTheHookForItsTypesOnly()
         {
-            TestAccount account = await XahauStand.FundAsync(100_000_000);
-            using Party hooked = new(account);
+            using Party hooked = await FundAsync(100_000_000);
             using Party other = await FundAsync(50_000_000);
             await using XahauClient client = await ConnectAsync();
             byte[] code = OwnRejectCode();
@@ -132,9 +131,7 @@ namespace Xahau.Tests.Integration
 
             Assert.AreEqual(Invokes, HookMask.Parse((await HooksAsync(client, hooked))[0].HookOn!));
             await SendAsync(client, hooked, Pay(hooked, other));
-            JsonNode invoked = await XahauStand.SubmitAsync(
-                new JsonObject { ["TransactionType"] = "Invoke", ["Account"] = account.Address }, account.Secret);
-            Assert.AreEqual("tecHOOK_REJECTED", invoked["engine_result"]!.GetValue<string>(), invoked.ToJsonString());
+            await SendAsync(client, hooked, new Invoke { Account = hooked.Address }, "tecHOOK_REJECTED");
         }
 
         [TestMethod]

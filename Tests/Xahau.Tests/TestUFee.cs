@@ -208,6 +208,34 @@ namespace Xahau.Tests
             Assert.AreEqual("server_info,ledger_current,fee", setup.Session.Commands);
         }
 
+        /// <summary>The fee is that of the transaction as it was at the start. Nothing is signed or sent for the changed one.</summary>
+        [TestMethod]
+        public async Task TestUTypedTransactionChangedMeanwhile_IsNotPassedOn()
+        {
+            JsonObject content = Make("Payment", Payment);
+            TypedTransaction payment = new(content, XahauTransactionType.Payment);
+            await using LedgerNode node = new(XahauNetwork.Mainnet)
+            {
+                Intercept = (_, request) =>
+                {
+                    if (request.Command == "fee")
+                        content["Amount"] = content["Amount"]!.GetValue<string>() + "0";
+                    return Task.FromResult(false);
+                },
+            };
+            await node.ConnectAsync();
+
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+                () => node.Client.Autofill(payment, Signed).WaitAsync(Observed<int>.Limit));
+
+            // Submit reads the object once, so what it signs is what was priced.
+            string amount = content["Amount"]!.GetValue<string>();
+            await node.Client.Submit(payment, new XahauWallet(Key, XahauNetwork.Mainnet)).WaitAsync(Observed<int>.Limit);
+            string sent = node.Sent("submit")["tx_blob"]!.GetValue<string>();
+            Assert.AreEqual(amount, XahauBinary.Decode(sent, out _)!["Amount"]!.GetValue<string>());
+            Assert.AreEqual(amount + "0", content["Amount"]!.GetValue<string>());
+        }
+
         [TestMethod]
         public async Task TestUMissingLedgerIndex_IsNamed()
         {
