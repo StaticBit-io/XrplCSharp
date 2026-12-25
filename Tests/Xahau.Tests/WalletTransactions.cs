@@ -7,6 +7,8 @@ using System.Text.Json.Nodes;
 
 using Xahau.Models.Transactions;
 
+using Xrpl.Core;
+
 namespace Xahau.Tests
 {
     /// <summary>A transaction as a class, as far as the wallet needs one. The classes of the library come later.</summary>
@@ -49,6 +51,13 @@ namespace Xahau.Tests
         internal const string Key = "ED8D666DD6C7073873711A837EF1B208D1A949DCBA161C871A6EDC1CC614B9952C";
         internal const string Token = $$$"""{"currency":"USD","issuer":"{{{One}}}","value":"1.5"}""";
 
+        /// <summary>The public key of <see cref="Entropy"/>, which the claim below is signed with.</summary>
+        internal static string ClaimKey { get; } = LedgerKey.FromEntropy(Entropy, "ed25519").PublicKey;
+
+        // "CLM\0", the channel and 100 drops as 8 bytes: PayChan.h of the node.
+        private static string ClaimSignature { get; } = Convert.ToHexString(LedgerKey.FromEntropy(Entropy, "ed25519")
+            .Sign(Convert.FromHexString("434C4D00" + Hash + "0000000000000064")));
+
         internal static IReadOnlyDictionary<string, string> Fields { get; } = new Dictionary<string, string>
         {
             ["Payment"] = $$$"""
@@ -81,7 +90,8 @@ namespace Xahau.Tests
                 """,
             ["PaymentChannelFund"] = $$$""" "Channel":"{{{Hash}}}","Amount":"100","Expiration":900 """,
             ["PaymentChannelClaim"] = $$$"""
-                "Channel":"{{{Hash}}}","Amount":"100","Balance":"100","Signature":"30440220","PublicKey":"{{{Key}}}","Flags":131072
+                "Channel":"{{{Hash}}}","Amount":"100","Balance":"100","Signature":"{{{ClaimSignature}}}","PublicKey":"{{{ClaimKey}}}",
+                "Flags":131072
                 """,
             ["CheckCreate"] = $$$""" "Destination":"{{{One}}}","SendMax":{{{Token}}},"Expiration":900,"InvoiceID":"{{{Hash}}}" """,
             ["CheckCash"] = $$$""" "CheckID":"{{{Hash}}}","DeliverMin":"5" """,

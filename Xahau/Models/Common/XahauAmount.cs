@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Text.Json.Serialization;
 
 using Xahau.Json.Converters;
+using Xahau.Wallet;
 
 namespace Xahau.Models.Common;
 
@@ -127,6 +128,19 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
         return new XahauAmount(
             LedgerText.NativeCode, LedgerText.CurrencyBytes(LedgerText.NativeCode), null, text, number);
     }
+
+    /// <summary>Whether both count the same: XAH, or the same currency of the same issuer, however it is written.</summary>
+    internal bool IsSameAsset(XahauAmount other)
+        => IsNative == other.IsNative && Issuer == other.Issuer && _currencyBytes == other._currencyBytes;
+
+    internal bool IsNegative => _number.Negative && _number.Mantissa != 0;
+
+    /// <summary>Whether the number is above that of another amount; neither is negative.</summary>
+    internal bool IsAbove(XahauAmount other)
+        => _number.Mantissa != 0
+            && (other._number.Mantissa == 0 || AsQuantity().IsMoreThan(other.AsQuantity()));
+
+    private Quantity AsQuantity() => new(_currencyBytes, Issuer ?? string.Empty, _number);
 
     /// <summary>Gives the drops of an amount of XAH.</summary>
     /// <returns><c>false</c> for a token, which has no drops.</returns>

@@ -342,7 +342,12 @@ namespace XrplTests.BinaryCodecLib
             Assert.IsEmpty(typeof(ProtocolCodec).GetFields(Declared));
             MethodInfo[] methods = typeof(ProtocolCodec).GetMethods(Declared);
             CollectionAssert.AreEquivalent(
-                new[] { "get_Definitions", "Decode", "Encode", "EncodeForSigning", "EncodeForMultiSigning", "EncodeForSigningClaim" },
+                new[]
+                {
+                    "get_Definitions", "Decode", "Encode", "EncodeForSigning", "EncodeForMultiSigning",
+                    // One for the native currency and one for a token.
+                    "EncodeForSigningClaim", "EncodeForSigningClaim",
+                },
                 methods.Select(method => method.Name).ToArray());
             foreach (MethodInfo method in methods)
             {
