@@ -160,8 +160,8 @@ namespace Xahau.Tests
         /// <summary>Gives an <c>Import</c> whose <c>Blob</c> is empty a proof for its account.</summary>
         internal static JsonObject Prove(JsonObject transaction)
         {
-            if (transaction["TransactionType"]?.GetValue<string>() == "Import"
-                && transaction["Blob"] is JsonValue blob && blob.GetValue<string>().Length == 0)
+            if (transaction["TransactionType"] is JsonValue type && type.TryGetValue(out string? name) && name == "Import"
+                && transaction["Blob"] is JsonValue blob && blob.TryGetValue(out string? text) && text.Length == 0)
             {
                 transaction["Blob"] = ImportProofs.For(transaction["Account"]!.GetValue<string>());
             }

@@ -80,7 +80,11 @@ namespace Xahau.Tests
             {
                 Xpop proof = XpopReader.Read(json);
 
-                Assert.AreEqual(name.Split('.')[0], proof.InnerTransaction["TransactionType"]!.GetValue<string>(), name);
+                // Two of the node's files under SetRegularKey hold a SignerListSet.
+                string type = name is "SetRegularKey.w_seed_bad_fee" or "SetRegularKey.w_seed_zero"
+                    ? "SignerListSet"
+                    : name.Split('.')[0];
+                Assert.AreEqual(type, proof.InnerTransaction["TransactionType"]!.GetValue<string>(), name);
                 Assert.AreEqual(proof.InnerResult, proof.InnerMetadata["TransactionResult"]!.GetValue<string>(), name);
                 Assert.IsTrue(proof.Expires < new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), name);
                 Assert.AreEqual(Convert.ToHexString(Encoding.UTF8.GetBytes(json)), proof.Blob, name);

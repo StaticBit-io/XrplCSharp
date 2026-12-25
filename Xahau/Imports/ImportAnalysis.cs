@@ -35,7 +35,7 @@ namespace Xahau.Imports;
 /// </remarks>
 public sealed class ImportAnalysis
 {
-    /// <summary>The accounts that a regular key can be given to so that nobody holds it (<c>Import.cpp:970-976</c>).</summary>
+    /// <summary>The accounts that a regular key can be given to so that nobody holds it (<c>Import.cpp:974-985</c>).</summary>
     private static readonly string[] NobodysKeys = Enumerable.Range(0, 3)
         .Select(number => XrplCodec.EncodeAccountID([.. new byte[19], (byte)number]))
         .ToArray();
@@ -61,7 +61,7 @@ public sealed class ImportAnalysis
 
     /// <summary>
     /// Whether the account is made with its master key disabled, which happens when the first import is not signed with the master
-    /// key (<c>Import.cpp:1381-1391</c>); <c>null</c> when it is not known whether the account is made.
+    /// key (<c>Import.cpp:1389-1396</c>); <c>null</c> when it is not known whether the account is made.
     /// </summary>
     public bool? DisablesMasterKey { get; }
 
@@ -73,7 +73,7 @@ public sealed class ImportAnalysis
 
     /// <summary>
     /// The XAH that the account gets for the fee that was burned on the XRP Ledger: always 0, because the amendment
-    /// <c>ZeroB2M</c> is enabled (<c>Import.cpp:1340-1344</c>). A new account gets the starting bonus, which does not depend on the
+    /// <c>ZeroB2M</c> is enabled (<c>Import.cpp:1337-1341</c>). A new account gets the starting bonus, which does not depend on the
     /// burned amount: the base reserve and five times the reserve of an object (<c>Import.h:35-92</c>).
     /// </summary>
     public ulong CreditedDrops => 0;
@@ -115,19 +115,19 @@ public sealed class ImportAnalysis
         if (!string.Equals(outer.Blob, xpop.Blob, StringComparison.OrdinalIgnoreCase))
             problems.Add("The Blob of the Import is not this proof.");
         if (outer.Issuer is not null && Classic(outer.Issuer) == sender)
-            problems.Add("The Issuer of an Import is another account than the sender (temMALFORMED, Import.cpp:150-155).");
+            problems.Add("The Issuer of an Import is another account than the sender (temMALFORMED, Import.cpp:151-156).");
         problems.AddRange(ProofProblems(xpop, sender, network.Id));
         if (xpop.Expires <= now)
         {
             problems.Add(
                 $"The list of validators expired at {Time(xpop.Expires)} by the clock of this computer (temMALFORMED, "
-                + "Import.cpp:937-942). A proof with a newer list is needed.");
+                + "Import.cpp:926-931). A proof with a newer list is needed.");
         }
         if (xpop.ValidFrom > now)
         {
             problems.Add(
                 $"The list of validators is not valid before {Time(xpop.ValidFrom)} by the clock of this computer (temMALFORMED, "
-                + "Import.cpp:944-949).");
+                + "Import.cpp:933-938).");
         }
 
         bool? creates = account is not null ? false
@@ -149,8 +149,8 @@ public sealed class ImportAnalysis
     /// <summary>Why a first import that would make an account nobody can sign for is one to refuse.</summary>
     internal const string Lock =
         "The account would be made with its master key disabled, because the transaction in the proof is not signed with it "
-        + "(Import.cpp:1381-1391), and the proof gives it no regular key and no signer list. Nobody could ever sign for it, and a "
-        + "later import of keys is refused (tefIMPORT_BLACKHOLED, Import.cpp:958-998). Prove a SetRegularKey or a SignerListSet, "
+        + "(Import.cpp:1389-1396), and the proof gives it no regular key and no signer list. Nobody could ever sign for it, and a "
+        + "later import of keys is refused (tefIMPORT_BLACKHOLED, Import.cpp:961-999). Prove a SetRegularKey or a SignerListSet, "
         + "or sign with the master key.";
 
     /// <summary>
@@ -167,52 +167,52 @@ public sealed class ImportAnalysis
         {
             yield return
                 $"The node reads the transaction in the proof with the formats of Xahau, and it is a {type} of the XRP Ledger that "
-                + "Xahau does not read as one (temMALFORMED, Import.cpp:100-108, 204-207).";
+                + "Xahau does not read as one (temMALFORMED, Import.cpp:110-124, 205-208).";
         }
         if (inner.ContainsKey("TicketSequence"))
-            yield return "The transaction in the proof uses a ticket (temMALFORMED, Import.cpp:209-213).";
+            yield return "The transaction in the proof uses a ticket (temMALFORMED, Import.cpp:210-214).";
         if (inner.ContainsKey("EmitDetails") || type is "EnableAmendment" or "SetFee" or "UNLModify")
-            yield return "The transaction in the proof is an emitted or a pseudo transaction (temMALFORMED, Import.cpp:216-222).";
+            yield return "The transaction in the proof is an emitted or a pseudo transaction (temMALFORMED, Import.cpp:217-223).";
         if (inner["Account"]!.GetValue<string>() != account)
         {
             yield return
-                "The transaction in the proof is of another account than the Import (temMALFORMED, Import.cpp:257-263).";
+                "The transaction in the proof is of another account than the Import (temMALFORMED, Import.cpp:255-261).";
         }
         if (inner.ContainsKey("NetworkID"))
         {
             yield return
                 "The transaction in the proof has a NetworkID, so it is not one of XRPL mainnet (temMALFORMED, "
-                + "Import.cpp:267-273).";
+                + "Import.cpp:265-271).";
         }
         if (inner["OperationLimit"] is not JsonValue limit)
         {
             yield return
                 $"The transaction in the proof has no OperationLimit; it has to be {networkId}, the network of the Import "
-                + "(temMALFORMED, Import.cpp:277-283).";
+                + "(temMALFORMED, Import.cpp:275-281).";
         }
         else if (Number(limit) != networkId)
         {
             yield return
                 $"The OperationLimit of the transaction in the proof is {Number(limit)}, and the Import is for network {networkId} "
-                + "(telWRONG_NETWORK, Import.cpp:285-291).";
+                + "(telWRONG_NETWORK, Import.cpp:283-289).";
         }
         if (Text(inner, "SigningPubKey").Length == 0 && (inner["Signers"] as JsonArray)?.Count is null or < 2)
         {
             yield return
                 "The transaction in the proof is signed by a list of fewer than two signers, which the node does not take "
-                + "(temMALFORMED, Import.cpp:305-341).";
+                + "(temMALFORMED, Import.cpp:297-333).";
         }
         if (!inner.ContainsKey("Sequence") || inner["Fee"] is not JsonValue fee
             || !fee.TryGetValue(out string? drops))
         {
             yield return
-                "The transaction in the proof needs a Sequence and a Fee in drops of XRP (temMALFORMED, Import.cpp:836-844).";
+                "The transaction in the proof needs a Sequence and a Fee in drops of XRP (temMALFORMED, Import.cpp:880-889).";
         }
         else if (!ulong.TryParse(drops, NumberStyles.None, CultureInfo.InvariantCulture, out ulong paid) || paid == 0)
         {
             yield return
-                "The Fee of the transaction in the proof is not above zero (temBAD_FEE or tecINTERNAL, Import.cpp:846-851, "
-                + "1286-1293).";
+                "The Fee of the transaction in the proof is not above zero (temBAD_FEE or tecINTERNAL, Import.cpp:891-896, "
+                + "1301-1305).";
         }
     }
 
@@ -264,17 +264,17 @@ public sealed class ImportAnalysis
         {
             problems.Add(
                 "The master key of the account is disabled and it has no regular key: unless it has a signer list, the account is "
-                + "blackholed and takes no keys (tefIMPORT_BLACKHOLED, Import.cpp:958-998).");
+                + "blackholed and takes no keys (tefIMPORT_BLACKHOLED, Import.cpp:961-999).");
         }
         else if (isMasterDisabled && keys is { RemovesRegularKey: true })
         {
             problems.Add(
                 "The import removes the regular key of an account whose master key is disabled. Unless the account has a signer "
-                + "list, nobody can sign for it afterwards, and no later import of keys is taken (Import.cpp:1193-1200).");
+                + "list, nobody can sign for it afterwards, and no later import of keys is taken (Import.cpp:1200-1208).");
         }
     }
 
-    /// <summary>What <c>doSignerList</c> and <c>doRegularKey</c> copy (<c>Import.cpp:1403-1411</c>).</summary>
+    /// <summary>What <c>doSignerList</c> and <c>doRegularKey</c> copy (<c>Import.cpp:1416-1423</c>).</summary>
     private static ImportedKeys? Copied(JsonObject inner, string result)
     {
         if (result != "tesSUCCESS")
@@ -306,7 +306,7 @@ public sealed class ImportAnalysis
     }
 
     /// <summary>
-    /// Whether the key that signed, which signs the <c>Import</c> too, is the master key of the account (<c>Import.cpp:1381-1386</c>).
+    /// Whether the key that signed, which signs the <c>Import</c> too, is the master key of the account (<c>Import.cpp:1389-1391</c>).
     /// </summary>
     private static bool IsSignedByMasterKey(JsonObject inner)
     {

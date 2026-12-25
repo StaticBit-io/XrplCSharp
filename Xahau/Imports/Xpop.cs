@@ -49,7 +49,7 @@ public sealed class Xpop
 
     /// <summary>
     /// When the list of validators in the proof expires. From then on the node refuses the proof, by the close time of its last
-    /// ledger (<c>Import.cpp:931-945</c>). The ledger that the proof shows has no age limit of its own.
+    /// ledger (<c>Import.cpp:917-939</c>). The ledger that the proof shows has no age limit of its own.
     /// </summary>
     public DateTimeOffset Expires { get; }
 

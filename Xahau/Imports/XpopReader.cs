@@ -14,7 +14,7 @@ namespace Xahau.Imports;
 /// <remarks>
 /// <para>
 /// <b>What is checked</b> is the form that the node asks for before it looks at any signature: <c>syntaxCheckXPOP</c> in
-/// <c>Import.h</c>, the list of validators in <c>Import.cpp:525-589</c>, and that the transaction and its metadata are bytes of
+/// <c>Import.h</c>, the list of validators in <c>Import.cpp:397-452</c>, and that the transaction and its metadata are bytes of
 /// the XRP Ledger. They are read with its definitions, because that is what they are.
 /// </para>
 /// <para>
@@ -24,7 +24,7 @@ namespace Xahau.Imports;
 /// </remarks>
 public static class XpopReader
 {
-    /// <summary>The largest proof the node takes, in bytes of the <c>Blob</c> (<c>Import.cpp:166</c>).</summary>
+    /// <summary>The largest proof the node takes, in bytes of the <c>Blob</c> (<c>Import.cpp:167</c>).</summary>
     public const int MaxBytes = 512 * 1024;
 
     /// <summary><c>Json::Reader::nest_limit</c> is 25 below the outermost value (<c>json_reader.h:90</c>).</summary>
@@ -86,7 +86,7 @@ public static class XpopReader
             : throw At("", "The text is neither JSON nor bytes in hex.");
     }
 
-    /// <summary>JSON as the node reads it: a name that is there twice is refused (<c>json_reader.cpp:451</c>).</summary>
+    /// <summary>JSON as the node reads it: a name that is there twice is refused (<c>json_reader.cpp:452</c>).</summary>
     private static JsonDocument Parse(string place, string json)
     {
         JsonDocument document;
@@ -260,7 +260,7 @@ public static class XpopReader
         return (unl, publisher);
     }
 
-    /// <summary>The signed list of validators, <c>Import.cpp:525-589</c>.</summary>
+    /// <summary>The signed list of validators, <c>Import.cpp:397-452</c>.</summary>
     private static (DateTimeOffset ValidFrom, DateTimeOffset Expires, uint Sequence) ReadList(JsonElement unl)
     {
         const string place = "validation.unl.blob";

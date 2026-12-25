@@ -12,7 +12,7 @@ namespace Xahau.Imports;
 /// <remarks>
 /// <b>Who can import.</b> The node does not check the signature of an <c>Import</c> against the keys of the account on Xahau
 /// (<c>Transactor.cpp:1101-1105</c>): it asks that the <c>Import</c> is signed with the key of the transaction in the proof
-/// (<c>Import.cpp:351-397</c>). So a key that could sign that transaction on the XRP Ledger can change the keys on Xahau, also
+/// (<c>Import.cpp:291-342</c>). So a key that could sign that transaction on the XRP Ledger can change the keys on Xahau, also
 /// after they were replaced there, as long as the transaction is newer than the last one imported.
 /// </remarks>
 public sealed class ImportedKeys
