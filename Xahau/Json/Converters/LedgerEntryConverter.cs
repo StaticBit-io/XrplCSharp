@@ -29,6 +29,15 @@ internal sealed class LedgerEntryConverter : JsonConverter<XahauLedgerEntry>, IS
     internal static void WalkPart(JsonElement fields, string? typeName, string path, UnknownMemberWalker walker)
         => Report(LedgerEntryReader.Default.ReadPart(fields, typeName, null, walker.Options), fields, path, walker);
 
+    /// <summary>Reports a type without a class, for an object of which nothing but the type is there.</summary>
+    internal static void WalkType(string? typeName, string path, UnknownMemberWalker walker)
+    {
+        if (typeName is null)
+            walker.Unreadable(path, "There is no ledger entry type.");
+        else if (!LedgerEntryReader.Default.HasClass(typeName))
+            walker.Unknown(path, $"LedgerEntryType={typeName}");
+    }
+
     private static void Report(XahauLedgerEntry entry, JsonElement fields, string path, UnknownMemberWalker walker)
     {
         if (entry is not XahauLedgerEntryUnknown unknown)

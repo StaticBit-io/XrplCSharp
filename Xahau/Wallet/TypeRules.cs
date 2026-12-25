@@ -170,8 +170,8 @@ internal static class TypeRules
         if (!tx.Has("Condition"))
             return;
 
-        // Escrow.cpp:389-403 and 574-579: with a pair that does not fit, the node takes the fee and answers
-        // tecCRYPTOCONDITION_ERROR, whatever escrow is named.
+        // Escrow.cpp:389-403 and 574-579: with a pair that does not fit, the transaction never succeeds, whatever escrow is
+        // named.
         (int cost, byte[] fingerprint) = Condition(tx);
         if (!PreimageCondition.TryReadFulfillment(tx.Bytes("Fulfillment"), out ReadOnlySpan<byte> preimage))
             throw tx.Refuse("Fulfillment", "It is no PREIMAGE-SHA-256 fulfillment that the node can read.");

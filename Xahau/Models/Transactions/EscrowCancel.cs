@@ -9,6 +9,10 @@ namespace Xahau.Models.Transactions;
 /// time, unless it is also its creator. Nobody else, and nobody but the destination for an escrow without
 /// <c>CancelAfter</c> (<c>tecNO_PERMISSION</c>).
 /// </para>
+/// <para>
+/// <b>Hooks</b> of the creator of the escrow can reject a cancellation (<c>tecHOOK_REJECTED</c>), but not one by the
+/// destination.
+/// </para>
 /// <para>A token cannot go back while the issuer freezes it (<c>tecFROZEN</c>).</para>
 /// </remarks>
 public sealed record EscrowCancel : XahauTransaction

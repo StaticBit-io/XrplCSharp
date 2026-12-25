@@ -14,9 +14,14 @@ namespace Xahau.Models.Transactions;
 /// checks than he can pay. Only cashing tells. It counts against the reserve of the sender until it is cashed or cancelled.
 /// </para>
 /// <para>
+/// <b>A check is cashed once.</b> A successful <see cref="CheckCash"/> removes it, also when it took less than
+/// <see cref="SendMax"/>; the rest cannot be taken.
+/// </para>
+/// <para>
 /// <b>Refused</b> when the destination has no account (<c>tecNO_DST</c>), takes no checks
 /// (<see cref="AccountSetAsfFlag.asfDisallowIncomingCheck"/>, <c>tecNO_PERMISSION</c>) or requires a tag that is missing
-/// (<c>tecDST_TAG_NEEDED</c>), and for a token that is frozen (<c>tecFROZEN</c>).
+/// (<c>tecDST_TAG_NEEDED</c>), and for a token that is frozen (<c>tecFROZEN</c>). The hooks of the destination can reject it
+/// too, and those of the sender can later reject the cashing (<c>tecHOOK_REJECTED</c>).
 /// </para>
 /// </remarks>
 public sealed record CheckCreate : XahauTransaction
