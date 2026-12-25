@@ -38,11 +38,18 @@ public sealed class GatewayBalancesResponse : XahauLedgerResponse
     [JsonPropertyName("account")]
     public string? Account { get; init; }
 
-    /// <summary>What the issuer owes to accounts other than the hot wallets, by currency. A sum too large to hold is the largest amount.</summary>
+    /// <summary>
+    /// What the issuer owes, summed by currency, on the lines it has not frozen, those of the hot wallets left out. What it
+    /// owes on frozen lines is in <see cref="FrozenBalances"/> and not in these sums. A sum too large to hold is the largest
+    /// amount.
+    /// </summary>
     [JsonPropertyName("obligations")]
     public IReadOnlyDictionary<string, string>? Obligations { get; init; }
 
-    /// <summary>What each hot wallet holds.</summary>
+    /// <summary>
+    /// By hot wallet, what it holds; negative where it is the issuer that holds tokens of the wallet. Lines with a balance
+    /// of zero are nowhere in the answer.
+    /// </summary>
     [JsonPropertyName("balances")]
     public IReadOnlyDictionary<string, IReadOnlyList<GatewayBalance>>? Balances { get; init; }
 
@@ -50,7 +57,7 @@ public sealed class GatewayBalancesResponse : XahauLedgerResponse
     [JsonPropertyName("frozen_balances")]
     public IReadOnlyDictionary<string, IReadOnlyList<GatewayBalance>>? FrozenBalances { get; init; }
 
-    /// <summary>Tokens of others that the issuer holds, by their issuer.</summary>
+    /// <summary>Tokens of others that the issuer holds, by the account at the other end of the line.</summary>
     [JsonPropertyName("assets")]
     public IReadOnlyDictionary<string, IReadOnlyList<GatewayBalance>>? Assets { get; init; }
 }

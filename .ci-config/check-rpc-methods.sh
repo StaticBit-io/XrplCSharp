@@ -107,11 +107,18 @@ fi
 # `Command = "account_info"`, not `SubCommand = "create"`: path_find subcommands are not methods.
 sdk=$( (grep -rhoE --include='*.cs' '(^|[^A-Za-z0-9_])Command[[:space:]]*=[[:space:]]*"[a-z0-9_]+"' "$sdk_dir" || true) \
   | sed -E 's/.*"([a-z0-9_]+)"$/\1/' | sort -u)
-# The request classes of Xahau pass the name to the constructor of their base class.
+# The request classes of Xahau pass the name to the constructor of their base class. Only that counts: the
+# initializer `: base("name")` that follows a `public ...Request()` line. Comments are left out.
 if [ -d "$sdk_dir/Models/Methods" ]; then
   sdk=$( { echo "$sdk"
-      (grep -rhoE --include='*.cs' ':[[:space:]]*base\("[a-z0-9_]+"\)' "$sdk_dir/Models/Methods" || true) \
-        | sed -E 's/.*\("([a-z0-9_]+)"\)$/\1/'
+      find "$sdk_dir/Models/Methods" -name '*.cs' -exec cat {} + | tr -d '\r' | awk '
+        /^[ \t]*\/\// { next }
+        /^[ \t]*public [A-Za-z0-9_]+Request[(][)]/ { constructor = 1 }
+        constructor && match($0, /: *base[(]"[a-z0-9_]+"[)]/) {
+          split(substr($0, RSTART, RLENGTH), quoted, "\""); print quoted[2]; constructor = 0; next
+        }
+        constructor && /[{;]/ { constructor = 0 }
+      '
     } | grep . | sort -u || true)
 fi
 # Xahau may still have none, and then every method is reported as missing.

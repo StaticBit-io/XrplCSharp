@@ -43,7 +43,7 @@ public sealed class FeeResponse
     [JsonPropertyName("fee_hooks_feeunits")]
     public XahauAmount? HookFeeDrops { get; init; }
 
-    /// <summary>How many transactions the open ledger takes at the base fee.</summary>
+    /// <summary>How many transactions the open ledger takes before its fee rises.</summary>
     [JsonPropertyName("expected_ledger_size")]
     [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
     public ulong? ExpectedLedgerSize { get; init; }
@@ -64,7 +64,12 @@ public sealed class FeeResponse
     public ulong? MaxQueueSize { get; init; }
 }
 
-/// <summary>Fees in drops of XAH; <see cref="XahauAmount.Value"/> is the text the node wrote.</summary>
+/// <summary>
+/// Fees in drops of XAH; <see cref="XahauAmount.Value"/> is the text the node wrote. With a
+/// <see cref="FeeRequest.TxBlob"/>, <see cref="BaseFee"/>, <see cref="MedianFee"/>, <see cref="MinimumFee"/> and
+/// <see cref="OpenLedgerFee"/> are all reckoned from the cost of that transaction; only <see cref="BaseFeeNoHooks"/> stays
+/// that of the ledger.
+/// </summary>
 public sealed class FeeDrops
 {
     /// <summary>
@@ -74,11 +79,11 @@ public sealed class FeeDrops
     [JsonPropertyName("base_fee")]
     public XahauAmount? BaseFee { get; init; }
 
-    /// <summary>The fee of the cheapest transaction of the ledger, whatever was sent.</summary>
+    /// <summary>The base fee of the ledger, whatever was sent.</summary>
     [JsonPropertyName("base_fee_no_hooks")]
     public XahauAmount? BaseFeeNoHooks { get; init; }
 
-    /// <summary>The median of the fees of the last ledger.</summary>
+    /// <summary>The fee at the median level of the last ledger.</summary>
     [JsonPropertyName("median_fee")]
     public XahauAmount? MedianFee { get; init; }
 

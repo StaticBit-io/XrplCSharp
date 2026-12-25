@@ -19,3 +19,16 @@ internal sealed class ScalarTextConverter : JsonConverter<string>
     public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
         => writer.WriteStringValue(value);
 }
+
+/// <summary>A signed number of 32 bits that the node writes as an unsigned one (<c>NetworkOPs.cpp</c>).</summary>
+internal sealed class SignedOffsetConverter : JsonConverter<long>
+{
+    public override long Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        long value = reader.GetInt64();
+        return value is > int.MaxValue and <= uint.MaxValue ? unchecked((int)(uint)value) : value;
+    }
+
+    public override void Write(Utf8JsonWriter writer, long value, JsonSerializerOptions options)
+        => writer.WriteNumberValue(value);
+}

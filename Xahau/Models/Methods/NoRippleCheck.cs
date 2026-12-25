@@ -31,7 +31,7 @@ public sealed class NoRippleCheckRequest : XahauLedgerRequest
     [JsonPropertyName("transactions")]
     public bool? Transactions { get; set; }
 
-    /// <summary>How many lines to look at.</summary>
+    /// <summary>The most lines with a problem to report.</summary>
     [JsonPropertyName("limit")]
     public uint? Limit { get; set; }
 
@@ -47,7 +47,8 @@ public sealed class NoRippleCheckResponse : XahauLedgerResponse
 
     /// <summary>
     /// The suggested transactions, unsigned and as the node wrote them: <c>Fee</c> is a number here. <c>null</c> unless
-    /// asked for. They have no <c>NetworkID</c>; check and complete them before signing.
+    /// asked for. Their fee is the base fee of the ledger raised by the load of the node, without what hooks add, and they
+    /// have no <c>NetworkID</c>; check and complete them before signing.
     /// </summary>
     [JsonPropertyName("transactions")]
     public IReadOnlyList<JsonElement>? Transactions { get; init; }

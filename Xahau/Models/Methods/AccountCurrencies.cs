@@ -28,11 +28,17 @@ public sealed class AccountCurrenciesRequest : XahauLedgerRequest
 /// <summary>The answer to <c>account_currencies</c>. XAH is not listed.</summary>
 public sealed class AccountCurrenciesResponse : XahauLedgerResponse
 {
-    /// <summary>The currency codes the account has a balance to send of.</summary>
+    /// <summary>
+    /// The codes of the lines the account can send on: it holds some of the token, or the other side's limit has room for
+    /// more of the account's own. Freezes are not looked at.
+    /// </summary>
     [JsonPropertyName("send_currencies")]
     public IReadOnlyList<string>? SendCurrencies { get; init; }
 
-    /// <summary>The currency codes the account has room to receive.</summary>
+    /// <summary>
+    /// The codes of the lines the account can receive on: the balance is below its own limit, so that there is room, or it
+    /// owes the other side. Freezes are not looked at.
+    /// </summary>
     [JsonPropertyName("receive_currencies")]
     public IReadOnlyList<string>? ReceiveCurrencies { get; init; }
 }

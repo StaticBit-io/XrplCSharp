@@ -202,7 +202,9 @@ public sealed class GetAggregatePriceRequest : XahauLedgerRequest
     [JsonPropertyName("oracles")]
     public IReadOnlyList<OracleIdentifier>? Oracles { get; set; }
 
-    /// <summary>The percentage of outliers to leave out of <see cref="GetAggregatePriceResponse.TrimmedSet"/>, 1 to 25.</summary>
+    /// <summary>
+    /// The percentage of prices to leave out at each end for <see cref="GetAggregatePriceResponse.TrimmedSet"/>, 1 to 25.
+    /// </summary>
     [JsonPropertyName("trim")]
     public uint? Trim { get; set; }
 
