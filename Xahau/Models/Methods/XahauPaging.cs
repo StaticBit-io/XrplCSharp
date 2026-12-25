@@ -97,8 +97,9 @@ public static class XahauPaging
     /// <exception cref="ArgumentException">The request asks for the open ledger.</exception>
     /// <exception cref="XahauNodeException">The node answered with an error.</exception>
     /// <exception cref="XrplException">
-    /// The node gave a marker it had given before, so that the walk would not end, a first page that names no ledger, or
-    /// a later page of <c>account_tx</c> with another range than the first: history was lost.
+    /// The node gave a marker it had given before, so that the walk would not end, a first page that names no ledger, a
+    /// later page of <c>account_tx</c> has another range than the first (history was lost), or the node does not find the
+    /// marker of <c>account_namespace</c> in the namespace.
     /// </exception>
     public static async IAsyncEnumerable<XahauResponse<TResponse>> RequestPages<TResponse>(
         this IXahauClient client,

@@ -135,8 +135,9 @@ public sealed class BookOffer : XahauListEntry
 
     /// <summary>
     /// What the owner can spend of what the offer gives, in drops or units of the token: for XAH what is above the
-    /// reserve, for a token what is not locked, and 0 when it is frozen. Only on the first offer of each owner in the answer. The issuer of the token is given the
-    /// amount of the offer here.
+    /// reserve, for a token what is not locked, and 0 when it is frozen. On the first offer of each owner in the answer,
+    /// except that every offer of the issuer of the token has it, with the amount of that offer, and every offer of a
+    /// globally frozen book, with 0 for owners other than the issuer.
     /// </summary>
     [JsonPropertyName("owner_funds")]
     public string? OwnerFunds { get; init; }
@@ -165,7 +166,8 @@ public sealed class BookOffer : XahauListEntry
     /// <summary>
     /// Whether nothing can be bought from the offer: one of the funded amounts is zero. A dust balance can leave
     /// <see cref="FundedTakerGets"/> above zero with a price that rounds to nothing, which counts as well.
-    /// <c>null</c> when the funded amounts are not known.
+    /// <c>null</c> when the funded amounts are not known. It does not look at <see cref="Expiration"/>: an expired offer
+    /// cannot be taken either, whatever this says.
     /// </summary>
     [JsonIgnore]
     public bool? IsUnfunded => FundedTakerGets is { } gets && FundedTakerPays is { } pays

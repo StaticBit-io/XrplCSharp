@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Xahau.Utils;
@@ -40,40 +41,53 @@ internal static class OutgoingRequest
     /// </summary>
     private static void CheckUnsigned(JsonObject request)
     {
-        CheckUnsignedMembers(request);
-        if (!request.TryGetPropertyValue("tx_blob", out JsonNode? blob) || blob is null)
-            return;
-        JsonObject fields = blob is JsonValue value && value.TryGetValue(out string? hex)
-                && XahauBinary.Decode(hex, out _) is JsonObject decoded
-            ? decoded
-            : throw new ArgumentException(
-                "The bytes in 'tx_blob' cannot be decoded, so it cannot be told that they hold no signature.",
-                "request");
-        CheckUnsignedMembers(fields);
+        // The text that will be sent: a value in a request written by hand can wrap any object, which the nodes of the
+        // tree do not show.
+        using JsonDocument sent = JsonDocument.Parse(request.ToJsonString());
+        CheckUnsignedMembers(sent.RootElement);
+        foreach (JsonProperty member in sent.RootElement.EnumerateObject())
+        {
+            if (member.Name.Equals("tx_json", StringComparison.OrdinalIgnoreCase)
+                && member.Value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Null))
+            {
+                throw new ArgumentException("'tx_json' has to be an object.", "request");
+            }
+            if (!member.Name.Equals("tx_blob", StringComparison.OrdinalIgnoreCase)
+                || member.Value.ValueKind == JsonValueKind.Null)
+                continue;
+            JsonObject fields = member.Value.ValueKind == JsonValueKind.String
+                    && XahauBinary.Decode(member.Value.GetString()!, out _) is JsonObject decoded
+                ? decoded
+                : throw new ArgumentException(
+                    "The bytes in 'tx_blob' cannot be decoded, so it cannot be told that they hold no signature.",
+                    "request");
+            using JsonDocument bytes = JsonDocument.Parse(fields.ToJsonString());
+            CheckUnsignedMembers(bytes.RootElement);
+        }
     }
 
-    private static void CheckUnsignedMembers(JsonNode? node)
+    private static void CheckUnsignedMembers(JsonElement element)
     {
-        if (node is JsonArray elements)
+        if (element.ValueKind == JsonValueKind.Array)
         {
-            foreach (JsonNode? element in elements)
-                CheckUnsignedMembers(element);
+            foreach (JsonElement item in element.EnumerateArray())
+                CheckUnsignedMembers(item);
         }
-        if (node is not JsonObject members)
+        if (element.ValueKind != JsonValueKind.Object)
             return;
-        foreach ((string name, JsonNode? member) in members)
+        foreach (JsonProperty member in element.EnumerateObject())
         {
             // Without the value: the message ends up in logs.
-            if (Secrets.IsName(name))
-                throw new ArgumentException($"'{name}' must not be sent with 'simulate'.", "request");
-            if (name == "TxnSignature"
-                && !(member is JsonValue signature && signature.TryGetValue(out string? text) && text.Length == 0))
+            if (Secrets.IsName(member.Name))
+                throw new ArgumentException($"'{member.Name}' must not be sent with 'simulate'.", "request");
+            if (member.Name.Equals("TxnSignature", StringComparison.OrdinalIgnoreCase)
+                && !(member.Value.ValueKind == JsonValueKind.String && member.Value.ValueEquals("")))
             {
                 throw new ArgumentException(
                     "'simulate' takes a transaction without a signature; a signed one can be submitted by anyone who sees it.",
                     "request");
             }
-            CheckUnsignedMembers(member);
+            CheckUnsignedMembers(member.Value);
         }
     }
 

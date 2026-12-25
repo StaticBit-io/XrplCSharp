@@ -195,6 +195,50 @@ namespace Xahau.Tests.Integration
         }
 
         [TestMethod]
+        public async Task TestIBookOffers_OneOwnerAndATransferRate()
+        {
+            TestAccount[] accounts = await Task.WhenAll(XahauStand.FundAsync(50_000_000), XahauStand.FundAsync(50_000_000));
+            (TestAccount issuer, TestAccount owner) = (accounts[0], accounts[1]);
+            // A quarter on top of what goes from one holder to another.
+            await SubmitAsync(issuer, "AccountSet", new JsonObject { ["TransferRate"] = 1_250_000_000 });
+            await SubmitAsync(owner, "TrustSet", new JsonObject { ["LimitAmount"] = Issued("100", issuer) });
+            await SubmitAsync(issuer, "Payment", new JsonObject
+            {
+                ["Destination"] = owner.Address,
+                ["Amount"] = Issued("10", issuer),
+            });
+            foreach ((string pays, string gets) in new[] { ("4000000", "4"), ("20000000", "10") })
+            {
+                await SubmitAsync(owner, "OfferCreate", new JsonObject
+                {
+                    ["TakerPays"] = pays,
+                    ["TakerGets"] = Issued(gets, issuer),
+                });
+            }
+            await using XahauClient client = await ConnectAsync();
+            BookOffersRequest request = new()
+            {
+                TakerPays = XahauIssue.Native,
+                TakerGets = XahauIssue.Issued("USD", issuer.Address),
+                Ledger = XahauLedgerSpecifier.Validated,
+            };
+
+            IReadOnlyList<BookOffer> offers = (await CallAsync<BookOffersResponse>(client, request)).Result.Offers!;
+            request.Taker = issuer.Address;
+            IReadOnlyList<BookOffer> forIssuer = (await CallAsync<BookOffersResponse>(client, request)).Result.Offers!;
+
+            // The first offer takes 4 of the 10 and 1 more for the fee, which leaves 5 for the second: 4 and its fee.
+            Assert.AreEqual("10", offers[0].OwnerFunds);
+            Assert.IsNull(offers[0].TakerGetsFunded);
+            Assert.IsNull(offers[1].OwnerFunds);
+            Assert.AreEqual(XahauAmount.Issued("USD", issuer.Address, "4"), offers[1].FundedTakerGets);
+            Assert.AreEqual(XahauAmount.Native(8_000_000), offers[1].FundedTakerPays);
+            // The issuer pays no fee to itself.
+            Assert.AreEqual(XahauAmount.Issued("USD", issuer.Address, "6"), forIssuer[1].FundedTakerGets);
+            Assert.AreEqual(XahauAmount.Native(12_000_000), forIssuer[1].FundedTakerPays);
+        }
+
+        [TestMethod]
         public async Task TestIBookChanges()
         {
             (TestAccount issuer, TestAccount holder) = await IssuedAsync();
@@ -262,6 +306,7 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(sender.Address, created.SourceAccount);
             Assert.AreEqual(XahauAmount.Native(2_000_000), created.Alternatives!.Single().SourceAmount);
             Assert.AreEqual(receiver.Address, status.DestinationAccount);
+            Assert.AreEqual("success", status.Status);
             Assert.AreEqual(true, closed.Closed);
             XahauNodeException gone = await Assert.ThrowsExactlyAsync<XahauNodeException>(
                 () => client.Request<PathFindResponse>(new PathFindStatusRequest()).WaitAsync(Limit));

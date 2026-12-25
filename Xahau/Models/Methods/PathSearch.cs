@@ -144,7 +144,9 @@ public sealed class RipplePathFindRequest : XahauLedgerRequest
     public XahauAmount? SendMax { get; set; }
 
     /// <summary>
-    /// The currencies to pay with, 1 to 18; <c>null</c> for all the sender holds, XAH included.
+    /// The currencies to pay with, 1 to 18; <c>null</c> for all the sender can send, XAH included, and the node answers
+    /// with an internal error when these are more than 88. With <see cref="SendMax"/> only its currency is searched:
+    /// listed currencies that differ from it are ignored.
     /// </summary>
     [JsonPropertyName("source_currencies")]
     public IReadOnlyList<XahauSourceCurrency>? SourceCurrencies { get; set; }
@@ -226,7 +228,7 @@ public sealed class PathFindCreateRequest : XahauApiRequest
     [JsonPropertyName("send_max")]
     public XahauAmount? SendMax { get; set; }
 
-    /// <summary>The currencies to pay with, 1 to 18; <c>null</c> for all the sender holds.</summary>
+    /// <summary>The currencies to pay with; see <see cref="RipplePathFindRequest.SourceCurrencies"/>.</summary>
     [JsonPropertyName("source_currencies")]
     public IReadOnlyList<XahauSourceCurrency>? SourceCurrencies { get; set; }
 
