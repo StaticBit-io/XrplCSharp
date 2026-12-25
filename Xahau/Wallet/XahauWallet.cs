@@ -382,8 +382,8 @@ public sealed class XahauWallet
     /// For telling a user of a mistake early. <c>NetworkID</c>, <c>Sequence</c>, <c>LastLedgerSequence</c> and <c>Fee</c>, which
     /// autofill fills in, may be missing; what is there is checked. The first problem is reported. That a transaction passes does
     /// not mean that it will succeed. Not covered: what only the ledger knows, such as the balance; whether a key can sign for the
-    /// account; and content that the library does not look at yet, which is the code of a hook, the proof of an <c>Import</c> and
-    /// the document of an <c>AppLoader</c>. The size is checked with room for one signature.
+    /// account; and content that the library does not look at yet, which is the code of a hook and the document of an
+    /// <c>AppLoader</c>; of the proof of an <c>Import</c> the signatures and hashes. The size is checked with room for one signature.
     /// </remarks>
     /// <param name="transaction">The transaction, without a signature.</param>
     /// <param name="network">The network it is for.</param>
