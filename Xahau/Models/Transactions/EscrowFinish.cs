@@ -4,7 +4,8 @@ namespace Xahau.Models.Transactions;
 
 /// <summary>
 /// Gives the money of an escrow to its destination. Anybody can send it, once the time of the escrow has come and with the
-/// fulfillment of its condition; the sender of this transaction pays the fee and gets nothing.
+/// fulfillment of its condition. The sender of this transaction pays the fee; the money goes to the destination, whoever
+/// sends it.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -17,8 +18,9 @@ namespace Xahau.Models.Transactions;
 /// </para>
 /// <para>
 /// <b>A token.</b> Who is not the destination can finish only when the destination has a trust line for the token
-/// (<c>tecNO_LINE</c>) and stays within its limit (<c>tecPATH_DRY</c>). The destination can always finish itself: the line is
-/// made for it, which adds to its reserve, and its limit does not count. When neither the sender of the escrow nor the
+/// (<c>tecNO_LINE</c>) and stays within its limit (<c>tecPATH_DRY</c>). When the destination finishes itself, a missing line is
+/// made, which adds to its reserve, and the limit does not count. A freeze of the issuer (<c>tecFROZEN</c>) or an approval that
+/// it requires and has not given (<c>tecNO_AUTH</c>) stops both. When neither the sender of the escrow nor the
 /// destination is the issuer, the transfer fee is taken out of the amount, so <b>less arrives than was locked</b>. The rate is
 /// the one noted in the escrow, or the current one of the issuer if that is lower.
 /// </para>
