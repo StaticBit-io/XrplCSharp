@@ -233,7 +233,7 @@ namespace Xahau.Tests
             string changed = XahauBinary.Encode(transaction);
 
             XahauTransactionException refused = await Assert.ThrowsExactlyAsync<XahauTransactionException>(
-                () => node.Client.Submit(changed));
+                () => node.Client.Submit(changed, XahauSubmitOptions.WithoutRecord));
 
             Assert.AreEqual(XahauRefusalReason.Signature, refused.Reason);
             await node.AssertNothingArrivedAsync();
@@ -357,9 +357,9 @@ namespace Xahau.Tests
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
 
             await Assert.ThrowsExactlyAsync<XahauTransactionException>(
-                () => ManifestRelay.SubmitAndWait(node.Client, "AAAA", Observed<int>.Limit, default));
+                () => ManifestRelay.SubmitAndWait(node.Client, "AAAA", XahauSubmitOptions.WithoutRecord, Observed<int>.Limit, default));
             await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(
-                () => ManifestRelay.SubmitAndWait(node.Client, Text(), TimeSpan.Zero, default));
+                () => ManifestRelay.SubmitAndWait(node.Client, Text(), XahauSubmitOptions.WithoutRecord, TimeSpan.Zero, default));
 
             await node.AssertNothingArrivedAsync();
         }
@@ -386,11 +386,86 @@ namespace Xahau.Tests
                 caller.CancelAfter(TimeSpan.FromMilliseconds(100));
             };
 
-            XahauWaitCanceledException canceled = await Assert.ThrowsExactlyAsync<XahauWaitCanceledException>(
+            XahauOutcomeUnknownException canceled = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
                 () => ManifestRelay.SubmitAndWaitAsync(
-                    node.Client, Text(), Observed<int>.Limit, TimeSpan.FromMilliseconds(20), caller.Token));
+                    node.Client, Text(), XahauSubmitOptions.WithoutRecord, Observed<int>.Limit, TimeSpan.FromMilliseconds(20), caller.Token));
 
-            Assert.AreEqual(caller.Token, canceled.CancellationToken);
+            Assert.IsInstanceOfType<OperationCanceledException>(canceled.InnerException);
+            StringAssert.StartsWith(canceled.Message, "Cancelled");
+        }
+
+        [TestMethod]
+        public async Task TestURecord_IsGivenBeforeTheManifestIsSent()
+        {
+            await using LedgerNode node = await Node("tesSUCCESS").ConnectAsync();
+            node.AppliedIn = LedgerNode.Before + 2;
+            XahauPendingTransaction? record = null;
+            XahauSubmitOptions options = XahauSubmitOptions.RecordWith(async (pending, _) =>
+            {
+                await node.Client.Request<JsonNode>("ping");
+                Assert.AreEqual(0, node.Count("submit"));
+                record = pending;
+            });
+
+            XahauTransactionOutcome outcome = await RelayAsync(node, options: options with { FailHard = true });
+
+            Assert.AreEqual(outcome.Transaction.Hash, record!.Hash);
+            Assert.AreEqual(Built(), record.Blob);
+            Assert.IsNull(record.LastLedgerSequence);
+            Assert.IsTrue(node.Sent("submit")["fail_hard"]!.GetValue<bool>());
+        }
+
+        [TestMethod]
+        public async Task TestUStepThatThrows_SendsNoManifest()
+        {
+            await using LedgerNode node = await Node("tesSUCCESS").ConnectAsync();
+
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => RelayAsync(
+                node, options: XahauSubmitOptions.RecordWith((_, _) => throw new InvalidOperationException("full"))));
+
+            await node.Client.Request<JsonNode>("ping").WaitAsync(Observed<int>.Limit);
+            Assert.AreEqual(0, node.Count("submit"));
+        }
+
+        /// <summary>The fee is fixed, so a limit can only refuse it. A last ledger is not possible.</summary>
+        [TestMethod]
+        public async Task TestUOptions_ThatAManifestCanHave()
+        {
+            await using LedgerNode node = await Node("tesSUCCESS").ConnectAsync();
+            await Assert.ThrowsExactlyAsync<ArgumentException>(
+                () => RelayAsync(node, options: XahauSubmitOptions.WithoutRecord with { LastLedgerDistance = 20 }));
+            await Assert.ThrowsExactlyAsync<ArgumentNullException>(
+                () => ManifestRelay.SubmitAndWait(node.Client, Text(), null!, Observed<int>.Limit, default));
+            await node.AssertNothingArrivedAsync();
+
+            FeeLimitExceededException above = await Assert.ThrowsExactlyAsync<FeeLimitExceededException>(
+                () => RelayAsync(node, options: XahauSubmitOptions.WithoutRecord with { MaxFeeDrops = 100 }));
+            Assert.AreEqual(100ul, above.LimitDrops);
+            Assert.AreEqual(0, node.Count("submit"));
+
+            await using LedgerNode dear = await Node("tesSUCCESS", baseFee: "1000").ConnectAsync();
+            dear.AppliedIn = LedgerNode.Before + 1;
+            await RelayAsync(dear, options: XahauSubmitOptions.WithoutRecord with { MaxFeeDrops = 10_000_000 });
+            Assert.AreEqual(1, dear.Count("submit"));
+        }
+
+        /// <summary>The wait without an end keeps the promise too: no other exception after something was sent.</summary>
+        [TestMethod]
+        [DataRow("submit")]
+        [DataRow("tx")]
+        [DataRow("ledger")]
+        public async Task TestUAnyErrorAfterTheManifestWasSent_IsAnUnknownOutcome(string command)
+        {
+            await using LedgerNode node = await Node("tesSUCCESS").ConnectAsync();
+            OutOfMemoryException error = new();
+
+            XahauOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
+                () => ManifestRelay.SubmitAndWaitAsync(
+                    TestUSubmitRecord.Failing.From(command, error, node.Client), Text(), XahauSubmitOptions.WithoutRecord,
+                    Observed<int>.Limit, TimeSpan.Zero, default).WaitAsync(Observed<int>.Limit));
+
+            Assert.AreSame(error, unknown.InnerException);
+            Assert.AreEqual(1, node.Count("submit"));
         }
 
         private static string Text() => TestManifests.Make(Master, Signing);
@@ -411,9 +486,10 @@ namespace Xahau.Tests
             return node;
         }
 
-        private static Task<XahauTransactionOutcome> RelayAsync(LedgerNode node, TimeSpan? timeout = null)
+        private static Task<XahauTransactionOutcome> RelayAsync(
+            LedgerNode node, TimeSpan? timeout = null, XahauSubmitOptions? options = null)
             => ManifestRelay.SubmitAndWaitAsync(
-                node.Client, Text(), timeout ?? Observed<int>.Limit, TimeSpan.FromMilliseconds(20), default)
+                node.Client, Text(), options ?? XahauSubmitOptions.WithoutRecord, timeout ?? Observed<int>.Limit, TimeSpan.FromMilliseconds(20), default)
                 .WaitAsync(Observed<int>.Limit);
 
         private static XahauTransactionException AssertRefused(string text, string path)

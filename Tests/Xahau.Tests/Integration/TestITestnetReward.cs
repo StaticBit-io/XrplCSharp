@@ -51,7 +51,7 @@ namespace Xahau.Tests.Integration
             XahauWallet wallet = new(key, XahauNetwork.Testnet);
             ClaimReward claim = new() { Account = address, Issuer = Genesis };
 
-            XahauTransactionResponse first = (await client.SubmitAndWait(claim, wallet)).Transaction;
+            XahauTransactionResponse first = (await client.SubmitAndWait(claim, wallet, XahauSubmitOptions.WithoutRecord)).Transaction;
 
             Assert.AreEqual("tesSUCCESS", first.Result);
             Assert.IsTrue(first.Meta!.HookExecutions!.Any(execution => execution.HookAccount == Genesis));
@@ -61,13 +61,14 @@ namespace Xahau.Tests.Integration
 
             // The reward hook asks for a wait between two claims, and the refusal costs the fee.
             XahauTransactionFailedException early = await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(
-                () => client.SubmitAndWait(claim, wallet));
+                () => client.SubmitAndWait(claim, wallet, XahauSubmitOptions.WithoutRecord));
             Assert.AreEqual("tecHOOK_REJECTED", early.EngineResult);
             Assert.IsTrue(early.ReachedLedger);
             Assert.AreEqual(started.RewardLgrFirst, (await AccountAsync(client, address)).RewardLgrFirst);
 
             await client.SubmitAndWait(
-                new ClaimReward { Account = address, TypeFlags = ClaimRewardFlags.tfOptOut }, wallet);
+                new ClaimReward { Account = address, TypeFlags = ClaimRewardFlags.tfOptOut }, wallet,
+                XahauSubmitOptions.WithoutRecord);
             AccountRootEntry left = await AccountAsync(client, address);
             Assert.IsNull(left.RewardLgrFirst);
             Assert.IsNull(left.RewardTime);

@@ -32,7 +32,7 @@ await client.SubmitAndWait(new JsonObject
     ["TransactionType"] = "SetHook",
     ["Account"] = wallet.Account,
     ["Hooks"] = new JsonArray(new JsonObject { ["Hook"] = new JsonObject { ["CreateCode"] = "", ["Flags"] = 1 } }),
-}, wallet);
+}, wallet, XahauSubmitOptions.WithoutRecord);
 ```
 
 The entries of the state stay, and so does their reserve.
@@ -41,8 +41,9 @@ The hook's source is [`state.wat`](../../Tests/Xahau.Tests/Fixtures/Hooks/state.
 `--network mainnet` has to be named. A bot cannot ask before each transaction, so on the main network `--max-fee` (default
 100,000 drops) is what limits the cost of one.
 
-**One bot, one key, one process.** Two programs that send with the same key take the same `Sequence`, and their transactions
-replace each other. The seed is handled as in the [wallet](../Xahau.Wallet/README.md#keys).
+**One key, one process.** Two programs that send with the same key take the same `Sequence`, and their transactions
+replace each other. The bot takes the lock of the wallet and does not start while the wallet or another bot has it. That
+covers programs with the same `--state` on one machine. The seed is handled as in the [wallet](../Xahau.Wallet/README.md#keys).
 
 ## What it does after a lost connection or a restart
 
@@ -67,7 +68,7 @@ the same `Invoke` again before the first one is in a ledger.
 | Expired | Takes the same payment up again with the next ledger. |
 | Failed | Stops with exit code 1: sending again would cost a fee each time and fail again. |
 
-The bot keeps no record of a pending `Invoke`: writing the same entry twice does no harm. **An action that is not harmless to
+The bot keeps no record of a pending `Invoke` (`XahauSubmitOptions.WithoutRecord`): writing the same entry twice does no harm. **An action that is not harmless to
 repeat, a payment above all, needs the record that the [wallet](../Xahau.Wallet/README.md#outcomes) keeps.**
 
 The first Ctrl+C finishes the transaction in flight and stops; when its outcome is unknown, the bot says so and stops. The

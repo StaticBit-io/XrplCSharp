@@ -79,9 +79,9 @@ namespace Xahau.Tests
 
             XahauTransactionException refused = await Assert.ThrowsExactlyAsync<XahauTransactionException>(() => way switch
             {
-                "submit" => node.Client.Submit(payment, wallet),
-                "wait" => (Task)node.Client.SubmitAndWait(payment, wallet),
-                _ => node.Client.SubmitMultisigned(payment, new[] { new XahauWallet(SecondKey, XahauNetwork.Testnet), wallet }),
+                "submit" => node.Client.Submit(payment, wallet, XahauSubmitOptions.WithoutRecord),
+                "wait" => (Task)node.Client.SubmitAndWait(payment, wallet, XahauSubmitOptions.WithoutRecord),
+                _ => node.Client.SubmitMultisigned(payment, new[] { new XahauWallet(SecondKey, XahauNetwork.Testnet), wallet }, XahauSubmitOptions.WithoutRecord),
             });
 
             Assert.AreEqual(XahauRefusalReason.OtherNetwork, refused.Reason);
@@ -118,8 +118,8 @@ namespace Xahau.Tests
             };
             foreach ((string kind, string blob) in refused)
             {
-                await AssertRefusedAsync(() => node.Client.Submit(blob), kind);
-                await AssertRefusedAsync(() => node.Client.SubmitAndWait(blob), kind);
+                await AssertRefusedAsync(() => node.Client.Submit(blob, XahauSubmitOptions.WithoutRecord), kind);
+                await AssertRefusedAsync(() => node.Client.SubmitAndWait(blob, XahauSubmitOptions.WithoutRecord), kind);
                 await AssertRefusedAsync(() => node.Client.Request<JsonElement>(new SubmitRequest { TxBlob = blob }), kind);
                 await AssertRefusedAsync(
                     () => node.Client.Request<JsonElement>("submit", new JsonObject { ["tx_blob"] = blob }), kind);
@@ -383,7 +383,7 @@ namespace Xahau.Tests
             foreach ((string kind, JsonObject transaction) in refused)
             {
                 string blob = XahauBinary.Encode(transaction);
-                await AssertRefusedAsync(() => node.Client.Submit(blob), kind);
+                await AssertRefusedAsync(() => node.Client.Submit(blob, XahauSubmitOptions.WithoutRecord), kind);
                 await AssertRefusedAsync(() => node.Client.Request<JsonElement>(new SubmitRequest { TxBlob = blob }), kind);
                 await AssertRefusedAsync(
                     () => node.Client.Request<JsonElement>(
@@ -431,7 +431,7 @@ namespace Xahau.Tests
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
             string blob = Manifest("");
 
-            XahauSubmitResult sent = await node.Client.Submit(blob).WaitAsync(Observed<int>.Limit);
+            XahauSubmitResult sent = await node.Client.Submit(blob, XahauSubmitOptions.WithoutRecord).WaitAsync(Observed<int>.Limit);
 
             Assert.IsNull(sent.Pending.LastLedgerSequence);
             Assert.AreEqual(blob, node.Sent("submit")["tx_blob"]!.GetValue<string>());
@@ -451,7 +451,7 @@ namespace Xahau.Tests
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
 
             XahauTransactionException refused = await Assert.ThrowsExactlyAsync<XahauTransactionException>(
-                () => node.Client.Submit(Manifest(change)));
+                () => node.Client.Submit(Manifest(change), XahauSubmitOptions.WithoutRecord));
 
             Assert.AreEqual(reason, refused.Reason, refused.Message);
             Assert.AreEqual(path, refused.Path);
@@ -493,18 +493,18 @@ namespace Xahau.Tests
             switch (way)
             {
                 case "submit blob":
-                    return client.Submit(Signed(id));
+                    return client.Submit(Signed(id), XahauSubmitOptions.WithoutRecord);
                 case "wait blob":
-                    return client.SubmitAndWait(Signed(id));
+                    return client.SubmitAndWait(Signed(id), XahauSubmitOptions.WithoutRecord);
                 case "submit signature":
                     string blob = Signed(id);
-                    return client.Submit(new XahauSignature(blob, XahauBinary.TransactionHash(blob)!));
+                    return client.Submit(new XahauSignature(blob, XahauBinary.TransactionHash(blob)!), XahauSubmitOptions.WithoutRecord);
                 case "submit transaction":
-                    return client.Submit(new TypedTransaction(Payment(id), XahauTransactionType.Payment), wallet);
+                    return client.Submit(new TypedTransaction(Payment(id), XahauTransactionType.Payment), wallet, XahauSubmitOptions.WithoutRecord);
                 case "wait transaction":
-                    return client.SubmitAndWait(WalletTransactions.Dictionary(Payment(id)), wallet);
+                    return client.SubmitAndWait(WalletTransactions.Dictionary(Payment(id)), wallet, XahauSubmitOptions.WithoutRecord);
                 case "multisigned":
-                    return client.SubmitMultisigned(Payment(id), new[] { second });
+                    return client.SubmitMultisigned(Payment(id), new[] { second }, XahauSubmitOptions.WithoutRecord);
                 case "request object":
                     return client.Request<SubmitResponse>(new SubmitRequest { TxBlob = Signed(id) });
                 case "request json":

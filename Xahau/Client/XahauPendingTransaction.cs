@@ -1,9 +1,12 @@
+using System.Globalization;
+using System.Text;
+
 namespace Xahau.Client;
 
 /// <summary>What it takes to find out later what became of a submitted transaction.</summary>
 /// <remarks>
-/// Give it to <see cref="XahauSubmit.WaitForOutcome"/>. To survive a crash, sign first, store these values together with the
-/// signed transaction, and submit then.
+/// Give it to <see cref="XahauSubmit.WaitForOutcome"/>. To survive a crash, store it before the transaction is sent: that is what
+/// <see cref="XahauSubmitOptions.RecordWith"/> is for. <c>System.Text.Json</c> writes and reads it as it is.
 /// </remarks>
 /// <param name="Hash">The id of the transaction, calculated here from its bytes.</param>
 /// <param name="NetworkId">The id of the network it was submitted to. A client of another one does not look for it.</param>
@@ -22,6 +25,12 @@ namespace Xahau.Client;
 public sealed record XahauPendingTransaction(
     string Hash, uint NetworkId, uint? LastLedgerSequence, uint LedgerBefore, string? LedgerBeforeHash)
 {
+    /// <summary>
+    /// The signed transaction in hex. As long as the outcome is not known, submitting these very bytes again is safe. The wait does
+    /// not need them. Whoever has them can submit them, so <c>ToString</c> leaves them out.
+    /// </summary>
+    public string? Blob { get; init; }
+
     /// <summary>
     /// The account of the transaction. With <see cref="Sequence"/> or <see cref="TicketSequence"/> it serves a second look, after
     /// the last ledger: whether the number is used. Without them a transaction that is not found stays unknown.
@@ -50,4 +59,23 @@ public sealed record XahauPendingTransaction(
 
     /// <summary>The ledger in which it was seen; <c>null</c> when it was not, or the answer did not say.</summary>
     public uint? SeenInLedger { get; init; }
+
+    // For ToString: without Blob, because records end up in logs and whoever has the bytes can submit them.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(
+            CultureInfo.InvariantCulture,
+            $"{nameof(Hash)} = {Hash}, {nameof(NetworkId)} = {NetworkId}, {nameof(LastLedgerSequence)} = {LastLedgerSequence}, ");
+        builder.Append(
+            CultureInfo.InvariantCulture,
+            $"{nameof(LedgerBefore)} = {LedgerBefore}, {nameof(LedgerBeforeHash)} = {LedgerBeforeHash}, {nameof(Account)} = {Account}, ");
+        builder.Append(
+            CultureInfo.InvariantCulture,
+            $"{nameof(Sequence)} = {Sequence}, {nameof(TicketSequence)} = {TicketSequence}, ");
+        builder.Append(
+            CultureInfo.InvariantCulture,
+            $"{nameof(MayHaveBeenAppliedBefore)} = {MayHaveBeenAppliedBefore}, {nameof(WasSeen)} = {WasSeen}, ");
+        builder.Append(CultureInfo.InvariantCulture, $"{nameof(SeenInLedger)} = {SeenInLedger}");
+        return true;
+    }
 }

@@ -37,6 +37,7 @@ LedgerKey? key = null;
 string command = string.Empty;
 // Once the work of a command is done, nothing that goes wrong afterwards changes what it said.
 int? done = null;
+PendingStore? store = null;
 try
 {
     (List<string> words, Dictionary<string, string> options) = Cli.Arguments(
@@ -50,9 +51,6 @@ try
 
     (XahauNetwork network, string server) = Cli.Network(
         options.GetValueOrDefault("--network"), options.GetValueOrDefault("--server"));
-    // Only the commands with a record need a folder.
-    string directory = command is "send" or "resume" ? Cli.StateDirectory(options.GetValueOrDefault("--state")) : string.Empty;
-    string connection = $"--network {options.GetValueOrDefault("--network") ?? "testnet"} --server {server}";
 
     Transfer? transfer = null;
     XahauAmount? amount = null;
@@ -74,6 +72,15 @@ try
     {
         throw new ArgumentException("That is not an address.");
     }
+    string again = string.Empty;
+    if (command is "send" or "resume")
+    {
+        string account = key?.DerivedAddress ?? words[1];
+        string directory = Cli.StateDirectory(options.GetValueOrDefault("--state"));
+        store = new PendingStore(directory, network, account);
+        again = $"resume {account} --network {options.GetValueOrDefault("--network") ?? "testnet"} --server {server} "
+            + $"--state \"{directory}\"";
+    }
 
     await using XahauClient client = new(server, network);
     await client.Connect(stop.Token);
@@ -84,10 +91,10 @@ try
         case "history":
             return await Reading.HistoryAsync(client, words[1], Number("--limit", 20)!.Value, stop.Token);
         case "send":
-            done = await Payments.SendAsync(client, key!, transfer!, amount!, directory, connection, stop.Token);
+            done = await Payments.SendAsync(client, key!, transfer!, amount!, store!, again, stop.Token);
             return done.Value;
         case "resume":
-            done = await Payments.ResumeAsync(client, words[1], directory, connection, stop.Token);
+            done = await Payments.ResumeAsync(client, store!, again, stop.Token);
             return done.Value;
         default:
             XahauFaucetResult funded = await client.FundAsync(words[1], cancellationToken: stop.Token);
@@ -106,15 +113,9 @@ catch (Exception error)
     Console.Error.WriteLine(stop.IsCancellationRequested ? "Stopped." : error.Message);
     if (done is int said)
         return said;
-    if (command == "resume")
-    {
-        // Something was sent once, whatever went wrong now.
-        Console.Error.WriteLine("The record of a pending transaction stays.");
-        return Exit.Unknown;
-    }
-    // A submission handles its own errors, so nothing that gets here has submitted.
-    Console.Error.WriteLine("Nothing was sent.");
-    return Exit.NotSent;
+    (string line, int exit) = Exit.After(command, store?.Created is not null, error);
+    Console.Error.WriteLine(line);
+    return exit;
 }
 finally
 {
