@@ -11,9 +11,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using wallet::Xahau.Examples;
 using wallet::Xahau.Examples.Wallet;
-using Xahau.Models.Transactions;
-using Xahau.Hooks;
 using Xahau.Client;
+using Xahau.Hooks;
+using Xahau.Models.Transactions;
 using Xahau.Tests.Integration;
 using Xahau.Utils;
 
