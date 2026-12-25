@@ -573,9 +573,10 @@ namespace Xahau.Tests
         {
             JsonObject transaction = JsonNode.Parse($$$"""
                 {"TransactionType":"SetManifest","Account":"{{{Key.DerivedAddress}}}","Fee":"2650","Sequence":0,"NetworkID":21337,
-                 "SigningPubKey":"","TxnSignature":"","Manifest":{"Sequence":1,"PublicKey":"{{{Key.PublicKey}}}",
-                 "SigningPubKey":"{{{SecondKey.PublicKey}}}","Signature":"AB","MasterSignature":"CD","Domain":"6578616D706C652E636F6D"}}
+                 "SigningPubKey":"","TxnSignature":""}
                 """)!.AsObject();
+            // The library checks the signatures of the manifest, so they are real ones.
+            transaction["Manifest"] = TestManifests.Sign(TestManifests.Fields(Key, SecondKey, 1, "example.com"), Key, SecondKey);
             return XahauBinary.Encode(WalletTransactions.Change(transaction, change));
         }
 

@@ -140,7 +140,9 @@ internal static class OutgoingCheck
             throw XahauTransactionException.At(
                 XahauRefusalReason.OtherNetwork, "NetworkID", $"The transaction is not for network {network}, which this client is for.");
         }
-        if (!isManifest)
+        if (isManifest)
+            ManifestRelay.Verify(transaction["Manifest"]!.AsObject());
+        else
             XahauWallet.RequireSigned(transaction);
         return transaction;
     }
@@ -159,8 +161,8 @@ internal static class OutgoingCheck
 
     /// <summary>
     /// A <c>SetManifest</c> has no signature of an account, so nobody signs it here; the keys of the validator signed what is
-    /// in it. <c>hasCanonicalSetManifestShape</c>, <c>SetManifest.cpp:91</c>. The amount of the fee depends on the ledger,
-    /// and the node takes nothing for a wrong one.
+    /// in it, which <see cref="ManifestRelay.Verify"/> checks. <c>hasCanonicalSetManifestShape</c>, <c>SetManifest.cpp:91</c>.
+    /// The amount of the fee depends on the ledger, and the node takes nothing for a wrong one.
     /// </summary>
     private static JsonObject CheckManifest(JsonObject fields)
     {

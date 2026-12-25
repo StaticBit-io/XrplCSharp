@@ -55,7 +55,7 @@ namespace Xahau.Tests
                 line["hash"]!.GetValue<string>(),
                 line["blob"]!.GetValue<string>(),
                 line["json"]!.ToJsonString())).ToList();
-            Assert.AreEqual(280, vectors.Count, file);
+            Assert.AreEqual(284, vectors.Count, file);
             return vectors;
         }
     }
