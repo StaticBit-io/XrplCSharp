@@ -26,9 +26,10 @@ namespace Xahau.Models.Methods;
 /// hold these, and the node takes them as they are.
 /// </para>
 /// <para>
-/// A transaction whose fee is below what the open ledger asks, or whose <c>Sequence</c> is ahead of that of the
-/// account, is not run: the node puts it into its queue, as it would a real one, and answers <c>terQUEUED</c> without
-/// metadata. It is never applied from there, but holds its place in the queue of the account.
+/// A transaction that cannot go into the open ledger at once, such as one with a fee below what the ledger asks or a
+/// <c>Sequence</c> ahead of that of the account, is treated as a real one would be: the node refuses it or puts it into
+/// its queue (<c>terQUEUED</c>), and runs nothing, so there is no metadata. A queued one is never applied, but holds a
+/// place in the queue of the account until the node drops it.
 /// </para>
 /// </remarks>
 public sealed class SimulateRequest : XahauApiRequest
