@@ -1,14 +1,14 @@
 # The packages of a release: id, project, then the packages of this list that nuget.org has to
 # serve before this one is pushed to it. The order is the order of the push.
 #
-# Xrpl.Core and Xahau stand first among what a release changes because they are new ids: if
-# nuget.org refuses the key for one of them, Xrpl has not been published. Xahau therefore waits
-# for nothing, and for the minutes until Xrpl.BinaryCodec follows it cannot be restored.
+# Every package of this list that one depends on stands before it and is named after its project;
+# check-packages.py compares that with the .nuspec. The new ids, Xrpl.Core and Xahau, go before
+# Xrpl: if nuget.org refuses the key for one of them, Xrpl has not been published.
 Xrpl.AddressCodec     Base/Xrpl.AddressCodec/Xrpl.AddressCodec.csproj
 Xrpl.Keypairs         Base/Xrpl.Keypairs/Xrpl.Keypairs.csproj          Xrpl.AddressCodec
 Xrpl.Core             Xrpl.Core/Xrpl.Core.csproj                       Xrpl.Keypairs
-Xahau                 Xahau/Xahau.csproj
 Xrpl.BinaryCodec      Base/Xrpl.BinaryCodec/Xrpl.BinaryCodec.csproj    Xrpl.AddressCodec
+Xahau                 Xahau/Xahau.csproj                               Xrpl.BinaryCodec Xrpl.Core
 Xrpl                  Xrpl/Xrpl.csproj                                 Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs
 Xrpl.X402             Xrpl.X402/Xrpl.X402.csproj                       Xrpl
 Xrpl.X402.AspNetCore  Xrpl.X402.AspNetCore/Xrpl.X402.AspNetCore.csproj Xrpl.X402 Xrpl

@@ -153,9 +153,9 @@ jobs:
       with:
         user: ${{ secrets.NUGET_USER }}
 
-    # One package at a time, the new ids first, and a dependent only once nuget.org serves
-    # what it depends on. A run that stops half way is repeated as it is: what is there
-    # already is skipped.
+    # One package at a time in the order of packages.txt, the new ids before Xrpl, and a
+    # dependent only once nuget.org serves what it depends on. A run that stops half way is
+    # repeated as it is: what is there already is skipped.
     - name: Publish to NuGet.org
       run: bash .ci-config/publish-packages.sh artifacts/packages https://api.nuget.org/v3/index.json "${{ steps.nuget-login.outputs.NUGET_API_KEY }}" --wait-for-nuget-org
 

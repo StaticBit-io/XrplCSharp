@@ -3,6 +3,8 @@
 
 Usage: check-packages.py <directory>
 
+Also the order of packages.txt: every own dependency of a .nuspec stands earlier and is waited for.
+
 For each package: exactly the dependencies listed here, per target group, at the versions its
 project names (own packages: their PackageVersion); the README, the licence, and the assembly
 with its XML documentation per target. A dependency that appears or disappears has to be changed
@@ -43,17 +45,20 @@ def normalize(version):
 
 
 def projects():
+    """id: (project, ids its push waits for), in the order of the push."""
     result = {}
     for line in (ROOT / ".ci-config" / "packages.txt").read_text(encoding="utf-8").splitlines():
         if line.strip() and not line.startswith("#"):
-            package, project = line.split()[:2]
-            result[package] = ET.parse(ROOT / project).getroot()
+            package, project, *waits = line.split()
+            result[package] = (ET.parse(ROOT / project).getroot(), waits)
     return result
 
 
 def main(directory):
     errors = []
-    all_projects = projects()
+    listed = projects()
+    order = list(listed)
+    all_projects = {package: project for package, (project, _) in listed.items()}
     if set(all_projects) != set(EXPECTED):
         errors.append(f"packages.txt and check-packages.py differ: {sorted(set(all_projects) ^ set(EXPECTED))}")
     own = {package: normalize(p.findtext(".//PackageVersion")) for package, p in all_projects.items()}
@@ -88,6 +93,12 @@ def main(directory):
 
         if metadata.findtext("id") != package or metadata.findtext("version") != own[package]:
             errors.append(f"{package}: nuspec names {metadata.findtext('id')} {metadata.findtext('version')}")
+        # A dependency pushed later, or not waited for, would be public before it restores.
+        waits = listed[package][1]
+        for dependency in sorted({d for group in groups.values() for d in group if d in own}):
+            if dependency not in waits or order.index(dependency) >= order.index(package):
+                errors.append(f"packages.txt: {package} depends on {dependency}, which has to stand "
+                              f"before it and in its wait list")
         if groups != wanted_groups:
             errors.append(f"{package}: dependencies are {groups}, expected {wanted_groups}")
         license_element = metadata.find("license")

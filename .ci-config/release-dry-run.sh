@@ -31,7 +31,12 @@ bash .ci-config/pack-packages.sh "$work/packed" "$@"
 
 echo "== Local feed"
 declare -A versions
-while read -r id _ <&3; do
+core_is_new=false
+release_tag=$(git tag -l 'v*' --sort=-v:refname | sed -n 1p)
+if [ -z "$release_tag" ]; then
+    echo "::warning::no release tag in this checkout: sources were not compared with the last release"
+fi
+while read -r id project _ <&3; do
     [[ -z "$id" || "$id" == \#* ]] && continue
     files=("$work/packed/$id".[0-9]*.nupkg)
     file=$(basename "${files[0]}" .nupkg)
@@ -43,17 +48,43 @@ while read -r id _ <&3; do
         "https://api.nuget.org/v3-flatcontainer/${id,,}/index.json")
     case $code in
         200) published=$(jq --arg v "${version,,}" '.versions | index($v) != null' "$work/index.json") ;;
-        404) published=false ;;
+        404)
+            published=false
+            if [ "$id" = Xrpl.Core ]; then core_is_new=true; fi
+            ;;
         *) echo "::error::nuget.org answered $code for $id"; exit 1 ;;
     esac
 
     if [ "$published" = true ]; then
         echo "$id $version: on nuget.org, the release skips it"
+        # A warning only: not every change in a project's directory has to reach its users.
+        if [ -n "$release_tag" ]; then
+            changed=0
+            git diff --quiet "$release_tag" -- "$(dirname "$project")" || changed=$?
+            case $changed in
+                0) ;;
+                1) echo "::warning::$id $version is on nuget.org, but its sources differ from $release_tag: the release will not publish the change" ;;
+                *) exit "$changed" ;;
+            esac
+        fi
     else
         cp "${files[0]}" "$work/feed/"
         echo "$id $version: would be published"
     fi
 done 3< .ci-config/packages.txt
+
+# The release that brings Xrpl.Core is the first whose Xrpl can stand next to it; the documents
+# name that version by hand. Once Xrpl.Core is published the number is history and stays.
+if [ "$core_is_new" = true ]; then
+    xrpl=${versions[Xrpl]}
+    for document in Xahau/README.md Xrpl.Core/README.md CHANGES.md; do
+        named=$(grep 'lowest `Xrpl` version' "$document" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -u || true)
+        if [ "$named" != "$xrpl" ]; then
+            echo "::error file=$document::the lowest Xrpl version named is '$named', this release publishes Xrpl $xrpl"
+            exit 1
+        fi
+    done
+fi
 
 export NUGET_PACKAGES="$work/packages"
 
@@ -182,7 +213,8 @@ PROGRAM
 # X402 as well: it is published with the Xrpl of its release.
 new_app X402 "Xrpl.X402.AspNetCore:${versions[Xrpl.X402.AspNetCore]}" <<PROGRAM
 using System;
-Console.WriteLine(typeof(Xrpl.X402.X402PaymentHandler).Assembly.GetName().FullName);
+using Xrpl.X402.AspNetCore;
+Console.WriteLine(new InMemorySettledPaymentStore().GetType().Assembly.GetName().FullName);
 PROGRAM
 
 run_app XrplOnly "Xrpl Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs Xrpl.AddressCodec" "Xahau" "$@"
@@ -204,7 +236,8 @@ if dotnet build "$work/apps/OldXrpl" --no-restore "$@" > "$work/old.log" 2>&1; t
     echo "::error::Xahau beside Xrpl $last_unsplit_xrpl built; the documented lowest Xrpl version no longer holds"
     exit 1
 fi
-errors=$(grep -oE 'error [A-Z]+[0-9]+' "$work/old.log" | sort -u)
+# A log without an error code must still reach the report below.
+errors=$(grep -oE 'error [A-Z]+[0-9]+' "$work/old.log" | sort -u || true)
 if [ "$errors" != "error CS0433" ]; then
     cat "$work/old.log"
     echo "::error::the build failed, but not with CS0433 alone: $errors"

@@ -17,15 +17,13 @@
 * `SubmitAndWait` and `WaitForTransactionOutcome`: when the client reconnects to a node of Xahau while it waits, the outcome is a `TransactionOutcomeUnknownException` with the `ForeignNetworkException` inside. A "not found" of such a node used to count as proof that the transaction has expired. A "not found" counts only if the client was on one node before and after it
 * `LedgerConnection.CoreAdmittedSessionId`, `CoreWaitForSessionAsync`, `PendingRequest.SessionId` (new, for client libraries)
 * Tests: `TestUForeignNetwork`, `TestUForeignNode`, `WalletSignerTests`
-* `Xahau`, submitting (not released yet, so nothing published breaks):
-  * `XahauSubmitOptions` (new) is a required argument of `Submit`, `SubmitAndWait` and `SubmitMultisigned`, in place of `failHard` and `maxFeeDrops`. `RecordWith(store)` gives the caller the `XahauPendingTransaction` of the signed transaction before anything is sent, and an exception of the step means that nothing was sent; `WithoutRecord` says that there is no record. `FailHard`, `MaxFeeDrops`, `LastLedgerDistance`
-  * `AutofillOptions.LastLedgerDistance` (new): how many ledgers after the open one the transaction can be applied, from 4 to 200, 20 by default
-  * `XahauPendingTransaction.Blob` (new): the signed transaction. `ToString` leaves it out
-  * `XahauSubmittedException` (new): the base of `XahauTransactionFailedException`, `XahauTransactionExpiredException` and `XahauOutcomeUnknownException`. Every other exception says that the call submitted nothing
-  * `XahauWaitCanceledException` is gone: a cancellation after the submission may have begun is an `XahauOutcomeUnknownException` with the `OperationCanceledException` inside
+* `Xahau`, what the first version offers for submitting and funding:
+  * `Submit`, `SubmitAndWait` and `SubmitMultisigned` take `XahauSubmitOptions`: `RecordWith(store)` gives the caller the `XahauPendingTransaction` of the signed transaction, its `Blob` included, before anything is sent, and an exception of that step means that nothing was sent; `WithoutRecord` says that there is no record. `FailHard`, `MaxFeeDrops`, `LastLedgerDistance`
+  * `AutofillOptions.LastLedgerDistance`: how many ledgers after the open one the transaction can be applied, from 4 to 200, 20 by default
+  * `XahauSubmittedException` is the base of `XahauTransactionFailedException`, `XahauTransactionExpiredException` and `XahauOutcomeUnknownException`; every other exception says that the call submitted nothing. A cancellation after the submission may have begun is an `XahauOutcomeUnknownException` with the `OperationCanceledException` inside
+  * `XahauAmount.Xah(decimal)` and `XahauAmount.TryGetXah`: an amount in XAH, never rounded
+  * `XahauFaucet.FundAsync`: test XAH from the faucet of the Xahau test network
   * Tests: `TestUSubmitRecord`
-* `Xahau`: `XahauAmount.Xah(decimal)` and `XahauAmount.TryGetXah` (new): an amount in XAH, never rounded
-* `Xahau`: `XahauFaucet.FundAsync`, `XahauFaucetResult` and `XahauFaucetException` (new): test XAH from the faucet of the Xahau test network
 * `Field.FromJson` and `Field.FromParser`: assigning only one of them keeps it. Reading the other one used to put the codec's own delegate back over it
 * `Xrpl.BinaryCodec`: a currency whose bytes hold `XRP` in the ISO position (`0000000000000000000000005852500000000000`) decodes to its 40 hex digits, as rippled writes it (`UintTypes.cpp`, `to_string`). It decoded to `XRP`, and encoding that text again gave the native currency. This covers amounts, issues, path steps and currency fields, `Currency.ToString`, and `Currency.IsoCode` and `Currency.GetCurrencyCodeFromTlcBytes`, which are now `null` for it. The bytes such a value encodes to are the same
 * `ProtocolCodec` (new): `Decode`, `Encode`, `EncodeForSigning`, `EncodeForMultiSigning` and `EncodeForSigningClaim` (XRP or XAH, and a token on a network with token channels) for the network of a `ProtocolDefinitions`. `XrplBinaryCodec` calls the one for `ProtocolDefinitions.Xrpl`. For a parsed set `Decode` refuses bytes that are not exactly one object: a missing or misplaced end marker, bytes after the end, a field given twice
