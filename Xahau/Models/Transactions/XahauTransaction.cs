@@ -103,7 +103,7 @@ public abstract record XahauTransaction : IXahauTransaction
 
     /// <summary>What the hooks that run on the transaction are told: at most 16 parameters, each with a name and a value.</summary>
     [WrappedList("HookParameter")]
-    public IReadOnlyList<HookParameter>? HookParameters { get; init; }
+    public IReadOnlyList<HookParameter>? HookParameters { get; init; } = [];
 
     /// <inheritdoc />
     public JsonObject ToJson()
@@ -116,6 +116,7 @@ public abstract record XahauTransaction : IXahauTransaction
         Sequence = fields.Sequence,
         LastLedgerSequence = fields.LastLedgerSequence,
         Fee = fields.Fee,
+        SourceTag = null,
     };
 
     /// <summary>The JSON of <see cref="ToJson"/>.</summary>

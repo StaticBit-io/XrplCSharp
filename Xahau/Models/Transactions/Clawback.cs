@@ -20,5 +20,8 @@ public sealed record Clawback : XahauTransaction
     /// What to take back. <b>In place of the issuer stands the holder</b>: <c>XahauAmount.Issued("USD", holder, "5")</c>. If the
     /// holder has less, everything is taken.
     /// </summary>
-    public required XahauAmount Amount { get; init; }
+    public XahauAmount? Amount { get; init; }
+
+    /// <summary>A defect.</summary>
+    public string? Holder { get; init; }
 }

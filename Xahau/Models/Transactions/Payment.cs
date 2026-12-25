@@ -50,7 +50,7 @@ public sealed record Payment : XahauTransaction
     /// A number that tells the receiver whom the payment is for. Services with one address for all customers need it, and some
     /// accounts refuse a payment without one.
     /// </summary>
-    public uint? DestinationTag { get; init; }
+    public uint? DestinationTag { get; set; }
 
     /// <summary>256 bits in hex of the sender's choice, to name what is paid for.</summary>
     [JsonPropertyName("InvoiceID")]
