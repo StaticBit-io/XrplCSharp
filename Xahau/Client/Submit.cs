@@ -413,7 +413,8 @@ public static class XahauSubmit
         => WaitForOutcomeAsync(client, pending, PollInterval, cancellationToken);
 
     internal static async Task<XahauTransactionOutcome> WaitForOutcomeAsync(
-        IXahauClient client, XahauPendingTransaction pending, TimeSpan interval, CancellationToken cancellationToken)
+        IXahauClient client, XahauPendingTransaction pending, TimeSpan interval, CancellationToken cancellationToken,
+        TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(pending);
@@ -424,7 +425,8 @@ public static class XahauSubmit
     }
 
     internal static async Task<XahauTransactionOutcome> SubmitAndWaitAsync(
-        IXahauClient client, string blob, bool failHard, TimeSpan interval, CancellationToken cancellationToken)
+        IXahauClient client, string blob, bool failHard, TimeSpan interval, CancellationToken cancellationToken,
+        bool isNew = false, TimeProvider? time = null)
     {
         Sent sent = await SendAsync(client, blob, failHard, needsEnd: true, cancellationToken).ConfigureAwait(false);
         string? answer = sent.Result?.EngineResult;
@@ -486,7 +488,7 @@ public static class XahauSubmit
 
         (uint before, uint? next) =
             await LedgerBeforeAsync(client, transaction["Account"]!.GetValue<string>(), cancellationToken).ConfigureAwait(false);
-        XahauPendingTransaction pending = new(hash, last, before)
+        XahauPendingTransaction pending = new(hash, client.Network.Id, last, before, null)
         {
             MayHaveBeenAppliedBefore = MayHaveBeenApplied(transaction, next, answer: null),
         };

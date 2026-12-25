@@ -6,6 +6,7 @@ namespace Xahau.Client;
 /// signed transaction, and submit then.
 /// </remarks>
 /// <param name="Hash">The id of the transaction, calculated here from its bytes.</param>
+/// <param name="NetworkId">The id of the network it was submitted to. A client of another one does not look for it.</param>
 /// <param name="LastLedgerSequence">
 /// The last ledger that can take it. <c>null</c> when the transaction has none: then there is no moment at which it is certain
 /// that it was not applied.
@@ -14,12 +15,30 @@ namespace Xahau.Client;
 /// The index of a ledger that was validated before these bytes were submitted <b>for the first time</b>. The search begins
 /// there. A later one can make a transaction that was applied look like one that was not.
 /// </param>
-public sealed record XahauPendingTransaction(string Hash, uint? LastLedgerSequence, uint LedgerBefore)
+/// <param name="LedgerBeforeHash">
+/// The hash of that ledger. The ledgers that are read have to begin with it: it is what shows that they are of the same
+/// chain. Without it, or with another one, a transaction that is not found stays unknown.
+/// </param>
+public sealed record XahauPendingTransaction(
+    string Hash, uint NetworkId, uint? LastLedgerSequence, uint LedgerBefore, string? LedgerBeforeHash)
 {
     /// <summary>
-    /// Whether the same bytes may have been submitted before and applied in a ledger before <see cref="LedgerBefore"/>.
-    /// Then the transaction is never reported as expired, because it may be in a ledger that was not looked at. The client sets it
-    /// when the account's <c>Sequence</c> or the answer of the node leave that open.
+    /// The account of the transaction. With <see cref="Sequence"/> or <see cref="TicketSequence"/> it serves a second look, after
+    /// the last ledger: whether the number is used. Without them a transaction that is not found stays unknown.
+    /// </summary>
+    public string? Account { get; init; }
+
+    /// <summary>The <c>Sequence</c> of the transaction; 0 with a ticket, and in a first import.</summary>
+    public uint? Sequence { get; init; }
+
+    /// <summary>The <c>TicketSequence</c> of the transaction, if it has one.</summary>
+    public uint? TicketSequence { get; init; }
+
+    /// <summary>
+    /// Whether the same bytes may have been applied in <see cref="LedgerBefore"/> or an earlier ledger, from a submission before
+    /// this one, or were seen in a ledger already. Then a transaction that is not found stays unknown, because it may be in a
+    /// ledger that was not looked at. Only a ticket that is still there after the last ledger proves the opposite, so with
+    /// a ticket this is always <c>true</c>. With a <c>Sequence</c> the client sets it when the account had used the number.
     /// </summary>
     public bool MayHaveBeenAppliedBefore { get; init; }
 }

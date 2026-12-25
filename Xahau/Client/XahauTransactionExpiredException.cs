@@ -7,7 +7,10 @@ namespace Xahau.Client;
 /// it is in none of them.
 /// </summary>
 /// <remarks>
-/// <para>No fee was taken, and a new transaction can be submitted in its place.</para>
+/// <para>
+/// No fee was taken, and a new transaction can be submitted in its place, unless <see cref="SequenceWasUsed"/> says that there
+/// may be one already.
+/// </para>
 /// <para>
 /// This is about the transaction with this hash. The same transaction with other signatures is another hash: if several signers
 /// can make more than one valid set of signatures, or somebody else got a part, give the replacement the same
@@ -20,9 +23,12 @@ public sealed class XahauTransactionExpiredException : XrplException
     /// <param name="message">What happened.</param>
     /// <param name="pending">The transaction, and the ledgers that were read.</param>
     /// <param name="preliminaryResult">What the node answered to the submission; null when that is not known.</param>
-    public XahauTransactionExpiredException(string message, XahauPendingTransaction pending, string? preliminaryResult = null)
+    /// <param name="sequenceWasUsed">Whether another transaction has used its number.</param>
+    public XahauTransactionExpiredException(
+        string message, XahauPendingTransaction pending, string? preliminaryResult = null, bool sequenceWasUsed = false)
         : base(message)
     {
+        SequenceWasUsed = sequenceWasUsed;
         Pending = pending;
         PreliminaryResult = preliminaryResult;
     }
@@ -32,6 +38,12 @@ public sealed class XahauTransactionExpiredException : XrplException
 
     /// <summary>The id of the transaction.</summary>
     public string Hash => Pending.Hash;
+
+    /// <summary>
+    /// Whether the <c>Sequence</c> or ticket of the transaction is used all the same: <b>another transaction took it, and that can
+    /// be a replacement which has paid already</b>. Look at what the account did before you send one more.
+    /// </summary>
+    public bool SequenceWasUsed { get; }
 
     /// <summary>What the node answered to the submission, such as <c>telINSUF_FEE_P</c>; <c>null</c> when that is not known.</summary>
     public string? PreliminaryResult { get; }

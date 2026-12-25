@@ -175,6 +175,181 @@ namespace Xahau.Tests
             await node.AssertNothingArrivedAsync();
         }
 
+        /// <summary>
+        /// Something between the client and the node may be less exact about the name of a command than the checks here are.
+        /// </summary>
+        [TestMethod]
+        [DataRow("Submit")]
+        [DataRow("submit\n")]
+        [DataRow("SIMULATE")]
+        [DataRow("simulate ")]
+        [DataRow("Fee")]
+        [DataRow("\tfee")]
+        [DataRow("server-info")]
+        [DataRow("s\u0456gn")]
+        [DataRow("server_info\u0000")]
+        public async Task TestUCommandInAnotherSpelling_IsNotSent(string command)
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+
+            await Assert.ThrowsExactlyAsync<ArgumentException>(
+                () => node.Client.Request<JsonElement>(command).WaitAsync(Observed<int>.Limit));
+
+            await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>No request takes a secret to a node, whatever the command and however deep it is.</summary>
+        [TestMethod]
+        [DataRow("sign", "")]
+        [DataRow("sign_for", "")]
+        [DataRow("channel_authorize", "")]
+        [DataRow("wallet_propose", "")]
+        [DataRow("validation_create", "")]
+        [DataRow("sign", "\"tx_json\":{},\"secret\":\"@\"")]
+        [DataRow("account_info", "\"secret\":\"@\"")]
+        [DataRow("account_info", "\"Secret\":\"@\"")]
+        [DataRow("account_info", "\"seed\":\"@\",\"key_type\":\"secp256k1\"")]
+        [DataRow("account_info", "\"seed_hex\":\"@\"")]
+        [DataRow("account_info", "\"seedHex\":\"@\"")]
+        [DataRow("account_info", "\"passphrase\":\"@\"")]
+        [DataRow("account_info", "\"private_key\":\"@\"")]
+        [DataRow("account_info", "\"PrivateKey\":\"@\"")]
+        [DataRow("account_info", "\"master_seed\":\"@\"")]
+        [DataRow("account_info", "\"validation_private_key\":\"@\"")]
+        [DataRow("account_info", "\"a\":[{\"b\":{\"secret\":{\"c\":\"@\"}}}]")]
+        [DataRow("no_such_command", "\"a\":[{\"b\":{\"seed\":\"@\"}}]")]
+        [DataRow("account_info", "\"api_version\":{\"a\":\"@\"}")]
+        public async Task TestUSecret_IsNotSent(string command, string members)
+        {
+            const string secret = "snoPBrXtMeMyMHUVTgbuqAfg1SUTb";
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            JsonObject parameters = JsonNode.Parse("{" + members.Replace("@", secret, StringComparison.Ordinal) + "}")!.AsObject();
+
+            ArgumentException refused = await Assert.ThrowsExactlyAsync<ArgumentException>(
+                () => node.Client.Request<JsonElement>(command, parameters).WaitAsync(Observed<int>.Limit));
+
+            Assert.IsFalse(refused.ToString().Contains(secret, StringComparison.Ordinal));
+            await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>The version is a number that the node knows. Any other value would leave without having been looked at.</summary>
+        [TestMethod]
+        [DataRow("{\"a\":\"b\"}")]
+        [DataRow("[2]")]
+        [DataRow("\"2\"")]
+        [DataRow("2.5")]
+        [DataRow("-1")]
+        [DataRow("0")]
+        [DataRow("3")]
+        [DataRow("true")]
+        [DataRow("null")]
+        public async Task TestUVersionThatIsNone_IsNotSent(string version)
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            (string Command, string Members)[] requests =
+            {
+                ("ping", string.Empty),
+                ("submit", $"\"tx_blob\":\"{Signed(21337)}\","),
+                ("submit_multisigned", $"\"tx_json\":{Together(21337).ToJsonString()},"),
+            };
+            foreach ((string command, string members) in requests)
+            {
+                JsonObject parameters = JsonNode.Parse($"{{{members}\"api_version\":{version}}}")!.AsObject();
+                await Assert.ThrowsExactlyAsync<ArgumentException>(
+                    () => node.Client.Request<JsonElement>(command, parameters).WaitAsync(Observed<int>.Limit), command);
+            }
+            await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>
+        /// <c>fee</c> and <c>simulate</c> submit nothing, but whoever gets a signed transaction can. So one of another network
+        /// does not leave, and neither do bytes that nobody can read here.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUTransactionThatIsOnlyAskedAbout_IsForThisNetwork()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            JsonObject unsigned = Payment(21338);
+            Func<Task>[] refused =
+            {
+                () => node.Client.Request<JsonElement>(new FeeRequest { TxBlob = Signed(21338) }),
+                () => node.Client.Request<JsonElement>(new FeeRequest { TxBlob = Signed(21338).ToLowerInvariant() }),
+                () => node.Client.Request<JsonElement>(new FeeRequest { TxBlob = "1200FF" }),
+                () => node.Client.Request<JsonElement>("fee", new JsonObject { ["TX_BLOB"] = Signed(21338) }),
+                () => node.Client.Request<JsonElement>("fee", new JsonObject { ["tx_json"] = unsigned.DeepClone() }),
+                () => node.Client.Request<JsonElement>("fee", new JsonObject { ["tx_blob"] = 5 }),
+                () => node.Client.Request<JsonElement>(new SimulateRequest { TxBlob = XahauBinary.Encode(unsigned) }),
+                () => node.Client.Request<JsonElement>(new SimulateRequest { TxJson = unsigned }),
+                () => node.Client.Request<JsonElement>(
+                    "simulate", new JsonObject { ["tx_json"] = new JsonObject { ["networkid"] = 21338 } }),
+                () => node.Client.Request<JsonElement>(
+                    "simulate", new JsonObject { ["tx_json"] = new JsonObject { ["NetworkID"] = "21338" } }),
+            };
+            for (int i = 0; i < refused.Length; i++)
+                await AssertRefusedAsync(refused[i], $"request {i}");
+            await node.AssertNothingArrivedAsync();
+        }
+
+        [TestMethod]
+        public void TestUPlaceholdersOfTheEstimate_AreSent()
+        {
+            foreach (AutofillOptions options in new[] { AutofillOptions.SignedBy(Key.PublicKey), AutofillOptions.MultisignedBy(3) })
+            {
+                JsonObject prepared = XahauWallet.Prepare(Payment(21337), options.PublicKey, XahauNetwork.Mainnet);
+                JsonObject request = new() { ["command"] = "fee", ["tx_blob"] = FeeEstimate.Blob(prepared, options) };
+                Assert.AreEqual("fee", OutgoingRequest.Check(request, XahauNetwork.Mainnet));
+            }
+        }
+
+        /// <summary>
+        /// The node would refuse all of these, but nobody says that the first thing that sees them is a node. One signature or
+        /// several, and all of them right, is what a signed transaction is.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUWithoutARightSignature_IsNotSent()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            XahauWallet second = new(SecondKey, XahauNetwork.Mainnet);
+            XahauWallet third = new(LedgerKey.FromEntropy(Enumerable.Repeat((byte)8, 16).ToArray(), "secp256k1"), XahauNetwork.Mainnet);
+            JsonObject alone = Decoded(Signed(21337));
+            JsonObject together = Decoded(
+                XahauWallet.Combine(second.SignFor(Payment(21337)).Blob, third.SignFor(Payment(21337)).Blob).Blob);
+            OutgoingCheck.Verify(XahauBinary.Encode(alone), XahauNetwork.Mainnet);
+            OutgoingCheck.Verify(XahauBinary.Encode(together), XahauNetwork.Mainnet);
+
+            JsonObject backwards = together.DeepClone().AsObject();
+            backwards["Signers"] = new JsonArray(together["Signers"]!.AsArray().Reverse().Select(signer => signer!.DeepClone()).ToArray());
+            JsonObject twice = together.DeepClone().AsObject();
+            twice["Signers"] = new JsonArray(
+                together["Signers"]![0]!.DeepClone(), together["Signers"]![0]!.DeepClone());
+            Dictionary<string, JsonObject> refused = new()
+            {
+                ["no signature"] = WalletTransactions.Change(alone.DeepClone().AsObject(), "\"TxnSignature\":null"),
+                ["an empty signature"] = WalletTransactions.Change(alone.DeepClone().AsObject(), "\"TxnSignature\":\"\""),
+                ["another amount"] = WalletTransactions.Change(alone.DeepClone().AsObject(), "\"Amount\":\"6\""),
+                ["another key"] = WalletTransactions.Change(
+                    alone.DeepClone().AsObject(), $"\"SigningPubKey\":\"{SecondKey.PublicKey}\""),
+                ["no key"] = WalletTransactions.Change(alone.DeepClone().AsObject(), "\"SigningPubKey\":\"\""),
+                ["one and several"] = WalletTransactions.Change(
+                    alone.DeepClone().AsObject(), $"\"Signers\":{together["Signers"]!.ToJsonString()}"),
+                ["several, another amount"] = WalletTransactions.Change(together.DeepClone().AsObject(), "\"Amount\":\"6\""),
+                ["several, no signer"] = WalletTransactions.Change(together.DeepClone().AsObject(), "\"Signers\":null"),
+                ["several, backwards"] = backwards,
+                ["several, one twice"] = twice,
+            };
+            foreach ((string kind, JsonObject transaction) in refused)
+            {
+                string blob = XahauBinary.Encode(transaction);
+                await AssertRefusedAsync(() => node.Client.Submit(blob), kind);
+                await AssertRefusedAsync(() => node.Client.Request<JsonElement>(new SubmitRequest { TxBlob = blob }), kind);
+                await AssertRefusedAsync(
+                    () => node.Client.Request<JsonElement>(
+                        "submit_multisigned", new JsonObject { ["tx_json"] = transaction.DeepClone() }),
+                    kind);
+            }
+            await node.AssertNothingArrivedAsync();
+        }
+
         /// <summary>A value of a request written by hand can wrap any object, which its JSON nodes do not show.</summary>
         [TestMethod]
         public async Task TestUWrappedValues_AreCheckedAsTheyAreSent()
@@ -323,6 +498,17 @@ namespace Xahau.Tests
         /// <summary>A payment as JSON with the signature of one of several signers.</summary>
         private static JsonObject Together(long? id)
         {
+            if (id is long named)
+            {
+                XahauNetwork network = named switch
+                {
+                    21337 => XahauNetwork.Mainnet,
+                    21338 => XahauNetwork.Testnet,
+                    _ => XahauNetwork.Custom((uint)named, isTest: false),
+                };
+                return Decoded(new XahauWallet(SecondKey, network).SignFor(Payment(id)).Blob);
+            }
+
             JsonObject payment = Payment(id);
             payment["SigningPubKey"] = "";
             payment["Signers"] = new JsonArray(new JsonObject

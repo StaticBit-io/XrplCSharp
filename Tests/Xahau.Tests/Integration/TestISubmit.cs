@@ -107,8 +107,13 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(!failHard, refused.Response.Kept);
             if (failHard)
             {
-                await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(
-                    () => setup.Client.SubmitAndWait(tooEarly, failHard: true).WaitAsync(Limit));
+                // Made in the call itself, so no other node can have it.
+                JsonObject again = filled.DeepClone().AsObject();
+                again.Remove("LastLedgerSequence");
+                again["Amount"] = "1000001";
+                XahauTransactionFailedException failed = await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(
+                    () => setup.Client.SubmitAndWait(again, setup.Wallet, failHard: true).WaitAsync(Limit));
+                Assert.AreEqual("terPRE_SEQ", failed.EngineResult);
             }
             await setup.Client.SubmitAndWait(before).WaitAsync(Limit);
 
@@ -119,6 +124,7 @@ namespace Xahau.Tests.Integration
                 XahauTransactionExpiredException expired =
                     await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(() => waiting);
                 Assert.AreEqual(refused.Hash, expired.Hash);
+                Assert.IsFalse(expired.SequenceWasUsed);
             }
             else
             {
@@ -130,14 +136,62 @@ namespace Xahau.Tests.Integration
         public async Task TestIFeeTooLow_IsExplained()
         {
             await using Setup setup = await Setup.CreateAsync();
-            JsonObject cheap = await setup.Client.Autofill(setup.Payment(), AutofillOptions.SignedBy(setup.Wallet.PublicKey));
+            JsonObject cheap = setup.Payment();
             cheap["Fee"] = "9";
 
             XahauTransactionFailedException failed = await Assert.ThrowsExactlyAsync<XahauTransactionFailedException>(
-                () => setup.Client.SubmitAndWait(setup.Wallet.Sign(cheap), failHard: true).WaitAsync(Limit));
+                () => setup.Client.SubmitAndWait(cheap, setup.Wallet, failHard: true).WaitAsync(Limit));
 
             Assert.AreEqual("telINSUF_FEE_P", failed.EngineResult);
             StringAssert.Contains(failed.Message, "Fee of 9 drops");
+        }
+
+        /// <summary>
+        /// The proof against a real node: every ledger says that it does not have the transaction, and then the account is asked
+        /// for the number. With a ticket the ledger entry of the ticket is.
+        /// </summary>
+        [TestMethod]
+        [DataRow("nothing else")]
+        [DataRow("another transaction with the same number")]
+        [DataRow("a ticket")]
+        [DataRow("a ticket that another one used")]
+        public async Task TestIExpired_IsProved(string kind)
+        {
+            await using Setup setup = await Setup.CreateAsync();
+            bool withTicket = kind.StartsWith("a ticket", StringComparison.Ordinal);
+            bool isUsed = kind.Contains("another", StringComparison.Ordinal);
+            JsonObject payment = setup.Payment();
+            if (withTicket)
+            {
+                XahauTransactionOutcome created = await setup.Client.SubmitAndWait(
+                    new JsonObject
+                    {
+                        ["TransactionType"] = "TicketCreate",
+                        ["Account"] = setup.Sender.Address,
+                        ["TicketCount"] = 1,
+                    },
+                    setup.Wallet).WaitAsync(Limit);
+                payment["TicketSequence"] = created.Transaction.Sequence + 1;
+            }
+            JsonObject filled = await setup.Client.Autofill(payment, AutofillOptions.SignedBy(setup.Wallet.PublicKey));
+            JsonObject cheap = filled.DeepClone().AsObject();
+            cheap["Fee"] = "9";
+            cheap["LastLedgerSequence"] = filled["LastLedgerSequence"]!.GetValue<uint>() - 17;
+
+            XahauSubmitResult refused = await setup.Client.Submit(setup.Wallet.Sign(cheap), failHard: true).WaitAsync(Limit);
+            Assert.AreEqual("telINSUF_FEE_P", refused.EngineResult);
+            if (isUsed)
+                await setup.Client.SubmitAndWait(setup.Wallet.Sign(filled)).WaitAsync(Limit);
+
+            Task<XahauTransactionOutcome> waiting = setup.Client.WaitForOutcome(refused.Pending).WaitAsync(Limit);
+            if (withTicket && isUsed)
+            {
+                await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => waiting);
+                return;
+            }
+            XahauTransactionExpiredException expired =
+                await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(() => waiting);
+            Assert.AreEqual(isUsed, expired.SequenceWasUsed);
         }
 
         /// <summary>The bytes go out with <c>submit</c>; the node also takes the same transaction as JSON.</summary>

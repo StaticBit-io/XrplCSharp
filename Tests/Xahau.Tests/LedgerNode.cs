@@ -29,8 +29,9 @@ namespace Xahau.Tests
         private readonly ScriptedNode _node;
         private long _validated = Before;
 
-        internal LedgerNode(XahauNetwork network, TransportOptions? options = null)
+        internal LedgerNode(XahauNetwork network, TransportOptions? options = null, uint validated = Before)
         {
+            _validated = validated;
             _node = new ScriptedNode(AnswerAsync);
             options ??= new TransportOptions();
             options.UseCustomPing = false;
@@ -47,6 +48,12 @@ namespace Xahau.Tests
 
         /// <summary>The next Sequence of the account in the validated ledger; null when there is no such account.</summary>
         internal uint? Sequence { get; set; } = NextSequence;
+
+        /// <summary>The ledger in which another transaction uses that number; null for none.</summary>
+        internal uint? UsedIn { get; set; }
+
+        /// <summary>Whether the account has the ticket that is asked for.</summary>
+        internal bool HasTicket { get; set; } = true;
 
         /// <summary>What <c>submit</c> answers, unless <see cref="OnSubmit"/> does it.</summary>
         internal string EngineResult { get; set; } = "tesSUCCESS";
@@ -71,6 +78,12 @@ namespace Xahau.Tests
 
         /// <summary>What <c>ledger</c> answers for an index in place of the ledger; "" for lgrNotFound.</summary>
         internal Dictionary<uint, string> Ledgers { get; } = new();
+
+        /// <summary>
+        /// The further members of the error with which <c>transaction_entry</c> answers for the ledger with an index, in place of
+        /// the usual ones; "" for lgrNotFound.
+        /// </summary>
+        internal Dictionary<uint, string> Entries { get; } = new();
 
         /// <summary>The network validates no ledger after this one.</summary>
         internal uint LastValidated { get; set; } = uint.MaxValue;
@@ -123,6 +136,14 @@ namespace Xahau.Tests
                 """;
         }
 
+        /// <summary>What an answer says about the ledger it comes from.</summary>
+        internal static string Source(uint index)
+            => $"\"ledger_hash\":\"{LedgerHash(index)}\",\"ledger_index\":{index},\"validated\":true";
+
+        /// <summary>An error with further members beside it, as the node sends those of a ledger that it has found.</summary>
+        internal static Task FailAsync(NodeSession session, NodeRequest request, string error, string members)
+            => session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"{error}\",{members}}}");
+
         internal Task AnswerSubmitAsync(NodeSession session, NodeRequest request, string? hash = null) => session.AnswerAsync(
             request, $$$"""{"engine_result":"{{{EngineResult}}}","tx_json":{"TransactionType":"Payment","hash":"{{{hash ?? Hash}}}"}}""");
 
@@ -146,12 +167,21 @@ namespace Xahau.Tests
                         $$"""{"account_data":{"Sequence":{{Sequence}}},"ledger_current_index":{{Validated + 2}},"queue_data":{"txn_count":0},"validated":false}""");
                     break;
                 case "account_info" when Sequence is null:
-                    await session.FailAsync(request, "actNotFound");
+                    await FailAsync(session, request, "actNotFound", Source(Validated));
                     break;
                 case "account_info":
                     await session.AnswerAsync(
                         request,
-                        $$"""{"account_data":{"Sequence":{{Sequence}}},"ledger_hash":"{{LedgerHash(Validated)}}","ledger_index":{{Validated}},"validated":true}""");
+                        $$"""{"account_data":{"Sequence":{{Sequence + (UsedIn <= Validated ? 1 : 0)}}},{{Source(Validated)}}}""");
+                    break;
+                case "ledger_entry" when HasTicket:
+                    await session.AnswerAsync(request, $$$"""{"index":"{{{new string('D', 64)}}}","node_binary":"00",{{{Source(Validated)}}}}""");
+                    break;
+                case "ledger_entry":
+                    await session.FailAsync(request, "entryNotFound");
+                    break;
+                case "transaction_entry":
+                    await AnswerEntryAsync(session, request, text);
                     break;
                 case "fee":
                     await session.AnswerAsync(request, """{"drops":{"base_fee":"10","open_ledger_fee":"10"},"fee_hooks_feeunits":"10"}""");
@@ -172,7 +202,7 @@ namespace Xahau.Tests
                     await (answer.Length == 0 ? session.FailAsync(request, "lgrNotFound") : session.AnswerAsync(request, answer));
                     break;
                 case "ledger":
-                    uint next = Math.Min(Validated + 1, Math.Max(LastValidated, Validated));
+                    uint next = Validated < LastValidated ? Validated + 1 : Validated;
                     Interlocked.Exchange(ref _validated, next);
                     await session.AnswerAsync(request, Ledger(next));
                     break;
@@ -180,6 +210,22 @@ namespace Xahau.Tests
                     await session.AnswerAsync(request);
                     break;
             }
+        }
+
+        private Task AnswerEntryAsync(NodeSession session, NodeRequest request, JsonNode text)
+        {
+            // By the hash: an index can be another ledger on another node.
+            uint index = Convert.ToUInt32(text["ledger_hash"]!.GetValue<string>()[..8], 16);
+            if (Entries.TryGetValue(index, out string? members))
+            {
+                return members.Length == 0
+                    ? session.FailAsync(request, "lgrNotFound")
+                    : FailAsync(session, request, "transactionNotFound", members);
+            }
+            return AppliedIn == index
+                ? session.AnswerAsync(
+                    request, $$$"""{"tx_json":{"TransactionType":"Payment"},"hash":"{{{text["tx_hash"]!.GetValue<string>()}}}",{{{Source(index)}}}}""")
+                : FailAsync(session, request, "transactionNotFound", Source(index));
         }
 
         private Task AnswerTransactionAsync(NodeSession session, NodeRequest request, string hash)
