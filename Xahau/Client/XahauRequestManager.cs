@@ -39,7 +39,7 @@ internal sealed class XahauRequestManager : LedgerRequestManager
     internal static ResponseEnvelope ReadEnvelope(byte[] frame)
     {
         ResponseEnvelope envelope = ReadAnyEnvelope(frame);
-        return envelope;
+        return envelope.Type is string type && StreamTypes.All.Contains(type) ? envelope with { Id = null } : envelope;
     }
 
     /// <summary>
@@ -58,7 +58,7 @@ internal sealed class XahauRequestManager : LedgerRequestManager
             JsonElement root = document.RootElement;
 
             // An event must not be lost for a member of the envelope that it does not need.
-            if (root.ValueKind == JsonValueKind.Null && StreamTypes.Of(root) is string stream)
+            if (root.ValueKind == JsonValueKind.Object && StreamTypes.Of(root) is string stream)
                 return new ResponseEnvelope { Type = stream, HasWarnings = Has(root, "warning") || Has(root, "warnings") };
 
             if (root.ValueKind != JsonValueKind.Object || !(Has(root, "error") || Has(root, "error_message") || Has(root, "error_exception")))

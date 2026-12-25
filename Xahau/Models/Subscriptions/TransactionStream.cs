@@ -110,7 +110,7 @@ internal static class TransactionStreamReader
         Utf8JsonReader reader = new(frame);
         JsonElement message = JsonElement.ParseValue(ref reader);
         XahauRawJson raw = XahauRawJson.Own(frame);
-        if (message.TryGetProperty("validated", out JsonElement validated) ? validated.ValueKind != JsonValueKind.False : true)
+        if (message.TryGetProperty("validated", out JsonElement validated) && validated.ValueKind == JsonValueKind.True)
         {
             XahauTransactionResponse final = TransactionReader.Default.Read(message, XahauJsonOptions.Default);
             return new TransactionStream
@@ -130,7 +130,7 @@ internal static class TransactionStreamReader
         }
 
         // No node sends metadata here. Were there any, a delivered amount would be calculated from it.
-        JsonElement withoutMetadata = MetadataNames.Any(_ => false)
+        JsonElement withoutMetadata = MetadataNames.Any(name => message.TryGetProperty(name, out _))
             ? MemberReader.Object(message.EnumerateObject().Where(member => !MetadataNames.Contains(member.Name)))
             : message;
         XahauTransactionResponse proposed = TransactionReader.Default.Read(withoutMetadata, XahauJsonOptions.Default);

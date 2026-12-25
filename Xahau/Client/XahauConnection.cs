@@ -260,8 +260,17 @@ internal sealed class XahauConnection : LedgerConnection
     private async Task InvokeAsync<THandler>(THandler? handlers, Func<THandler, Task> call, byte[] frame)
         where THandler : Delegate
     {
-        if (handlers is not null)
-            await call(handlers).ConfigureAwait(false);
+        foreach (THandler handler in Delegate.EnumerateInvocationList(handlers))
+        {
+            try
+            {
+                await call(handler).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                await ReportAsync("streamHandlerError", error, frame).ConfigureAwait(false);
+            }
+        }
     }
 
     private async Task RaiseWarningsAsync(byte[] frame)
@@ -284,7 +293,16 @@ internal sealed class XahauConnection : LedgerConnection
         }
 
         if (warning is not null)
-            await CoreRaiseWarningAsync(warning, text).ConfigureAwait(false);
+        {
+            try
+            {
+                await CoreRaiseWarningAsync(warning, text).ConfigureAwait(false);
+            }
+            catch (Exception error)
+            {
+                await ReportAsync("streamHandlerError", error, frame).ConfigureAwait(false);
+            }
+        }
         if (warnings.Count > 0)
             await InvokeAsync(OnServerWarning, handler => handler(warnings, text), frame).ConfigureAwait(false);
     }
