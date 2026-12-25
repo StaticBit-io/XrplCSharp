@@ -45,8 +45,9 @@ namespace Xahau.Tests.Integration
         /// <param name="account">The account, without a hook so far. The hook adds to its reserve.</param>
         /// <param name="secret">The secp256k1 seed of the account.</param>
         /// <param name="hook">The hook.</param>
+        /// <param name="flags">The flags of the hook, such as <c>hsfCOLLECT</c>.</param>
         /// <exception cref="InvalidOperationException">The hook was not installed.</exception>
-        internal static async Task InstallAsync(string account, string secret, HookFixture hook)
+        internal static async Task InstallAsync(string account, string secret, HookFixture hook, uint flags = 0)
         {
             JsonObject definition = new JsonObject
             {
@@ -56,6 +57,8 @@ namespace Xahau.Tests.Integration
                 ["HookNamespace"] = Namespace,
                 ["HookApiVersion"] = 0,
             };
+            if (flags != 0)
+                definition["Flags"] = flags;
             JsonNode result = await XahauStand.SubmitAsync(
                 new JsonObject
                 {
