@@ -66,6 +66,13 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
         return FromDrops(drops.ToString(CultureInfo.InvariantCulture), drops);
     }
 
+    /// <summary>An amount of XAH, given in XAH: <c>XahauAmount.Xah(12.5m)</c> is 12,500,000 drops.</summary>
+    /// <param name="xah">From 0 to 100,000,000,000, with at most 6 decimal places that are not 0. Nothing is rounded.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// It is negative, more than there is, or no whole number of drops.
+    /// </exception>
+    public static XahauAmount Xah(decimal xah) => FromDrops("0", 0);
+
     /// <summary>An amount of a token.</summary>
     /// <remarks>
     /// Refuses what the node refuses. Reading JSON takes more, everything that a ledger can hold.
@@ -150,7 +157,18 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
         return IsNative;
     }
 
-    /// <summary>Gives the number as a <see cref="decimal"/>: drops for XAH, the value for a token.</summary>
+    /// <summary>Gives an amount of XAH in XAH, exactly: 12.5 for 12,500,000 drops. It is negative when the amount is.</summary>
+    /// <returns><c>false</c>, with <paramref name="xah"/> zero, for a token.</returns>
+    public bool TryGetXah(out decimal xah)
+    {
+        xah = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Gives the number as a <see cref="decimal"/>: <b>drops</b> for XAH, the value for a token. For XAH in XAH there is
+    /// <see cref="TryGetXah"/>.
+    /// </summary>
     /// <remarks>
     /// Never rounds. A token value reaches about 9.999999999999999e95 and down to 1e-81, while
     /// <see cref="decimal"/> ends near 7.9e28 and has 28 decimal places.

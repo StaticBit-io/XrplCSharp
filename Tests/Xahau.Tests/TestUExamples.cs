@@ -68,16 +68,17 @@ namespace Xahau.Tests
             {
                 // On Windows the record is in the folder of the real user.
                 File.Delete(record);
-                File.Delete(record + ".lock");
+                File.Delete(record.Replace("xahau-wallet-", "xahau-", StringComparison.Ordinal)
+                    .Replace(".pending.json", ".lock", StringComparison.Ordinal));
             }
         }
 
         [TestMethod]
         public async Task TestUWallet_ARecordThatCannotBeRemovedKeepsTheOutcome()
         {
-            (PendingStore store, PendingRecord record) = Stored(Hash);
+            (PendingStore store, _) = Stored(Hash);
 
-            int exit = await Payments.FollowAsync(store, record, "resume", () =>
+            int exit = await Payments.FollowAsync(store, "resume", () =>
             {
                 // A folder in the place of the file: deleting it fails on every system.
                 File.Delete(store.Path);
@@ -123,15 +124,97 @@ namespace Xahau.Tests
             await using LedgerNode node = new(XahauNetwork.Testnet);
             (string seed, string account) = NewAccount();
             PendingStore store = new(_folder.FullName, XahauNetwork.Testnet, account);
-            using FileStream? held = store.TryLock();
-            Assert.IsNotNull(held);
-            Assert.IsNull(store.TryLock());
+            using FileStream held = store.Lock();
+            Assert.Throws<IOException>(() => store.Lock());
 
             string output = await ExampleProcess.RunAsync(
                 "Wallet", seed, Exit.NotSent, null, "send", Receiver, "1", "--server", node.Url, "--state", _folder.FullName);
 
-            StringAssert.Contains(output, "Another process");
+            StringAssert.Contains(output, "used by another process");
             Assert.AreEqual(0, node.Count("submit"));
+        }
+
+        /// <summary>Two programs that send with one key would replace each other's transactions.</summary>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestUBot_DoesNotStartWhileTheWalletHasTheKey(bool install)
+        {
+            await using LedgerNode node = new(XahauNetwork.Testnet);
+            (string seed, string account) = NewAccount();
+            using FileStream held = new PendingStore(_folder.FullName, XahauNetwork.Testnet, account).Lock();
+            string[] command = install ? ["install", Hook()] : ["--hook", Receiver];
+
+            string output = await ExampleProcess.RunAsync(
+                "Bot", seed, 2, "yes", [.. command, "--server", node.Url, "--state", _folder.FullName]);
+
+            StringAssert.Contains(output, "used by another process");
+            Assert.AreEqual(0, node.Received.Count);
+        }
+
+        /// <summary>A lock that cannot be opened is not a lock that somebody has.</summary>
+        [TestMethod]
+        public void TestUWallet_ALockThatFailsNamesTheReason()
+        {
+            string path = Path.Combine(_folder.FullName, $"xahau-{XahauNetwork.Testnet.Id}-{Receiver}.lock");
+            Directory.CreateDirectory(path);
+
+            Exception error = Assert.Throws<Exception>(
+                () => Cli.Lock(_folder.FullName, XahauNetwork.Testnet, Receiver));
+
+            StringAssert.Contains(error.Message, path);
+            Assert.IsFalse(error.Message.Contains("another process", StringComparison.Ordinal), error.Message);
+        }
+
+        /// <summary>What the program says when something fails that no command has handled.</summary>
+        [TestMethod]
+        [DataRow("send", true, Exit.Unknown)]
+        [DataRow("send", false, Exit.NotSent)]
+        [DataRow("resume", false, Exit.Unknown)]
+        [DataRow("balance", false, Exit.NotSent)]
+        [DataRow("faucet", false, Exit.NotSent)]
+        public void TestUWallet_NothingWasSentIsSaidOnlyWhenItIsCertain(string command, bool began, int expected)
+        {
+            (string line, int code) = Exit.After(command, began, new IOException("The pipe is broken."));
+
+            Assert.AreEqual(expected, code);
+            Assert.AreEqual(expected == Exit.NotSent, line.Contains("Nothing was sent", StringComparison.Ordinal), line);
+        }
+
+        [TestMethod]
+        public void TestUWallet_AFaucetThatWasAskedIsNotNothing()
+        {
+            foreach (Exception error in new Exception[] { new XahauFaucetException("late"), new OperationCanceledException() })
+            {
+                (string line, int code) = Exit.After("faucet", began: false, error);
+
+                Assert.AreEqual(Exit.Unknown, code);
+                Assert.IsFalse(line.Contains("Nothing was sent", StringComparison.Ordinal), line);
+            }
+        }
+
+        /// <summary>The library gives the record, and the wallet has it on the disk before anything arrives.</summary>
+        [TestMethod]
+        public async Task TestUWallet_TheRecordIsThereBeforeTheTransactionIsSent()
+        {
+            await using LedgerNode node = new(XahauNetwork.Testnet);
+            (string seed, string account) = NewAccount();
+            PendingStore store = new(_folder.FullName, XahauNetwork.Testnet, account);
+            XahauPendingTransaction? stored = null;
+            node.OnSubmit = (session, request) =>
+            {
+                stored = store.Read().Pending;
+                return session.FailAsync(request, "invalidTransaction");
+            };
+
+            await ExampleProcess.RunAsync(
+                "Wallet", seed, Exit.Unknown, null, "send", Receiver, "1", "--server", node.Url, "--state", _folder.FullName);
+
+            Assert.IsNotNull(stored);
+            Assert.AreEqual(node.Sent("submit")["tx_blob"]!.GetValue<string>(), stored.Blob);
+            Assert.AreEqual(account, stored.Account);
+            // Time to read and to answer.
+            Assert.AreEqual(LedgerNode.Before + 2 + 100, stored.LastLedgerSequence);
         }
 
         [TestMethod]
@@ -141,7 +224,7 @@ namespace Xahau.Tests
 
             Assert.IsFalse(store.Remove(OtherHash));
             Assert.ThrowsExactly<InvalidDataException>(
-                () => store.Update(record with { Pending = record.Pending with { Hash = OtherHash } }));
+                () => store.Update(record.Pending with { Hash = OtherHash }));
 
             Assert.AreEqual(Hash, store.Read().Pending.Hash);
             Assert.IsTrue(store.Remove(Hash));
@@ -190,7 +273,7 @@ namespace Xahau.Tests
             await using LedgerNode node = new(XahauNetwork.Testnet);
             node.OnSubmit = (session, request) => session.FailAsync(request, "invalidTransaction");
             (string seed, string account) = NewAccount();
-            string[] install = ["install", Hook(), "--server", node.Url];
+            string[] install = ["install", Hook(), "--server", node.Url, "--state", _folder.FullName];
 
             string output = await ExampleProcess.RunAsync("Bot", seed, 2, "no", install);
 
@@ -198,7 +281,8 @@ namespace Xahau.Tests
             StringAssert.Contains(output, "refuses");
             Assert.AreEqual(0, node.Count("submit"));
 
-            output = await ExampleProcess.RunAsync("Bot", seed, 1, "yes", install);
+            // The node refused it before it processed it, so this is no "may be installed".
+            output = await ExampleProcess.RunAsync("Bot", seed, 2, "yes", install);
 
             JsonObject sent = XahauBinary.DecodeTransaction(node.Sent("submit")["tx_blob"]!.GetValue<string>(), out _)!;
             Assert.AreEqual("SetHook", sent["TransactionType"]!.GetValue<string>());
@@ -247,7 +331,7 @@ namespace Xahau.Tests
         {
             PendingStore store = new(_folder.FullName, XahauNetwork.Testnet, Receiver);
             PendingRecord record = new(
-                new XahauPendingTransaction(hash, 21338, 120, 100, Hash) { Account = Receiver, Sequence = 7 }, "00", "a test");
+                new XahauPendingTransaction(hash, 21338, 120, 100, Hash) { Account = Receiver, Sequence = 7 }, "a test");
             store.Create(record);
             return (store, record);
         }

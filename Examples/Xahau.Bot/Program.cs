@@ -7,7 +7,6 @@ using System.Threading;
 using Xahau.Client;
 using Xahau.Examples;
 using Xahau.Examples.Bot;
-using Xahau.Models.Common;
 
 using Xrpl.AddressCodec;
 using Xrpl.Client;
@@ -31,7 +30,8 @@ const string Usage = """
     'install' puts the hook on the account of the seed it is given, once, before the bot runs. It asks first, and it does
     not work on the main network: the hook is a test hook.
     The seed comes from XAHAU_SEED, or is asked for without being shown. Never from the command line.
-    One bot, one key, one process. The first Ctrl+C finishes the transaction in flight and stops.
+    One key, one process: it does not start while the wallet or another bot works with the same key in the same --state.
+    The first Ctrl+C finishes the transaction in flight and stops.
     Exit code: 0 stopped, 1 something needs a person, 2 it did not start.
     """;
 
@@ -60,11 +60,13 @@ try
     if (!install && !XrplCodec.IsValidClassicAddress(hook))
         throw new ArgumentException("--hook is not an address.");
     byte[]? code = install ? File.ReadAllBytes(words[1]) : null;
-    XahauAmount? minimum = !options.TryGetValue("--min", out string? least) ? null
+    decimal minimum = !options.TryGetValue("--min", out string? least) ? 0
         : decimal.TryParse(least, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal xah)
-            ? Cli.XahAmount(xah)
+            ? xah
             : throw new ArgumentException("--min is a number of XAH such as 0.5.");
     key = Cli.ReadKey();
+    string directory = Cli.StateDirectory(options.GetValueOrDefault("--state"));
+    // For the whole run: neither a second bot nor the wallet may send with this key meanwhile.
 
     // The client reconnects by itself. By default it gives up after five attempts, which a bot must not.
     await using XahauClient client = new(server, network, new TransportOptions { StopAfterMaxAttempts = false });
@@ -75,7 +77,7 @@ try
     }
 
     Bot bot = new(
-        client, key, hook!, Cli.StateDirectory(options.GetValueOrDefault("--state")), Number("--from"), Number("--max"),
+        client, key, hook!, directory, Number("--from"), Number("--max"),
         Number("--max-fee") ?? 100_000, minimum);
     await client.Connect(stop.Token);
     await bot.StartAsync(stop.Token);

@@ -31,8 +31,8 @@ namespace Xahau.Client;
 /// than the node tells; until it is in a ledger, the next transaction can get one that the node refuses.
 /// </para>
 /// <para>
-/// <b>LastLedgerSequence.</b> 20 ledgers after the open one, which is a little more than a minute. Then the transaction can no
-/// longer get into a ledger.
+/// <b>LastLedgerSequence.</b> <see cref="AutofillOptions.LastLedgerDistance"/> ledgers after the open one, 20 by default, which is a
+/// little more than a minute. Then the transaction can no longer get into a ledger.
 /// </para>
 /// <para>
 /// <b>Fee.</b> What the node asks for this very transaction to get into the open ledger now, with the hooks of the sender and
@@ -59,14 +59,11 @@ namespace Xahau.Client;
 /// </remarks>
 public static class XahauAutofill
 {
-    /// <summary>The same distance as in the library for the XRP Ledger.</summary>
-    internal const uint LedgerDistance = 20;
-
     /// <summary>Fills in what is missing. See the remarks of <see cref="XahauAutofill"/>.</summary>
     /// <typeparam name="T">The class of the transaction.</typeparam>
     /// <param name="client">The client. Its network is the one the transaction is for.</param>
     /// <param name="transaction">The transaction, without a signature. It is not changed.</param>
-    /// <param name="options">How it will be signed, and the limit for the fee.</param>
+    /// <param name="options">How it will be signed, and the limits for the fee and the last ledger.</param>
     /// <param name="cancellationToken">Gives the requests up.</param>
     /// <returns>A copy that is ready to be signed.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
@@ -181,7 +178,7 @@ public static class XahauAutofill
         if (needsLastLedger)
         {
             openLedger ??= await OpenLedgerAsync(client, cancellationToken).ConfigureAwait(false);
-            json["LastLedgerSequence"] = (long)checked(openLedger.Value + LedgerDistance);
+            json["LastLedgerSequence"] = (long)checked(openLedger.Value + AutofillOptions.DefaultDistance);
         }
 
         // Last, because the fee is that of a complete transaction.

@@ -167,7 +167,7 @@ internal sealed class OutcomeWait
             }
             catch (OperationCanceledException error) when (_cancellationToken.IsCancellationRequested)
             {
-                throw new XahauWaitCanceledException(Pending, _preliminary, error, _cancellationToken);
+                throw XahauOutcomeUnknownException.Canceled(Pending, _preliminary, error);
             }
             catch (XahauNodeException error) when (error.Error is not null && Busy.Contains(error.Error))
             {

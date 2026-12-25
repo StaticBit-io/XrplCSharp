@@ -29,10 +29,10 @@ internal static class Reading
             return Exit.Done;
         }
         AccountRootEntry root = info.Result.AccountData!;
-        if (root.Balance is null || !root.Balance.TryGetDrops(out long drops))
+        if (root.Balance is null || !root.Balance.TryGetXah(out decimal xah))
             throw new InvalidOperationException("The account has no balance in XAH.");
         Console.WriteLine($"{account} on {client.Network}, ledger {info.Result.LedgerIndex}");
-        Console.WriteLine($"XAH: {Cli.Xah(drops)}");
+        Console.WriteLine($"XAH: {Cli.Xah(xah)}");
 
         // A part of the balance is locked as reserve and cannot be sent.
         XahauServerInfoLedger? ledger = (await client.Request<ServerInfoResponse>(new ServerInfoRequest(), stop))
@@ -40,7 +40,7 @@ internal static class Reading
         if (ledger is { ReserveBaseXah: decimal reserve, ReserveIncrementXah: decimal increment })
         {
             decimal held = reserve + increment * (root.OwnerCount ?? 0);
-            decimal free = Math.Max(0, drops / 1_000_000m - held);
+            decimal free = Math.Max(0, xah - held);
             Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"reserve: {held} XAH, can be spent: {free} XAH"));
         }
 

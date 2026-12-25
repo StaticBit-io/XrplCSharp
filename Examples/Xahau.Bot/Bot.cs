@@ -48,8 +48,8 @@ internal sealed class Bot
     private readonly string _hook;
     private readonly string _cursorFile;
     private readonly uint? _from;
-    private readonly ulong _maxFee;
-    private readonly long _minimumDrops;
+    private readonly XahauSubmitOptions _options;
+    private readonly decimal _minimum;
     private uint _left;
     private uint _handled;
     private bool _stopped;
@@ -59,7 +59,7 @@ internal sealed class Bot
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
 
     internal Bot(XahauClient client, LedgerKey key, string hook, string directory, uint? from, uint? max, ulong maxFee,
-        XahauAmount? minimum)
+        decimal minimum)
     {
         _client = client;
         _wallet = new XahauWallet(key, client.Network);
@@ -72,8 +72,10 @@ internal sealed class Bot
         _cursorFile = Path.Combine(directory, $"xahau-bot-{client.Network.Id}-{_wallet.Account}-{hook}.ledger");
         _from = from;
         _left = max ?? uint.MaxValue;
-        _maxFee = maxFee;
-        minimum?.TryGetDrops(out _minimumDrops);
+        // No record: the hook writes the same entry however often it is called, so an Invoke that is made twice costs a fee and
+        // does no harm. A payment would need one, see the wallet.
+        _options = XahauSubmitOptions.WithoutRecord with { MaxFeeDrops = maxFee };
+        _minimum = minimum;
 
         // A handler only passes the news on. While it runs no further message is handled, so the work is done elsewhere.
         client.OnLedgerClosed += ledger =>
@@ -228,9 +230,8 @@ internal sealed class Bot
         // 32 bytes, the longest key that a hook can have.
         string key = payment.Hash!;
         // Anybody can send drops and tokens of his own, and each record costs a fee and reserve.
-        if (_minimumDrops > 0
-            && !(payment.DeliveredAmount?.Amount is XahauAmount arrived && arrived.TryGetDrops(out long drops)
-                && drops >= _minimumDrops))
+        if (_minimum > 0
+            && !(payment.DeliveredAmount?.Amount is XahauAmount arrived && arrived.TryGetXah(out decimal xah) && xah >= _minimum))
         {
             Console.WriteLine($"below the minimum: {key}, {Cli.Delivered(payment.DeliveredAmount)}");
             return true;
@@ -268,51 +269,42 @@ internal sealed class Bot
     /// <returns><c>false</c> when there is nothing to record now, so that the payment is taken up again.</returns>
     private async Task<bool> SendAsync(Invoke invoke, CancellationToken stop)
     {
-        try
+        XahauPendingTransaction? pending = null;
+        while (true)
         {
-            XahauPendingTransaction pending;
             try
             {
-                await _client.SubmitAndWait(invoke, _wallet, maxFeeDrops: _maxFee);
+                if (pending is null)
+                    await _client.SubmitAndWait(invoke, _wallet, _options, CancellationToken.None);
+                else
+                    await _client.WaitForOutcome(pending, stop);
                 return true;
             }
             catch (XahauOutcomeUnknownException unknown)
             {
                 pending = unknown.Pending;
-            }
-            while (true)
-            {
-                Console.WriteLine($"outcome of {pending.Hash} unknown, looking again");
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(4), stop);
-                    await _client.WaitForOutcome(pending, stop);
-                    return true;
-                }
-                catch (XahauOutcomeUnknownException unknown)
-                {
-                    pending = unknown.Pending;
-                }
-                catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                if (stop.IsCancellationRequested)
                 {
                     Console.WriteLine(
                         $"stopped while the outcome of {pending.Hash} is unknown: it may still be applied. The next start looks "
                         + "at the state first, and sends again, for a second fee, if the entry is not there yet.");
                     return false;
                 }
+                Console.WriteLine($"outcome of {pending.Hash} unknown, looking again");
+                await Task.Delay(TimeSpan.FromSeconds(4), CancellationToken.None);
             }
-        }
-        catch (XahauTransactionExpiredException expired)
-        {
-            Console.WriteLine(expired.Message);
-            // It will never be applied. The same ledgers are read again with the next one.
-            return false;
-        }
-        catch (XahauTransactionFailedException failed)
-        {
-            // Sending it again would cost a fee each time and fail in the same way. A person has to look.
-            throw new InvalidOperationException(
-                $"Invoke {failed.Hash} failed with {failed.EngineResult}. {string.Join("; ", Cli.Hooks(failed.HookExecutions))}");
+            catch (XahauTransactionExpiredException expired)
+            {
+                Console.WriteLine(expired.Message);
+                // It will never be applied. The same ledgers are read again with the next one.
+                return false;
+            }
+            catch (XahauTransactionFailedException failed)
+            {
+                // Sending it again would cost a fee each time and fail in the same way. A person has to look.
+                throw new InvalidOperationException(
+                    $"Invoke {failed.Hash} failed with {failed.EngineResult}. {string.Join("; ", Cli.Hooks(failed.HookExecutions))}");
+            }
         }
     }
 

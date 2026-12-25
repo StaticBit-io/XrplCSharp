@@ -1,7 +1,5 @@
 using System;
 
-using Xrpl.Client.Exceptions;
-
 namespace Xahau.Client;
 
 /// <summary>A transaction may have been submitted, and what became of it is not known.</summary>
@@ -16,8 +14,12 @@ namespace Xahau.Client;
 /// ledgers from <see cref="XahauPendingTransaction.LedgerBefore"/> on. The cause is in <see cref="Exception.InnerException"/> when there
 /// is one: a <see cref="NetworkMismatchException"/>, for example, when the client met a node of another network meanwhile.
 /// </para>
+/// <para>
+/// <b>Cancelling</b> ends here too, once the transaction may have been on its way: the <see cref="OperationCanceledException"/> is the
+/// inner exception. One that is thrown itself says that this call submitted nothing.
+/// </para>
 /// </remarks>
-public sealed class XahauOutcomeUnknownException : XrplException
+public sealed class XahauOutcomeUnknownException : XahauSubmittedException
 {
     /// <summary>Creates the exception.</summary>
     /// <param name="message">What cannot be told, and why.</param>
@@ -26,7 +28,7 @@ public sealed class XahauOutcomeUnknownException : XrplException
     /// <param name="innerException">What went wrong, if something did.</param>
     public XahauOutcomeUnknownException(
         string message, XahauPendingTransaction pending, string? preliminaryResult = null, Exception? innerException = null)
-        : base(message, innerException)
+        : base(message, Checked(pending).Hash, innerException)
     {
         Pending = pending;
         PreliminaryResult = preliminaryResult;
@@ -35,9 +37,18 @@ public sealed class XahauOutcomeUnknownException : XrplException
     /// <summary>What it takes to find out.</summary>
     public XahauPendingTransaction Pending { get; }
 
-    /// <summary>The id of the transaction.</summary>
-    public string Hash => Pending.Hash;
-
     /// <summary>What the node answered to the submission; <c>null</c> when that is not known. It is not the outcome.</summary>
     public string? PreliminaryResult { get; }
+
+    /// <summary>The caller cancelled while the transaction may already have been on its way.</summary>
+    internal static XahauOutcomeUnknownException Canceled(
+        XahauPendingTransaction pending, string? preliminaryResult, OperationCanceledException cancellation)
+        => new(
+            $"Cancelled while transaction {pending.Hash} may already have been submitted. It can still be applied.",
+            pending,
+            preliminaryResult,
+            cancellation);
+
+    private static XahauPendingTransaction Checked(XahauPendingTransaction pending)
+        => pending ?? throw new ArgumentNullException(nameof(pending));
 }
