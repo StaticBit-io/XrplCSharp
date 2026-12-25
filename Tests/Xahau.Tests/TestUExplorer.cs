@@ -183,9 +183,9 @@ namespace Xahau.Tests
                 _meta = JsonNode.Parse($$$"""
                     {"TransactionIndex":0,"TransactionResult":"tesSUCCESS","AffectedNodes":[
                        {"ModifiedNode":{"LedgerEntryType":"AccountRoot","LedgerIndex":"{{{Id}}}",
-                                        "FinalFields":{"Account":"{{{Sender}}}","Balance":"100","TouchCount":"a6"}}},
+                                        "FinalFields":{"Account":"{{{Sender}}}","Balance":"100","TouchCount":"a6"} } },
                        {"ModifiedNode":{"LedgerEntryType":"RippleState","LedgerIndex":"{{{Id}}}",
-                                        "FinalFields":{"Balance":{"currency":"USD","issuer":"{{{Issuer}}}","value":"1.5"}}}}],
+                                        "FinalFields":{"Balance":{"currency":"USD","issuer":"{{{Issuer}}}","value":"1.5"} } } } ],
                      "HookExecutions":[{"HookExecution":{"HookResult":3,"HookHash":"{{{Id}}}","HookAccount":"{{{Sender}}}",
                        "HookReturnCode":"0","HookReturnString":"","HookInstructionCount":"1","HookExecutionIndex":0,
                        "HookStateChangeCount":0,"HookEmitCount":0}}]}
