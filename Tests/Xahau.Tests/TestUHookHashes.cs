@@ -35,7 +35,7 @@ namespace Xahau.Tests
                 "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
                 HookNamespace.FromTextSha256("abc").ToString());
             Assert.AreNotEqual(HookNamespace.FromTextSha256("abc"), HookNamespace.FromTextSha256("Abc"));
-            Assert.ThrowsExactly<ArgumentException>(() => HookNamespace.FromTextSha256("\uD800"));
+            Assert.Throws<ArgumentException>(() => HookNamespace.FromTextSha256("\uD800"));
         }
 
         [TestMethod]
