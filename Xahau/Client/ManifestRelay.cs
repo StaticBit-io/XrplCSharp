@@ -89,8 +89,13 @@ public static partial class ManifestRelay
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The base fee is asked from the node. A fee above 2 XAH is refused; with such a network use <see cref="Build"/> and
-    /// <see cref="XahauSubmit.Submit(IXahauClient, XahauSignature, bool, CancellationToken)"/>.
+    /// The base fee is asked from the node, and the fee follows from it.
+    /// </para>
+    /// <para>
+    /// <b>The options.</b> The record and <see cref="XahauSubmitOptions.FailHard"/> are as for any other transaction. The record has no
+    /// last ledger. <see cref="XahauSubmitOptions.MaxFeeDrops"/> cannot lower the fee, which is fixed, and is the limit above which
+    /// nothing is sent: 2 XAH unless it is set. <see cref="XahauSubmitOptions.LastLedgerDistance"/> has no meaning, because the
+    /// transaction cannot have a last ledger, and is refused.
     /// </para>
     /// <para>
     /// <b>There is no "failed" or "expired" without a ledger</b>, because the transaction has no <c>LastLedgerSequence</c>: anybody
@@ -102,33 +107,41 @@ public static partial class ManifestRelay
     /// </remarks>
     /// <param name="client">The client.</param>
     /// <param name="manifestBase64">The manifest, as for <see cref="Build"/>.</param>
-    /// <param name="timeout">The longest time for all of it, or <see cref="Timeout.InfiniteTimeSpan"/>.</param>
+    /// <param name="options">What becomes of its record, and how it is submitted. See the remarks.</param>
+    /// <param name="timeout">The longest time for all of it, the step that stores the record included, or <see cref="Timeout.InfiniteTimeSpan"/>.</param>
     /// <param name="cancellationToken">Gives up. If it was sent by then, it can still be applied.</param>
     /// <returns>The outcome and the transaction as the validated ledger has it.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The time is not above zero.</exception>
+    /// <exception cref="ArgumentException"><paramref name="options"/> has a <see cref="XahauSubmitOptions.LastLedgerDistance"/>.</exception>
     /// <exception cref="XahauTransactionException">The text is no manifest that the node takes. Nothing was sent.</exception>
-    /// <exception cref="FeeLimitExceededException">The fee is above 2 XAH. Nothing was sent.</exception>
+    /// <exception cref="FeeLimitExceededException">The fee is above the limit. Nothing was sent.</exception>
     /// <exception cref="XahauNodeException">The node refused a request before it processed it. This call submitted nothing.</exception>
     /// <exception cref="UnreadableResultException">An answer before the submission lacks something. Nothing was submitted.</exception>
     /// <exception cref="TimeoutException">The time was over before anything was submitted.</exception>
     /// <exception cref="XahauTransactionFailedException">It is in a validated ledger with a <c>tec</c> result.</exception>
     /// <exception cref="XahauOutcomeUnknownException">
-    /// The time was over, or reading failed. It may have been applied or can still be, and that is no failure.
+    /// The time was over, the caller cancelled, or reading failed. It may have been applied or can still be, and that is no failure.
     /// <see cref="XahauSubmit.WaitForOutcome"/> takes up the wait. For this transaction it has no end of its own, because there is
     /// no <c>LastLedgerSequence</c>: give it a cancellation token with a limit.
     /// </exception>
-    /// <exception cref="XahauWaitCanceledException">Cancelled when it may have been submitted.</exception>
     /// <exception cref="OperationCanceledException">Cancelled before anything was submitted.</exception>
     public static Task<XahauTransactionOutcome> SubmitAndWait(
-        IXahauClient client, string manifestBase64, TimeSpan timeout, CancellationToken cancellationToken)
-        => SubmitAndWaitAsync(client, manifestBase64, timeout, XahauSubmit.PollInterval, cancellationToken);
+        IXahauClient client, string manifestBase64, XahauSubmitOptions options, TimeSpan timeout, CancellationToken cancellationToken)
+        => SubmitAndWaitAsync(client, manifestBase64, options, timeout, XahauSubmit.PollInterval, cancellationToken);
 
     internal static async Task<XahauTransactionOutcome> SubmitAndWaitAsync(
-        IXahauClient client, string manifestBase64, TimeSpan timeout, TimeSpan interval, CancellationToken cancellationToken)
+        IXahauClient client, string manifestBase64, XahauSubmitOptions options, TimeSpan timeout, TimeSpan interval,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(manifestBase64);
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.LastLedgerDistance is not null)
+        {
+            throw new ArgumentException(
+                $"A SetManifest cannot have a last ledger, so {nameof(options.LastLedgerDistance)} would do nothing.", nameof(options));
+        }
         if (timeout <= TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan)
             throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "The time has to be above zero.");
         // Before the first request, so that a wrong text costs nothing.
@@ -139,17 +152,16 @@ public static partial class ManifestRelay
         try
         {
             ulong fee = Fee(manifest, await BaseFeeAsync(client, limited.Token).ConfigureAwait(false));
-            if (fee > FeeEstimate.DefaultLimit)
-                throw new FeeLimitExceededException(fee, FeeEstimate.DefaultLimit);
+            ulong limit = options.MaxFeeDrops ?? FeeEstimate.DefaultLimit;
+            if (fee > limit)
+                throw new FeeLimitExceededException(fee, limit);
             XahauSignature transaction = Envelope(manifest, client.Network, fee);
-            return await XahauSubmit.SubmitAndWaitWithoutEndAsync(client, transaction.Blob, interval, limited.Token)
+            return await XahauSubmit.SubmitAndWaitWithoutEndAsync(client, transaction.Blob, options, interval, limited.Token)
                 .ConfigureAwait(false);
         }
-        catch (XahauWaitCanceledException error) when (cancellationToken.IsCancellationRequested)
-        {
-            throw new XahauWaitCanceledException(error.Pending, error.PreliminaryResult, error, cancellationToken);
-        }
-        catch (XahauWaitCanceledException error) when (limited.IsCancellationRequested)
+        // When the caller has cancelled, the exception says so already.
+        catch (XahauOutcomeUnknownException error) when (error.InnerException is OperationCanceledException
+            && limited.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             string answered = error.PreliminaryResult is string result
                 ? $" The node had answered {result}. {Explain(result).Cause} {Explain(result).Next}".TrimEnd()
@@ -159,7 +171,7 @@ public static partial class ManifestRelay
                 + $"{timeout.ToString("c", CultureInfo.InvariantCulture)}.{answered}",
                 error.Pending,
                 error.PreliminaryResult,
-                error);
+                error.InnerException);
         }
         catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested && limited.IsCancellationRequested)
         {

@@ -502,11 +502,11 @@ namespace Xahau.Tests
                 };
                 if (!_began || result is not Task sent)
                     return result;
-                if (_error is null)
-                    return result is Task<XahauResponse<SubmitResponse>> ? Task.FromResult<XahauResponse<SubmitResponse>>(null!) : result;
                 // The answer does not matter, only that the request has arrived.
                 sent.ContinueWith(_ => { }, TaskScheduler.Default).Wait(Observed<int>.Limit);
-                throw _error;
+                if (_error is not null)
+                    throw _error;
+                return result is Task<XahauResponse<SubmitResponse>> ? Task.FromResult<XahauResponse<SubmitResponse>>(null!) : result;
             }
         }
 

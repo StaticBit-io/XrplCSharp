@@ -441,7 +441,8 @@ Both are created and verified, with vectors from the node.
 The node accepts exactly one form, so it does not go through `Autofill` or the wallet: `Sequence` 0, empty key and
 signature, the account from the manifest's master key, no other field, and a fee of
 `base fee x (100 + 10 x manifest bytes)`. A builder makes it from a finished manifest. Waiting for the result relies
-on the transaction id, since there is no `LastLedgerSequence`.
+on the transaction id, since there is no `LastLedgerSequence`. The options of a submission hold here too, except
+`LastLedgerDistance`, which is refused; `MaxFeeDrops` can only refuse the fee, not lower it.
 
 ## 9. Reading
 

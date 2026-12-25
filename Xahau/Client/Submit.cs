@@ -448,9 +448,9 @@ public static class XahauSubmit
     /// anything. Only a <c>SetManifest</c> comes this way.
     /// </summary>
     internal static async Task<XahauTransactionOutcome> SubmitAndWaitWithoutEndAsync(
-        IXahauClient client, string blob, TimeSpan interval, CancellationToken cancellationToken)
+        IXahauClient client, string blob, XahauSubmitOptions options, TimeSpan interval, CancellationToken cancellationToken)
     {
-        Sent sent = await SendAsync(client, blob, failHard: false, needsEnd: false, cancellationToken).ConfigureAwait(false);
+        Sent sent = await SendAsync(client, blob, options, needsEnd: false, cancellationToken).ConfigureAwait(false);
         return await new OutcomeWait(
             client, sent.Pending, sent.Result?.EngineResult, sent.Cause, sent.Next, refusal: null, interval, TimeProvider.System,
             cancellationToken).RunAsync().ConfigureAwait(false);
