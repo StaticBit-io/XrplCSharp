@@ -26,7 +26,8 @@ namespace Xahau.Imports;
 /// the proof and whether 80% of the validators signed; whether the node knows the publisher of the list
 /// (<c>telIMPORT_VL_KEY_NOT_RECOGNISED</c>) and has seen a newer list of his (<c>tefPAST_IMPORT_VL_SEQ</c>); the key that will sign
 /// the <c>Import</c>, which has to be that of the transaction in the proof; whether the <c>Issuer</c> exists
-/// (<c>tecNO_ISSUER</c>); hooks; the balance and the signer list of the account; and the fee, but for whether it is 0.
+/// (<c>tecNO_ISSUER</c>); hooks; whether the account has a signer list; its balance, but for the reserve of a list that is
+/// imported; and the fee, but for whether it is 0 and what it leaves of the balance.
 /// </para>
 /// <para>
 /// <b>What is compared with a clock</b> is the time the list of validators is valid. The node uses the close time of its last
@@ -35,6 +36,10 @@ namespace Xahau.Imports;
 /// </remarks>
 public sealed class ImportAnalysis
 {
+    /// <summary>The reserves of an account and of an object on the main network, in drops.</summary>
+    private const ulong DefaultReserveBase = 1_000_000;
+    private const ulong DefaultReserveIncrement = 200_000;
+
     /// <summary>The accounts that a regular key can be given to so that nobody holds it (<c>Import.cpp:974-985</c>).</summary>
     private static readonly string[] NobodysKeys = Enumerable.Range(0, 3)
         .Select(number => XrplCodec.EncodeAccountID([.. new byte[19], (byte)number]))
@@ -89,17 +94,23 @@ public sealed class ImportAnalysis
     /// Whether it is known that there is no account. Without it and without <paramref name="account"/>, what depends on the
     /// account is unknown.
     /// </param>
+    /// <param name="fees">
+    /// The fee settings of the ledger, for the reserves; without them those of the main network, 1 XAH and 0.2 XAH for an object,
+    /// are taken.
+    /// </param>
     /// <returns>What the import would do.</returns>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="account"/> is given and said to be missing, or is another account than the sender.
     /// </exception>
     public static ImportAnalysis For(
-        Xpop xpop, Import outer, XahauNetwork network, AccountRootEntry? account, bool accountIsKnownMissing)
-        => For(xpop, outer, network, account, accountIsKnownMissing, TimeProvider.System.GetUtcNow());
+        Xpop xpop, Import outer, XahauNetwork network, AccountRootEntry? account, bool accountIsKnownMissing,
+        FeeSettingsEntry? fees = null)
+        => For(xpop, outer, network, account, accountIsKnownMissing, TimeProvider.System.GetUtcNow(), fees);
 
     internal static ImportAnalysis For(
-        Xpop xpop, Import outer, XahauNetwork network, AccountRootEntry? account, bool accountIsKnownMissing, DateTimeOffset now)
+        Xpop xpop, Import outer, XahauNetwork network, AccountRootEntry? account, bool accountIsKnownMissing, DateTimeOffset now,
+        FeeSettingsEntry? fees = null)
     {
         ArgumentNullException.ThrowIfNull(xpop);
         ArgumentNullException.ThrowIfNull(outer);
@@ -131,17 +142,19 @@ public sealed class ImportAnalysis
         }
 
         bool? creates = account is not null ? false
-            : outer.Issuer is not null || outer.TicketSequence is not null ? false
+            : outer.Issuer is not null || outer.TicketSequence is not null || outer.Sequence > 0 ? false
             : accountIsKnownMissing ? true
             : null;
         bool signedByMaster = IsSignedByMasterKey(inner);
         bool? disablesMaster = signedByMaster || creates == false ? false : creates;
         ImportedKeys? keys = Copied(inner, xpop.InnerResult);
-        AccountProblems(problems, outer, account, accountIsKnownMissing, inner, keys);
-
-        if (creates != false && LocksTheNewAccount(inner, keys))
+        AccountProblems(problems, outer, account, accountIsKnownMissing);
+        // A proof that the node cannot read copies nothing, whatever it says.
+        if (UnreadByNode(xpop) is null)
         {
-            problems.Add((creates is null ? "If there is no account on Xahau yet: " : string.Empty) + Lock);
+            KeyProblems(problems, outer, account, accountIsKnownMissing, inner, keys, fees);
+            if (creates != false && LocksTheNewAccount(inner, keys))
+                problems.Add((creates is null ? "If there is no account on Xahau yet: " : string.Empty) + Lock);
         }
         return new ImportAnalysis(problems.AsReadOnly(), creates, disablesMaster, keys);
     }
@@ -149,7 +162,8 @@ public sealed class ImportAnalysis
     /// <summary>Why a first import that would make an account nobody can sign for is one to refuse.</summary>
     internal const string Lock =
         "The account would be made with its master key disabled, because the transaction in the proof is not signed with it "
-        + "(Import.cpp:1389-1396), and the proof gives it no regular key and no signer list. Nobody could ever sign for it, and a "
+        + "(Import.cpp:1389-1396), and the proof gives it no signer list and no regular key, or a key that nobody holds (the account "
+        + "of zeros, one or two). Nobody could ever sign for it, and a "
         + "later import of keys is refused (tefIMPORT_BLACKHOLED, Import.cpp:961-999). Prove a SetRegularKey or a SignerListSet, "
         + "or sign with the master key.";
 
@@ -163,11 +177,11 @@ public sealed class ImportAnalysis
         JsonObject inner = xpop.InnerTransaction;
         string type = inner["TransactionType"]!.GetValue<string>();
 
-        if (!IsReadByXahau(xpop.InnerBlob, type))
+        // The node stops here: the checks that follow are of what it has read.
+        if (UnreadByNode(xpop) is string unread)
         {
-            yield return
-                $"The node reads the transaction in the proof with the formats of Xahau, and it is a {type} of the XRP Ledger that "
-                + "Xahau does not read as one (temMALFORMED, Import.cpp:110-124, 205-208).";
+            yield return unread;
+            yield break;
         }
         if (inner.ContainsKey("TicketSequence"))
             yield return "The transaction in the proof uses a ticket (temMALFORMED, Import.cpp:210-214).";
@@ -202,12 +216,8 @@ public sealed class ImportAnalysis
                 "The transaction in the proof is signed by a list of fewer than two signers, which the node does not take "
                 + "(temMALFORMED, Import.cpp:297-333).";
         }
-        if (!inner.ContainsKey("Sequence") || inner["Fee"] is not JsonValue fee
-            || !fee.TryGetValue(out string? drops))
-        {
-            yield return
-                "The transaction in the proof needs a Sequence and a Fee in drops of XRP (temMALFORMED, Import.cpp:880-889).";
-        }
+        if (inner["Fee"] is not JsonValue fee || !fee.TryGetValue(out string? drops))
+            yield return "The Fee of the transaction in the proof is not in drops of XRP (temMALFORMED, Import.cpp:880-889).";
         else if (!ulong.TryParse(drops, NumberStyles.None, CultureInfo.InvariantCulture, out ulong paid) || paid == 0)
         {
             yield return
@@ -221,10 +231,12 @@ public sealed class ImportAnalysis
         => LocksTheNewAccount(xpop.InnerTransaction, Copied(xpop.InnerTransaction, xpop.InnerResult));
 
     private static bool LocksTheNewAccount(JsonObject inner, ImportedKeys? keys)
-        => !IsSignedByMasterKey(inner) && keys is not { RegularKey: not null } && keys is not { Signers.Count: > 0 };
+        => !IsSignedByMasterKey(inner) && !IsSomebodysKey(keys?.RegularKey) && keys is not { Signers.Count: > 0 };
 
-    private static void AccountProblems(
-        List<string> problems, Import outer, AccountRootEntry? account, bool isMissing, JsonObject inner, ImportedKeys? keys)
+    private static bool IsSomebodysKey(string? regularKey) => regularKey is not null && !NobodysKeys.Contains(regularKey);
+
+    /// <summary>What the sender, the number and the fee of the <c>Import</c> have to be for the account that there is or is not.</summary>
+    private static void AccountProblems(List<string> problems, Import outer, AccountRootEntry? account, bool isMissing)
     {
         bool? isFree = outer.Fee is XahauAmount fee ? fee.TryGetDrops(out long drops) && drops == 0 : null;
         if (isMissing)
@@ -249,29 +261,100 @@ public sealed class ImportAnalysis
             problems.Add("The account exists, so the Sequence 0 is used up (tefPAST_SEQ, Transactor.cpp:721-735).");
         if (isFree == true)
             problems.Add("The account exists, so the Import has a fee (telINSUF_FEE_P, Transactor.cpp:624-640).");
-        uint sequence = inner["Sequence"] is JsonValue given ? (uint)Number(given) : 0;
+    }
+
+    /// <summary>What the import of this proof does to the ways to sign for an account that exists.</summary>
+    private static void KeyProblems(
+        List<string> problems, Import outer, AccountRootEntry? account, bool isMissing, JsonObject inner, ImportedKeys? keys,
+        FeeSettingsEntry? fees)
+    {
+        bool removesList = keys is { RemovesSignerList: true };
+        // A key that nobody holds in the place of the old one takes it away as well.
+        bool removesKey = keys is { RemovesRegularKey: true }
+            || (keys?.RegularKey is string given && !IsSomebodysKey(given));
+        if (isMissing)
+            return;
+        if (account is null)
+        {
+            // With the Sequence 0 it is a first import, which an account that exists does not take.
+            if ((removesList || removesKey) && !(outer.Sequence == 0 && outer.TicketSequence is null))
+            {
+                problems.Add(
+                    "The account is not at hand, so it is unknown whether the import takes away the last way to sign. It removes "
+                    + $"the {(removesList ? "signer list" : "regular key")}, also when the master key is disabled and there is no other "
+                    + "key (Import.cpp:1081-1097, 1200-1208).");
+            }
+            return;
+        }
+
+        uint sequence = inner["Sequence"] is JsonValue number ? (uint)Number(number) : 0;
         if (account.ImportSequence >= sequence)
         {
             problems.Add(
                 $"The account has imported the Sequence {account.ImportSequence} of the XRP Ledger, and this proof is of the Sequence "
                 + $"{sequence}, which is not higher (tefPAST_IMPORT_SEQ, Import.cpp:1001-1008).");
         }
+        ReserveProblem(problems, outer, account, keys, fees);
 
-        bool isMasterDisabled = account.EntryFlags?.HasFlag(AccountRootFlags.DisableMaster) == true;
-        bool hasNoRegularKey = account.RegularKey is null || NobodysKeys.Contains(account.RegularKey);
-        string type = inner["TransactionType"]!.GetValue<string>();
-        if (isMasterDisabled && hasNoRegularKey && type is "SetRegularKey" or "SignerListSet")
+        bool? isMasterDisabled = account.EntryFlags?.HasFlag(AccountRootFlags.DisableMaster);
+        if (isMasterDisabled == false)
+            return;
+        string unknown = isMasterDisabled is null
+            ? "The flags of the account are not known. If its master key is disabled: "
+            : string.Empty;
+        bool hasRegularKey = IsSomebodysKey(account.RegularKey);
+        string type = Text(inner, "TransactionType");
+        if (!hasRegularKey && removesList)
         {
             problems.Add(
-                "The master key of the account is disabled and it has no regular key: unless it has a signer list, the account is "
-                + "blackholed and takes no keys (tefIMPORT_BLACKHOLED, Import.cpp:961-999).");
+                unknown + "The import removes the signer list of an account without a regular key, which takes away the last way "
+                + "to sign: the node does not check it (Import.cpp:1081-1097). Without a signer list the account is blackholed "
+                + "and the import is refused (tefIMPORT_BLACKHOLED, Import.cpp:961-999).");
         }
-        else if (isMasterDisabled && keys is { RemovesRegularKey: true })
+        else if (!hasRegularKey && type is "SetRegularKey" or "SignerListSet")
         {
             problems.Add(
-                "The import removes the regular key of an account whose master key is disabled. Unless the account has a signer "
-                + "list, nobody can sign for it afterwards, and no later import of keys is taken (Import.cpp:1200-1208).");
+                unknown + "The account has no regular key: unless it has a signer list, it is blackholed and takes no keys "
+                + "(tefIMPORT_BLACKHOLED, Import.cpp:961-999).");
         }
+        else if (hasRegularKey && removesKey)
+        {
+            problems.Add(
+                unknown + "The import removes the regular key of the account, or puts one in its place that nobody holds: unless "
+                + "the account has a signer list, that takes away the last way to sign, and no later import of keys is taken "
+                + "(Import.cpp:1200-1215).");
+        }
+    }
+
+    /// <summary>
+    /// <c>replaceSignersFromLedger</c> in <c>SetSignerList.h</c>: the balance after the fee has to pay the reserve with the list, or
+    /// the node leaves the list out (<c>Import.cpp:1162-1185</c>).
+    /// </summary>
+    private static void ReserveProblem(
+        List<string> problems, Import outer, AccountRootEntry account, ImportedKeys? keys, FeeSettingsEntry? fees)
+    {
+        if (keys is not { Signers.Count: > 0 }
+            || account.OwnerCount is not uint owned
+            || account.Balance is not XahauAmount balance || !balance.TryGetDrops(out long drops))
+        {
+            return;
+        }
+        if (outer.Fee is XahauAmount fee && fee.TryGetDrops(out long paid))
+            drops -= paid;
+        ulong reserveBase = Drops(fees?.ReserveBaseDrops) ?? fees?.ReserveBase ?? DefaultReserveBase;
+        ulong increment = Drops(fees?.ReserveIncrementDrops) ?? fees?.ReserveIncrement ?? DefaultReserveIncrement;
+        // A list that there is already is removed first, so it may take one object less than this.
+        ulong needed = reserveBase + increment * (owned + 1UL);
+        if (drops < 0 || (ulong)drops < needed)
+        {
+            problems.Add(
+                $"The balance does not pay the reserve with a signer list, {needed} drops, unless the account has one already that "
+                + "is replaced. The import then succeeds without the list, the old signers keep control, and this proof is not "
+                + "taken again (Import.cpp:1162-1185).");
+        }
+
+        static ulong? Drops(XahauAmount? amount)
+            => amount is not null && amount.TryGetDrops(out long value) && value >= 0 ? (ulong)value : null;
     }
 
     /// <summary>What <c>doSignerList</c> and <c>doRegularKey</c> copy (<c>Import.cpp:1416-1423</c>).</summary>
@@ -315,13 +398,67 @@ public sealed class ImportAnalysis
     }
 
     /// <summary>
-    /// Whether the node can read these bytes as a transaction: it has one table of types for both, and its own for Xahau.
+    /// Why the node cannot read the transaction or its metadata, or <c>null</c>: it reads both with its own definitions, those of
+    /// Xahau, and holds the transaction against the format of its type (<c>Import.cpp:110-124</c>).
     /// </summary>
-    private static bool IsReadByXahau(string blob, string type)
-        => Xrpl.BinaryCodec.ProtocolDefinitions.Xrpl.TryGetTransactionType(type, out int code)
-            && XahauProtocol.Definitions.TryGetTransactionType(code, out string name)
-            && name == type
-            && XahauBinary.Decode(blob, out _) is not null;
+    private static string? UnreadByNode(Xpop xpop)
+    {
+        const string rule = "(temMALFORMED, Import.cpp:110-124, 205-208)";
+        string type = Text(xpop.InnerTransaction, "TransactionType");
+        string reads = $"The node reads the transaction in the proof with the formats of Xahau, and it is a {type} of the XRP Ledger";
+        if (!Xrpl.BinaryCodec.ProtocolDefinitions.Xrpl.TryGetTransactionType(type, out int code)
+            || !XahauProtocol.Definitions.TryGetTransactionType(code, out string name)
+            || name != type
+            || XahauBinary.Decode(xpop.InnerBlob, out _) is not JsonObject read)
+        {
+            return $"{reads} that Xahau does not read as one {rule}.";
+        }
+
+        XahauTransactionTable table = XahauTransactionTable.Current;
+        List<XahauField> format = table.CommonFields.Concat(table.ByName[type].Fields).ToList();
+        string[] missing = format
+            .Where(field => field.Presence == XahauPresence.Required && !read.ContainsKey(field.Name))
+            .Select(field => field.Name)
+            .ToArray();
+        if (missing.Length > 0)
+            return $"{reads} that lacks {string.Join(", ", missing)} {rule}.";
+        string[] extra = read.Select(member => member.Key).Except(format.Select(field => field.Name)).ToArray();
+        if (extra.Length > 0)
+            return $"{reads} with {string.Join(", ", extra)}, which a {type} of Xahau does not have {rule}.";
+
+        return XahauBinary.Decode(xpop.MetadataBlob, out _) is null
+            ? $"The node cannot read the metadata in the proof with the definitions of Xahau {rule}."
+            : null;
+    }
+
+    /// <summary>
+    /// Why the node refuses an <c>Import</c> that this key signs, or <c>null</c>: it has to be signed as the transaction in the proof
+    /// is (<c>Import.cpp:291-342</c>). The keys of the account on Xahau play no part.
+    /// </summary>
+    /// <param name="xpop">The proof.</param>
+    /// <param name="publicKey">The key that signs.</param>
+    /// <param name="signer">The account of one of several signers; <c>null</c> for a single signature.</param>
+    internal static string? OuterSignerProblem(Xpop xpop, string publicKey, string? signer)
+    {
+        const string rule = "(temMALFORMED, Import.cpp:291-342)";
+        JsonObject inner = xpop.InnerTransaction;
+        string key = Text(inner, "SigningPubKey");
+        if (signer is null)
+        {
+            return string.Equals(key, publicKey, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : $"An Import is signed with the key that signed the transaction in the proof, and this is another one {rule}.";
+        }
+        if (key.Length > 0)
+            return $"One key signed the transaction in the proof, so the Import has that one signature {rule}.";
+        bool isListed = (inner["Signers"] as JsonArray ?? [])
+            .Select(item => item?["Signer"] as JsonObject)
+            .Any(entry => entry is not null && Text(entry, "Account") == signer
+                && string.Equals(Text(entry, "SigningPubKey"), publicKey, StringComparison.OrdinalIgnoreCase));
+        return isListed
+            ? null
+            : $"The signers of an Import are those of the transaction in the proof, with their keys, and this is none of them {rule}.";
+    }
 
     private static string Text(JsonObject json, string name)
         => json[name] is JsonValue value && value.TryGetValue(out string? text) ? text : string.Empty;

@@ -74,7 +74,7 @@ namespace Xahau.Tests
 
         private static readonly HashSet<string> NodeProofsThatLock =
         [
-            "AccountSet.unl_seq_2_1", "AccountSet.w_regular_key", "AccountSet.w_signers",
+            "AccountSet.w_regular_key", "AccountSet.w_signers",
             "SetRegularKey.w_regular_key_empty", "SetRegularKey.w_signers_empty",
             "SignerListSet.w_regular_key_empty", "SignerListSet.w_signers_empty",
         ];
@@ -476,7 +476,6 @@ namespace Xahau.Tests
             AssertProblem(Analyze(Read(t => t["TicketSequence"] = 4)), "uses a ticket");
             AssertProblem(Analyze(Read(t => t["Account"] = WalletTransactions.Two)), "another account");
             AssertProblem(Analyze(Read(t => t["Fee"] = "0")), "not above zero");
-            AssertProblem(Analyze(Read(t => t.Remove("Sequence"))), "needs a Sequence and a Fee");
             AssertProblem(Analyze(Read(), now: Now.AddYears(2)), "expired at");
             AssertProblem(Analyze(Read(), now: new DateTimeOffset(1999, 1, 1, 0, 0, 0, TimeSpan.Zero)), "not valid before");
         }
@@ -525,6 +524,21 @@ namespace Xahau.Tests
             XahauTransactionException refused = Assert.ThrowsExactly<XahauTransactionException>(
                 () => new XahauWallet(Key, XahauNetwork.Mainnet).Sign(damaged));
             StringAssert.Contains(refused.Message, "ledger: The member is missing.");
+        }
+
+        /// <summary>
+        /// Before the number is filled in, nobody knows whether it is a first import: autofill and <c>Check</c> must not refuse what
+        /// an account that exists takes.
+        /// </summary>
+        [TestMethod]
+        public void TestUWallet_DoesNotTakeAnImportWithoutASequenceForAFirstOne()
+        {
+            JsonObject import = WalletTransactions.Make("Import", Account, $"\"Blob\":\"{Read(AccountSet).Blob}\",\"Sequence\":null");
+
+            XahauWallet.Check(import, XahauNetwork.Mainnet);
+
+            import["Sequence"] = 0;
+            Assert.ThrowsExactly<XahauTransactionException>(() => XahauWallet.Check(import, XahauNetwork.Mainnet));
         }
 
         /// <summary>Whether it has expired and what the account holds is for the ledger to say.</summary>
@@ -590,7 +604,9 @@ namespace Xahau.Tests
             // Unknown: without the account, and without its flags.
             AssertProblem(Analyze(removal), "last way to sign");
             AssertProblem(Analyze(removal, Root(flags: null)), "last way to sign");
-            AssertProblem(Analyze(Read(t => t.Remove("RegularKey")), Root(flags: null)), "last way to sign");
+            AssertProblem(
+                Analyze(Read(t => t.Remove("RegularKey")), Root(flags: null, regularKey: WalletTransactions.Two)),
+                "last way to sign");
         }
 
         [TestMethod]
@@ -724,7 +740,7 @@ namespace Xahau.Tests
             AssertOtherSigner(() => new XahauWallet(one, XahauNetwork.Mainnet, stranger.DerivedAddress).SignFor(import));
             // One signature, although several signed the proof.
             AssertOtherSigner(() => RegularKeyWallet().Sign(import));
-            AssertProblem(Analyze(ReadSignedBy(one)), "fewer than two signers");
+            AssertProblem(Analyze(ReadSignedBy(one), Root()), "fewer than two signers");
             StringAssert.Contains(Refusal(ReadSignedBy(one))!.Message, "fewer than two signers");
         }
 

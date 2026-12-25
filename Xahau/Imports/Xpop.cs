@@ -13,11 +13,12 @@ public sealed class Xpop
     private readonly JsonObject _metadata;
 
     internal Xpop(
-        string blob, string innerBlob, JsonObject transaction, JsonObject metadata, string result,
+        string blob, string innerBlob, string metadataBlob, JsonObject transaction, JsonObject metadata, string result,
         DateTimeOffset validFrom, DateTimeOffset expires, uint listSequence, string publisherKey)
     {
         Blob = blob;
         InnerBlob = innerBlob;
+        MetadataBlob = metadataBlob;
         _transaction = transaction;
         _metadata = metadata;
         InnerResult = result;
@@ -63,4 +64,6 @@ public sealed class Xpop
     public string PublisherKey { get; }
 
     internal string InnerBlob { get; }
+
+    internal string MetadataBlob { get; }
 }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json.Nodes;
 
 using Xahau.Client;
+using Xahau.Imports;
 using Xahau.Models.Common;
 using Xahau.Models.Ledger;
 using Xahau.Models.Transactions;
@@ -426,8 +427,13 @@ public sealed class XahauWallet
     {
         if (!json.ContainsKey("NetworkID"))
             json["NetworkID"] = (long)network.Id;
+        // Not 0 for an Import: with that number it is a first import, for which the rules refuse more, and whether it is one is
+        // known only when the number is filled in. A ticket takes the place of the number, which then is 0.
         if (!json.ContainsKey("Sequence"))
-            json["Sequence"] = 0L;
+        {
+            bool isImport = json["TransactionType"] is JsonValue type && type.TryGetValue(out string? name) && name == "Import";
+            json["Sequence"] = isImport && !json.ContainsKey("TicketSequence") ? 1L : 0L;
+        }
         if (!json.ContainsKey("Fee"))
             json["Fee"] = "0";
     }
@@ -458,6 +464,7 @@ public sealed class XahauWallet
                 $"The transaction is of another account, and this wallet signs for {Account}. "
                 + $"To sign it as one of several signers, use {nameof(SignFor)}.");
         }
+        RequireSignerOfProof(prepared, signer: null);
 
         string message = SigningRules.Encode(() => XahauBinary.EncodeForSigning(prepared));
         // The bytes are 4 of a prefix and then the fields.
@@ -481,6 +488,7 @@ public sealed class XahauWallet
                 "Account",
                 $"{Account} cannot be one of the signers of its own transaction. Use {nameof(Sign)}.");
         }
+        RequireSignerOfProof(prepared, Account);
 
         string message = SigningRules.Encode(() => XahauBinary.EncodeForMultiSigning(prepared, Account));
         // After the fields there are the 20 bytes of the signer.
@@ -499,6 +507,20 @@ public sealed class XahauWallet
         SigningRules.RequireSize(XahauBinary.Encode(prepared));
         Add(Signature(message));
         return Finish(prepared);
+    }
+
+    /// <summary>
+    /// An <c>Import</c> has to be signed as the transaction in its proof is, so another key is refused before it signs. The rules
+    /// have read the proof already.
+    /// </summary>
+    private void RequireSignerOfProof(JsonObject prepared, string? signer)
+    {
+        if (prepared["TransactionType"]!.GetValue<string>() == "Import"
+            && ImportAnalysis.OuterSignerProblem(XpopReader.Read(prepared["Blob"]!.GetValue<string>()), PublicKey, signer)
+                is string problem)
+        {
+            throw XahauTransactionException.At(XahauRefusalReason.OtherSigner, "Blob", problem);
+        }
     }
 
     /// <summary>

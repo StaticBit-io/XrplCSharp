@@ -21,6 +21,10 @@ namespace Xahau.Imports;
 /// <b>Not checked:</b> the signatures of the publisher, of the validators and of the transaction, the manifests, the hashes that
 /// join the transaction to the ledger, and whether enough validators signed.
 /// </para>
+/// <para>
+/// <b>A newer XRP Ledger.</b> Fields, types and result codes are those that this version of the library knows. A proof of a
+/// transaction with a <c>tec</c> code, a field or a type that is newer is refused here, although the node may take it.
+/// </para>
 /// </remarks>
 public static class XpopReader
 {
@@ -156,7 +160,7 @@ public static class XpopReader
         JsonObject meta = Decode("transaction.meta", metaBlob);
         string result = RequireText(meta, "transaction.meta", "TransactionResult");
 
-        return new Xpop(blob, innerBlob, inner, meta, result, validFrom, expires, sequence, publisher);
+        return new Xpop(blob, innerBlob, metaBlob, inner, meta, result, validFrom, expires, sequence, publisher);
     }
 
     /// <summary><c>Import.h</c>, the <c>ledger</c> part of <c>syntaxCheckXPOP</c>.</summary>

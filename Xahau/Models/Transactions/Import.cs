@@ -19,6 +19,15 @@ namespace Xahau.Models.Transactions;
 /// on the XRP Ledger can change the keys on Xahau.
 /// </para>
 /// <para>
+/// <b>A later import can take away the last way to sign.</b> A proof that removes the signer list, removes the regular key or
+/// sets one that nobody holds is carried out although the master key of the account is disabled: nobody can sign for it
+/// afterwards. <c>SetRegularKey</c> and <c>SignerListSet</c> of Xahau refuse that, an import does not.
+/// </para>
+/// <para>
+/// <b>Look at the signer list afterwards.</b> When the balance does not pay the reserve for it, the import succeeds without it and
+/// the old signers keep control.
+/// </para>
+/// <para>
 /// <b>The master key.</b> When the first import is not signed with the master key, the account is made with that key disabled. If
 /// the proof gives it no regular key and no signer list, nobody can ever use it; the wallet refuses such a first import.
 /// </para>
