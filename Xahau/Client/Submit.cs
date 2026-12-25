@@ -35,7 +35,7 @@ public sealed record XahauSubmitResult(XahauPendingTransaction Pending, string E
 /// them. A transaction for another network, one that cannot be read, breaks a rule or is not signed right is a
 /// <see cref="XahauTransactionException"/>, and it does not reach the node. That holds for a <c>submit</c> through
 /// <see cref="IXahauClient.Request{T}(string, JsonObject, CancellationToken)"/> as well. A <c>SetManifest</c>, which the wallet does
-/// not sign, is sent as it is.
+/// not sign, is checked as <see cref="ManifestRelay"/> says. It has no <c>LastLedgerSequence</c>, so send and await it there.
 /// </para>
 /// <para>
 /// <b><c>Submit</c> gives the preliminary answer of one node, which is no outcome.</b> A transaction with <c>tesSUCCESS</c> can
@@ -80,7 +80,7 @@ public sealed record XahauSubmitResult(XahauPendingTransaction Pending, string E
 /// </remarks>
 public static class XahauSubmit
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
+    internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
 
     /// <summary>
     /// The errors that <c>submit</c> itself gives before it hands a transaction in <c>tx_blob</c> on: <c>invalidParams</c> for a text
@@ -459,6 +459,21 @@ public static class XahauSubmit
             .RunAsync().ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// The same for a transaction without a <c>LastLedgerSequence</c>: it ends with a validated ledger, or with no proof of
+    /// anything. Only a <c>SetManifest</c> comes this way.
+    /// </summary>
+    internal static async Task<XahauSubmitResult> SubmitAndWaitWithoutEndAsync(
+        IXahauClient client, string blob, TimeSpan interval, CancellationToken cancellationToken)
+    {
+        Sent sent = await SendAsync(client, blob, failHard: false, needsEnd: false, cancellationToken).ConfigureAwait(false);
+        XahauTransactionOutcome outcome = await new OutcomeWait(
+            client, sent.Pending, sent.Result?.EngineResult, sent.Cause, sent.Next, refusal: null, interval, TimeProvider.System,
+            cancellationToken).RunAsync().ConfigureAwait(false);
+        XahauPendingTransaction applied = sent.Pending with { WasSeen = true, SeenInLedger = outcome.Transaction.LedgerIndex };
+        return new XahauSubmitResult(applied, outcome.Transaction.Result!, sent.Result?.Response ?? new SubmitResponse());
+    }
+
     /// <summary>Whether the result says that the transaction, its <c>Sequence</c> or its ticket was used already.</summary>
     private static bool MayBeAboutAnEarlierOne(string result) => result is "tefALREADY" or "tefPAST_SEQ" or "tefNO_TICKET";
 
@@ -646,6 +661,9 @@ public static class XahauSubmit
 
         if (result == "tesSUCCESS")
             return (null, null);
+        // Its fee cannot be raised and it has no number of its own, so the advice below does not fit.
+        if (transaction["TransactionType"]!.GetValue<string>() == "SetManifest")
+            return ManifestRelay.Explain(result);
         if (result == "tesPARTIAL")
         {
             // Nothing about a next transaction: the result in the ledger can be tesSUCCESS or a failure.
