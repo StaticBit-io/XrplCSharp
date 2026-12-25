@@ -23,6 +23,16 @@ namespace Xahau.Tests
         public XahauTransactionType TransactionType { get; }
 
         public JsonObject ToJson() => _json.DeepClone().AsObject();
+
+        public IXahauTransaction WithFilled(XahauFilledFields fields)
+        {
+            JsonObject json = ToJson();
+            json["NetworkID"] = fields.NetworkID;
+            json["Sequence"] = fields.Sequence;
+            json["LastLedgerSequence"] = fields.LastLedgerSequence;
+            json["Fee"] = fields.Fee.Value;
+            return new TypedTransaction(json, TransactionType);
+        }
     }
 
     /// <summary>Transactions to sign: one of every type a user signs, with values the node would take.</summary>

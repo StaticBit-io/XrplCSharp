@@ -753,6 +753,8 @@ namespace Xahau.Tests
                 Calls += "json ";
                 return _json;
             }
+
+            public IXahauTransaction WithFilled(XahauFilledFields fields) => throw new NotSupportedException();
         }
 
         /// <summary>The JSON of the enum is its number, or its name when a converter says so.</summary>
