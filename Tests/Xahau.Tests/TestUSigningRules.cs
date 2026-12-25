@@ -304,7 +304,7 @@ namespace Xahau.Tests
             ("Remit", "'URITokenIDs':@32['##@hex31']"),
             ("SetRegularKey", "'RegularKey':null"),
             ("SetRegularKey", "'RegularKey':'@zero'"),
-            ("EscrowCreate", "'FinishAfter':null,'Condition':'A0258020'"),
+            ("EscrowCreate", "'FinishAfter':null,'Condition':'A0258020E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855810100'"),
             ("PaymentChannelClaim", "'Amount':null,'Balance':null,'Signature':null,'PublicKey':null"),
             ("URITokenBuy", "'Amount':'0'"),
             ("OracleSet", "'PriceDataSeries':[{'PriceData':{'BaseAsset':'XAH','QuoteAsset':'USD','AssetPrice':740,'Scale':3}}]"),
