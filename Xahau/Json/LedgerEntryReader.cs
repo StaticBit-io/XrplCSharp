@@ -167,5 +167,5 @@ internal sealed class LedgerEntryReader
             ? value.GetString()
             : null;
 
-    internal static bool IsId(string text) => text.Length == 64 && text.All(char.IsAsciiHexDigit);
+    private static bool IsId(string text) => text.Length == 64 && text.All(char.IsAsciiHexDigit);
 }
