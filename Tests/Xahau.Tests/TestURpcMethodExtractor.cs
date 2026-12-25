@@ -45,6 +45,9 @@ namespace Xahau.Tests
         [DataRow(Version, "name = \"version\"", "name = kVersion", "VersionHandler")]
         [DataRow(Handler, "addHandler<VersionHandler>();", "addHandler<VersionHandler>();\n        table_.insert({extra.name_, extra});", "table_")]
         [DataRow(Handler, "class HandlerTable", "Handler const moreHandlers[]{\n    {\"extra\", byRef(&doExtra), Role::USER, NO_CONDITION},\n};\n\nclass HandlerTable", "moreHandlers")]
+        [DataRow(Handler, "class HandlerTable", "static const Handler extraHandlers [] = {};\nclass HandlerTable", "extraHandlers")]
+        [DataRow(Handler, "class HandlerTable", "constexpr RPC::Handler const rest[2]{};\nclass HandlerTable", "rest")]
+        [DataRow(Handler, "class HandlerTable", "std::array<Handler, 1> const more{};\nclass HandlerTable", "std::array")]
         public async Task TestUExtractor_RefusesWhatItDoesNotUnderstand(
             string file, string line, string changed, string named)
         {

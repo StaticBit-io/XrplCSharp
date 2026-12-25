@@ -76,6 +76,34 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
+        [DataRow(1u, "{\"ledger_index_min\":40,\"ledger_index_max\":90,\"transactions\":[]}")]
+        [DataRow(1u, "{\"ledger_index_min\":3,\"ledger_index_max\":60,\"transactions\":[]}")]
+        [DataRow(2u, "{\"ledger_index_min\":40,\"ledger_index_max\":90,\"transactions\":[]}")]
+        [DataRow(1u, "{\"transactions\":[]}")]
+        public async Task TestUHistoryThatANodeHasLost_FailsTheWalk(uint version, string second)
+        {
+            // Version 1 moves the bounds to what the node still has and says nothing else (AccountTx.cpp getLedgerRange).
+            using ScriptedNode node = Node(
+                "{\"ledger_index_min\":3,\"ledger_index_max\":90,\"transactions\":[],\"marker\":{\"ledger\":50,\"seq\":2}}",
+                second);
+            using XahauClient client = new(node.Url, XahauNetwork.Mainnet);
+            await client.Connect();
+            int pages = 0;
+
+            XrplException error = await Assert.ThrowsExactlyAsync<XrplException>(async () =>
+            {
+                await foreach (XahauResponse<AccountTransactionsResponse> _ in client.RequestPages(
+                    new AccountTransactionsRequest { Account = Account, ApiVersion = version }))
+                {
+                    pages++;
+                }
+            });
+
+            StringAssert.Contains(error.Message, "history");
+            Assert.AreEqual(1, pages, "the short page must not be handed out");
+        }
+
+        [TestMethod]
         public async Task TestURepeatedMarker_EndsTheWalkWithAnError()
         {
             using ScriptedNode node = Node(

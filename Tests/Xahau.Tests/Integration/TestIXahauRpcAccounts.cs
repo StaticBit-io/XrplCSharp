@@ -99,6 +99,15 @@ namespace Xahau.Tests.Integration
             })).Result;
 
             Assert.IsInstanceOfType<RippleStateEntry>(page.AccountObjects!.Single());
+            // For this filter the node compares its own names, with their case.
+            AccountObjectsResponse blockers = (await CallAsync<AccountObjectsResponse>(client, new AccountObjectsRequest
+            {
+                Account = holder.Address,
+                Ledger = XahauLedgerSpecifier.Validated,
+                Type = nameof(XahauLedgerEntryType.RippleState),
+                DeletionBlockersOnly = true,
+            })).Result;
+            Assert.IsInstanceOfType<RippleStateEntry>(blockers.AccountObjects!.Single());
         }
 
         [TestMethod]
