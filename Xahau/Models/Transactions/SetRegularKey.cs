@@ -15,15 +15,11 @@ namespace Xahau.Models.Transactions;
 /// </remarks>
 public sealed record SetRegularKey : XahauTransaction
 {
-    /// <summary>Creates the transaction.</summary>
-    public SetRegularKey()
-        : base(XahauTransactionType.SetRegularKey)
-    {
-    }
+    internal override XahauTransactionType Type => XahauTransactionType.SetRegularKey;
 
     /// <summary>
     /// The address that belongs to the new key, not the public key itself. It needs no account in the ledger and cannot be the
-    /// sender. <b>If it is not set, the transaction removes the regular key.</b>
+    /// sender. <b><c>null</c> removes the regular key.</b>
     /// </summary>
-    public string? RegularKey { get; init; }
+    public required string? RegularKey { get; init; }
 }

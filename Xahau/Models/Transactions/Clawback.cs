@@ -10,11 +10,7 @@ namespace Xahau.Models.Transactions;
 /// </remarks>
 public sealed record Clawback : XahauTransaction
 {
-    /// <summary>Creates the transaction.</summary>
-    public Clawback()
-        : base(XahauTransactionType.Clawback)
-    {
-    }
+    internal override XahauTransactionType Type => XahauTransactionType.Clawback;
 
     /// <summary>
     /// What to take back. <b>In place of the issuer stands the holder</b>: <c>XahauAmount.Issued("USD", holder, "5")</c>. If the

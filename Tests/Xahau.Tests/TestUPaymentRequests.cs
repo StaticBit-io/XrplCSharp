@@ -69,7 +69,7 @@ namespace Xahau.Tests
             },
             new AccountSet { Account = Sender, Domain = "", MessageKey = "", AppLoader = "", TransferRate = 0, TickSize = 0 },
             new SetRegularKey { Account = Sender, RegularKey = One },
-            new SetRegularKey { Account = Sender },
+            new SetRegularKey { Account = Sender, RegularKey = null },
             new SignerListSet
             {
                 Account = Sender,
@@ -224,6 +224,28 @@ namespace Xahau.Tests
             payment["TxnSignature"] = "AB";
             Assert.AreEqual(
                 XahauRefusalReason.AlreadySigned, Refusal(() => XahauWallet.Check(payment, XahauNetwork.Mainnet)).Reason);
+        }
+
+        [TestMethod]
+        public void TestUTexts_BecomeHexAndBack()
+        {
+            AccountSet account = new() { Account = Sender, DomainText = "example.com" };
+            Assert.AreEqual("6578616D706C652E636F6D", account.Domain);
+            Assert.AreEqual("example.com", account.DomainText);
+            Assert.AreEqual("", (account with { DomainText = "" }).Domain, "An empty one removes the domain.");
+            Assert.IsNull((account with { DomainText = null }).Domain);
+            Assert.IsNull((account with { Domain = "FF" }).DomainText);
+
+            Memo memo = Memo.FromText("\u00E9", type: "a/b");
+            Assert.AreEqual("C3A9", memo.MemoData);
+            Assert.AreEqual("612F62", memo.MemoType);
+            Assert.IsNull(memo.MemoFormat);
+            Assert.AreEqual("\u00E9", memo.DataText);
+            XahauWallet.Check(Drops(One) with { Memos = [memo] }, XahauNetwork.Mainnet);
+
+            Assert.Throws<ArgumentException>(() => Memo.FromText("\uD800"));
+            Assert.Throws<ArgumentException>(() => account with { DomainText = "\uD800" });
+            Assert.ThrowsExactly<ArgumentNullException>(() => Memo.FromText(null!));
         }
 
         [TestMethod]

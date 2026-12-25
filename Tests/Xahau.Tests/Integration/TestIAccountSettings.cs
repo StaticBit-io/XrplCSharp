@@ -57,7 +57,7 @@ namespace Xahau.Tests.Integration
             await SendAsync(client, party, new AccountSet
             {
                 Account = party.Address,
-                Domain = RpcStand.Hex("example.com"),
+                DomainText = "example.com",
                 EmailHash = "98B4375E4D753221D2C6E8AAB7BD3F24",
                 MessageKey = party.Key.PublicKey.ToUpperInvariant(),
                 WalletLocator = Hash,
@@ -269,7 +269,7 @@ namespace Xahau.Tests.Integration
             using LedgerKey regular = LedgerKey.FromEntropy(Guid.NewGuid().ToByteArray(), "ed25519");
             await using XahauClient client = await RpcStand.ConnectAsync();
             AccountSet disable = new() { Account = party.Address, SetFlag = AccountSetAsfFlag.asfDisableMaster };
-            SetRegularKey remove = new() { Account = party.Address };
+            SetRegularKey remove = new() { Account = party.Address, RegularKey = null };
 
             await SendAsync(client, party, disable, "tecNO_ALTERNATIVE_KEY");
             XahauTransactionResponse set = (await SendAsync(

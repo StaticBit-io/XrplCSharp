@@ -8,16 +8,15 @@ namespace Xahau.Models.Transactions;
 /// Creates or changes the sender's side of a trust line. A holder needs one to receive a token; an issuer uses it to approve
 /// or freeze a holder.
 /// </summary>
+/// <remarks>An approval, <see cref="TrustSetFlags.tfSetfAuth"/>, cannot be taken back.</remarks>
 public sealed record TrustSet : XahauTransaction
 {
-    /// <summary>Creates the transaction.</summary>
-    public TrustSet()
-        : base(XahauTransactionType.TrustSet)
-    {
-    }
+    internal override XahauTransactionType Type => XahauTransactionType.TrustSet;
 
     /// <summary>
-    /// The token, and the most of it that the sender accepts to hold. <see cref="XahauAmount.Issuer"/> is the other side of the
+    /// The token, and the most of it that others can pay to the sender. It does not bind his own offers, which can take him beyond
+    /// it. <b>It always replaces the old limit</b>, also when only flags or qualities are to change: then give the one there is.
+    /// <see cref="XahauAmount.Issuer"/> is the other side of the
     /// line: for an issuer that approves or freezes, it is the holder, and the value is usually 0. A line with nothing but
     /// defaults on both sides and no balance is removed.
     /// </summary>

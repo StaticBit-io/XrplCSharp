@@ -148,7 +148,7 @@ public static class XahauAutofill
         JsonObject json = TransactionInput.Copy(transaction);
         Dictionary<string, object> filled = new(transaction, StringComparer.Ordinal);
         XahauFilledFields fields = await FillAsync(client, json, options, cancellationToken).ConfigureAwait(false);
-        filled.TryAdd("NetworkID", fields.NetworkID);
+        filled.TryAdd("NetworkID", fields.NetworkId);
         filled.TryAdd("Sequence", fields.Sequence);
         filled.TryAdd("LastLedgerSequence", fields.LastLedgerSequence);
         filled.TryAdd("Fee", fields.Fee.Value);

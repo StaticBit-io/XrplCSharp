@@ -1,4 +1,7 @@
+using System;
 using System.Text.Json.Serialization;
+
+using Xahau.Utils;
 
 namespace Xahau.Models.Transactions;
 
@@ -9,18 +12,20 @@ namespace Xahau.Models.Transactions;
 /// several transactions for more. Three of the settings also have flags of the transaction, <see cref="TypeFlags"/>.
 /// </para>
 /// <para>
+/// <b>An issuer can freeze his tokens for good.</b> Once <see cref="AccountSetAsfFlag.asfNoFreeze"/> is set, a
+/// <see cref="AccountSetAsfFlag.asfGlobalFreeze"/> can never be lifted, whichever of the two came first. The node answers the
+/// attempt with <c>tesSUCCESS</c>, takes the fee, and everything stays frozen. Lift a global freeze before you give up freezing.
+/// </para>
+/// <para>
 /// <b>Some settings cannot be undone:</b> <see cref="AccountSetAsfFlag.asfNoFreeze"/> and
-/// <see cref="AccountSetAsfFlag.asfAllowTrustLineClawback"/>. <see cref="AccountSetAsfFlag.asfDisableMaster"/> leaves the regular
+/// <see cref="AccountSetAsfFlag.asfAllowTrustLineClawback"/>. The wallet refuses to clear them, because the node would take the fee
+/// and do nothing. <see cref="AccountSetAsfFlag.asfDisableMaster"/> leaves the regular
 /// key and the signer list as the only ways to sign: before that, send a transaction that they signed, to be sure that they work.
 /// </para>
 /// </remarks>
 public sealed record AccountSet : XahauTransaction
 {
-    /// <summary>Creates the transaction.</summary>
-    public AccountSet()
-        : base(XahauTransactionType.AccountSet)
-    {
-    }
+    internal override XahauTransactionType Type => XahauTransactionType.AccountSet;
 
     /// <summary>The setting to turn on.</summary>
     public AccountSetAsfFlag? SetFlag { get; init; }
@@ -40,10 +45,19 @@ public sealed record AccountSet : XahauTransaction
     public byte? TickSize { get; init; }
 
     /// <summary>
-    /// The domain of the account, in lower case, as hex of its bytes: <c>Convert.ToHexString("example.com"u8)</c>. At most 256
-    /// bytes; an empty text removes it.
+    /// The domain of the account, in lower case, as hex of its bytes; <see cref="DomainText"/> takes it as text. At most
+    /// 256 bytes; an empty text removes it.
     /// </summary>
     public string? Domain { get; init; }
+
+    /// <summary><see cref="Domain"/> as text, which is the same value: of the two, the one that is set last counts.</summary>
+    /// <exception cref="ArgumentException">The text has half of a surrogate pair.</exception>
+    [JsonIgnore]
+    public string? DomainText
+    {
+        get => HexText.Decode(Domain);
+        init => Domain = value is null ? null : HexText.Encode(value);
+    }
 
     /// <summary>A 128-bit hash in hex of an email address, for avatars. Zeros remove it.</summary>
     public string? EmailHash { get; init; }

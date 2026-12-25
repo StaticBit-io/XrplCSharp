@@ -19,11 +19,7 @@ namespace Xahau.Models.Transactions;
 /// </remarks>
 public sealed record Payment : XahauTransaction
 {
-    /// <summary>Creates the transaction.</summary>
-    public Payment()
-        : base(XahauTransactionType.Payment)
-    {
-    }
+    internal override XahauTransactionType Type => XahauTransactionType.Payment;
 
     /// <summary>The account that receives. An X-address can carry the <see cref="DestinationTag"/>.</summary>
     public required string Destination { get; init; }

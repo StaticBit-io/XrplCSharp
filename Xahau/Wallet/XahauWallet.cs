@@ -41,6 +41,9 @@ namespace Xahau.Wallet;
 /// </remarks>
 public sealed class XahauWallet
 {
+    /// <summary>The bytes of the longest signature there is, one of secp256k1 in DER.</summary>
+    private const int LongestSignature = 72;
+
     private readonly LedgerKey _key;
 
     /// <summary>Creates a wallet.</summary>
@@ -186,7 +189,10 @@ public sealed class XahauWallet
     /// <remarks>
     /// For telling a user of a mistake early. <c>NetworkID</c>, <c>Sequence</c>, <c>LastLedgerSequence</c> and <c>Fee</c>, which
     /// autofill fills in, may be missing; what is there is checked. The first problem is reported. That a transaction passes does
-    /// not mean that it will succeed: the balance, for example, is known to the ledger only.
+    /// not mean that it will succeed. Not covered: what only the ledger knows, such as the balance; whether a key can sign for the
+    /// account; and content that the library does not look at yet, which is the code of a hook, the proof of an <c>Import</c>, the
+    /// document of an <c>AppLoader</c>, the condition of an escrow and the signature of a channel claim. The size is checked with
+    /// room for one signature.
     /// </remarks>
     /// <param name="transaction">The transaction, without a signature.</param>
     /// <param name="network">The network it is for.</param>
@@ -242,7 +248,13 @@ public sealed class XahauWallet
         AddMissing(copy, network);
         // Nobody signs here, so a key that the transaction names is no other one than expected. The rules look at its form.
         string key = copy["SigningPubKey"] is JsonValue given && given.TryGetValue(out string? named) ? named : string.Empty;
-        Prepare(copy, key, network);
+        JsonObject prepared = Prepare(copy, key, network);
+
+        // Room for the largest key and signature, because it is not known which will be used.
+        if (key.Length == 0)
+            prepared["SigningPubKey"] = new string('0', 66);
+        prepared["TxnSignature"] = new string('0', 2 * LongestSignature);
+        SigningRules.RequireSize(SigningRules.Encode(() => XahauBinary.Encode(prepared)));
     }
 
     private XahauSignature SignAlone(JsonObject copy)

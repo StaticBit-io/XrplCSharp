@@ -35,7 +35,7 @@ namespace Xahau.Tests.Integration
                 DestinationTag = 7,
                 SourceTag = 8,
                 InvoiceId = Hash,
-                Memos = [new Memo { MemoType = RpcStand.Hex("text/plain"), MemoData = RpcStand.Hex("hello") }],
+                Memos = [Memo.FromText("hello", format: "text/plain")],
                 HookParameters = [new HookParameter { HookParameterName = "4E", HookParameterValue = "56" }],
             }))!;
 

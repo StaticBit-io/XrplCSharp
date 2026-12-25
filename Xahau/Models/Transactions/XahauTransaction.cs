@@ -1,5 +1,5 @@
+using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -31,6 +31,7 @@ namespace Xahau.Models.Transactions;
 /// <b>Accounts</b> are classic addresses or X-addresses. The object keeps what it was given; the wallet writes the classic
 /// address into what it signs, and the tag of an X-address into <see cref="SourceTag"/> or <c>DestinationTag</c>. It refuses an
 /// X-address of another kind of network, a tag that contradicts the one beside it, and a tag where there is no field for it.
+/// Inside an amount and a step of a path only classic addresses are taken.
 /// </para>
 /// <para>
 /// <b>What is not here.</b> <c>SigningPubKey</c>, <c>TxnSignature</c> and <c>Signers</c> come from the wallet. Fields that wait
@@ -38,20 +39,34 @@ namespace Xahau.Models.Transactions;
 /// give the wallet the transaction as a <see cref="JsonObject"/>, for example <see cref="ToJson"/> with the field added.
 /// </para>
 /// <para>
+/// <b>Stored transactions.</b> The classes are for writing. Reading JSON into one throws <see cref="NotSupportedException"/>. Keep
+/// <see cref="ToJson"/> and give it back to the wallet or to autofill as a <see cref="JsonObject"/>. Who needs a class of his own
+/// implements <see cref="IXahauTransaction"/>; no other assembly can derive from this one.
+/// </para>
+/// <para>
+/// <b>Trimming</b> and native AOT are not supported. The library reads its tables and writes the classes by reflection.
+/// </para>
+/// <para>
 /// Two objects with equal lists are not equal unless it is the same list. To compare what is sent, compare
 /// <see cref="ToJson"/>. For the JSON use that method too, and not a serializer with options of your own, which can write
 /// members that are not set.
 /// </para>
 /// </remarks>
-[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)]
-public abstract record XahauTransaction : IXahauTransaction
+public abstract record XahauTransaction : IXahauTransaction, IJsonOnDeserializing
 {
-    // The wallet has to have rules for every type.
-    private protected XahauTransaction(XahauTransactionType type) => TransactionType = type;
+    private protected XahauTransaction()
+    {
+    }
+
+    /// <summary>
+    /// The type, given by each class. It is internal so that no other assembly can derive a class: without it the constructor
+    /// that copies would be a way in.
+    /// </summary>
+    internal abstract XahauTransactionType Type { get; }
 
     /// <inheritdoc />
     [JsonConverter(typeof(JsonStringEnumConverter<XahauTransactionType>))]
-    public XahauTransactionType TransactionType { get; }
+    public XahauTransactionType TransactionType => Type;
 
     /// <summary>The sender, who pays the fee.</summary>
     public required string Account { get; init; }
@@ -98,30 +113,38 @@ public abstract record XahauTransaction : IXahauTransaction
     public uint? SourceTag { get; init; }
 
     /// <summary>
-    /// Notes, which everybody can read. All of them together have at most 1024 bytes, and each byte adds to the fee.
+    /// Notes, which everybody can read. All of them together have at most 1024 bytes, and each byte adds one drop to the fee.
     /// </summary>
     [WrappedList("Memo")]
     public IReadOnlyList<Memo>? Memos { get; init; }
 
-    /// <summary>What the hooks that run on the transaction are told: at most 16 parameters, each with a name and a value.</summary>
+    /// <summary>
+    /// What the hooks that run on the transaction are told: at most 16 parameters. Each has a name and a value here; a value of
+    /// <c>null</c> is for <c>SetHook</c> only. Each byte of both adds one drop to the fee.
+    /// </summary>
     [WrappedList("HookParameter")]
     public IReadOnlyList<HookParameter>? HookParameters { get; init; }
 
     /// <inheritdoc />
-    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(Memo))]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(HookParameter))]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.All, typeof(SignerEntry))]
     public JsonObject ToJson()
         => JsonSerializer.SerializeToNode(this, GetType(), XahauJsonOptions.Outgoing)!.AsObject();
 
     /// <summary>The copy is made by the class of the object, so it has all of its members.</summary>
     IXahauTransaction IXahauTransaction.WithFilled(XahauFilledFields fields) => this with
     {
-        NetworkId = fields.NetworkID,
+        NetworkId = fields.NetworkId,
         Sequence = fields.Sequence,
         LastLedgerSequence = fields.LastLedgerSequence,
         Fee = fields.Fee,
     };
+
+    /// <summary>
+    /// Refuses to be read from JSON, before any member is set. The class does not know every field, and one that it does not know
+    /// would be lost.
+    /// </summary>
+    void IJsonOnDeserializing.OnDeserializing() => throw new NotSupportedException(
+        $"{GetType().Name} is for making a transaction and is not read from JSON. Give stored JSON to the wallet or to autofill "
+        + $"as a {nameof(JsonObject)}. A transaction from a node is read as {nameof(XahauTransactionResponse)}.");
 
     /// <summary>The JSON of <see cref="ToJson"/>.</summary>
     public sealed override string ToString() => ToJson().ToJsonString();

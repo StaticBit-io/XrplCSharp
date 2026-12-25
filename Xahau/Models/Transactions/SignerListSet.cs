@@ -13,11 +13,7 @@ namespace Xahau.Models.Transactions;
 /// </remarks>
 public sealed record SignerListSet : XahauTransaction
 {
-    /// <summary>Creates the transaction.</summary>
-    public SignerListSet()
-        : base(XahauTransactionType.SignerListSet)
-    {
-    }
+    internal override XahauTransactionType Type => XahauTransactionType.SignerListSet;
 
     /// <summary>
     /// The weight that the signatures have to reach together, at most that of all signers. 0 deletes the list; then there are no

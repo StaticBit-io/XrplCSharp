@@ -14,11 +14,7 @@ namespace Xahau.Models.Transactions;
 /// </remarks>
 public sealed record TicketCreate : XahauTransaction
 {
-    /// <summary>Creates the transaction.</summary>
-    public TicketCreate()
-        : base(XahauTransactionType.TicketCreate)
-    {
-    }
+    internal override XahauTransactionType Type => XahauTransactionType.TicketCreate;
 
     /// <summary>How many tickets to create, 1 to 250. An account can have at most 250 at a time.</summary>
     public required uint TicketCount { get; init; }

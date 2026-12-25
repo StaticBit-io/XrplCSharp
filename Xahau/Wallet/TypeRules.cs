@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Xahau.Client;
 using Xahau.Protocol;
 
 namespace Xahau.Wallet;
@@ -168,6 +169,20 @@ internal static class TypeRules
 
         uint set = tx.Number("SetFlag");
         uint clear = tx.Number("ClearFlag");
+        // Stricter than the node on purpose as well: SetAccount.cpp has no code that clears these two.
+        foreach (string setting in new[] { "asfNoFreeze", "asfAllowTrustLineClawback" })
+        {
+            if (clear == settings[setting])
+                throw tx.Refuse("ClearFlag", $"{setting} cannot be undone. The node would take the fee and do nothing.");
+        }
+        // SetAccount.cpp, doApply: without the amendment the node ignores the setting. The NetworkID was checked before.
+        foreach (string field in new[] { "SetFlag", "ClearFlag" })
+        {
+            if (tx.Number(field) == settings["asfAuthorizedNFTokenMinter"] && tx.Number("NetworkID") == XahauNetwork.Mainnet.Id)
+            {
+                throw tx.Refuse(field, $"The amendment {TransactionShape.NonFungibleTokens} is not enabled, so the node ignores the setting.");
+            }
+        }
         if (set != 0 && set == clear)
             throw tx.Refuse("ClearFlag", "It is the flag that SetFlag sets.");
 
@@ -338,6 +353,10 @@ internal static class TypeRules
         if (!tx.Has("LimitAmount") || tx.Amount("LimitAmount") is { IsNative: true } or { Sign: < 0 })
             throw tx.Refuse("LimitAmount", "A trust line needs a limit in a token, zero or more.");
 
+        // SetTrust.cpp:154-172. The node takes it only to delete a line to oneself, of which an old bug left two.
+        if (tx.Amount("LimitAmount").Issuer == tx.Text("Account"))
+            throw tx.Refuse("LimitAmount.issuer", "An account has no trust line to itself.");
+
         // SetTrust.cpp:241-248, tecNO_PERMISSION: the node takes the fee and changes nothing.
         uint flags = tx.Number("Flags");
         if ((flags & (Flag("TrustSet", "tfSetFreeze") | Flag("TrustSet", "tfSetDeepFreeze"))) != 0
@@ -345,6 +364,11 @@ internal static class TypeRules
         {
             throw tx.Refuse("Flags", "One transaction cannot freeze and unfreeze.");
         }
+
+        // SetTrust.cpp:494-506: the node ignores both.
+        uint ripple = Flag("TrustSet", "tfSetNoRipple") | Flag("TrustSet", "tfClearNoRipple");
+        if ((flags & ripple) == ripple)
+            throw tx.Refuse("Flags", "One transaction cannot forbid rippling and allow it.");
     }
 
     /// <summary><c>SetHook.cpp:777-893</c>.</summary>

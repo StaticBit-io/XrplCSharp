@@ -10,11 +10,7 @@ namespace Xahau.Models.Transactions;
 /// </remarks>
 public sealed record DepositPreauth : XahauTransaction
 {
-    /// <summary>Creates the transaction.</summary>
-    public DepositPreauth()
-        : base(XahauTransactionType.DepositPreauth)
-    {
-    }
+    internal override XahauTransactionType Type => XahauTransactionType.DepositPreauth;
 
     /// <summary>The account to allow. It has to exist, and each permission adds to the reserve of the sender.</summary>
     public string? Authorize { get; init; }

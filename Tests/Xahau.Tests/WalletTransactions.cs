@@ -27,7 +27,7 @@ namespace Xahau.Tests
         public IXahauTransaction WithFilled(XahauFilledFields fields)
         {
             JsonObject json = ToJson();
-            json["NetworkID"] = fields.NetworkID;
+            json["NetworkID"] = fields.NetworkId;
             json["Sequence"] = fields.Sequence;
             json["LastLedgerSequence"] = fields.LastLedgerSequence;
             json["Fee"] = fields.Fee.Value;

@@ -13,7 +13,7 @@
      "effect": "AccountRoot allows Clawback; tecOWNERS when the account owns something"}]},
   {"amendment": "Cron", "applies": null, "reason": "", "operations": []},
   {"amendment": "CryptoConditions", "applies": null, "reason": "", "operations": []},
-  {"amendment": "DeepFreeze", "applies": true, "reason": "", "operations": [
+  {"amendment": "DeepFreeze", "applies": true, "reason": "", "partial": "that the holder can neither send nor receive", "operations": [
     {"name": "TrustSet with tfSetDeepFreeze and tfClearDeepFreeze",
      "succeeds": "Xahau.Tests.Integration.TestIPayments.TestITrustSet_FreezesDeeplyOnlyWhatIsFrozen",
      "refused": "Xahau.Tests.Integration.TestIPayments.TestITrustSet_FreezesDeeplyOnlyWhatIsFrozen",
@@ -28,7 +28,7 @@
      "succeeds": "Xahau.Tests.Integration.TestIPayments.TestIDepositPreauth_LetsOneAccountPay",
      "refused": "Xahau.Tests.Integration.TestIPayments.TestIDepositPreauth_LetsOneAccountPay",
      "effect": "DepositPreauth object made and removed; tecDUPLICATE, tecNO_ENTRY"}]},
-  {"amendment": "DisallowIncoming", "applies": true, "reason": "", "operations": [
+  {"amendment": "DisallowIncoming", "applies": true, "reason": "", "partial": "checks and payment channels to such an account (5.5); Remit (6)", "operations": [
     {"name": "AccountSet with asfDisallowIncomingTrustline",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_TurnsEachSettingOnAndOff",
      "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_KeepsTrustLinesAway",
@@ -37,15 +37,11 @@
   {"amendment": "Escrow", "applies": null, "reason": "", "operations": []},
   {"amendment": "EscrowDestinationCancel", "applies": null, "reason": "", "operations": []},
   {"amendment": "ExpandedSignerList", "applies": true, "reason": "", "operations": [
-    {"name": "SignerListSet with 32 signers",
+    {"name": "SignerListSet with 32 signers and WalletLocator",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestISignerListSet_Takes32Signers",
      "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIWhatTheWalletRefuses_TheNodeRefusesToo",
-     "effect": "SignerList with 32 entries; temMALFORMED with 33"},
-    {"name": "SignerListSet with WalletLocator",
-     "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestISignerListSet_SetsAndDeletesTheListButNotTheLastWayToSign",
-     "refused": "",
-     "effect": "SignerEntry.WalletLocator in the SignerList"}]},
-  {"amendment": "ExtendedHookState", "applies": true, "reason": "", "operations": [
+     "effect": "SignerList with 32 entries, SignerEntry.WalletLocator; temMALFORMED with 33"}]},
+  {"amendment": "ExtendedHookState", "applies": true, "reason": "", "partial": "state entries above 256 bytes, their reserve, and tecHAS_HOOK_STATE (6.1)", "operations": [
     {"name": "AccountSet with HookStateScale",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_WritesAndRemovesEachField",
      "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIWhatTheWalletRefuses_TheNodeRefusesToo",
@@ -58,7 +54,7 @@
   {"amendment": "HookAPISerializedType240", "applies": null, "reason": "", "operations": []},
   {"amendment": "HookCanEmit", "applies": null, "reason": "", "operations": []},
   {"amendment": "HookOnV2_1", "applies": null, "reason": "", "operations": []},
-  {"amendment": "Hooks", "applies": true, "reason": "", "operations": [
+  {"amendment": "Hooks", "applies": true, "reason": "", "partial": "everything but the setting for collect calls (6.1)", "operations": [
     {"name": "AccountSet with asfTshCollect",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_WritesAndRemovesEachField",
      "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIWhatTheWalletRefuses_TheNodeRefusesToo",
@@ -80,8 +76,8 @@
   {"amendment": "PWALoader", "applies": true, "reason": "", "operations": [
     {"name": "AccountSet with AppLoader",
      "succeeds": "Xahau.Tests.Integration.TestIAccountSettings.TestIAccountSet_WritesAndRemovesTheAppLoader",
-     "refused": "",
-     "effect": "AppLoader object made and removed, AccountRoot.AppLoaderSequence rises"}]},
+     "refused": "Xahau.Tests.Integration.TestIAccountSettings.TestIAppLoader_HasToBeADocument",
+     "effect": "AppLoader object made and removed, AccountRoot.AppLoaderSequence rises; temMALFORMED for a broken document"}]},
   {"amendment": "PayChan", "applies": null, "reason": "", "operations": []},
   {"amendment": "PaychanAndEscrowForTokens", "applies": null, "reason": "", "operations": []},
   {"amendment": "PriceOracle", "applies": null, "reason": "", "operations": []},

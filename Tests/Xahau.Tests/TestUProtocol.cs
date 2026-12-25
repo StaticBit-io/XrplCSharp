@@ -116,6 +116,12 @@ namespace Xahau.Tests
                 .Where(name => name.Length > 0)
                 .ToList();
 
+            // "partial" says what is still to be proven of an amendment that has operations.
+            foreach (JsonNode? entry in coverage.Where(entry => entry!["partial"] is not null))
+            {
+                Assert.AreNotEqual("", entry!["partial"]!.GetValue<string>());
+                Assert.AreNotEqual(0, entry["operations"]!.AsArray().Count);
+            }
             Assert.AreNotEqual(0, named.Count);
             Assert.AreEqual("", string.Join('\n', named.Where(name => !tests.Contains(name)).Distinct()));
         }
