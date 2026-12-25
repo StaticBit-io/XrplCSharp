@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Xahau.Client;
+using Xahau.Models.Common;
 using Xahau.Models.Ledger;
 using Xahau.Models.Methods;
 using Xahau.Models.Subscriptions;
