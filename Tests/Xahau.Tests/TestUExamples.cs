@@ -89,19 +89,44 @@ namespace Xahau.Tests
             Assert.AreEqual(Exit.Failed, exit);
         }
 
+        /// <summary>The library is certain that nothing was submitted, so nothing is pending.</summary>
         [TestMethod]
-        public async Task TestUWallet_AnErrorAfterTheSubmissionBeganKeepsTheRecord()
+        public async Task TestUWallet_ARefusalOfTheSubmissionLeavesNoRecord()
         {
             await using LedgerNode node = new(XahauNetwork.Testnet);
             node.OnSubmit = (session, request) => session.FailAsync(request, "invalidTransaction");
             (string seed, _) = NewAccount();
 
             string output = await ExampleProcess.RunAsync(
+                "Wallet", seed, Exit.NotSent, null, "send", Receiver, "1", "--server", node.Url, "--state", _folder.FullName);
+
+            StringAssert.Contains(output, "sending:");
+            StringAssert.Contains(output, "Nothing was sent.");
+            Assert.AreEqual(0, _folder.GetFiles("*.pending.json").Length);
+        }
+
+        /// <summary>An unknown outcome, and one after which the file of the record cannot be used either.</summary>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestUWallet_AnErrorAfterTheSubmissionKeepsTheRecord(bool damaged)
+        {
+            await using LedgerNode node = new(XahauNetwork.Testnet);
+            (string seed, string account) = NewAccount();
+            PendingStore store = new(_folder.FullName, XahauNetwork.Testnet, account);
+            node.OnSubmit = (session, request) =>
+            {
+                if (damaged)
+                    File.WriteAllText(store.Path, "{");
+                return node.AnswerSubmitAsync(session, request, OtherHash);
+            };
+
+            string output = await ExampleProcess.RunAsync(
                 "Wallet", seed, Exit.Unknown, null, "send", Receiver, "1", "--server", node.Url, "--state", _folder.FullName);
 
             StringAssert.Contains(output, "The record stays");
             Assert.IsFalse(output.Contains("Nothing was sent", StringComparison.Ordinal), output);
-            Assert.AreEqual(1, _folder.GetFiles("*.pending.json").Length);
+            Assert.IsTrue(store.Exists);
         }
 
         [TestMethod]
@@ -211,7 +236,7 @@ namespace Xahau.Tests
             };
 
             await ExampleProcess.RunAsync(
-                "Wallet", seed, Exit.Unknown, "yes", "send", Receiver, "1", "--network", name, "--server", node.Url, "--state",
+                "Wallet", seed, Exit.NotSent, "yes", "send", Receiver, "1", "--network", name, "--server", node.Url, "--state",
                 _folder.FullName);
 
             Assert.IsNotNull(stored);
@@ -291,6 +316,52 @@ namespace Xahau.Tests
             JsonObject sent = XahauBinary.DecodeTransaction(node.Sent("submit")["tx_blob"]!.GetValue<string>(), out _)!;
             Assert.AreEqual("SetHook", sent["TransactionType"]!.GetValue<string>());
             Assert.IsFalse(output.Contains("stopped", StringComparison.Ordinal), output);
+        }
+
+        /// <summary>As long as the outcome of an Invoke is not known, the bot looks and sends nothing.</summary>
+        [TestMethod]
+        public async Task TestUBot_LooksAgainForAnUnknownOutcomeAndDoesNotSendAgain()
+        {
+            await using LedgerNode node = new(XahauNetwork.Testnet);
+            (string seed, string account) = NewAccount();
+            const uint paidIn = LedgerNode.Before;
+            node.OnSubmit = (session, request) =>
+            {
+                node.AppliedIn = node.Validated + 1;
+                // An answer about something else: the client cannot tell what became of the Invoke.
+                return node.AnswerSubmitAsync(session, request, OtherHash);
+            };
+            node.Intercept = async (session, request) =>
+            {
+                string source = LedgerNode.Source(node.Validated);
+                string? answer = request.Command switch
+                {
+                    "subscribe" => $"{{\"ledger_index\":{paidIn + 1}}}",
+                    "account_tx" => $$$"""
+                        {"account":"{{{account}}}","ledger_index_min":{{{paidIn}}},"ledger_index_max":{{{paidIn + 1}}},"validated":true,
+                         "transactions":[{"hash":"{{{Hash}}}","ledger_index":{{{paidIn}}},"validated":true,
+                          "tx_json":{"TransactionType":"Payment","Account":"{{{Receiver}}}","Destination":"{{{account}}}","Amount":"5"},
+                          "meta":{"TransactionResult":"tesSUCCESS","delivered_amount":"5",{{{LedgerNode.Metadata}}}}}]}
+                        """,
+                    "ledger_entry" when !request.Text.Contains("hook_state", StringComparison.Ordinal) => $"{{{source}}}",
+                    "ledger_entry" when node.AppliedIn <= node.Validated =>
+                        $$"""{"index":"{{OtherHash}}","node":{"LedgerEntryType":"HookState","HookStateData":"{{Hash}}"},{{source}}}""",
+                    _ => null,
+                };
+                if (answer is not null)
+                    await session.AnswerAsync(request, answer);
+                else if (request.Command == "ledger_entry")
+                    await session.FailAsync(request, "entryNotFound");
+                return answer is not null || request.Command == "ledger_entry";
+            };
+
+            string output = await ExampleProcess.RunAsync(
+                "Bot", seed, 0, null, "--hook", Receiver, "--server", node.Url, "--state", _folder.FullName,
+                "--from", $"{paidIn}", "--max", "1");
+
+            StringAssert.Contains(output, "unknown, looking again");
+            StringAssert.Contains(output, $"recorded: {Hash}");
+            Assert.AreEqual(1, node.Count("submit"));
         }
 
         [TestMethod]

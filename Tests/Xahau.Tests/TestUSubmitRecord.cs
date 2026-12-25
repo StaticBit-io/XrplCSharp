@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -10,6 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Client;
+using Xahau.Models.Methods;
 using Xahau.Models.Transactions;
 using Xahau.Utils;
 using Xahau.Wallet;
@@ -224,6 +226,105 @@ namespace Xahau.Tests
             await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => first.WaitAsync(Observed<int>.Limit));
         }
 
+        /// <summary>One program sends more than once with the same options.</summary>
+        [TestMethod]
+        public async Task TestUOptionsThatAreReused_GiveARecordForEachCall()
+        {
+            await using LedgerNode node = await Mainnet().ConnectAsync();
+            List<string> hashes = new();
+            XahauSubmitOptions options = Keep(pending => hashes.Add(pending.Hash));
+
+            string first = await SendAsync(node.Client, "submit blob", options).WaitAsync(Observed<int>.Limit);
+            node.Hash = null;
+            string second = await SendAsync(node.Client, "submit json", options).WaitAsync(Observed<int>.Limit);
+
+            CollectionAssert.AreEqual(new[] { first, second }, hashes);
+            Assert.AreNotEqual(first, second);
+        }
+
+        /// <summary>Logs and messages print records, and whoever has the bytes can submit them.</summary>
+        [TestMethod]
+        public void TestURecord_IsPrintedWithoutTheBytes()
+        {
+            XahauPendingTransaction record = new(new string('A', 64), 21337, 120, 100, new string('C', 64))
+            {
+                Blob = "1200002200000000",
+                Account = Key.DerivedAddress,
+                Sequence = 7,
+                SeenInLedger = 111,
+            };
+
+            string text = record.ToString();
+
+            Assert.IsFalse(text.Contains(record.Blob, StringComparison.Ordinal), text);
+            // A member that is added later must not be forgotten.
+            foreach (PropertyInfo member in typeof(XahauPendingTransaction).GetProperties().Where(p => p.Name != "Blob"))
+                StringAssert.Contains(text, $"{member.Name} = {member.GetValue(record)}");
+        }
+
+        // After the submission
+
+        /// <summary>
+        /// "Any other exception: this call submitted nothing" is what a caller deletes his record by. So it has to hold for every
+        /// exception, also for those that nobody expects.
+        /// </summary>
+        [TestMethod]
+        [DataRow("submit json", "submit", "memory")]
+        [DataRow("submit json", "submit", "broken")]
+        [DataRow("submit json", "submit", "cancelled")]
+        [DataRow("submit json", "submit", "no answer")]
+        [DataRow("multisigned json", "submit", "memory")]
+        [DataRow("wait json", "submit", "memory")]
+        [DataRow("wait json", "tx", "memory")]
+        [DataRow("wait json", "tx", "broken")]
+        [DataRow("wait json", "tx", "cancelled")]
+        [DataRow("wait blob", "ledger", "memory")]
+        public async Task TestUAnyErrorAfterTheSubmission_IsAnUnknownOutcome(string way, string command, string kind)
+        {
+            await using LedgerNode node = await Mainnet().ConnectAsync();
+            Exception? error = Error(kind);
+            XahauPendingTransaction? record = null;
+
+            XahauOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
+                () => SendAsync(Failing.From(command, error, node.Client), way, Keep(pending => record = pending))
+                    .WaitAsync(Observed<int>.Limit));
+
+            Assert.AreEqual(record, unknown.Pending);
+            if (error is not null)
+                Assert.AreSame(error, unknown.InnerException);
+            Assert.AreEqual(1, node.Count("submit"));
+        }
+
+        /// <summary>An answer that cannot be read is as good as a lost one: the ledgers still tell.</summary>
+        [TestMethod]
+        public async Task TestUAnswerThatCannotBeRead_DoesNotEndTheWait()
+        {
+            await using LedgerNode node = await Mainnet().ConnectAsync();
+            node.AppliedIn = LedgerNode.Before;
+
+            await SendAsync(Failing.From("submit", null, node.Client), "wait json", XahauSubmitOptions.WithoutRecord)
+                .WaitAsync(Observed<int>.Limit);
+
+            Assert.AreEqual(1, node.Count("submit"));
+        }
+
+        [TestMethod]
+        [DataRow("memory")]
+        [DataRow("broken")]
+        public async Task TestUAnyErrorOfTheWait_IsAnUnknownOutcome(string kind)
+        {
+            await using LedgerNode node = await Mainnet().ConnectAsync();
+            Exception error = Error(kind)!;
+            XahauPendingTransaction record = new(new string('A', 64), 21337, Last, LedgerNode.Before, null);
+
+            XahauOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
+                () => XahauSubmit.WaitForOutcomeAsync(Failing.From("tx", error, node.Client), record, TimeSpan.Zero, default)
+                    .WaitAsync(Observed<int>.Limit));
+
+            Assert.AreSame(error, unknown.InnerException);
+            Assert.AreEqual(record, unknown.Pending);
+        }
+
         // The other options
 
         [TestMethod]
@@ -263,6 +364,34 @@ namespace Xahau.Tests
             {
                 await Assert.ThrowsExactlyAsync<ArgumentException>(() => SendAsync(node.Client, way, options));
             }
+            await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>The transaction brings the field, so nothing is filled in and the limit would do nothing.</summary>
+        [TestMethod]
+        [DataRow("Fee", "submit")]
+        [DataRow("Fee", "wait")]
+        [DataRow("Fee", "multisigned")]
+        [DataRow("LastLedgerSequence", "submit")]
+        [DataRow("LastLedgerSequence", "wait")]
+        [DataRow("LastLedgerSequence", "multisigned")]
+        public async Task TestULimits_AreRefusedForAFieldThatIsThere(string field, string way)
+        {
+            await using LedgerNode node = await Mainnet().ConnectAsync();
+            JsonObject payment = NewPayment();
+            payment[field] = field == "Fee" ? JsonValue.Create("12") : JsonValue.Create(150);
+            XahauSubmitOptions options = field == "Fee"
+                ? XahauSubmitOptions.WithoutRecord with { MaxFeeDrops = 100 }
+                : XahauSubmitOptions.WithoutRecord with { LastLedgerDistance = 20 };
+
+            ArgumentException refused = await Assert.ThrowsExactlyAsync<ArgumentException>(() => (way switch
+            {
+                "submit" => node.Client.Submit(payment, Wallet, options),
+                "wait" => (Task)node.Client.SubmitAndWait(payment, Wallet, options),
+                _ => node.Client.SubmitMultisigned(payment, new[] { new XahauWallet(SecondKey, XahauNetwork.Mainnet) }, options),
+            }).WaitAsync(Observed<int>.Limit));
+
+            StringAssert.Contains(refused.Message, field);
             await node.AssertNothingArrivedAsync();
         }
 
@@ -333,6 +462,53 @@ namespace Xahau.Tests
             keep(pending);
             return Task.CompletedTask;
         });
+
+        /// <summary>The errors of a client; null for an answer that is none.</summary>
+        private static Exception? Error(string kind) => kind switch
+        {
+            "memory" => new OutOfMemoryException(),
+            "broken" => new InvalidOperationException("The client is broken."),
+            // Nobody has cancelled: the transport ends its requests with this too.
+            "cancelled" => new OperationCanceledException("The connection was closed."),
+            _ => null,
+        };
+
+        /// <summary>A client whose requests fail from one command on, after the node has got them.</summary>
+        public class Failing : DispatchProxy
+        {
+            private IXahauClient _client = null!;
+            private Exception? _error;
+            private string _command = string.Empty;
+            private bool _began;
+
+            internal static IXahauClient From(string command, Exception? error, IXahauClient client)
+            {
+                IXahauClient failing = Create<IXahauClient, Failing>();
+                Failing self = (Failing)(object)failing;
+                (self._client, self._command, self._error) = (client, command, error);
+                return failing;
+            }
+
+            /// <inheritdoc/>
+            protected override object? Invoke(MethodInfo? method, object?[]? arguments)
+            {
+                object? result = method!.Invoke(_client, BindingFlags.DoNotWrapExceptions, null, arguments, null);
+                _began |= arguments is { Length: > 0 } && arguments[0] switch
+                {
+                    SubmitRequest => _command == "submit",
+                    TxRequest => _command == "tx",
+                    LedgerRequest => _command == "ledger",
+                    _ => false,
+                };
+                if (!_began || result is not Task sent)
+                    return result;
+                if (_error is null)
+                    return result is Task<XahauResponse<SubmitResponse>> ? Task.FromResult<XahauResponse<SubmitResponse>>(null!) : result;
+                // The answer does not matter, only that the request has arrived.
+                sent.ContinueWith(_ => { }, TaskScheduler.Default).Wait(Observed<int>.Limit);
+                throw _error;
+            }
+        }
 
         private static LedgerNode Mainnet() => new(XahauNetwork.Mainnet);
 
