@@ -537,6 +537,8 @@ namespace XrplTests.BinaryCodecLib
             ["EngineResult.Add(String, Int32, String)"] = "fills EngineResult.Values",
             ["ProtocolDefinitions.CreateXrpl()"] = "wraps the static tables into the XRP Ledger set",
             ["Currency..cctor()"] = "makes Currency.Xrp",
+            ["ProtocolCodec.EncodeForSigningClaim(String, String, String, String)"] =
+                "compares the code of its own definitions with the one of the XRP Ledger, to refuse a claim in a token there",
         };
 
         [TestMethod]
