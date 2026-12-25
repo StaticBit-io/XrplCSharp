@@ -108,7 +108,8 @@ namespace Xahau.Tests.Integration
         public async Task TestICron_DoesNotRunAHookWithoutHsfCollect()
         {
             TestAccount account = await XahauStand.FundAsync(50_000_000);
-            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept);
+            // Flags of its own: without any it would take those that another test gave the definition of this code.
+            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Accept, flags: 0);
             using Party party = new(account);
             await using XahauClient client = await RpcStand.ConnectAsync();
             await SendAsync(client, party, new AccountSet { Account = party.Address, SetFlag = AccountSetAsfFlag.asfTshCollect });

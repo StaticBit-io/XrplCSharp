@@ -9,9 +9,15 @@ namespace Xahau.Models.Transactions;
 /// <remarks>
 /// <para>
 /// <b>It runs the hooks of the sender and nothing else.</b> For each run the network makes a <c>Cron</c> transaction, which
-/// calls them. That takes all of: a hook on the account that was installed with the flag <c>hsfCOLLECT</c> and that runs on
+/// calls them. That takes all of: a hook on the account that has the flag <c>hsfCOLLECT</c> and that runs on
 /// <c>Cron</c>, and the setting <see cref="AccountSetAsfFlag.asfTshCollect"/>. Without any of them the <c>CronSet</c> is paid and
 /// succeeds, the runs happen and are counted, and nothing is executed. The hook cannot reject a run.
+/// </para>
+/// <para>
+/// <b>Which hooks have <c>hsfCOLLECT</c>.</b> A hook installed with <c>Flags</c> has those. One installed without takes the ones
+/// of its definition, which all accounts with the same code share and which the first installation of the code set. So an
+/// account can have the flag without having asked for it, and pay for runs, or lack it. Give <c>Flags</c> in <c>SetHook</c>, 0
+/// for none.
 /// </para>
 /// <para>
 /// <b>What it costs.</b> The fee of the <c>CronSet</c> pays for all runs in advance: its base fee, hooks of the sender on it
