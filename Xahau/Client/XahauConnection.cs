@@ -1,5 +1,4 @@
 using System;
-using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -32,9 +31,6 @@ internal sealed class XahauConnection : LedgerConnection
     private WebSocketClient? _socket;
     private Timer? _attemptTimer;
 
-    // The socket whose node has given the right answers. Only for IsUsable: what may be sent, the base class decides.
-    private volatile WebSocketClient? _accepted;
-
     internal XahauConnection(string server, XahauNetwork network, TransportOptions options, TimeSpan admissionTimeout)
         : base(server, options)
     {
@@ -46,8 +42,7 @@ internal sealed class XahauConnection : LedgerConnection
     /// Whether the socket is open and its node has been admitted. <see cref="LedgerConnection.IsConnected"/> is true
     /// before the admission as well.
     /// </summary>
-    internal bool IsUsable =>
-        Volatile.Read(ref _socket) is { State: WebSocketState.Open } socket && ReferenceEquals(socket, _accepted);
+    internal bool IsUsable => CoreIsAdmitted;
 
     protected override LedgerRequestManager CoreRequests => _requests;
 
@@ -98,7 +93,6 @@ internal sealed class XahauConnection : LedgerConnection
     protected override async ValueTask<SessionAdmission> CoreAdmitSessionAsync(
         ISessionRequests session, CancellationToken cancellationToken)
     {
-        WebSocketClient? socket = Volatile.Read(ref _socket);
         JsonElement answer = await session.SendAsync("server_info", parameters: null, cancellationToken).ConfigureAwait(false);
 
         if (!answer.TryGetProperty("info", out JsonElement info) || info.ValueKind != JsonValueKind.Object)
@@ -116,11 +110,15 @@ internal sealed class XahauConnection : LedgerConnection
                 _network.Id, id, currency, currencyIsNotText: namesCurrency && currency is null));
         }
 
-        // The session can have ended meanwhile, and the socket read above may then be that of the next one.
-        cancellationToken.ThrowIfCancellationRequested();
-        _accepted = socket;
         return SessionAdmission.Accepted;
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// A server or a proxy in front of it can close normally at any time, and that must not end a client that is meant
+    /// to run for months. 1000 is named here so that this does not depend on the default.
+    /// </remarks>
+    protected override bool CoreReconnectsAfterClose(int? code) => code == 1000 || base.CoreReconnectsAfterClose(code);
 
     /// <inheritdoc/>
     protected override string CoreDescribeError(Exception error) => error.Message;

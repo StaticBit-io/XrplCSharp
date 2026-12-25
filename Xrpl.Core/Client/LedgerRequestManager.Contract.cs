@@ -79,7 +79,15 @@ namespace Xrpl.Core
         // request of its own session. A request that no connection prepared has none and takes any
         // frame, and a frame that names no session answers any request.
         [EditorBrowsable(EditorBrowsableState.Never)]
-        protected internal (ResponseEnvelope Envelope, bool Handled) CoreHandleFrame(byte[] frame, long? sessionId)
+        protected internal (ResponseEnvelope Envelope, bool Handled) CoreHandleFrame(byte[] frame, long? sessionId) =>
+            HandleFrame(frame, sessionId, boundOnly: false);
+
+        /// <summary><see cref="CoreHandleFrame"/>.</summary>
+        /// <param name="boundOnly">
+        /// Leaves alone a request that is bound to no session. For a session without a verdict, which may
+        /// answer nothing but its own requests.
+        /// </param>
+        internal (ResponseEnvelope Envelope, bool Handled) HandleFrame(byte[] frame, long? sessionId, bool boundOnly)
         {
             ResponseEnvelope envelope = CoreReadEnvelope(frame);
 
@@ -95,7 +103,7 @@ namespace Xrpl.Core
                 return (envelope, false);
             }
 
-            if (sessionId is long from && taskInfo.SessionId is long preparedFor && from != preparedFor)
+            if (sessionId is long from && (taskInfo.SessionId is long preparedFor ? from != preparedFor : boundOnly))
             {
                 return (envelope, false);
             }

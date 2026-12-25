@@ -375,6 +375,9 @@ public abstract partial class LedgerConnection
     protected abstract Task CoreDispatchStreamAsync(byte[]? frame);
     protected abstract Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame);
     protected abstract string CoreDescribeError(Exception error);
+
+    // From 4.5b. True by default, except after 1002, 1003, 1007 and 1010.
+    protected virtual bool CoreReconnectsAfterClose(int? code) => throw null!;
 }
 
 public abstract partial class LedgerRequestManager
@@ -487,7 +490,26 @@ Found in the review of 3.2 and accepted. None comes from what a node sends.
 | `OnConnectionStatus`, `OnSessionEnded` | contained and dropped |
 | `OnError` | contained, or lost with its task; the connection goes on |
 | `OnPing` | contained while the connection is active. In the ping that waits for an answer it counts as a failed ping and reconnects, except for `OperationCanceledException`, `ObjectDisposedException` and `NotConnectedException`, which are dropped |
-| `OnDisconnect` | contained since 11.33.0 (#394), at all three calls: `OnSessionEnded` and the reconnect, or the announcement of a close for good, follow. The exception goes to `OnError` with `disconnectHandlerError`; nobody waits for that handler, so one that waits for the connection does not hold up the reconnect. Up to 11.32.1 it was not handled: after a close the client stayed without a socket in the state `Connected`, and a failed first attempt was not retried. A handler that does not return still holds everything up |
+| `OnDisconnect` | contained since 11.33.0 (#394), at all three calls: `OnSessionEnded` and the reconnect, or the announcement of a close for good, follow. The exception goes to `OnError` with `disconnectHandlerError`; nobody waits for that handler, so one that waits for the connection does not hold up the reconnect. Up to 11.32.1 it was not handled: after a close the client stayed without a socket in the state `Connected`, and a failed first attempt was not retried. A handler that does not return holds up the later announcements of that close, and the reconnect only when no loop is running yet (section 8) |
+
+### Which close ends the client
+
+`CoreReconnectsAfterClose(code)` decides, once per close, outside every lock and before the session ends. It must not throw. It is
+not asked after `Disconnect`, `ChangeServer` or any other retirement: those never come back.
+
+| Code | Default, and `XrplClient` in 11.32.1 |
+| --- | --- |
+| 1002, 1003, 1007, 1010 | the client stops with `ClosedPermanently`. They say that one side breaks the protocol, and dialling again would meet the same |
+| every other one, or none, **1000 included** | reconnect, with the same delays and limits after each. That covers what a proxy sends: 1001, 1008, 1011, 1012, 1013 and 4000 and above |
+
+- The review of 4.5 took 1000 for a code that ends the client, because a table in the code said `false` for it. The one caller of the
+  table added `|| code == 1000`. The table says `true` now and the addition is gone; nothing changes.
+- 1000 is needed for more than a polite server: when the transport itself cuts a connection after a `Retry` or a failing `OnConnected`,
+  the close can arrive as 1000. A library that answers `false` to it loses these retries.
+- `XahauConnection` names 1000 itself, so that it does not depend on the default.
+- The attempts are counted until a session is admitted. A server that closes during every admission is left after
+  `MaxReconnectAttempts`. One that admits and then closes is dialled again after the first delay each time, without a limit,
+  whatever the code: twice `ReconnectBaseDelay`, 4 seconds by default.
 
 ## 5. Doubtful cases and their proof
 
@@ -565,6 +587,11 @@ public abstract partial class LedgerConnection
 
     // Throws DisconnectedException unless this very session is live and admitted. Task 5.7 needs it.
     protected Task<object> CoreSendAsync(long sessionId, Func<TransportOptions, PendingRequest> create) => throw null!;
+
+    // From 4.5b.
+    protected bool CoreIsAdmitted => throw null!;
+    protected virtual bool CoreIgnoresFramesBeforeAdmission => true;          // Connection: false
+    protected long CoreIgnoredFrames => throw null!;
 }
 ```
 
@@ -581,6 +608,23 @@ public abstract partial class LedgerConnection
   token stays usable.
 - Its requests never carry `admin_user` and `admin_password`: the node is not known to be ours yet. Nothing else is written
   before admission. The `Authorization` header and the other headers of the handshake go out before any admission, by nature.
+
+**What the node sends before the verdict**
+
+- Only the answers to the step's own requests count. Every other frame is dropped: it reaches neither `CoreDispatchStreamAsync` nor
+  `CoreDispatchWarningsAsync`, raises no `OnError`, also when it cannot be read, and answers no request that is bound to none. The
+  warnings inside an answer to the step are dropped too. Nothing is kept for later: nobody has subscribed yet.
+- `CoreIgnoredFrames` counts them, and a debug build writes the size of each to the debug output. The content is not
+  written anywhere.
+- The frame is judged once, when it is received, by the session of its own socket (`ConnectionSession.IsOpened`). That flag is written by
+  `TryAdmit` under `_transitionLock`, goes from false to true once and stays, so it is read without the lock. The frames of a
+  session that ended without a verdict are dropped as well, while its socket closes.
+- `Connection` returns `false` for `CoreIgnoresFramesBeforeAdmission`. Its sessions are admitted before the socket is read, so its first frame
+  is dispatched at once in any case. The one difference would be a socket that opened too late to become the connection, for
+  example after a user has put his own into `ws`: its frames have always been passed on.
+- `CoreIsAdmitted` reads socket, session and admission in one critical section under `_transitionLock`. `XahauClient.IsConnected()` is this.
+- What the transport says about the connection is not affected: `OnDisconnect` and the status still carry the reason text of a close
+  frame, and the reason of a `Retry`, before the admission too.
 
 **The verdict**
 
@@ -696,6 +740,8 @@ which is over by then; the end of the session rejects it.
 ## 8. Open risks
 
 1. Closed: an exception out of `OnDisconnect` used to end the client silently. Fixed in `dev` with #394 and carried over (section 4).
+   What is left: a handler that never returns holds up the later announcements of that close (`OnSessionEnded`, the status), and the
+   reconnect only when no loop is running yet. A loop that runs already goes on without it.
 2. `ws` can still be used to send past every check, by anyone who has the `Connection`. The specification says so (6.3).
 3. The admission code of the experiment proves that the contract is sufficient. It is not the implementation: races of
    admission with a close, with `ChangeServer` and with a permanent close code need the tests of 3.5. A close code after which the

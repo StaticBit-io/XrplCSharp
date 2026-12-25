@@ -103,6 +103,14 @@ public class Connection : LedgerConnection
     [EditorBrowsable(EditorBrowsableState.Never)]
     protected override ref Timer CoreAttemptTimer => ref timer;
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Every session is admitted at once, so this is only about a socket that opened too late to become the
+    /// connection. Its messages have always been passed on.
+    /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected override bool CoreIgnoresFramesBeforeAdmission => false;
+
     /// <summary>
     /// Moves the client to another server: retires the current session and connects to
     /// <paramref name="server"/>.

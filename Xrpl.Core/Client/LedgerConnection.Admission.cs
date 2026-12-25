@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -51,6 +52,44 @@ public abstract partial class LedgerConnection
         ISessionRequests session,
         CancellationToken cancellationToken) =>
         new ValueTask<SessionAdmission>(SessionAdmission.Accepted);
+
+    /// <summary>
+    /// Whether what a node sends before its session is admitted is ignored, except the answers to the
+    /// requests of the admission step. It is then neither dispatched nor reported, and not kept
+    /// for later.
+    /// </summary>
+    /// <remarks>
+    /// Without an admission step nothing arrives that early, because the session is admitted before its
+    /// socket is read. What remains are sockets that opened too late to become the connection: they
+    /// are never admitted. A library that has no step and has always passed on their messages
+    /// returns <c>false</c>. The value must not change.
+    /// </remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected virtual bool CoreIgnoresFramesBeforeAdmission => true;
+
+    /// <summary>How many frames were ignored because of <see cref="CoreIgnoresFramesBeforeAdmission"/>.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected long CoreIgnoredFrames => Interlocked.Read(ref _ignoredFrames);
+
+    private long _ignoredFrames;
+
+    /// <summary>
+    /// Whether the present session is admitted and its socket open: a request would be sent now. Socket,
+    /// session and admission are read in one critical section. False for a socket that is not the
+    /// one of the present session.
+    /// </summary>
+    /// <remarks>The next moment can change it, so what may be sent is decided again at the write.</remarks>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected bool CoreIsAdmitted
+    {
+        get
+        {
+            lock (_transitionLock)
+            {
+                return TryGetTargetLocked(out RequestTarget target) && target.Session is not null;
+            }
+        }
+    }
 
     /// <summary>
     /// Registers a request, writes it on one certain session and returns its result.
@@ -170,6 +209,41 @@ public abstract partial class LedgerConnection
         lock (_transitionLock)
         {
             session?.End();
+        }
+    }
+
+    /// <summary>
+    /// Whether a frame that arrives on the socket of <paramref name="session"/> now came too early.
+    /// </summary>
+    /// <remarks>
+    /// Read without a lock: a session goes from "not opened" to "opened" once and never back. The one
+    /// thread that reads the socket asks for each frame, so frames are ignored up to one of them and
+    /// passed on from there. The session itself is asked and not the newest one, because a late frame of
+    /// a session that ended without a verdict must not be reported either.
+    /// </remarks>
+    private bool IsIgnored(ConnectionSession session) => !session.IsOpened && CoreIgnoresFramesBeforeAdmission;
+
+    /// <summary>
+    /// Gives a frame of a session without a verdict to the request of the admission step it answers.
+    /// Everything else about it is dropped, its warnings included.
+    /// </summary>
+    private void HandleFrameBeforeAdmission(byte[] frame, long? sessionId)
+    {
+        bool answered = false;
+        try
+        {
+            answered = IsLikelyResponse(frame) && CoreRequests.HandleFrame(frame, sessionId, boundOnly: true).Handled;
+        }
+        catch (Exception)
+        {
+            // Not reported: the text can repeat what the node has sent. A request that was answered in a
+            // way nobody can read has been rejected, or runs into the limit of the step.
+        }
+
+        if (!answered)
+        {
+            Interlocked.Increment(ref _ignoredFrames);
+            Debug.WriteLine($"{DateTime.Now}Ignored a frame of {frame.Length} bytes from session {sessionId}, which is not admitted");
         }
     }
 

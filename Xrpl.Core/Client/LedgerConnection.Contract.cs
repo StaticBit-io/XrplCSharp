@@ -103,6 +103,27 @@ public abstract partial class LedgerConnection
     protected abstract string CoreDescribeError(Exception error);
 
     /// <summary>
+    /// Whether the client connects again after the other side has closed the connection with
+    /// <paramref name="code"/>. By default it does, except after 1002, 1003, 1007 and 1010.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Not asked about a close the application wants: <c>Disconnect</c> and a change of the server never
+    /// come back. Delays and the limit of the attempts are the same after every code. <c>false</c> ends
+    /// the client with <see cref="ConnectionStopReason.ClosedPermanently"/>, also when the close
+    /// comes before the admission.
+    /// </para>
+    /// <para>
+    /// The transport cuts a connection of its own accord when the session was not admitted or an
+    /// <c>OnConnected</c> handler failed, and that close can come here with 1000 as well. A library that
+    /// answers <c>false</c> to 1000 also gives up the retry in these two cases.
+    /// </para>
+    /// </remarks>
+    /// <param name="code">The code of the close, or null when there was none. Must not throw.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected virtual bool CoreReconnectsAfterClose(int? code) => ShouldReconnect(code);
+
+    /// <summary>
     /// Moves the client to another server. With no <paramref name="options"/> the current ones stay.
     /// </summary>
     /// <param name="server">The address of the server.</param>
