@@ -31,7 +31,7 @@ internal sealed class XahauRequestManager : LedgerRequestManager
     /// Reads an envelope, also one whose <c>error</c>, <c>error_message</c> or <c>error_exception</c> is not a text, as
     /// a gateway in front of a node may send. Otherwise the request would wait for its timeout with the answer there.
     /// </summary>
-    /// <exception cref="JsonException">The frame is not an object, or it is not an error and has a wrong member.</exception>
+    /// <exception cref="JsonException">The frame is not an object, or it has a wrong member and is not an error or says <c>success</c>.</exception>
     internal static ResponseEnvelope ReadEnvelope(byte[] frame)
     {
         try
@@ -44,6 +44,13 @@ internal sealed class XahauRequestManager : LedgerRequestManager
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !(Has(root, "error") || Has(root, "error_message") || Has(root, "error_exception")))
                 throw;
+
+            // The node has carried the request out. Told that it was refused, the caller of a submit would send again.
+            if (root.TryGetProperty("status", out JsonElement status) && status.ValueKind == JsonValueKind.String
+                && status.ValueEquals("success"u8))
+            {
+                throw;
+            }
 
             return new ResponseEnvelope
             {

@@ -131,12 +131,16 @@ namespace Xrpl.BinaryCodec
 
         /// <summary>
         /// Whether this is <see cref="Xrpl"/>. The codec keeps some behavior for it that a node does not have, because
-        /// callers may depend on that. It writes an amount, an issue, a path step or a bridge whose parts contradict each
-        /// other or have an empty account, and a currency whose bytes were changed; a parsed set has no such callers and
-        /// refuses them. It refuses an empty string in a <c>Currency</c> field, where a parsed set reads the native
-        /// currency, as a node does; in a path step both refuse it.
-        /// The flag governs MPT arithmetic too: only for this set does an MPT amount count as native, carry no sign in
-        /// its value and lose its issuance id when a value is computed from it.
+        /// callers may depend on that. A parsed set has no such callers and refuses these values:
+        /// <list type="bullet">
+        /// <item><description>an amount in the native currency given as an object without an issuer;</description></item>
+        /// <item><description>a native amount or issue that names the zero account as its issuer, and an issued one that
+        /// names no issuer;</description></item>
+        /// <item><description>an amount whose <see cref="Amount.Value"/> was replaced by one of another kind;</description></item>
+        /// <item><description>a currency whose bytes were changed.</description></item>
+        /// </list>
+        /// The other way round, this set refuses an empty string in a <c>Currency</c> field, where a parsed set reads the
+        /// native currency, as a node does; in a path step both refuse it.
         /// </summary>
         internal bool IsBuiltIn => _sharedNative != null;
 

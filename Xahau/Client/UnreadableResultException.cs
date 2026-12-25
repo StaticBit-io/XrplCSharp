@@ -10,7 +10,8 @@ namespace Xahau.Client;
 /// <summary>The node carried a request out, and its result cannot be read into the type that was asked for.</summary>
 /// <remarks>
 /// Do not repeat a request that changes something, such as a <c>submit</c>: it has reached the node. What it answered is
-/// in <see cref="Raw"/>.
+/// in <see cref="Raw"/>. The message holds nothing of the result, but <see cref="Exception.InnerException"/>, and with it
+/// <see cref="Exception.ToString"/>, can repeat a value of it.
 /// </remarks>
 public sealed class UnreadableResultException : XrplException
 {
