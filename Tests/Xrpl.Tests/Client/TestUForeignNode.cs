@@ -185,6 +185,13 @@ namespace Xrpl.Tests.ClientLib
             ["SubmitRequestAndWait"] = (client, id) => client.SubmitRequestAndWait(Blob(id), failHard: false),
             ["SubmitMulti"] = (client, id) => client.SubmitMulti(Payment(id), new[] { Other }),
             ["SubmitMulti typed"] = (client, id) => client.SubmitMulti(Typed(id), new[] { Other }),
+            ["SubmitAndWaitSponsored"] = (client, id) =>
+            {
+                Dictionary<string, object> tx = Complete(id);
+                tx["Sponsor"] = Other.ClassicAddress;
+                tx["SponsorFlags"] = 1u;
+                return client.SubmitAndWaitSponsored(tx, Sender, Other, autofill: false);
+            },
             ["GRequest"] = (client, id) => client.GRequest<Submit, SubmitRequest>(new SubmitRequest { TxBlob = Blob(id) }),
             ["GRequest, lower case"] = (client, id) =>
                 client.GRequest<Submit, SubmitRequest>(new SubmitRequest { TxBlob = Blob(id).ToLowerInvariant() }),
