@@ -355,7 +355,10 @@ internal static class TypeRules
 
         // SetTrust.cpp:154-172. The node takes it only to delete a line to oneself, of which an old bug left two.
         if (tx.Amount("LimitAmount").Issuer == tx.Text("Account"))
-            throw tx.Refuse("LimitAmount.issuer", "An account has no trust line to itself.");
+        {
+            throw XahauTransactionException.Rule(
+                TransactionInput.Join("LimitAmount", "issuer"), "An account has no trust line to itself.");
+        }
 
         // SetTrust.cpp:241-248, tecNO_PERMISSION: the node takes the fee and changes nothing.
         uint flags = tx.Number("Flags");
