@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json.Nodes;
 
 using Xahau.Client;
+using Xahau.Imports;
 using Xahau.Models.Common;
 using Xahau.Models.Ledger;
 using Xahau.Models.Transactions;
@@ -134,7 +135,8 @@ public sealed class XahauWallet
     /// <summary>Makes one transaction from the parts that several signers signed.</summary>
     /// <remarks>
     /// Every signature is verified. Whether the signers are on the list of the account, and whether their weight is enough,
-    /// only the ledger knows.
+    /// only the ledger knows. An <c>Import</c> is different: <b>every signer of the transaction in its proof has to sign</b>,
+    /// and nobody else, whatever the quorum.
     /// </remarks>
     /// <param name="blobs">
     /// The <see cref="XahauSignature.Blob"/> of each part, in any order. A part may have several signers already.
@@ -144,8 +146,8 @@ public sealed class XahauWallet
     /// <exception cref="ArgumentException">There is no part.</exception>
     /// <exception cref="XahauTransactionException">
     /// A part cannot be read or is not written as the node writes it, has no signer or a single signature, or is another
-    /// transaction than the first; an account signed twice or signed for itself; there are more than 32 signers; or a
-    /// signature is wrong or not in the form that the node takes.
+    /// transaction than the first; an account signed twice or signed for itself; there are more than 32 signers; a
+    /// signature is wrong or not in the form that the node takes; or the signers of an <c>Import</c> are not those of its proof.
     /// </exception>
     public static XahauSignature Combine(params string[] blobs)
     {
@@ -185,6 +187,12 @@ public sealed class XahauWallet
                 "Signers", $"There are {signers.Count} signers, and the node takes at most {SigningRules.MaxSigners}.");
         }
         whole!["Signers"] = new JsonArray(signers.Values.ToArray());
+        if (whole["TransactionType"]!.GetValue<string>() == "Import"
+            && ImportAnalysis.CombinedSignersProblem(
+                XpopReader.Read(whole["Blob"]!.GetValue<string>()), (JsonArray)whole["Signers"]!) is string problem)
+        {
+            throw BadPart("Signers", problem);
+        }
         return Finish(whole);
     }
 
@@ -381,8 +389,8 @@ public sealed class XahauWallet
     /// For telling a user of a mistake early. <c>NetworkID</c>, <c>Sequence</c>, <c>LastLedgerSequence</c> and <c>Fee</c>, which
     /// autofill fills in, may be missing; what is there is checked. The first problem is reported. That a transaction passes does
     /// not mean that it will succeed. Not covered: what only the ledger knows, such as the balance; whether a key can sign for the
-    /// account; and content that the library does not look at yet, which is the code of a hook, the proof of an <c>Import</c> and
-    /// the document of an <c>AppLoader</c>. The size is checked with room for one signature.
+    /// account; and content that the library does not look at yet, which is the code of a hook and the document of an
+    /// <c>AppLoader</c>; of the proof of an <c>Import</c> the signatures and hashes. The size is checked with room for one signature.
     /// </remarks>
     /// <param name="transaction">The transaction, without a signature.</param>
     /// <param name="network">The network it is for.</param>
@@ -426,8 +434,14 @@ public sealed class XahauWallet
     {
         if (!json.ContainsKey("NetworkID"))
             json["NetworkID"] = (long)network.Id;
+        // Not 0 for an Import: with that number it is a first import, for which the rules refuse more, and whether it is one is
+        // known only when the number is filled in. A ticket takes the place of the number, which then is 0.
         if (!json.ContainsKey("Sequence"))
-            json["Sequence"] = 0L;
+        {
+            // Writes the name where the number of the type was.
+            bool isImport = TransactionShape.SendableType(json).Name == "Import";
+            json["Sequence"] = isImport && !json.ContainsKey("TicketSequence") ? 1L : 0L;
+        }
         if (!json.ContainsKey("Fee"))
             json["Fee"] = "0";
     }
@@ -458,6 +472,7 @@ public sealed class XahauWallet
                 $"The transaction is of another account, and this wallet signs for {Account}. "
                 + $"To sign it as one of several signers, use {nameof(SignFor)}.");
         }
+        RequireSignerOfProof(prepared, signer: null);
 
         string message = SigningRules.Encode(() => XahauBinary.EncodeForSigning(prepared));
         // The bytes are 4 of a prefix and then the fields.
@@ -481,6 +496,7 @@ public sealed class XahauWallet
                 "Account",
                 $"{Account} cannot be one of the signers of its own transaction. Use {nameof(Sign)}.");
         }
+        RequireSignerOfProof(prepared, Account);
 
         string message = SigningRules.Encode(() => XahauBinary.EncodeForMultiSigning(prepared, Account));
         // After the fields there are the 20 bytes of the signer.
@@ -499,6 +515,20 @@ public sealed class XahauWallet
         SigningRules.RequireSize(XahauBinary.Encode(prepared));
         Add(Signature(message));
         return Finish(prepared);
+    }
+
+    /// <summary>
+    /// An <c>Import</c> has to be signed as the transaction in its proof is, so another key is refused before it signs. The rules
+    /// have read the proof already.
+    /// </summary>
+    private void RequireSignerOfProof(JsonObject prepared, string? signer)
+    {
+        if (prepared["TransactionType"]!.GetValue<string>() == "Import"
+            && ImportAnalysis.OuterSignerProblem(XpopReader.Read(prepared["Blob"]!.GetValue<string>()), PublicKey, signer)
+                is string problem)
+        {
+            throw XahauTransactionException.At(XahauRefusalReason.OtherSigner, "Blob", problem);
+        }
     }
 
     /// <summary>

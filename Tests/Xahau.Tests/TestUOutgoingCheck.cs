@@ -458,6 +458,9 @@ namespace Xahau.Tests
             await node.AssertNothingArrivedAsync();
         }
 
+        /// <summary>The account of the second signer of an <c>Import</c>.</summary>
+        private const string ImportSigner = WalletTransactions.Two;
+
         /// <summary>Every type that the wallet signs gets through, with one signature and with several.</summary>
         [TestMethod]
         public void TestUEveryType_IsLetThrough()
@@ -470,7 +473,16 @@ namespace Xahau.Tests
                 OutgoingCheck.Verify(alone, XahauNetwork.Mainnet);
                 OutgoingCheck.Verify(alone.ToLowerInvariant(), XahauNetwork.Mainnet);
 
-                string together = XahauWallet.Combine(second.SignFor(WalletTransactions.Valid(type, Key.DerivedAddress)).Blob).Blob;
+                JsonObject several = WalletTransactions.Valid(type, Key.DerivedAddress);
+                XahauWallet[] signers = { second };
+                // Every signer of the proof of an Import has to sign it, and one signer is refused.
+                if (type == "Import")
+                {
+                    signers = new[] { second, new XahauWallet(LedgerKey.FromSeed(ImportProofs.Seed), XahauNetwork.Mainnet,
+                        ImportSigner) };
+                    several = ImportProofs.ForSigner(several, signers);
+                }
+                string together = XahauWallet.Combine(signers.Select(signer => signer.SignFor(several).Blob).ToArray()).Blob;
                 OutgoingCheck.Verify(together, XahauNetwork.Mainnet);
                 OutgoingCheck.Verify(Decoded(together).ToJsonString(), XahauNetwork.Mainnet);
             }

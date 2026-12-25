@@ -30,10 +30,7 @@ namespace Xahau.Tests
     public class TestURequestClasses
     {
         /// <summary>The types a user can sign that have no class yet. The change that adds one removes the type here.</summary>
-        private const string WithoutClass =
-            """
-            Import
-            """;
+        private const string WithoutClass = "";
 
         /// <summary>The fields of every transaction that the classes do not offer, with the reason.</summary>
         private static readonly Dictionary<string, string> CommonNotOffered = new()
