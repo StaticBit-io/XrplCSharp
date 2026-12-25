@@ -70,8 +70,14 @@ public sealed record AccountSet : XahauTransaction
 
     /// <summary>
     /// How large each entry of the account's hook state can be, in units of 256 bytes, 1 to 16. Every entry then counts that many
-    /// times towards the reserve. While there are entries it can only be raised.
+    /// times towards the reserve.
     /// </summary>
+    /// <remarks>
+    /// <b>Raising it raises the reserve at once</b> for every entry that there is, in all namespaces, and fails when the balance
+    /// does not cover that (<c>tecINSUFFICIENT_RESERVE</c>); entries made later count the same. It can be lowered, to 1 too, only
+    /// while the account has no state entry (<c>tecHAS_HOOK_STATE</c>). Entries are removed by hooks, or by
+    /// <c>SetHook</c> with <c>hsfNSDELETE</c>.
+    /// </remarks>
     public ushort? HookStateScale { get; init; }
 
     /// <summary>

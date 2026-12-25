@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 
 using Xahau.Json;
 using Xahau.Json.Converters;
+using Xahau.Utils;
 
 namespace Xahau.Models.Common;
 
@@ -95,7 +96,7 @@ public enum RemarkFlags : uint
     Immutable = 1,
 }
 
-/// <summary>A named note on a ledger object.</summary>
+/// <summary>A named note on a ledger object, or in a <c>SetRemarks</c> a change of one.</summary>
 public sealed class Remark
 {
     /// <summary>The name, as hex of its bytes.</summary>
@@ -110,6 +111,33 @@ public sealed class Remark
     /// <summary><see cref="Flags"/> by name.</summary>
     [JsonIgnore]
     public RemarkFlags? EntryFlags => (RemarkFlags?)Flags;
+
+    /// <summary><see cref="RemarkName"/> as text; <c>null</c> when it is not valid UTF-8.</summary>
+    [JsonIgnore]
+    public string? NameText => HexText.Decode(RemarkName);
+
+    /// <summary><see cref="RemarkValue"/> as text; <c>null</c> when there is none or it is not valid UTF-8.</summary>
+    [JsonIgnore]
+    public string? ValueText => HexText.Decode(RemarkValue);
+
+    /// <summary>A remark from texts, which are written in UTF-8, for a <c>SetRemarks</c>.</summary>
+    /// <param name="name">The name, 1 to 256 bytes.</param>
+    /// <param name="value">The value, 1 to 256 bytes, or <c>null</c> to remove the remark of this name.</param>
+    /// <param name="isImmutable">
+    /// Whether the remark can never be changed or removed again. A removal cannot have it.
+    /// </param>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">A text has half of a surrogate pair.</exception>
+    public static Remark FromText(string name, string? value, bool isImmutable = false)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return new Remark
+        {
+            RemarkName = HexText.Encode(name),
+            RemarkValue = value is null ? null : HexText.Encode(value),
+            Flags = isImmutable ? (uint)RemarkFlags.Immutable : null,
+        };
+    }
 }
 
 /// <summary>One key of a signer list.</summary>

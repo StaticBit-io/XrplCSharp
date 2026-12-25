@@ -28,7 +28,7 @@ on:
       network:
         description: Network profile (funding + ledger policy)
         type: choice
-        options: [devnet, testnet]
+        options: [devnet, testnet, xahau-testnet]
         default: devnet
       node_url:
         description: WebSocket URL (leave empty for the profile default)
@@ -55,6 +55,7 @@ concurrency:
 
 jobs:
   devnet:
+    if: inputs.network != 'xahau-testnet'
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
@@ -86,4 +87,45 @@ jobs:
       with:
         name: devnet-coverage-${{ inputs.network }}-${{ github.run_id }}
         path: TestResults/devnet-coverage.trx
+        if-no-files-found: ignore
+
+  # What the standalone stand of Xahau cannot show: the reward in XAH needs the reward hook of the
+  # genesis account. The account is new each run and funded by the faucet of the Xahau test network
+  # (POST https://xahau-test.net/accounts). The inputs node_url and filter are not used.
+  xahau-testnet:
+    if: inputs.network == 'xahau-testnet'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+
+    - name: Build
+      run: dotnet build Tests/Xahau.Tests/Xahau.Tests.csproj
+
+    - name: Run against the Xahau test network
+      env:
+        XAHAU_TESTNET: '1'
+      run: >-
+        dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build --verbosity normal
+        --settings test.runsettings
+        --filter "FullyQualifiedName~Xahau.Tests.Integration.TestITestnetReward"
+        --logger "trx;LogFileName=xahau-testnet.trx"
+        --results-directory TestResults
+
+    # A skipped test leaves dotnet test green.
+    - name: Check that the test ran
+      run: grep -q 'outcome="Passed"' TestResults/xahau-testnet.trx
+
+    - name: Upload results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: xahau-testnet-${{ github.run_id }}
+        path: TestResults/xahau-testnet.trx
         if-no-files-found: ignore

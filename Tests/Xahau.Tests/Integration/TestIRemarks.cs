@@ -6,6 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xahau.Client;
 using Xahau.Models.Common;
 using Xahau.Models.Ledger;
+using Xahau.Models.Methods;
 using Xahau.Models.Transactions;
 using Xahau.Utils;
 

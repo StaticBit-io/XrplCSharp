@@ -9,6 +9,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xahau.Client;
 using Xahau.Models.Common;
 using Xahau.Models.Ledger;
+using Xahau.Models.Methods;
 using Xahau.Models.Transactions;
 using Xahau.Utils;
 
@@ -126,7 +127,7 @@ namespace Xahau.Tests.Integration
             AccountRootEntry root = await AccountAsync(client, party);
             long reserve = ReserveBase + ReserveIncrement * root.OwnerCount!.Value;
             Payment empty = new() { Account = party.Address, Destination = RpcStand.Genesis, Amount = XahauAmount.Native(1) };
-            Payment filled = await client.Autofill(empty);
+            Payment filled = await client.Autofill(empty, AutofillOptions.SignedBy(party.Key));
             Assert.IsTrue(filled.Fee!.TryGetDrops(out long fee));
             await SendAsync(
                 client, party, empty with { Amount = XahauAmount.Native(await DropsAsync(client, party) - reserve - fee) });
