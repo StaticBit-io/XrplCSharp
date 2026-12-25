@@ -391,13 +391,25 @@ internal sealed class TransactionShape
         };
     }
 
+    /// <summary>
+    /// The number without an exponent, however many zeros that takes. The codec reads the sign of an exponent by the rules of
+    /// the current culture, and some cultures have another minus sign.
+    /// </summary>
     private static string Number(LedgerNumber number)
     {
         if (number.Mantissa == 0)
             return "0";
         string digits = number.Mantissa.ToString(CultureInfo.InvariantCulture);
-        string exponent = number.Exponent == 0 ? string.Empty : "e" + number.Exponent.ToString(CultureInfo.InvariantCulture);
-        return (number.Negative ? "-" : string.Empty) + digits + exponent;
+        if (number.Exponent >= 0)
+        {
+            digits += new string('0', number.Exponent);
+        }
+        else
+        {
+            digits = digits.PadLeft(1 - number.Exponent, '0');
+            digits = digits.Insert(digits.Length + number.Exponent, ".");
+        }
+        return number.Negative ? "-" + digits : digits;
     }
 
     private JsonNode Issue(JsonNode value, string path)

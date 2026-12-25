@@ -8,6 +8,8 @@ using Xahau.Models.Common;
 using Xahau.Protocol;
 using Xahau.Utils;
 
+using Xrpl.BinaryCodec.Enums;
+
 namespace Xahau.Wallet;
 
 /// <summary>
@@ -86,10 +88,27 @@ internal static class SigningRules
     /// Reads the bytes that are about to be signed and compares them with what was checked. An error in between, here or in
     /// the codec, would otherwise become a valid signature of another transaction.
     /// </summary>
+    /// <remarks>
+    /// The <c>Signature</c> of a channel claim is not among the bytes that are signed (<c>notSigning</c> in
+    /// <c>sfields.macro</c>). A transaction with such a field is compared with all of its bytes as well.
+    /// </remarks>
     /// <param name="transaction">The transaction from <see cref="Check"/>.</param>
     /// <param name="fields">The bytes of its fields in hex, without what signing puts around them.</param>
     /// <exception cref="InvalidOperationException">They are not the same.</exception>
     internal static void RequireSame(JsonObject transaction, string fields)
+    {
+        JsonObject signed = transaction.DeepClone().AsObject();
+        foreach ((string name, _) in transaction)
+        {
+            if (XahauProtocol.Definitions.TryGetField(name, out Field field) && !field.IsSigningField)
+                signed.Remove(name);
+        }
+        Compare(signed, fields);
+        if (signed.Count != transaction.Count)
+            Compare(transaction, XahauBinary.Encode(transaction));
+    }
+
+    private static void Compare(JsonObject transaction, string fields)
     {
         JsonObject? read = XahauBinary.Decode(fields, out string? error);
         if (read is not null)

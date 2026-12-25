@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Client;
+using Xahau.Models.Common;
 using Xahau.Protocol;
 using Xahau.Utils;
 using Xahau.Wallet;
@@ -338,6 +339,39 @@ namespace Xahau.Tests
             Assert.ThrowsExactly<InvalidOperationException>(() => SigningRules.RequireSame(transaction, bytes));
             transaction["Fee"] = "12";
             Assert.ThrowsExactly<InvalidOperationException>(() => SigningRules.RequireSame(transaction, bytes[..^2]));
+        }
+
+        /// <summary>The node does not sign the signature of a claim either, so it is compared on its own.</summary>
+        [TestMethod]
+        public void TestUClaim_TheSignatureInItIsNotAmongTheSignedBytes()
+        {
+            JsonObject claim = Changed("PaymentChannelClaim", "'SigningPubKey':''");
+            JsonObject other = Changed("PaymentChannelClaim", "'SigningPubKey':'','Signature':'30440221'");
+
+            Assert.AreEqual(XahauBinary.EncodeForSigning(claim), XahauBinary.EncodeForSigning(other));
+            claim.Remove("SigningPubKey");
+            other.Remove("SigningPubKey");
+            Assert.AreNotEqual(Wallet.Sign(claim).Hash, Wallet.Sign(other).Hash);
+        }
+
+        /// <summary>The largest and the smallest value, and one with all its digits.</summary>
+        [TestMethod]
+        [DataRow("9999999999999999e80")]
+        [DataRow("1000000000000000e-96")]
+        [DataRow("1234567.890123456")]
+        [DataRow("0.0001")]
+        [DataRow("100")]
+        public void TestUValues_OfTokensAreSignedAsTheyAre(string value)
+        {
+            JsonObject remit = Changed("Remit", "'Amounts':[{'AmountEntry':{'Amount':{'currency':'USD','issuer':'@one','value':'"
+                + value + "'}}}]");
+
+            JsonObject read = XahauBinary.DecodeTransaction(Wallet.Sign(remit).Blob, out _)!;
+
+            JsonObject amount = read["Amounts"]![0]!["AmountEntry"]!["Amount"]!.AsObject();
+            Assert.AreEqual(
+                XahauAmount.Issued("USD", WalletTransactions.One, value),
+                XahauAmount.ReadToken("USD", WalletTransactions.One, amount["value"]!.GetValue<string>()));
         }
 
         [TestMethod]
