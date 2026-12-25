@@ -233,7 +233,7 @@ namespace Xahau.Tests
             XahauTransaction transaction, XahauRefusalReason reason, string path, string? what = null)
         {
             XahauTransactionException found = Assert.ThrowsExactly<XahauTransactionException>(
-                () => XahauWallet.Check(transaction, XahauNetwork.Mainnet), what);
+                () => XahauWallet.Check(transaction, XahauNetwork.Mainnet), what ?? string.Empty);
             Assert.AreEqual(path, found.Path, $"{what} {found.Message}");
             Assert.AreEqual(reason, found.Reason, $"{what} {found.Message}");
         }
