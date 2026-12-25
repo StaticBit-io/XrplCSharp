@@ -534,7 +534,9 @@ namespace Xrpl.Tests.ClientLib
                 CollectionAssert.DoesNotContain(log.Items.ToArray(), "Disconnected/ReconnectExhausted");
             }
 
-            // The budget is whole again.
+            // The budget is whole again once the loop has let go. A close that comes before that, right after the
+            // admission, still counts as a failure of the attempt.
+            await TestUReplacedSocket.WaitUntilAsync(() => Field<long>(connection, "_reconnectLoopGeneration") == 0);
             await next.CloseAsync(1001);
             await (await node.SessionAsync(2)).ReceivedAsync("server_info");
             await connection.Disconnect();
@@ -1266,6 +1268,7 @@ namespace Xrpl.Tests.ClientLib
                 session.Index == 0 ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
             AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
             Observed<string> log = Record(connection);
+            Observed<string> errors = RecordErrors(connection);
             TaskCompletionSource announced = NewGate();
             int closes = 0;
             connection.OnDisconnect += async (_, _) =>
@@ -1296,6 +1299,11 @@ namespace Xrpl.Tests.ClientLib
             Assert.IsInstanceOfType<ConnectionClosedPermanentlyException>(await FailureOf(waiting));
             await log.WaitAsync(entry => entry == "Disconnected/ClosedPermanently");
             Assert.AreEqual("Disconnected/ClosedPermanently", log.Items[^1]);
+
+            // Reported before the announcement above: the close awaits one after the other.
+            CollectionAssert.AreEqual(
+                handlerThrows ? new[] { "disconnectHandlerError:handler" } : Array.Empty<string>(),
+                errors.Items.ToArray());
 
             // The client is not stuck: the next call begins from the start.
             connection.Step = null;
@@ -1589,6 +1597,7 @@ namespace Xrpl.Tests.ClientLib
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession lost = await node.SessionAsync(1);
             await lost.ReceivedAsync("server_info");
+            await AttemptIsOver(connection);
             NodeRequest? question = null;
             connection.OnNextUseOfRequestsIn("RejectRequestsOf", () =>
                 RunElsewhere(async () => question = await (await node.SessionAsync(2)).ReceivedAsync("server_info")));
@@ -1628,31 +1637,23 @@ namespace Xrpl.Tests.ClientLib
                 left.Add(session.SendAsync("left behind", null, CancellationToken.None));
                 return Ask(session, token);
             };
-            TaskCompletionSource busy = NewGate();
-            TaskCompletionSource release = NewGate();
-            connection.OnStream = () =>
-            {
-                busy.TrySetResult();
-                return release.Task;
-            };
             Observed<string> log = Record(connection);
             await Within(connection.Connect(CancellationToken.None));
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession lost = await node.SessionAsync(1);
             await lost.ReceivedAsync("server_info");
-            await lost.SendAsync("{\"type\":\"test\"}");
-            await Within(busy.Task);
+            await AttemptIsOver(connection);
+            connection.OnNextUseOfRequestsIn("RejectRequestsOf", () =>
+                RunElsewhere(() => log.WaitAsync(entry => entry == "Disconnected/Rejected")));
 
             await lost.CloseAsync(1001);
-            await log.WaitAsync(entry => entry == "Disconnected/Rejected");
-            release.SetResult();
 
             Assert.IsInstanceOfType<DisconnectedException>(await FailureOf(left[1]));
             await connection.Disconnect();
         }
 
         /// <summary>
-        /// The close waits for its message queue, and meanwhile the next session is in use. A request that
+        /// The close is about to reject its requests, and meanwhile the next session is in use. A request that
         /// an application has registered itself is bound to no session. It belongs to the one that was there
         /// when it was registered.
         /// </summary>
@@ -1662,20 +1663,14 @@ namespace Xrpl.Tests.ClientLib
             using ScriptedNode node = new ScriptedNode((session, request) =>
                 session.Index != 1 ? session.AnswerAsync(request, RightNetwork) : Task.CompletedTask);
             AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
-            TaskCompletionSource busy = NewGate();
             TaskCompletionSource release = NewGate();
-            connection.OnStream = () =>
-            {
-                busy.TrySetResult();
-                return release.Task;
-            };
             Observed<string> log = Record(connection);
             await Within(connection.Connect(CancellationToken.None));
             await (await node.SessionAsync(0)).CloseAsync(1001);
             NodeSession lost = await node.SessionAsync(1);
             await lost.ReceivedAsync("server_info");
-            await lost.SendAsync("{\"type\":\"test\"}");
-            await Within(busy.Task);
+            await AttemptIsOver(connection);
+            connection.OnNextUseOfRequestsIn("RejectRequestsOf", () => RunElsewhere(() => release.Task));
             RequestManager.XrplRequest older = connection.requestManager.CreateRequest(Command("older"), Timeout.InfiniteTimeSpan);
 
             await lost.CloseAsync(1001);
@@ -1876,6 +1871,339 @@ namespace Xrpl.Tests.ClientLib
             Task<object> SendAsync(long session, string command) => connection.SendOnAsync(
                 session,
                 options => connection.requestManager.Prepare(Command(command), options.RequestTimeout, CancellationToken.None, null));
+        }
+
+        /// <summary>
+        /// The connection for the XRP Ledger: the first message of the node is passed on at once, before the
+        /// client has asked for anything and while the handler of <c>OnConnected</c> is still busy.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUDefault_DispatchesTheFirstFrame()
+        {
+            using ScriptedNode node = new ScriptedNode();
+            Connection connection = new Connection(node.Url, Options());
+            TaskCompletionSource handler = NewGate();
+            connection.OnConnected += () => handler.Task;
+            Observed<string> seen = RecordNodeData(connection);
+            Task connect = connection.Connect(CancellationToken.None);
+            NodeSession session = await node.SessionAsync(0);
+
+            await session.SendAsync(Ledger(1));
+            await session.SendAsync("{\"type\":\"new\",\"warning\":\"load\"}");
+            await session.SendAsync("{\"type\":\"error\",\"error\":\"slowDown\"}");
+            await session.SendAsync("{\"type\":\"cut");
+
+            await seen.WaitAsync(entry => entry.StartsWith("error:badMessage", StringComparison.Ordinal));
+            CollectionAssert.AreEqual(
+                new[] { "ledger:1", "warning:load", "slowDown:" }, seen.Items.Take(3).ToArray(), string.Join(" ", seen.Items));
+            Assert.AreEqual(0, connection.FallbackDispatchedStreamMessages);
+            handler.SetResult();
+            await Within(connect);
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// The connection for the XRP Ledger, after each code a server can close with. The client comes back
+        /// after 1000 as well, as it did in 11.32.1.
+        /// </summary>
+        [TestMethod]
+        [DataRow(1000, true)]
+        [DataRow(1001, true)]
+        [DataRow(1002, false)]
+        [DataRow(1003, false)]
+        [DataRow(1007, false)]
+        [DataRow(1008, true)]
+        [DataRow(1009, true)]
+        [DataRow(1010, false)]
+        [DataRow(1011, true)]
+        [DataRow(1012, true)]
+        [DataRow(1013, true)]
+        [DataRow(4000, true)]
+        public async Task TestUDefault_ReconnectsAfterClose(int code, bool reconnects)
+        {
+            using ScriptedNode node = new ScriptedNode(AnswerAllBut());
+            Connection connection = new Connection(node.Url, Options());
+            Observed<string> log = Record(connection);
+            Observed<int?> codes = new Observed<int?>();
+            connection.OnDisconnect += (closedWith, _) =>
+            {
+                codes.Add(closedWith);
+                return Task.CompletedTask;
+            };
+            await Within(connection.Connect(CancellationToken.None));
+            await log.WaitAsync(entry => entry == "Connected");
+
+            await (await node.SessionAsync(0)).CloseAsync(code);
+
+            await log.WaitAsync(entry => entry == (reconnects ? "RestoringConnection" : "Disconnected/ClosedPermanently"));
+            Console.WriteLine($"{code} arrives as {await codes.WaitAsync(_ => true)}");
+            if (reconnects)
+            {
+                await log.WaitAsync(entry => entry == "Connected", occurrence: 2);
+                await Within(connection.Request(Command("a")));
+                Assert.AreEqual("a", (await node.SessionAsync(1)).Commands);
+            }
+            else
+            {
+                // Longer than any delay before an attempt.
+                await Task.Delay(100);
+                Assert.AreEqual(1, node.Sessions.Items.Count);
+                Assert.IsInstanceOfType<ConnectionClosedPermanentlyException>(await FailureOf(connection.Request(Command("a"))));
+            }
+
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// Before the verdict only the answers to the step's own requests count. What else came is not kept
+        /// for later either.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUFramesBeforeAdmission_AreDropped()
+        {
+            using ScriptedNode node = new ScriptedNode();
+            AdmittingConnection connection = new AdmittingConnection(node.Url, AskWithFence);
+            Observed<string> seen = RecordNodeData(connection);
+            Task connect = connection.Connect(CancellationToken.None);
+            NodeSession session = await node.SessionAsync(0);
+            NodeRequest question = await session.ReceivedAsync("server_info");
+            RequestManager.XrplRequest unbound = connection.requestManager.CreateRequest(Command("own"), Timeout.InfiniteTimeSpan);
+            string[] early =
+            {
+                Ledger(1),
+                "{\"type\":\"new\",\"warning\":\"load\",\"warnings\":[{\"id\":1,\"message\":\"m\"}]}",
+                "{\"type\":\"error\",\"error\":\"slowDown\"}",
+                "{\"type\":\"cut",
+                "{\"id\":\"cut\",\"status\":",
+                "{\"id\":\"unknown\",\"status\":\"success\",\"warning\":\"load\",\"result\":{}}",
+                Encoding.UTF8.GetString(Answer(unbound.Id.ToString(), "{\"early\":true}")),
+            };
+
+            foreach (string frame in early)
+            {
+                await session.SendAsync(frame);
+            }
+
+            // An answer the step waits for counts, and the warning in it is one more thing the node says.
+            await session.SendAsync(
+                $"{{\"id\":\"{question.Id}\",\"status\":\"success\",\"type\":\"response\",\"warning\":\"load\",\"result\":{RightNetwork}}}");
+            NodeRequest fence = await session.ReceivedAsync("fence");
+            foreach (string frame in early)
+            {
+                await session.SendAsync(frame);
+            }
+
+            await session.AnswerAsync(fence);
+            await Within(connect);
+            Assert.IsFalse(unbound.Promise.IsCompleted, "answered by a node that was not admitted");
+
+            // From here on everything is passed on, and nothing from before comes with it.
+            await session.SendAsync(Ledger(2));
+            await session.SendAsync(early[^1]);
+            await Within(unbound.Promise);
+            await seen.WaitAsync(entry => entry == "ledger:2");
+
+            // The bad frames and the warnings are reported on tasks of their own.
+            await Task.Delay(100);
+            CollectionAssert.AreEqual(new[] { "ledger:2" }, seen.Items.ToArray(), string.Join(" ", seen.Items));
+            CollectionAssert.AreEqual(new[] { $"stream:{Ledger(2)}" }, connection.Dispatched.Items.ToArray());
+            Assert.AreEqual(2 * early.Length, connection.IgnoredFrames);
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// A node that talks but does not answer looks silent from outside. The report of the timeout says that
+        /// something came, for this session alone, and not what.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUTimeoutOfTheStep_CountsTheIgnoredFrames()
+        {
+            using ScriptedNode node = new ScriptedNode(async (session, _) =>
+            {
+                for (int i = 0; i < 2 - session.Index; i++)
+                {
+                    await session.SendAsync("{\"type\":\"new\",\"text\":\"secret\"}");
+                }
+            });
+            Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = 1;
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask, options) { AdmissionTimeout = TimeSpan.FromSeconds(1) };
+            Observed<string> messages = new Observed<string>();
+            connection.OnConnectionStatus += info => messages.Add(info.Message);
+
+            Assert.IsInstanceOfType<ReconnectExhaustedException>(await FailureOf(connection.Connect(CancellationToken.None)));
+
+            string[] reports = messages.Items.Where(text => text.Contains("no verdict", StringComparison.Ordinal)).ToArray();
+            Assert.AreEqual(2, reports.Length, string.Join(" | ", messages.Items));
+            StringAssert.Contains(reports[0], "(ignored messages: 2)");
+            StringAssert.Contains(reports[1], "(ignored messages: 1)");
+            Assert.IsFalse(messages.Items.Any(text => text.Contains("secret", StringComparison.Ordinal)));
+        }
+
+        /// <summary>
+        /// A session can end without a verdict, and its socket still delivers while it closes.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUFramesOfASessionThatEndedWithoutVerdict_AreDropped()
+        {
+            TaskCompletionSource lettingGo = NewGate();
+            using ScriptedNode node = new ScriptedNode(AnswerAllBut("server_info")) { LettingGo = lettingGo.Task };
+            using ScriptedNode next = new ScriptedNode((session, request) => session.AnswerAsync(request, RightNetwork));
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
+            Observed<string> seen = RecordNodeData(connection);
+            Task connect = connection.Connect(CancellationToken.None);
+            _ = connect.ContinueWith(task => task.Exception, TaskScheduler.Default);
+            NodeSession session = await node.SessionAsync(0);
+            await session.ReceivedAsync("server_info");
+
+            // An attempt that is overtaken cuts its socket.
+            await AttemptIsOver(connection);
+            await Within(connection.ChangeServer(next.Url));
+            await Within(session.Left.Task);
+            await session.SendAsync("{\"id\":\"cut\",\"status\":");
+            await session.SendAsync(Ledger(1));
+            await TestUReplacedSocket.WaitUntilAsync(() => connection.IgnoredFrames == 2);
+
+            await (await next.SessionAsync(0)).SendAsync(Ledger(2));
+            await seen.WaitAsync(entry => entry == "ledger:2");
+            await Task.Delay(100);
+            CollectionAssert.AreEqual(new[] { "ledger:2" }, seen.Items.ToArray(), string.Join(" ", seen.Items));
+            lettingGo.SetResult();
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// Somebody puts his own socket into the field during the handshake. The one of the client opens too
+        /// late and is asked nothing. The connection for the XRP Ledger passes its messages on; a library that
+        /// admits its sessions must not.
+        /// </summary>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestUFrameOfASocketThatOpenedTooLate(bool admits)
+        {
+            using ScriptedNode node = new ScriptedNode();
+            using ScriptedNode other = new ScriptedNode();
+            TaskCompletionSource reached = NewGate();
+            TaskCompletionSource handshake = NewGate();
+            node.Handshake = _ =>
+            {
+                reached.TrySetResult();
+                return handshake.Task;
+            };
+            int asked = 0;
+            AdmittingConnection? admitting = admits
+                ? new AdmittingConnection(node.Url, (_, _) =>
+                {
+                    asked++;
+                    return new ValueTask<SessionAdmission>(SessionAdmission.Accepted);
+                })
+                : null;
+            Connection connection = admitting ?? new Connection(node.Url, Options());
+            Observed<string> seen = RecordNodeData(connection);
+            using WebSocketClient own = await TestUReplacedSocket.OpenAsync(other.Url);
+            Task connect = connection.Connect(CancellationToken.None);
+            _ = connect.ContinueWith(task => task.Exception, TaskScheduler.Default);
+            await Within(reached.Task);
+            connection.ws = own;
+            handshake.SetResult();
+
+            await (await node.SessionAsync(0)).SendAsync(Ledger(1));
+
+            if (admitting is null)
+            {
+                await seen.WaitAsync(entry => entry == "ledger:1");
+            }
+            else
+            {
+                await TestUReplacedSocket.WaitUntilAsync(() => admitting.IgnoredFrames == 1);
+                Assert.AreEqual(0, asked);
+                Assert.AreEqual(0, seen.Items.Count);
+            }
+
+            await connection.Disconnect();
+        }
+
+        /// <summary>An open socket is not enough, and neither is a socket that is not the client's.</summary>
+        [TestMethod]
+        public async Task TestUIsAdmitted_FollowsTheSession()
+        {
+            using ScriptedNode node = new ScriptedNode();
+            using ScriptedNode other = new ScriptedNode();
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask);
+            Observed<string> log = Record(connection);
+            Observed<bool> atEvents = new Observed<bool>();
+            connection.OnConnected += () => Note();
+            connection.OnDisconnect += (_, _) => Note();
+            Assert.IsFalse(connection.IsAdmitted);
+
+            Task connect = connection.Connect(CancellationToken.None);
+            NodeSession session = await node.SessionAsync(0);
+            NodeRequest question = await session.ReceivedAsync("server_info");
+            Assert.IsTrue(connection.IsConnected());
+            Assert.IsFalse(connection.IsAdmitted, "the node has not answered");
+            await session.AnswerAsync(question, RightNetwork);
+            await Within(connect);
+            Assert.IsTrue(connection.IsAdmitted);
+            await log.WaitAsync(entry => entry == "Connected");
+
+            WebSocketClient original = connection.ws;
+            using (WebSocketClient own = await TestUReplacedSocket.OpenAsync(other.Url))
+            {
+                connection.ws = own;
+                Assert.IsTrue(connection.IsConnected());
+                Assert.IsFalse(connection.IsAdmitted, "nobody has asked that node");
+                connection.ws = original;
+            }
+
+            Assert.IsTrue(connection.IsAdmitted);
+
+            await session.CloseAsync(1001);
+            NodeSession next = await node.SessionAsync(1);
+            question = await next.ReceivedAsync("server_info");
+            Assert.IsFalse(connection.IsAdmitted, "admitted because of the session before");
+            await next.AnswerAsync(question, RightNetwork);
+            await log.WaitAsync(entry => entry == "Connected", occurrence: 2);
+            Assert.IsTrue(connection.IsAdmitted);
+
+            await Within(connection.Disconnect());
+            Assert.IsFalse(connection.IsAdmitted);
+            CollectionAssert.AreEqual(new[] { true, false, true }, atEvents.Items.Take(3).ToArray());
+
+            Task Note()
+            {
+                atEvents.Add(connection.IsAdmitted);
+                return Task.CompletedTask;
+            }
+        }
+
+        /// <summary>
+        /// The node gets the question of the step before the client has begun to read. A close that comes
+        /// that early is handled inside the attempt, and a test that holds it there holds up the next one.
+        /// </summary>
+        private static Task AttemptIsOver(LedgerConnection connection) =>
+            TestUReplacedSocket.WaitUntilAsync(() => Field<SemaphoreSlim>(connection, "_connectLock").CurrentCount == 1);
+
+        private static T Field<T>(LedgerConnection connection, string name) =>
+            (T)typeof(LedgerConnection).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(connection)!;
+
+        private static string Ledger(int index) => $"{{\"type\":\"ledgerClosed\",\"ledger_index\":{index}}}";
+
+        /// <summary>Notes every event that carries what the node has said.</summary>
+        private static Observed<string> RecordNodeData(Connection connection)
+        {
+            Observed<string> seen = new Observed<string>();
+            connection.OnLedgerClosed += ledger => Add($"ledger:{ledger.LedgerIndex}");
+            connection.OnWarning += (warning, _) => Add($"warning:{warning}");
+            connection.OnServerWarning += (_, _) => Add("warnings");
+            connection.OnError += (error, errorMessage, _, _) => Add($"{error}:{errorMessage}");
+            return seen;
+
+            Task Add(string entry)
+            {
+                seen.Add(entry);
+                return Task.CompletedTask;
+            }
         }
 
         private const string RightNetwork = "{\"info\":{\"network_id\":21338}}";
@@ -2093,8 +2421,27 @@ namespace Xrpl.Tests.ClientLib
             /// <summary>Handles the frames of the stream instead of the connection.</summary>
             public Func<Task>? OnStream { get; set; }
 
-            protected override Task CoreDispatchStreamAsync(byte[] frame) =>
-                OnStream is Func<Task> handle ? handle() : base.CoreDispatchStreamAsync(frame);
+            /// <summary>What the base class handed over: <c>stream</c> or <c>warning</c>, and the text.</summary>
+            public Observed<string> Dispatched { get; } = new Observed<string>();
+
+            protected override Task CoreDispatchStreamAsync(byte[] frame)
+            {
+                Dispatched.Add($"stream:{Encoding.UTF8.GetString(frame)}");
+                return OnStream is Func<Task> handle ? handle() : base.CoreDispatchStreamAsync(frame);
+            }
+
+            protected override Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame)
+            {
+                Dispatched.Add($"warning:{Encoding.UTF8.GetString(frame)}");
+                return base.CoreDispatchWarningsAsync(envelope, frame);
+            }
+
+            // The connection for the XRP Ledger has no step and says no.
+            protected override bool CoreIgnoresFramesBeforeAdmission => true;
+
+            public long IgnoredFrames => CoreIgnoredFrames;
+
+            public bool IsAdmitted => CoreIsAdmitted;
 
             // The base class asks for both every time, and in the methods named by the tests outside its
             // lock and right before it uses them.

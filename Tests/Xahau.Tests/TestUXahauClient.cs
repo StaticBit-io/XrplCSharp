@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
@@ -216,6 +217,141 @@ namespace Xahau.Tests
             AssertIsOnlyServerInfo(await node.SessionAsync(2));
             Assert.AreEqual(2, connections.Items.Count);
             Assert.IsFalse(client.IsConnected());
+        }
+
+        /// <summary>
+        /// A normal close (1000) by the server is a lost connection like any other. The client comes back with a delay
+        /// that grows, and gives up after the attempts it is allowed.
+        /// </summary>
+        [TestMethod]
+        [DataRow(1000)]
+        [DataRow(1001)]
+        public async Task TestUServerThatAlwaysCloses_IsLeftAfterTheAttempts(int code)
+        {
+            using ScriptedNode node = new((session, _) => session.CloseAsync(code));
+            TransportOptions options = Quick();
+            options.ReconnectBaseDelay = TimeSpan.FromMilliseconds(20);
+            options.ReconnectMaxDelay = TimeSpan.FromSeconds(10);
+            options.MaxReconnectAttempts = 3;
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, options);
+            Observed<(int Attempt, double Delay)> waits = new();
+            Observed<ConnectionStopReason> stops = new();
+            client.OnConnectionStatus += info =>
+            {
+                if (info.Reconnect is { RemainingDelay.Ticks: > 0 } next)
+                    waits.Add((next.CurrentAttempt, next.RemainingDelay.TotalMilliseconds));
+                if (info.StopReason != ConnectionStopReason.None)
+                    stops.Add(info.StopReason);
+            };
+
+            await Assert.ThrowsExactlyAsync<ReconnectExhaustedException>(() => Within(client.Connect()));
+
+            Assert.AreEqual(ConnectionStopReason.ReconnectExhausted, await stops.WaitAsync(_ => true));
+            await Task.Delay(100);
+            Assert.AreEqual(4, node.Sessions.Items.Count);
+            foreach (NodeSession session in node.Sessions.Items)
+                AssertIsOnlyServerInfo(session);
+
+            // Twice the base, doubled each time, with a quarter up or down.
+            foreach ((int attempt, double least) in new[] { (1, 30d), (2, 60d), (3, 120d) })
+                Assert.IsTrue(waits.Items.Any(wait => wait.Attempt == attempt && wait.Delay >= least), string.Join(" ", waits.Items));
+        }
+
+        [TestMethod]
+        [DataRow(1000)]
+        [DataRow(1001)]
+        public async Task TestUCloseByTheServer_IsFollowedByAReconnect(int code)
+        {
+            using ScriptedNode node = Node(TestnetInfo);
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            Observed<int> connections = new();
+            client.OnConnected += () =>
+            {
+                connections.Add(connections.Items.Count);
+                return Task.CompletedTask;
+            };
+            await Within(client.Connect());
+
+            await (await node.SessionAsync(0)).CloseAsync(code);
+            await connections.WaitAsync(_ => true, occurrence: 2);
+            await Within(client.Request<JsonElement>("fee"));
+
+            Assert.AreEqual("server_info,fee", (await node.SessionAsync(1)).Commands);
+        }
+
+        /// <summary>The server answers the client's own close with 1000. That is no reason to come back.</summary>
+        [TestMethod]
+        [DataRow("disconnect")]
+        [DataRow("dispose")]
+        [DataRow("change server")]
+        public async Task TestUOwnClose_IsNeverFollowedByAReconnect(string way)
+        {
+            TaskCompletionSource lettingGo = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            using ScriptedNode node = Node(TestnetInfo);
+            node.LettingGo = lettingGo.Task;
+            using ScriptedNode other = Node(TestnetInfo);
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            await Within(client.Connect());
+            NodeSession session = await node.SessionAsync(0);
+
+            Task ending = way switch
+            {
+                "disconnect" => client.DisconnectAndWaitAsync(Observed<int>.Limit),
+                "dispose" => client.DisposeAsync().AsTask(),
+                _ => client.ChangeServer(other.Url),
+            };
+            await Within(session.Left.Task);
+            try
+            {
+                await session.CloseAsync(1000);
+            }
+            catch (IOException)
+            {
+                // The client has cut the connection already and never sees this close.
+            }
+
+            lettingGo.SetResult();
+            await Within(ending);
+
+            // Longer than the longest delay before an attempt.
+            await Task.Delay(200);
+            Assert.AreEqual(1, node.Sessions.Items.Count);
+            Assert.AreEqual(way == "change server" ? 1 : 0, other.Sessions.Items.Count);
+            Assert.AreEqual(way == "change server", client.IsConnected());
+        }
+
+        /// <summary>What a node says before it has proved its network raises no event, and is not kept for later.</summary>
+        [TestMethod]
+        public async Task TestUMessagesBeforeTheAnswer_AreDropped()
+        {
+            const string notice = "{\"type\":\"error\",\"error\":\"early\",\"warning\":\"early\"}";
+            using ScriptedNode node = new((session, request) =>
+                request.Command == "server_info" ? Task.CompletedTask : session.AnswerAsync(request));
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            Observed<string> seen = new();
+            client.OnError += (error, code, _, _) => Add($"{error}|{code}");
+            client.OnWarning += (warning, _) => Add(warning);
+            Task connecting = client.Connect();
+            NodeSession session = await node.SessionAsync(0);
+            NodeRequest question = await session.ReceivedAsync("server_info");
+
+            await session.SendAsync(notice);
+            await session.SendAsync("{\"type\":\"cut");
+            await session.SendAsync("{\"id\":\"cut\",\"status\":");
+            await session.SendAsync($"{{\"id\":\"{question.Id}\",\"status\":\"success\",\"warning\":\"early\",\"result\":{TestnetInfo}}}");
+            await Within(connecting);
+            await session.SendAsync("{\"type\":\"error\",\"error\":\"late\"}");
+
+            await seen.WaitAsync(entry => entry.StartsWith("late", StringComparison.Ordinal));
+            // A warning and an answer that cannot be read are reported on tasks of their own.
+            await Task.Delay(100);
+            Assert.AreEqual(1, seen.Items.Count, string.Join(" ", seen.Items));
+
+            Task Add(string entry)
+            {
+                seen.Add(entry);
+                return Task.CompletedTask;
+            }
         }
 
         [TestMethod]
