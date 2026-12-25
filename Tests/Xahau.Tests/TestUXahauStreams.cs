@@ -250,6 +250,7 @@ namespace Xahau.Tests
 
             Assert.AreEqual(false, answer.FullReply);
             Assert.AreEqual("internal", updates.Items[1].Error);
+            StringAssert.Contains(updates.Items[1].Raw.ToString(), "\"error_code\":73");
             foreach (XahauPathFindUpdate update in updates.Items)
                 Assert.AreEqual(answer.Id!.Value.GetString(), update.Id!.Value.GetString());
             Assert.AreEqual(0, errors.Items.Count, string.Join("\n", errors.Items));
@@ -503,6 +504,27 @@ namespace Xahau.Tests
             request.Accounts = new[] { XrplAddressCodec.ClassicAddressToXAddress(Account, 7, isTest: true) };
             await Assert.ThrowsExactlyAsync<ArgumentException>(() => Within(client.Request<JsonElement>(request)));
         }
+
+        /// <summary>The class of an answer that comes through the stream too.</summary>
+        [TestMethod]
+        public async Task TestUBookChanges_KeepTheirMessage()
+        {
+            using ScriptedNode node = Node();
+            using XahauClient client = Client(node);
+            Observed<BookChangesResponse> changes = new();
+            client.OnBookChanges += Adding(changes);
+            await Within(client.Connect());
+
+            await (await node.SessionAsync(0)).SendAsync(Text("book_changes"));
+
+            Assert.AreEqual(Text("book_changes"), (await changes.WaitAsync(_ => true)).Raw.ToString());
+            Assert.IsTrue(Read<BookChangesResponse>(Text("book_changes")).Raw.IsEmpty);
+        }
+
+        /// <summary>One side alone gives the opposite direction, so nobody gets it without asking.</summary>
+        [TestMethod]
+        public void TestUBook_MeansBothSides()
+            => Assert.AreEqual("{\"both\":true}", JsonSerializer.Serialize(new XahauBook(), XahauJsonOptions.Default));
 
         [TestMethod]
         public void TestUSnapshot_HasTheOffersOfBothSides()

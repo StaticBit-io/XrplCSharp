@@ -222,11 +222,18 @@ public class XahauClient : IXahauClient
         OpenAsync(() => _connection.Connect(cancellationToken));
 
     /// <inheritdoc/>
-    public Task Disconnect() => _connection.Disconnect();
+    public Task Disconnect()
+    {
+        _connection.MarkClosed();
+        return _connection.Disconnect();
+    }
 
     /// <inheritdoc/>
-    public Task DisconnectAndWaitAsync(TimeSpan timeout, CancellationToken cancellationToken = default) =>
-        _connection.DisconnectAndWaitAsync(timeout, cancellationToken);
+    public Task DisconnectAndWaitAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        _connection.MarkClosed();
+        return _connection.DisconnectAndWaitAsync(timeout, cancellationToken);
+    }
 
     /// <inheritdoc/>
     public async Task ChangeServer(string server, CancellationToken cancellationToken = default)
@@ -276,14 +283,14 @@ public class XahauClient : IXahauClient
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            _ = _connection.Disconnect();
+            _ = Disconnect();
     }
 
     /// <summary>Closes the connection and waits until the socket is closed, for 5 seconds at most.</summary>
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            await _connection.DisconnectAndWaitAsync(CloseLimit).ConfigureAwait(false);
+            await DisconnectAndWaitAsync(CloseLimit).ConfigureAwait(false);
     }
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
@@ -311,8 +318,12 @@ public class XahauClient : IXahauClient
         OnError? handler = OnError;
         return handler is null
             ? Task.CompletedTask
-            : handler(error, errorMessage, message, data is string text ? Secrets.Mask(text) : data);
+            : handler(error, errorMessage, MaskQuoted(message), data is string text ? Secrets.Mask(text) : data);
     }
+
+    // The text of an exception can quote a message of the node. A plain sentence stays, whatever words it has.
+    private static string MaskQuoted(string message) =>
+        message is not null && message.Contains('{', StringComparison.Ordinal) ? Secrets.Mask(message) : message!;
 
     private static void CheckServer(string server)
     {

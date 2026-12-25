@@ -49,9 +49,15 @@ public abstract class TransactionStreamBase : XahauStreamMessage
 /// <summary>A transaction in a validated ledger. It is final.</summary>
 /// <remarks>
 /// <para>
-/// <b>Final does not mean successful.</b> A transaction that failed with a <c>tec</c> code is here too.
-/// <see cref="XahauTransactionResponse.DeliveredAmount"/> of <see cref="TransactionStreamBase.Transaction"/> is what a
-/// payment delivered, and <c>null</c> when it failed; the amount in the transaction can be larger.
+/// <b>Final does not mean successful.</b> A transaction that failed with a <c>tec</c> code is here too;
+/// <see cref="TransactionStreamBase.EngineResult"/> is <c>tesSUCCESS</c> only for one that succeeded.
+/// </para>
+/// <para>
+/// What a payment delivered is <see cref="XahauTransactionResponse.DeliveredAmount"/> of
+/// <see cref="TransactionStreamBase.Transaction"/>; the amount in the transaction can be larger. It is <c>null</c> when the
+/// payment failed, and also when the metadata is missing or could not be read. It can be
+/// <see cref="Xahau.Models.Common.XahauDeliveredAmount.Unavailable"/>. After a success without a known amount, ask with
+/// <c>tx</c>.
 /// </para>
 /// <para>
 /// The same transaction can arrive more than once: for subscriptions that overlap, and after a reconnect together with
@@ -74,13 +80,17 @@ public sealed class TransactionStream : TransactionStreamBase
 }
 
 /// <summary>
-/// A transaction that the node has applied to its open ledger, or could not apply yet. <b>Nothing in it is final.</b>
+/// A transaction that the node has applied to its open ledger. <b>Nothing in it is final.</b>
 /// </summary>
 /// <remarks>
 /// <para>
 /// It can fail, change its result or never enter a ledger, also when <see cref="TransactionStreamBase.EngineResult"/> is
 /// <c>tesSUCCESS</c>. Do not credit a payment on it: wait for the <see cref="TransactionStream"/> with the same hash. There
 /// is no metadata, and <see cref="XahauTransactionResponse.DeliveredAmount"/> is <c>null</c>.
+/// </para>
+/// <para>
+/// A message that does not say whether its transaction is validated comes as this too, and is also reported through
+/// <c>OnError</c> with the code <c>badMessage</c>.
 /// </para>
 /// <para>
 /// The node can send the same one several times, and none for a transaction that a hook emitted: that one comes only when it
@@ -105,12 +115,16 @@ internal static class TransactionStreamReader
     /// Reads a message. Only <c>"validated":true</c> makes a <see cref="TransactionStream"/>; whatever does not say that is
     /// proposed.
     /// </summary>
-    internal static TransactionStreamBase Read(byte[] frame)
+    /// <param name="frame">The message.</param>
+    /// <param name="saysWhich">Whether <c>validated</c> is there and is <c>true</c> or <c>false</c>.</param>
+    internal static TransactionStreamBase Read(byte[] frame, out bool saysWhich)
     {
         Utf8JsonReader reader = new(frame);
         JsonElement message = JsonElement.ParseValue(ref reader);
         XahauRawJson raw = XahauRawJson.Own(frame);
-        if (message.TryGetProperty("validated", out JsonElement validated) && validated.ValueKind == JsonValueKind.True)
+        bool? validated = Flag(message, "validated");
+        saysWhich = validated is not null;
+        if (validated == true)
         {
             XahauTransactionResponse final = TransactionReader.Default.Read(message, XahauJsonOptions.Default);
             return new TransactionStream

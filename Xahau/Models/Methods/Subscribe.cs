@@ -49,8 +49,15 @@ public static class XahauStreams
 
 /// <summary>An order book to subscribe to.</summary>
 /// <remarks>
-/// A subscriber gets the successful transactions that create, change or remove an offer of the book, through
+/// <para>
+/// A subscriber gets the successful transactions that create, change or remove an offer, through
 /// <see cref="IXahauClient.OnTransaction"/>.
+/// </para>
+/// <para>
+/// <b>Leave <see cref="Both"/> at <c>true</c>.</b> For one side alone the node sends the offers of the <b>opposite</b>
+/// direction, those that ask for <see cref="TakerGets"/> and give <see cref="TakerPays"/>, while
+/// <see cref="Snapshot"/> gives the offers of the direction that was named.
+/// </para>
 /// </remarks>
 public sealed class XahauBook
 {
@@ -71,11 +78,12 @@ public sealed class XahauBook
     public bool? Snapshot { get; set; }
 
     /// <summary>
-    /// Whether the book of the opposite direction is meant too. To end such a subscription, give it again: otherwise that
-    /// side goes on.
+    /// Whether both directions are meant, <c>true</c> by default; the node itself takes one side when nothing is said. With
+    /// <c>false</c> or <c>null</c> the messages are about the opposite direction, not the one of <see cref="TakerPays"/>
+    /// and <see cref="TakerGets"/>. Give the same value to end the subscription.
     /// </summary>
     [JsonPropertyName("both")]
-    public bool? Both { get; set; }
+    public bool? Both { get; set; } = true;
 }
 
 /// <summary>What <see cref="SubscribeRequest"/> and <see cref="UnsubscribeRequest"/> share.</summary>

@@ -48,15 +48,24 @@ namespace Xahau.Client;
 /// <b>Events can be missing.</b> The client does not subscribe again by itself; do it in <see cref="OnConnected"/>, which
 /// comes after each admission. The node does not repeat what happened while there was no connection, and messages that were
 /// still waiting for a handler when the connection ended are discarded. While handlers are slow, messages wait in a queue of
-/// <see cref="TransportOptions.StreamMessageQueueCapacity"/> places; when it is full, the oldest is <b>discarded</b> without
-/// an event, and only <see cref="DroppedStreamMessages"/> tells. So keep handlers short and look at that number.
+/// <see cref="TransportOptions.StreamMessageQueueCapacity"/> places; when it is full, the oldest is <b>discarded</b>.
+/// <see cref="OnError"/> tells with the code <c>streamMessagesDropped</c> and their number as data, before the next message
+/// is handled, so not as long as a handler does not return; <see cref="DroppedStreamMessages"/> tells at any time. A node
+/// that falls more than 100 ledgers behind leaves out what it missed, transactions too: subscribe to the stream
+/// <c>ledger</c> as well, and take an index that is not the next one for a gap.
 /// </para>
 /// <para>
 /// <b>To fill a gap</b> for an account: first subscribe, then read <c>account_tx</c>
 /// (<see cref="AccountTransactionsRequest"/>) from the last ledger of which you have seen anything, that ledger
 /// <b>included</b>, because the connection can have ended in the middle of it. Handle each transaction once, by its hash:
-/// some arrive both ways. The node may lag behind the one before, so if it does not know that ledger yet, ask again. When
-/// <see cref="DroppedStreamMessages"/> has grown, the gap is in the middle: read from the last ledger seen before it grew.
+/// some arrive both ways. The node may lag behind the one before, so if it does not know that ledger yet, ask again. After
+/// <c>streamMessagesDropped</c>, read from the last ledger seen before that report.
+/// </para>
+/// <para>
+/// <b>A handler can close the client or change the server.</b> After <see cref="Disconnect"/> or <c>Dispose</c> the handlers
+/// that have not begun are not called any more, not even for the same message. After <see cref="ChangeServer(string, CancellationToken)"/>
+/// they still get that message, and none of those that were waiting. Inside a handler these calls can take 2 seconds
+/// longer, because the client waits that long for the handler to return.
 /// </para>
 /// <para>Every type a member needs can be created in a test.</para>
 /// </remarks>
@@ -73,7 +82,7 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
 
     /// <summary>
     /// How many stream messages were discarded because handlers were too slow for them, the oldest first. When it has
-    /// grown, events are missing. It counts over all connections of the client.
+    /// grown, events are missing; <see cref="OnError"/> tells too. It counts over all connections of the client.
     /// </summary>
     long DroppedStreamMessages { get; }
 
@@ -90,8 +99,8 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     long FallbackDispatchedStreamMessages { get; }
 
     /// <summary>
-    /// An error that belongs to no request: from the node or a gateway in front of it, a message that cannot be read, or
-    /// what a handler has thrown. The text of a message from the node has its secrets masked.
+    /// An error that belongs to no request: from the node or a gateway in front of it, a message that cannot be read,
+    /// what a handler has thrown, or messages that were discarded. The text of a message from the node has its secrets masked.
     /// </summary>
     event OnError? OnError;
 

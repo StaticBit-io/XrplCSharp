@@ -5,7 +5,9 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 using Xahau.Client;
+using Xahau.Json;
 using Xahau.Models.Common;
+using Xahau.Models.Subscriptions;
 
 namespace Xahau.Models.Methods;
 
@@ -287,8 +289,14 @@ public sealed class PathFindResponse : XahauPathSearchResult
 /// When the search cannot go on, such as after the sender's account is deleted, the message has <see cref="Error"/> in
 /// place of a result, and no <see cref="XahauPathSearchResult.Id"/>.
 /// </remarks>
-public sealed class XahauPathFindUpdate : XahauPathSearchResult
+public sealed class XahauPathFindUpdate : XahauPathSearchResult, IStreamMessage
 {
+    /// <summary>The whole message as it came. Empty for one made in a test.</summary>
+    [JsonIgnore]
+    public XahauRawJson Raw { get; internal set; }
+
+    void IStreamMessage.Keep(XahauRawJson raw) => Raw = raw;
+
     /// <summary><c>path_find</c>.</summary>
     [JsonPropertyName("type")]
     public string? Type { get; init; }
