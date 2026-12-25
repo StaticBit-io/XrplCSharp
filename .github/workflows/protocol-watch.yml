@@ -196,119 +196,8 @@ jobs:
             # The baseline is the commit of the pinned release, read from this file.
             baseline_file: Xahau/Protocol/source.json
             follow_up: 'definitions, tables and `transactions.json` (`Tools/XahauProtocol`), the signing and admission rules (`Xahau/Wallet`), autofill, fees and the outcome of a submission (`Xahau/Client`), Import, manifests, hooks and rewards, and RPC methods (`.ci-config/xahau-rpc-methods-ignore.txt`). A file that was moved has to be replaced in this list.'
-            # The paths of the pinned release, and of dev where a file has moved there.
-            watch: |
-              include/xrpl/protocol/detail/features.macro
-              include/xrpl/protocol/detail/ledger_entries.macro
-              include/xrpl/protocol/detail/sfields.macro
-              include/xrpl/protocol/detail/transactions.macro
-              include/xrpl/protocol/TxFlags.h
-              include/xrpl/protocol/LedgerFormats.h
-              include/xrpl/protocol/TER.h
-              include/xrpl/protocol/Protocol.h
-              include/xrpl/protocol/HashPrefix.h
-              include/xrpl/protocol/PayChan.h
-              include/xrpl/protocol/Import.h
-              include/xrpl/protocol/STTx.h
-              include/xrpl/protocol/JSONTxSignatures.h
-              include/xrpl/protocol/Asset.h
-              include/xrpl/protocol/Quality.h
-              include/xrpl/protocol/UintTypes.h
-              include/xrpl/protocol/ApiVersion.h
-              include/xrpl/hook/Enum.h
-              include/xrpl/hook/Guard.h
-              include/xrpl/hook/Misc.h
-              hook/genesis/reward.c
-              src/libxrpl/protocol/TxFormats.cpp
-              src/libxrpl/protocol/LedgerFormats.cpp
-              src/libxrpl/protocol/InnerObjectFormats.cpp
-              src/libxrpl/protocol/Indexes.cpp
-              src/libxrpl/protocol/STTx.cpp
-              src/libxrpl/protocol/STObject.cpp
-              src/libxrpl/protocol/STAmount.cpp
-              src/libxrpl/protocol/STPathSet.cpp
-              src/libxrpl/protocol/Issue.cpp
-              src/libxrpl/protocol/PublicKey.cpp
-              src/libxrpl/protocol/Sign.cpp
-              src/libxrpl/basics/StringUtilities.cpp
-              src/libxrpl/basics/UTF8.cpp
-              src/libxrpl/basics/base64.cpp
-              src/libxrpl/json/json_reader.cpp
-              src/xrpld/app/tx/detail/Transactor.cpp
-              src/xrpld/app/tx/detail/apply.cpp
-              src/xrpld/app/tx/detail/applySteps.cpp
-              src/xrpld/app/tx/detail/CancelCheck.cpp
-              src/xrpld/app/tx/detail/CancelOffer.cpp
-              src/xrpld/app/tx/detail/CashCheck.cpp
-              src/xrpld/app/tx/detail/ClaimReward.cpp
-              src/xrpld/app/tx/detail/Clawback.cpp
-              src/xrpld/app/tx/detail/CreateCheck.cpp
-              src/xrpld/app/tx/detail/CreateOffer.cpp
-              src/xrpld/app/tx/detail/CreateTicket.cpp
-              src/xrpld/app/tx/detail/CronSet.cpp
-              src/xrpld/app/tx/detail/DeleteAccount.cpp
-              src/xrpld/app/tx/detail/DeleteOracle.cpp
-              src/xrpld/app/tx/detail/DepositPreauth.cpp
-              src/xrpld/app/tx/detail/Escrow.cpp
-              src/xrpld/app/tx/detail/Import.cpp
-              src/xrpld/app/tx/detail/Import.h
-              src/xrpld/app/tx/detail/Invoke.cpp
-              src/xrpld/app/tx/detail/PayChan.cpp
-              src/xrpld/app/tx/detail/Payment.cpp
-              src/xrpld/app/tx/detail/Payment.h
-              src/xrpld/app/tx/detail/Remit.cpp
-              src/xrpld/app/tx/detail/SetAccount.cpp
-              src/xrpld/app/tx/detail/SetHook.cpp
-              src/xrpld/app/tx/detail/SetManifest.cpp
-              src/xrpld/app/tx/detail/SetOracle.cpp
-              src/xrpld/app/tx/detail/SetRegularKey.cpp
-              src/xrpld/app/tx/detail/SetRemarks.cpp
-              src/xrpld/app/tx/detail/SetSignerList.cpp
-              src/xrpld/app/tx/detail/SetTrust.cpp
-              src/xrpld/app/tx/detail/SignerEntries.cpp
-              src/xrpld/app/tx/detail/URIToken.cpp
-              src/xrpld/app/hook/detail/applyHook.cpp
-              src/xrpld/app/misc/CredentialHelpers.cpp
-              src/xrpld/app/misc/NetworkOPs.cpp
-              src/xrpld/app/misc/Manifest.h
-              src/xrpld/app/misc/detail/Manifest.cpp
-              src/xrpld/app/misc/TxQ.h
-              src/xrpld/app/misc/detail/TxQ.cpp
-              src/xrpld/app/misc/SHAMapStoreImp.h
-              src/xrpld/core/Config.h
-              src/xrpld/app/ledger/detail/LedgerToJson.cpp
-              src/xrpld/app/ledger/detail/TransactionMaster.cpp
-              src/xrpld/app/rdb/backend/detail/Node.cpp
-              src/xrpld/app/paths/PathRequest.cpp
-              src/xrpld/app/paths/detail/BookStep.cpp
-              src/xrpld/app/paths/detail/DirectStep.cpp
-              src/xrpld/app/paths/detail/PaySteps.cpp
-              src/xrpld/conditions/detail/Condition.cpp
-              src/xrpld/conditions/detail/Fulfillment.cpp
-              src/xrpld/conditions/detail/PreimageSha256.h
-              src/xrpld/conditions/detail/utils.h
-              src/xrpld/rpc/BookChanges.h
-              src/xrpld/rpc/detail/DeliveredAmount.cpp
-              src/xrpld/rpc/detail/Handler.cpp
-              src/xrpld/rpc/detail/Handler.h
-              src/xrpld/rpc/detail/RPCHandler.cpp
-              src/xrpld/rpc/detail/ServerHandler.cpp
-              src/xrpld/rpc/detail/TransactionSign.cpp
-              src/xrpld/rpc/handlers/Handlers.h
-              src/xrpld/rpc/handlers/AccountInfo.cpp
-              src/xrpld/rpc/handlers/AccountNamespace.cpp
-              src/xrpld/rpc/handlers/AccountObjects.cpp
-              src/xrpld/rpc/handlers/AccountTx.cpp
-              src/xrpld/rpc/handlers/Feature1.cpp
-              src/xrpld/rpc/handlers/Fee1.cpp
-              src/xrpld/rpc/handlers/PayChanClaim.cpp
-              src/xrpld/rpc/handlers/ServerDefinitions.cpp
-              src/xrpld/rpc/handlers/Submit.cpp
-              src/xrpld/rpc/handlers/TransactionEntry.cpp
-              src/xrpld/rpc/handlers/Tx.cpp
-              src/xrpld/rpc/handlers/ValidationCreate.cpp
-              src/xrpld/rpc/handlers/WalletPropose.cpp
-              src/xrpld/app/misc/ImportHelpers.h
+            # The list is a file: check-watched-sources.sh and xahau-release-watch.sh read it too.
+            watch_file: .ci-config/xahau-watched-sources.txt
     steps:
       - uses: actions/checkout@v4
         if: matrix.baseline_file
@@ -326,12 +215,21 @@ jobs:
           WHAT: ${{ matrix.what }}
           BASELINE_REF: ${{ matrix.baseline_ref }}
           BASELINE_FILE: ${{ matrix.baseline_file }}
+          WATCH_FILE: ${{ matrix.watch_file }}
           FOLLOW_UP: ${{ matrix.follow_up }}
           UPSTREAM: ${{ matrix.upstream || env.UPSTREAM }}
           UPSTREAM_REF: ${{ matrix.upstream_ref || env.UPSTREAM_REF }}
           CHANGED_FILE: ${{ matrix.upstream == 'Xahau/xahaud' && inputs.xahaud_changed_file || '' }}
         run: |
           set -euo pipefail
+
+          if [ -n "$WATCH_FILE" ]; then
+            WATCH=$(sed -E 's/\r$//; /^[[:space:]]*(#|$)/d' "$WATCH_FILE")
+            if [ -z "$WATCH" ]; then
+              echo "::error::no paths in $WATCH_FILE"
+              exit 1
+            fi
+          fi
 
           # Resolve the upstream head first, then pin the contents lookups to it
           # so the recorded shas and the diff links refer to the same commit
@@ -747,11 +645,15 @@ jobs:
         run: |
           set -euo pipefail
           findings=$(grep -E '^(MISSING|STALE) ' /tmp/rpc-methods.txt 2>/dev/null || true)
+          # The marker is of the findings alone, so the same ones are not posted every week. A run
+          # that failed before the comparison has none: its marker holds the month, so a watch
+          # that stays broken says so again.
+          seed=$findings
           if [ -z "$findings" ]; then
             findings="The run failed before the methods were compared."
+            seed="$findings $(date -u +%Y-%m)"
           fi
-          # The marker is of the findings alone, so the same ones are not posted every week.
-          marker="<!-- xahau-rpc-methods:$(printf '%s' "$findings" | sha256sum | cut -c1-16) -->"
+          marker="<!-- xahau-rpc-methods:$(printf '%s' "$seed" | sha256sum | cut -c1-16) -->"
           comment=$(printf '%s\nRPC methods of `Xahau/xahaud` `%s` against the library Xahau:\n\n```\n%s\n```\n\n[Run](%s)\n' "$marker" "$XAHAUD_REF" "$findings" "$RUN_URL")
 
           if [ "$DRY_RUN" = "true" ]; then
