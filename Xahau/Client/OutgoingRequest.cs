@@ -1,6 +1,8 @@
 using System;
 using System.Text.Json.Nodes;
 
+using Xahau.Utils;
+
 using Xrpl.AddressCodec;
 
 namespace Xahau.Client;
@@ -27,7 +29,52 @@ internal static class OutgoingRequest
         }
 
         CheckAddresses(request, network);
+        if (command == "simulate")
+            CheckUnsigned(request);
         return command;
+    }
+
+    /// <summary>
+    /// Refuses a <c>simulate</c> with a signed transaction or a secret, whoever wrote it. The node refuses them too, but
+    /// by then they have been sent.
+    /// </summary>
+    private static void CheckUnsigned(JsonObject request)
+    {
+        CheckUnsignedMembers(request);
+        if (!request.TryGetPropertyValue("tx_blob", out JsonNode? blob) || blob is null)
+            return;
+        JsonObject fields = blob is JsonValue value && value.TryGetValue(out string? hex)
+                && XahauBinary.Decode(hex, out _) is JsonObject decoded
+            ? decoded
+            : throw new ArgumentException(
+                "The bytes in 'tx_blob' cannot be decoded, so it cannot be told that they hold no signature.",
+                "request");
+        CheckUnsignedMembers(fields);
+    }
+
+    private static void CheckUnsignedMembers(JsonNode? node)
+    {
+        if (node is JsonArray elements)
+        {
+            foreach (JsonNode? element in elements)
+                CheckUnsignedMembers(element);
+        }
+        if (node is not JsonObject members)
+            return;
+        foreach ((string name, JsonNode? member) in members)
+        {
+            // Without the value: the message ends up in logs.
+            if (Secrets.IsName(name))
+                throw new ArgumentException($"'{name}' must not be sent with 'simulate'.", "request");
+            if (name == "TxnSignature"
+                && !(member is JsonValue signature && signature.TryGetValue(out string? text) && text.Length == 0))
+            {
+                throw new ArgumentException(
+                    "'simulate' takes a transaction without a signature; a signed one can be submitted by anyone who sees it.",
+                    "request");
+            }
+            CheckUnsignedMembers(member);
+        }
     }
 
     /// <summary>

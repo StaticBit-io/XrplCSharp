@@ -51,6 +51,11 @@ public abstract class XahauPagedRequest<TResponse> : XahauLedgerRequest
         Ledger ??= XahauLedgerSpecifier.Validated;
     }
 
+    /// <summary>Throws for a page after which the walk would end without having read everything.</summary>
+    internal virtual void Check(TResponse page)
+    {
+    }
+
     /// <summary>Makes the following requests read the ledger of the first page.</summary>
     internal virtual void Pin(TResponse first)
     {
@@ -112,6 +117,7 @@ public static class XahauPaging
             XahauResponse<TResponse> response =
                 await client.Request<TResponse>(next, cancellationToken).ConfigureAwait(false);
             TResponse page = response.Result;
+            next.Check(page);
             yield return response;
 
             if (page.Marker is not JsonElement { ValueKind: not JsonValueKind.Null } marker)
