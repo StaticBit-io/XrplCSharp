@@ -1,9 +1,11 @@
 using System;
-using System.Text.Json.Nodes;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Xahau.Client;
+using Xahau.Hooks;
+using Xahau.Models.Transactions;
 using Xahau.Wallet;
 
 using Xrpl.Core;
@@ -32,21 +34,14 @@ internal static class HookInstaller
             Console.WriteLine("Nothing was sent.");
             return 2;
         }
-        JsonObject setHook = new()
+        // Every type, so that nothing gets past the hook, but SetHook, so that it can be removed.
+        XahauTransactionType[] guarded = Enum.GetValues<XahauTransactionType>()
+            .Where(type => type is not (XahauTransactionType.Unknown or XahauTransactionType.SetHook))
+            .ToArray();
+        SetHook setHook = new()
         {
-            ["TransactionType"] = "SetHook",
-            ["Account"] = wallet.Account,
-            ["Hooks"] = new JsonArray(new JsonObject
-            {
-                ["Hook"] = new JsonObject
-                {
-                    ["CreateCode"] = Convert.ToHexString(code),
-                    // A bit that is 0 means "runs", except the one of SetHook, where it means "does not run".
-                    ["HookOn"] = new string('0', 64),
-                    ["HookNamespace"] = Namespace,
-                    ["HookApiVersion"] = 0,
-                },
-            }),
+            Account = wallet.Account,
+            Hooks = [HookOperation.Create(code, HookNamespace.Parse(Namespace), HookMask.RunOn(guarded))],
         };
         try
         {

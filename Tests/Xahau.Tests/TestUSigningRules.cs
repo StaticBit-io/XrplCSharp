@@ -399,6 +399,9 @@ namespace Xahau.Tests
                 ',',
                 Enumerable.Range(0, int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture))
                     .Select(i => match.Groups[2].Value.Replace("##", i.ToString("X2", CultureInfo.InvariantCulture)))) + "]");
+            // Code of a given size: it begins as a module does.
+            text = Regex.Replace(text, "@wasm([0-9]+)", match => "0061736D" + new string(
+                '0', 2 * (int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) - 4)));
             text = Regex.Replace(text, "@hex([0-9]+)", match => new string(
                 '0', 2 * int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)));
             string usd = WalletTransactions.Token;
@@ -562,7 +565,7 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUSize_IsAtMostWhatTheNodeTakes()
         {
-            const string hooks = "'Hooks':@10[{'Hook':{'CreateCode':'@hex65535','HookNamespace':'@hash','HookApiVersion':0,'HookOn':'@mask'}}]";
+            const string hooks = "'Hooks':@10[{'Hook':{'CreateCode':'@wasm65535','HookNamespace':'@hash','HookApiVersion':0,'HookOn':'@mask'}}]";
 
             // Ten hooks of the largest size stay below a mebibyte.
             Assert.IsTrue(Wallet.Sign(Changed("SetHook", hooks)).Blob.Length / 2 < 1024 * 1024);

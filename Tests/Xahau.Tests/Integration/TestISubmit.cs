@@ -65,7 +65,7 @@ namespace Xahau.Tests.Integration
             TestAccount[] accounts = await Task.WhenAll(XahauStand.FundAsync(100_000_000), XahauStand.FundAsync(200_000_000));
             TestAccount hooked = accounts[1];
             await HookFixtures.InstallAsync(hooked.Address, hooked.Secret, HookFixture.State);
-            await TestIXahauRpcHooksBooks.WriteStateAsync(accounts[0], hooked);
+            await HookFixtures.WriteStateAsync(accounts[0], hooked, 300, RpcStand.Limit);
             await using XahauClient client = await ConnectAsync();
             using LedgerKey key = LedgerKey.FromSeed(hooked.Secret);
             XahauWallet wallet = new(key, XahauNetwork.Mainnet);

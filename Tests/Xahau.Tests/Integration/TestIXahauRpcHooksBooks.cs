@@ -30,7 +30,7 @@ namespace Xahau.Tests.Integration
             TestAccount[] accounts = await Task.WhenAll(XahauStand.FundAsync(100_000_000), XahauStand.FundAsync(200_000_000));
             (TestAccount sender, TestAccount hooked) = (accounts[0], accounts[1]);
             await HookFixtures.InstallAsync(hooked.Address, hooked.Secret, HookFixture.State);
-            await WriteStateAsync(sender, hooked);
+            await HookFixtures.WriteStateAsync(sender, hooked, Entries, Limit);
             await using XahauClient client = await ConnectAsync();
 
             Dictionary<int, byte[]> found = new();
@@ -51,7 +51,7 @@ namespace Xahau.Tests.Integration
 
             Assert.AreEqual(5, pages);
             CollectionAssert.AreEquivalent(Enumerable.Range(1, Entries).ToArray(), found.Keys);
-            CollectionAssert.AreEqual(Key(Entries), found[Entries]);
+            CollectionAssert.AreEqual(HookFixtures.Key(Entries), found[Entries]);
 
             XahauNodeException missing = await Assert.ThrowsExactlyAsync<XahauNodeException>(() =>
                 client.Request<AccountNamespaceResponse>(new AccountNamespaceRequest
@@ -346,44 +346,6 @@ namespace Xahau.Tests.Integration
                 ["TakerGets"] = Issued("5", issuer),
             });
             return (accounts[0], accounts[1], issuer);
-        }
-
-        private static byte[] Key(int number) => new[] { (byte)(number >> 8), (byte)number };
-
-        /// <summary>
-        /// One payment for each entry, sent one after another with their own sequence numbers, so that they share ledgers
-        /// instead of waiting for one each.
-        /// </summary>
-        internal static async Task WriteStateAsync(TestAccount sender, TestAccount hooked)
-        {
-            uint sequence = (await XahauStand.AccountAsync(sender.Address))["Sequence"]!.GetValue<uint>();
-            string last = "";
-            for (int number = 1; number <= Entries; number++)
-            {
-                JsonObject answer = await XahauStand.CallAsync("submit", new JsonObject
-                {
-                    ["secret"] = sender.Secret,
-                    ["tx_json"] = new JsonObject
-                    {
-                        ["TransactionType"] = "Payment",
-                        ["Account"] = sender.Address,
-                        ["Destination"] = hooked.Address,
-                        ["Amount"] = "1",
-                        ["Sequence"] = sequence++,
-                        ["HookParameters"] = HookFixtures.StateKey(Key(number)),
-                    },
-                });
-                Assert.AreEqual("tesSUCCESS", answer["engine_result"]?.GetValue<string>(), answer.ToJsonString());
-                last = answer["tx_json"]!["hash"]!.GetValue<string>();
-            }
-
-            DateTimeOffset deadline = DateTimeOffset.UtcNow + Limit;
-            while ((await XahauStand.CallAsync("tx", new JsonObject { ["transaction"] = last }))["validated"]
-                ?.GetValue<bool>() != true)
-            {
-                Assert.IsTrue(DateTimeOffset.UtcNow < deadline, "the last payment was not validated in time");
-                await Task.Delay(500);
-            }
         }
     }
 }
