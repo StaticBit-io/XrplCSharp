@@ -21,6 +21,9 @@ public sealed class SetHookResponse : XahauTransactionResponse
 }
 
 /// <summary>What a <c>SetHook</c> does with one hook position.</summary>
+/// <remarks>
+/// To send one, make it with <see cref="Xahau.Hooks.HookOperation"/>, which writes the fields that each operation takes.
+/// </remarks>
 [InnerObject("Hook")]
 public sealed class SetHookEntry
 {
@@ -70,7 +73,8 @@ public sealed class SetHookEntry
 
     /// <summary>
     /// The name of the hook, 4 to 16 bytes of UTF-8 in hex. A hook with a name runs only for a transaction that has
-    /// the same <c>HookName</c>. An empty text in an update removes the name.
+    /// the same <c>HookName</c>. An empty text in an update removes the name. It waits for the amendment
+    /// <c>NamedHooks</c> on the main network, where the wallet refuses it.
     /// </summary>
     public string? HookName { get; init; }
 

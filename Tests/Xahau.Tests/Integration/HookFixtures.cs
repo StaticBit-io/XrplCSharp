@@ -3,6 +3,8 @@ using System.IO;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
 namespace Xahau.Tests.Integration
 {
     /// <summary>A hook of <c>Fixtures/Hooks</c>. What each does is in the README there.</summary>
@@ -68,6 +70,50 @@ namespace Xahau.Tests.Integration
             string engineResult = result["engine_result"]!.GetValue<string>();
             if (engineResult != "tesSUCCESS")
                 throw new InvalidOperationException($"Installing {hook.Name} gave {engineResult}: {result.ToJsonString()}");
+        }
+
+        /// <summary>The key of the state entry with a number.</summary>
+        internal static byte[] Key(int number) => new[] { (byte)(number >> 8), (byte)number };
+
+        /// <summary>
+        /// Has <see cref="HookFixture.State"/> on an account write entries 1 to <paramref name="count"/>: one payment for
+        /// each, sent one after another with their own sequence numbers, so that they share ledgers instead of waiting for
+        /// one each.
+        /// </summary>
+        /// <param name="sender">Who pays one drop each time.</param>
+        /// <param name="hooked">The account with the hook.</param>
+        /// <param name="count">How many entries.</param>
+        /// <param name="limit">How long to wait for the last payment.</param>
+        internal static async Task WriteStateAsync(TestAccount sender, TestAccount hooked, int count, TimeSpan limit)
+        {
+            uint sequence = (await XahauStand.AccountAsync(sender.Address))["Sequence"]!.GetValue<uint>();
+            string last = "";
+            for (int number = 1; number <= count; number++)
+            {
+                JsonObject answer = await XahauStand.CallAsync("submit", new JsonObject
+                {
+                    ["secret"] = sender.Secret,
+                    ["tx_json"] = new JsonObject
+                    {
+                        ["TransactionType"] = "Payment",
+                        ["Account"] = sender.Address,
+                        ["Destination"] = hooked.Address,
+                        ["Amount"] = "1",
+                        ["Sequence"] = sequence++,
+                        ["HookParameters"] = StateKey(Key(number)),
+                    },
+                });
+                Assert.AreEqual("tesSUCCESS", answer["engine_result"]?.GetValue<string>(), answer.ToJsonString());
+                last = answer["tx_json"]!["hash"]!.GetValue<string>();
+            }
+
+            DateTimeOffset deadline = DateTimeOffset.UtcNow + limit;
+            while ((await XahauStand.CallAsync("tx", new JsonObject { ["transaction"] = last }))["validated"]
+                ?.GetValue<bool>() != true)
+            {
+                Assert.IsTrue(DateTimeOffset.UtcNow < deadline, "the last payment was not validated in time");
+                await Task.Delay(500);
+            }
         }
 
         /// <summary>The <c>HookParameters</c> of a transaction that has <see cref="HookFixture.State"/> write an entry.</summary>

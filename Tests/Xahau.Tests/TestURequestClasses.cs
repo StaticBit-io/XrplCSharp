@@ -34,7 +34,7 @@ namespace Xahau.Tests
             """
             OfferCreate OfferCancel OracleSet OracleDelete
             PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
-            SetHook Invoke Remit Import ClaimReward CronSet SetRemarks
+            Invoke Remit Import ClaimReward CronSet SetRemarks
             URITokenMint URITokenBurn URITokenBuy URITokenCreateSellOffer URITokenCancelSellOffer
             """;
 

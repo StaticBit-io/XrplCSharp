@@ -25,6 +25,8 @@ internal static class TypeRules
     private const uint HookNamespaceDelete = 2;
     private const uint HookCollect = 4;
 
+    private static ReadOnlySpan<byte> WasmMagic => [0x00, 0x61, 0x73, 0x6D];
+
     /// <summary><c>epoch_offset</c>: the year 2000 in seconds of Unix.</summary>
     private const uint LedgerEpoch = 946_684_800;
 
@@ -423,8 +425,8 @@ internal static class TypeRules
     }
 
     /// <summary>
-    /// <c>inferOperation</c> and <c>validateHookSetEntry</c>, <c>SetHook.cpp:209-661</c>. CONTENT: the code,
-    /// <c>SetHook.cpp:564-648</c>.
+    /// <c>inferOperation</c> and <c>validateHookSetEntry</c>, <c>SetHook.cpp:209-661</c>. Of the code only its beginning is
+    /// looked at; the rest of its check, <c>SetHook.cpp:564-648</c>, is <c>hook_validate</c> of a node.
     /// </summary>
     private static void Hook(TransactionFields tx, TransactionFields hook)
     {
@@ -480,6 +482,10 @@ internal static class TypeRules
         SigningRules.CheckHookParameters(hook, ofHook: true);
         HookGrants(tx, hook);
         HookOn(hook, isRequired: hook.Has("CreateCode"));
+        // The node refuses other bytes (WASM_BAD_MAGIC, Guard.h), so what is not a module at all, such as the source or a
+        // file that was read as text, is caught before the fee for it is worked out.
+        if (hook.Has("CreateCode") && !hook.Bytes("CreateCode").AsSpan().StartsWith(WasmMagic))
+            throw hook.Refuse("CreateCode", "It is no WebAssembly module: it does not begin with 00 61 73 6D.");
     }
 
     /// <summary><c>SetHook.cpp:252-306</c>.</summary>
