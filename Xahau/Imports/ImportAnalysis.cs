@@ -155,6 +155,8 @@ public sealed class ImportAnalysis
 
     /// <summary>
     /// What the node refuses in the proof whatever the ledger holds: it follows from the transaction, the sender and the network.
+    /// The node's check of the result (<c>Import.cpp:225-254</c>) is not here: the definitions of the XRP Ledger name no result
+    /// but <c>tesSUCCESS</c> and the <c>tec</c> codes for a byte of metadata, so <see cref="XpopReader"/> refuses any other.
     /// </summary>
     internal static IEnumerable<string> ProofProblems(Xpop xpop, string account, uint networkId)
     {
@@ -171,12 +173,6 @@ public sealed class ImportAnalysis
             yield return "The transaction in the proof uses a ticket (temMALFORMED, Import.cpp:209-213).";
         if (inner.ContainsKey("EmitDetails") || type is "EnableAmendment" or "SetFee" or "UNLModify")
             yield return "The transaction in the proof is an emitted or a pseudo transaction (temMALFORMED, Import.cpp:216-222).";
-        if (xpop.InnerResult != "tesSUCCESS" && !xpop.InnerResult.StartsWith("tec", StringComparison.Ordinal))
-        {
-            yield return
-                $"The result in the proof is {xpop.InnerResult}; only tesSUCCESS and tec results can be imported (temMALFORMED, "
-                + "Import.cpp:225-254).";
-        }
         if (inner["Account"]!.GetValue<string>() != account)
         {
             yield return

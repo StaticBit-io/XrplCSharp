@@ -202,6 +202,8 @@ namespace Xahau.Tests
                 ("transaction.blob", WithBytes("blob", _ => string.Concat(Enumerable.Repeat("EA", 5000)))),
                 ("transaction.meta", WithBytes("meta", _ => "FFFFFFFF")),
                 ("transaction.meta", WithBytes("meta", _ => "201C00000000")),
+                // A result that is neither tesSUCCESS nor a tec code.
+                ("transaction.meta", WithBytes("meta", hex => hex[..^2] + "01")),
                 ("transaction.proof", With(p => p["transaction"]!["proof"] = "x")),
                 ("transaction.proof", With(p => p["transaction"]!["proof"]!.AsArray().RemoveAt(0))),
                 ("transaction.proof[3]", With(p => p["transaction"]!["proof"]![3] = 5)),
@@ -443,7 +445,6 @@ namespace Xahau.Tests
             AssertProblem(Analyze(Read(t => t["NetworkID"] = 1)), "has a NetworkID");
             AssertProblem(Analyze(Read(t => t["TicketSequence"] = 4)), "uses a ticket");
             AssertProblem(Analyze(Read(t => t["Account"] = WalletTransactions.Two)), "another account");
-            AssertProblem(Analyze(Read(result: "tefPAST_SEQ")), "only tesSUCCESS and tec");
             AssertProblem(Analyze(Read(t => t["Fee"] = "0")), "not above zero");
             AssertProblem(Analyze(Read(t => t.Remove("Sequence"))), "needs a Sequence and a Fee");
             AssertProblem(Analyze(Read(), now: Now.AddYears(2)), "expired at");
