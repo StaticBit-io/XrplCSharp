@@ -1,3 +1,5 @@
+extern alias wallet;
+
 using System;
 using System.IO;
 using System.Linq;
@@ -7,9 +9,9 @@ using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using wallet::Xahau.Examples;
+using wallet::Xahau.Examples.Wallet;
 using Xahau.Client;
-using Xahau.Examples;
-using Xahau.Examples.Wallet;
 using Xahau.Tests.Integration;
 using Xahau.Utils;
 

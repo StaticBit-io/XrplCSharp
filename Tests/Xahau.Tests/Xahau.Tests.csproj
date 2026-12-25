@@ -36,7 +36,8 @@
     <!-- TestUExplorer runs the example against a scripted node. -->
     <ProjectReference Include="..\..\Examples\Xahau.Explorer\Xahau.Explorer.csproj" />
     <!-- TestIExampleWallet and TestIExampleBot run these two against the stand. -->
-    <ProjectReference Include="..\..\Examples\Xahau.Wallet\Xahau.Wallet.csproj" />
+    <!-- An alias: what TestUExamples sees of the wallet must not bring its Program into the way of the tools'. -->
+    <ProjectReference Include="..\..\Examples\Xahau.Wallet\Xahau.Wallet.csproj" Aliases="wallet" />
     <ProjectReference Include="..\..\Examples\Xahau.Bot\Xahau.Bot.csproj" />
   </ItemGroup>
 </Project>
