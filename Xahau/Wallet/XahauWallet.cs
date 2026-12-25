@@ -4,6 +4,8 @@ using System.Linq;
 using System.Text.Json.Nodes;
 
 using Xahau.Client;
+using Xahau.Models.Common;
+using Xahau.Models.Ledger;
 using Xahau.Models.Transactions;
 using Xahau.Utils;
 
@@ -184,6 +186,12 @@ public sealed class XahauWallet
         whole!["Signers"] = new JsonArray(signers.Values.ToArray());
         return Finish(whole);
     }
+
+    /// <summary>Not written yet.</summary>
+    public ChannelClaim SignClaim(PayChannelEntry channel, XahauAmount amount) => throw new NotImplementedException();
+
+    /// <summary>Not written yet.</summary>
+    public static bool VerifyClaim(PayChannelEntry channel, ChannelClaim claim) => throw new NotImplementedException();
 
     /// <summary>Applies the rules that <see cref="Sign(IXahauTransaction)"/> has for the transaction, without a key.</summary>
     /// <remarks>

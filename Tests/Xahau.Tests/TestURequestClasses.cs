@@ -33,7 +33,6 @@ namespace Xahau.Tests
         private const string WithoutClass =
             """
             OfferCreate OfferCancel OracleSet OracleDelete
-            PaymentChannelCreate PaymentChannelFund PaymentChannelClaim
             SetHook Invoke Remit Import ClaimReward CronSet SetRemarks
             URITokenMint URITokenBurn URITokenBuy URITokenCreateSellOffer URITokenCancelSellOffer
             """;
@@ -61,6 +60,7 @@ namespace Xahau.Tests
         {
             ["Payment.CredentialIDs"] = "amendment Credentials",
             ["EscrowFinish.CredentialIDs"] = "amendment Credentials",
+            ["PaymentChannelClaim.CredentialIDs"] = "amendment Credentials",
             ["DepositPreauth.AuthorizeCredentials"] = "amendment Credentials",
             ["DepositPreauth.UnauthorizeCredentials"] = "amendment Credentials",
             ["Clawback.Holder"] = "amendment MPTokensV1",

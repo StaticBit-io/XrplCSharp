@@ -128,6 +128,15 @@ namespace Xrpl.BinaryCodec
         public string EncodeForSigningClaim(string channelId, ulong drops)
             => ClaimBytes(Hash256.FromHex(channelId ?? throw new ArgumentNullException(nameof(channelId))), drops);
 
+        /// <summary>Not written yet.</summary>
+        /// <param name="channelId">The id of the channel.</param>
+        /// <param name="value">The value.</param>
+        /// <param name="currency">The currency.</param>
+        /// <param name="issuer">The issuer.</param>
+        /// <returns>The bytes in hex.</returns>
+        public string EncodeForSigningClaim(string channelId, string value, string currency, string issuer)
+            => throw new NotImplementedException();
+
         /// <summary>The preimage of a claim in the native currency, in hex. Every network has the same one.</summary>
         internal static string ClaimBytes(Hash256 channel, ulong drops)
         {

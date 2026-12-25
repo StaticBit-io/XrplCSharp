@@ -584,9 +584,9 @@ namespace Xahau.Tests
             JsonObject other = Changed("PaymentChannelClaim", "'SigningPubKey':'','Signature':'30440221'");
 
             Assert.AreEqual(XahauBinary.EncodeForSigning(claim), XahauBinary.EncodeForSigning(other));
-            claim.Remove("SigningPubKey");
-            other.Remove("SigningPubKey");
-            Assert.AreNotEqual(Wallet.Sign(claim).Hash, Wallet.Sign(other).Hash);
+            // The wallet does not sign a claim whose signature is wrong, so the two ids are computed without it.
+            Assert.AreNotEqual(
+                XahauBinary.TransactionHash(XahauBinary.Encode(claim)), XahauBinary.TransactionHash(XahauBinary.Encode(other)));
         }
 
         /// <summary>The largest and the smallest value, and one with all its digits.</summary>
