@@ -60,8 +60,6 @@ internal sealed class XahauListConverter<T> : JsonConverter<IReadOnlyList<T>>, I
 
     private static T Read(JsonElement item, JsonSerializerOptions options)
     {
-        if (item.ValueKind == JsonValueKind.Object)
-            return item.Deserialize<T>(options)!;
         if (item.ValueKind != JsonValueKind.Object)
             return new T { DecodeError = $"An entry is an object, not a {item.ValueKind}." };
         T entry = MemberReader.Read<T>(item, options, out string? error);
