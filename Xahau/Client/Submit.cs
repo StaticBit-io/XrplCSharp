@@ -164,6 +164,7 @@ public static class XahauSubmit
     /// <exception cref="XahauTransactionException">
     /// The transaction must not be signed or sent, or the wallet is for another network. Nothing was submitted.
     /// </exception>
+    /// <exception cref="ArgumentException">A limit of <paramref name="options"/> is about a field that the transaction has already.</exception>
     /// <exception cref="FeeLimitExceededException">The transaction costs more than the limit. Nothing was submitted.</exception>
     /// <exception cref="XahauNodeException">The node refused a request before it processed it. This call submitted nothing.</exception>
     /// <exception cref="UnreadableResultException">
@@ -268,6 +269,7 @@ public static class XahauSubmit
     /// <exception cref="XahauTransactionException">
     /// The transaction must not be signed or sent, or the wallet is for another network. Nothing was submitted.
     /// </exception>
+    /// <exception cref="ArgumentException">A limit of <paramref name="options"/> is about a field that the transaction has already.</exception>
     /// <exception cref="FeeLimitExceededException">The transaction costs more than the limit. Nothing was submitted.</exception>
     /// <exception cref="XahauNodeException">The node refused a request before it processed it. This call submitted nothing.</exception>
     /// <exception cref="UnreadableResultException">
@@ -538,6 +540,22 @@ public static class XahauSubmit
             return sent with { Failure = error };
         }
 
+        // From the request on every way out has to tell that it may have been submitted, also for an error that nobody expects.
+        try
+        {
+            return Read(sent, response, transaction, options.FailHard);
+        }
+        catch (Exception error) when (error is not XahauSubmittedException)
+        {
+            return sent with { Failure = error };
+        }
+    }
+
+    /// <summary>Reads the answer to the submission.</summary>
+    private static Sent Read(Sent sent, XahauResponse<SubmitResponse> response, JsonObject transaction, bool failHard)
+    {
+        XahauPendingTransaction pending = sent.Pending;
+        string hash = pending.Hash;
         SubmitResponse answer = response.Result;
         if (!string.Equals(answer.TxJson?.Hash, hash, StringComparison.OrdinalIgnoreCase))
         {
@@ -551,7 +569,7 @@ public static class XahauSubmit
 
         // What the node answered changes nothing about MayHaveBeenAppliedBefore: its open ledger can be behind the ledger before.
         bool isStaticTem = IsStaticTem(answer.EngineResult, transaction);
-        (string? cause, string? advice) = Explain(answer.EngineResult, transaction, options.FailHard, isStaticTem);
+        (string? cause, string? advice) = Explain(answer.EngineResult, transaction, failHard, isStaticTem);
         return sent with
         {
             IsStaticTem = isStaticTem,
@@ -701,6 +719,7 @@ public static class XahauSubmit
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(options);
         RequireNetwork(client, wallet);
+        options.RequireEffect(transaction, nameof(options));
         AutofillOptions filling = options.Filling(AutofillOptions.SignedBy(wallet.PublicKey));
         return Blob(wallet.Sign(await client.Autofill(transaction, filling, cancellationToken).ConfigureAwait(false)));
     }
@@ -720,6 +739,7 @@ public static class XahauSubmit
         XahauWallet[] wallets = signers.ToArray();
         foreach (XahauWallet wallet in wallets)
             RequireNetwork(client, wallet);
+        options.RequireEffect(transaction, nameof(options));
         AutofillOptions filling = options.Filling(AutofillOptions.MultisignedBy(wallets.Length));
         JsonObject filled = await client.Autofill(transaction, filling, cancellationToken).ConfigureAwait(false);
         return Blob(XahauWallet.Combine(wallets.Select(wallet => wallet.SignFor(filled).Blob).ToArray()));

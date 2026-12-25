@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,9 +14,9 @@ namespace Xahau.Client;
 /// </para>
 /// <code>
 /// XahauSubmitOptions options = XahauSubmitOptions.RecordWith(
-///     (pending, stop) => File.WriteAllTextAsync(path, JsonSerializer.Serialize(pending), stop));
+///     (pending, stop) => File.WriteAllTextAsync($"{pending.Hash}.json", JsonSerializer.Serialize(pending), stop));
 /// XahauTransactionOutcome outcome = await client.SubmitAndWait(payment, wallet, options);
-/// // After a crash: await client.WaitForOutcome(JsonSerializer.Deserialize&lt;XahauPendingTransaction&gt;(text)!);
+/// // Now the outcome is certain, and the file can go. After a crash: await client.WaitForOutcome(JsonSerializer.Deserialize&lt;XahauPendingTransaction&gt;(text)!);
 /// </code>
 /// <para>The rest is set with <c>with</c>: <c>XahauSubmitOptions.WithoutRecord with { MaxFeeDrops = 5_000_000 }</c>.</para>
 /// </remarks>
@@ -26,18 +27,30 @@ public sealed record XahauSubmitOptions
     private XahauSubmitOptions(Func<XahauPendingTransaction, CancellationToken, Task>? store) => Store = store;
 
     /// <summary>
-    /// Nothing is recorded. For a transaction that does no harm when it is made twice, or whose signed bytes the caller has
-    /// recorded already. If the process dies before the outcome is known, nobody can tell what became of the transaction.
+    /// Nothing is recorded. For a transaction that does no harm when it is made twice, or whose record the caller has already. If the
+    /// process dies before the outcome is known, nobody can tell what became of the transaction. The signed bytes alone are no
+    /// record: with them the same bytes can be submitted again, which is safe, but not that they were <b>not</b> applied before.
     /// </summary>
     public static XahauSubmitOptions WithoutRecord { get; } = new(store: null);
 
     /// <summary>Gives the record of the transaction to the caller before the transaction is sent.</summary>
     /// <param name="store">
-    /// Stores the record. It is called once, with the signed transaction that is going to be sent in
+    /// Stores the record. It is called once for each call that submits, with the signed transaction that is going to be sent in
     /// <see cref="XahauPendingTransaction.Blob"/>, and nothing is sent before its task has ended. If it throws, nothing is sent and
     /// the caller gets its exception. If it takes so long that the last ledger of the transaction passes, the transaction is sent all
     /// the same, no ledger takes it, and it ends as expired. The token is that of the call.
     /// </param>
+    /// <remarks>
+    /// <para>
+    /// <b>The options can be used again</b>, and the step then gets another record. It must not overwrite one whose outcome is still
+    /// open, so give each its own place, by its <see cref="XahauPendingTransaction.Hash"/> for example, or refuse the second.
+    /// </para>
+    /// <para>
+    /// <b>A step that submits something itself</b> has to deal with the exceptions of that submission. One that it lets through reaches
+    /// the caller as if it were about this transaction, which was not sent; only <see cref="XahauSubmittedException.Hash"/> shows the
+    /// difference. A transaction of the same account that is sent there takes the <c>Sequence</c> of this one.
+    /// </para>
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="store"/> is null.</exception>
     public static XahauSubmitOptions RecordWith(Func<XahauPendingTransaction, CancellationToken, Task> store)
     {
@@ -53,14 +66,14 @@ public sealed record XahauSubmitOptions
 
     /// <summary>
     /// The limit for the fee that is filled in, see <see cref="AutofillOptions.MaxFeeDrops"/>. A transaction that is signed already
-    /// has its fee: with one, a limit is an <see cref="ArgumentException"/>.
+    /// or has a <c>Fee</c> cannot be limited any more: then this is an <see cref="ArgumentException"/>.
     /// </summary>
     public ulong? MaxFeeDrops { get; init; }
 
     /// <summary>
     /// How many ledgers after the open one the transaction can still be applied, see
-    /// <see cref="AutofillOptions.LastLedgerDistance"/>; <c>null</c> for the default of 20. With a transaction that is signed already it
-    /// is an <see cref="ArgumentException"/>.
+    /// <see cref="AutofillOptions.LastLedgerDistance"/>; <c>null</c> for the default of 20. With a transaction that is signed already or
+    /// has a <c>LastLedgerSequence</c> it is an <see cref="ArgumentException"/>.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">It is not from 4 to 200.</exception>
     public uint? LastLedgerDistance
@@ -77,6 +90,23 @@ public sealed record XahauSubmitOptions
         MaxFeeDrops = MaxFeeDrops,
         LastLedgerDistance = LastLedgerDistance ?? AutofillOptions.DefaultDistance,
     };
+
+    /// <summary>The same for a transaction that brings the field, so that it is not filled in.</summary>
+    internal void RequireEffect(JsonObject transaction, string parameter)
+    {
+        Require("Fee", nameof(MaxFeeDrops), MaxFeeDrops is not null);
+        Require("LastLedgerSequence", nameof(LastLedgerDistance), LastLedgerDistance is not null);
+
+        void Require(string field, string option, bool isSet)
+        {
+            if (isSet && transaction.ContainsKey(field))
+            {
+                throw new ArgumentException(
+                    $"The transaction has a {field}, which is not filled in then, so {option} would do nothing. Leave one of them out.",
+                    parameter);
+            }
+        }
+    }
 
     /// <summary>A limit that would be passed over in silence is worse than none.</summary>
     internal void RequireNothingToFillIn(string parameter)

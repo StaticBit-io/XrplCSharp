@@ -138,7 +138,24 @@ internal sealed class OutcomeWait
     private XahauPendingTransaction Pending => _pending with { WasSeen = _wasSeen, SeenInLedger = _seenIn };
 
     /// <summary>Waits until the outcome is certain, or it is certain that it cannot be told.</summary>
+    /// <remarks>
+    /// It ends in no other exception than a <see cref="XahauSubmittedException"/>: any other one tells the caller of
+    /// <c>SubmitAndWait</c> that nothing was submitted. That includes an error after which there is no point in going on, such as an
+    /// <see cref="OutOfMemoryException"/>.
+    /// </remarks>
     internal async Task<XahauTransactionOutcome> RunAsync()
+    {
+        try
+        {
+            return await PollAsync().ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is not XahauSubmittedException)
+        {
+            throw Unknown($"The wait for it failed: {error.Message}", error);
+        }
+    }
+
+    private async Task<XahauTransactionOutcome> PollAsync()
     {
         int stalled = 0;
         int late = 0;

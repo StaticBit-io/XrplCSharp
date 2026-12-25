@@ -383,12 +383,13 @@ differences.
   ended. If the step throws or the caller cancels in it, nothing is sent. If it takes longer than the last ledger, the
   transaction is sent all the same and ends as expired, with the usual proof from the ledger before the step on.
   `WithoutRecord` says that a crash leaves nothing to go on with. The options also have `FailHard`, `MaxFeeDrops` and
-  `LastLedgerDistance`; the last two are refused with a transaction that is signed already.
+  `LastLedgerDistance`; the last two are refused with a transaction that is signed already or brings the field.
 - **`LastLedgerDistance`** is 20 ledgers by default and from 4 to 200. The queue of the node needs two ledgers more than the one
   in which the transaction arrives (`minimumLastLedgerBuffer`). A node need not keep more than 256 ledgers, and without all of
   them "expired" cannot be proved.
 - **One base type, `XahauSubmittedException`,** for the three endings after which something may have reached the network: failed,
-  expired, unknown. Any other exception says that the call submitted nothing. A cancellation after the submission may have
+  expired, unknown. Any other exception says that the call submitted nothing. So one guard covers everything after the
+  request, the wait included: an error that nobody expects, such as `OutOfMemoryException`, becomes an unknown outcome. A cancellation after the submission may have
   begun is an unknown outcome and no `OperationCanceledException`, so that a handler for cancellations cannot swallow it.
 - **"Failed" and "expired" need a proof**, because a caller who believes them pays again. Everything else is unknown, with a
   record to look again.

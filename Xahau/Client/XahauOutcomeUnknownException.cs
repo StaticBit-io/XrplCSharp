@@ -16,7 +16,8 @@ namespace Xahau.Client;
 /// </para>
 /// <para>
 /// <b>Cancelling</b> ends here too, once the transaction may have been on its way: the <see cref="OperationCanceledException"/> is the
-/// inner exception. One that is thrown itself says that this call submitted nothing.
+/// inner exception. One that is thrown itself says that this call submitted nothing. The task of the method is faulted then and not
+/// cancelled, so <c>Task.IsCanceled</c> is <c>false</c>.
 /// </para>
 /// </remarks>
 public sealed class XahauOutcomeUnknownException : XahauSubmittedException

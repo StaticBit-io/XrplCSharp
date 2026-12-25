@@ -147,10 +147,27 @@ internal static class Payments
         });
         try
         {
-            return await FollowAsync(store, again, () => client.SubmitAndWait(payment, wallet, options, stop));
+            Task<XahauTransactionOutcome> submission = client.SubmitAndWait(payment, wallet, options, stop);
+            try
+            {
+                await submission;
+            }
+            catch (XahauSubmittedException)
+            {
+                // It may have reached the network. What became of it is told below.
+            }
+            // The library says so with every other exception. That holds for this call and for nothing that comes after it.
+            catch (Exception error)
+            {
+                store.RemoveCreated();
+                Console.Error.WriteLine(stop.IsCancellationRequested ? "Stopped." : error.Message);
+                Console.Error.WriteLine("Nothing was sent.");
+                return Exit.NotSent;
+            }
+            return await FollowAsync(store, again, () => submission);
         }
-        // From here on it may be on its way, so nothing that happens may say that it is not.
-        catch (Exception error) when (store.HasCreated)
+        // An error of a file or of the console, after which nobody has told the outcome.
+        catch (Exception error) when (store.Created is not null)
         {
             Console.WriteLine($"unknown: {error.Message}");
             return Stays(store, again);

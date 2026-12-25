@@ -113,7 +113,7 @@ catch (Exception error)
     Console.Error.WriteLine(stop.IsCancellationRequested ? "Stopped." : error.Message);
     if (done is int said)
         return said;
-    (string line, int exit) = Exit.After(command, store?.HasCreated == true, error);
+    (string line, int exit) = Exit.After(command, store?.Created is not null, error);
     Console.Error.WriteLine(line);
     return exit;
 }

@@ -34,8 +34,11 @@ internal sealed class PendingStore
 
     internal bool Exists => File.Exists(Path);
 
-    /// <summary>Whether this process has written a new record, which is the moment before the transaction is sent.</summary>
-    internal bool HasCreated { get; private set; }
+    /// <summary>
+    /// The hash of the record that this process has written, which it does the moment before the transaction is sent; <c>null</c> for
+    /// none.
+    /// </summary>
+    internal string? Created { get; private set; }
 
     /// <exception cref="InvalidDataException">The file holds no whole record.</exception>
     internal PendingRecord Read()
@@ -65,7 +68,15 @@ internal sealed class PendingStore
     internal void Create(PendingRecord record)
     {
         Write(record, replace: false);
-        HasCreated = true;
+        Created = record.Pending.Hash;
+    }
+
+    /// <summary>Removes the record that this process has written: its transaction was not submitted.</summary>
+    internal void RemoveCreated()
+    {
+        if (Created is not null)
+            Remove(Created);
+        Created = null;
     }
 
     /// <exception cref="InvalidDataException">The record on the disk is of another transaction.</exception>

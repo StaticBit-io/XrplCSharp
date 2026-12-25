@@ -140,8 +140,10 @@ internal sealed class Bot
                     await CatchUpAsync(newest, stop);
             }
             // Passing troubles. Nothing is moved on, so the same ledgers are read again with the next one.
+            // The transport ends a request with OperationCanceledException too, when the connection is closed.
             catch (Exception error) when (error is NotConnectedException or DisconnectedException or TimeoutException
-                or XahauNodeException or UnreadableResultException or FeeLimitExceededException)
+                or XahauNodeException or UnreadableResultException or FeeLimitExceededException
+                || (error is OperationCanceledException && !stop.IsCancellationRequested))
             {
                 Console.WriteLine($"not done, will try again: {error.Message}");
             }

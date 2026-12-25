@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+
 namespace Xahau.Client;
 
 /// <summary>What it takes to find out later what became of a submitted transaction.</summary>
@@ -24,7 +27,7 @@ public sealed record XahauPendingTransaction(
 {
     /// <summary>
     /// The signed transaction in hex. As long as the outcome is not known, submitting these very bytes again is safe. The wait does
-    /// not need them. Whoever has them can submit them.
+    /// not need them. Whoever has them can submit them, so <c>ToString</c> leaves them out.
     /// </summary>
     public string? Blob { get; init; }
 
@@ -56,4 +59,23 @@ public sealed record XahauPendingTransaction(
 
     /// <summary>The ledger in which it was seen; <c>null</c> when it was not, or the answer did not say.</summary>
     public uint? SeenInLedger { get; init; }
+
+    // For ToString: without Blob, because records end up in logs and whoever has the bytes can submit them.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(
+            CultureInfo.InvariantCulture,
+            $"{nameof(Hash)} = {Hash}, {nameof(NetworkId)} = {NetworkId}, {nameof(LastLedgerSequence)} = {LastLedgerSequence}, ");
+        builder.Append(
+            CultureInfo.InvariantCulture,
+            $"{nameof(LedgerBefore)} = {LedgerBefore}, {nameof(LedgerBeforeHash)} = {LedgerBeforeHash}, {nameof(Account)} = {Account}, ");
+        builder.Append(
+            CultureInfo.InvariantCulture,
+            $"{nameof(Sequence)} = {Sequence}, {nameof(TicketSequence)} = {TicketSequence}, ");
+        builder.Append(
+            CultureInfo.InvariantCulture,
+            $"{nameof(MayHaveBeenAppliedBefore)} = {MayHaveBeenAppliedBefore}, {nameof(WasSeen)} = {WasSeen}, ");
+        builder.Append(CultureInfo.InvariantCulture, $"{nameof(SeenInLedger)} = {SeenInLedger}");
+        return true;
+    }
 }

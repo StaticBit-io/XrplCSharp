@@ -16,7 +16,7 @@
 * `Xahau`, submitting (not released yet, so nothing published breaks):
   * `XahauSubmitOptions` (new) is a required argument of `Submit`, `SubmitAndWait` and `SubmitMultisigned`, in place of `failHard` and `maxFeeDrops`. `RecordWith(store)` gives the caller the `XahauPendingTransaction` of the signed transaction before anything is sent, and an exception of the step means that nothing was sent; `WithoutRecord` says that there is no record. `FailHard`, `MaxFeeDrops`, `LastLedgerDistance`
   * `AutofillOptions.LastLedgerDistance` (new): how many ledgers after the open one the transaction can be applied, from 4 to 200, 20 by default
-  * `XahauPendingTransaction.Blob` (new): the signed transaction
+  * `XahauPendingTransaction.Blob` (new): the signed transaction. `ToString` leaves it out
   * `XahauSubmittedException` (new): the base of `XahauTransactionFailedException`, `XahauTransactionExpiredException` and `XahauOutcomeUnknownException`. Every other exception says that the call submitted nothing
   * `XahauWaitCanceledException` is gone: a cancellation after the submission may have begun is an `XahauOutcomeUnknownException` with the `OperationCanceledException` inside
   * Tests: `TestUSubmitRecord`
