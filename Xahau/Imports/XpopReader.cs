@@ -71,6 +71,37 @@ public static class XpopReader
         }
     }
 
+    /// <summary>
+    /// The bytes of the metadata with a result and types of objects that both networks have a name for. The node reads both as
+    /// numbers, so one that only the XRP Ledger names is no reason to refuse.
+    /// </summary>
+    internal static string WithCommonCodes(JsonObject metadata)
+    {
+        Replace(metadata);
+        return XrplLedger.Encode(metadata);
+
+        static void Replace(JsonNode? node)
+        {
+            if (node is JsonArray items)
+            {
+                foreach (JsonNode? item in items)
+                    Replace(item);
+            }
+            else if (node is JsonObject members)
+            {
+                foreach ((string name, JsonNode? value) in members.ToList())
+                {
+                    if (name == "TransactionResult")
+                        members[name] = "tesSUCCESS";
+                    else if (name == "LedgerEntryType")
+                        members[name] = "AccountRoot";
+                    else
+                        Replace(value);
+                }
+            }
+        }
+    }
+
     private static XpopException At(string place, string problem) => new(place, problem);
 
     private static byte[] Bytes(string text)

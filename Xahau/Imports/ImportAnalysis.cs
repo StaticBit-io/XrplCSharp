@@ -341,8 +341,10 @@ public sealed class ImportAnalysis
         }
         if (outer.Fee is XahauAmount fee && fee.TryGetDrops(out long paid))
             drops -= paid;
-        ulong reserveBase = Drops(fees?.ReserveBaseDrops) ?? fees?.ReserveBase ?? DefaultReserveBase;
-        ulong increment = Drops(fees?.ReserveIncrementDrops) ?? fees?.ReserveIncrement ?? DefaultReserveIncrement;
+        ulong? givenBase = Drops(fees?.ReserveBaseDrops) ?? fees?.ReserveBase;
+        ulong? givenIncrement = Drops(fees?.ReserveIncrementDrops) ?? fees?.ReserveIncrement;
+        ulong reserveBase = givenBase ?? DefaultReserveBase;
+        ulong increment = givenIncrement ?? DefaultReserveIncrement;
         // A list that there is already is removed first, so it may take one object less than this.
         ulong needed = reserveBase + increment * (owned + 1UL);
         if (drops < 0 || (ulong)drops < needed)
@@ -350,7 +352,11 @@ public sealed class ImportAnalysis
             problems.Add(
                 $"The balance does not pay the reserve with a signer list, {needed} drops, unless the account has one already that "
                 + "is replaced. The import then succeeds without the list, the old signers keep control, and this proof is not "
-                + "taken again (Import.cpp:1162-1185).");
+                + "taken again (Import.cpp:1162-1185)."
+                + (givenBase is null || givenIncrement is null
+                    ? " The reserves of the main network, 1 XAH and 0.2 XAH for an object, are assumed: give the fee settings "
+                        + "of the ledger to be sure."
+                    : string.Empty));
         }
 
         static ulong? Drops(XahauAmount? amount)
@@ -426,9 +432,27 @@ public sealed class ImportAnalysis
         if (extra.Length > 0)
             return $"{reads} with {string.Join(", ", extra)}, which a {type} of Xahau does not have {rule}.";
 
-        return XahauBinary.Decode(xpop.MetadataBlob, out _) is null
+        return XahauBinary.Decode(XpopReader.WithCommonCodes(xpop.InnerMetadata), out _) is null
             ? $"The node cannot read the metadata in the proof with the definitions of Xahau {rule}."
             : null;
+    }
+
+    /// <summary>
+    /// Why the node refuses an <c>Import</c> with these signers, or <c>null</c>: they are those of the transaction in the proof,
+    /// each with its key and none missing (<c>Import.cpp:297-333</c>).
+    /// </summary>
+    internal static string? CombinedSignersProblem(Xpop xpop, JsonArray signers)
+    {
+        static HashSet<(string, string)> Of(JsonArray? list) => (list ?? [])
+            .Select(item => item?["Signer"] as JsonObject)
+            .Where(entry => entry is not null)
+            .Select(entry => (Text(entry!, "Account"), Text(entry!, "SigningPubKey").ToUpperInvariant()))
+            .ToHashSet();
+
+        return Of(signers).SetEquals(Of(xpop.InnerTransaction["Signers"] as JsonArray))
+            ? null
+            : "Every signer of the transaction in the proof has to sign the Import, with the same key, and nobody else "
+                + "(temMALFORMED, Import.cpp:297-333).";
     }
 
     /// <summary>

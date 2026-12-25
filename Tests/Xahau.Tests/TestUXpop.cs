@@ -634,6 +634,16 @@ namespace Xahau.Tests
             AssertProblem(Analyze(list, Root(drops: 1_100_000)), "reserve");
             AssertProblem(Analyze(list, Root(drops: 1_500_000, ownerCount: 2)), "reserve");
             Assert.AreEqual(0, Analyze(list, Root(drops: 1_200_000)).Problems.Count);
+            StringAssert.Contains(Analyze(list, Root(drops: 1_100_000)).Problems[0], "are assumed");
+            ImportAnalysis given = ImportAnalysis.For(
+                list, new Import { Account = Account, Blob = list.Blob }, XahauNetwork.Mainnet, Root(drops: 1_100_000), false,
+                new FeeSettingsEntry
+                {
+                    ReserveBaseDrops = XahauAmount.Native(1_000_000),
+                    ReserveIncrementDrops = XahauAmount.Native(200_000),
+                });
+            AssertProblem(given, "reserve");
+            Assert.IsFalse(given.Problems[0].Contains("assumed"));
             // The fee is paid first.
             AssertProblem(
                 Analyze(list, Root(drops: 1_200_000), outer: i => i with { Fee = XahauAmount.Native(100) }), "reserve");
@@ -683,6 +693,45 @@ namespace Xahau.Tests
                 })),
                 "SignerQuorum");
             AssertProblem(Analyze(Read(t => t.Remove("Sequence"))), "Sequence");
+        }
+
+        /// <summary>The node reads both as numbers, so a name that only the XRP Ledger has is no reason to refuse.</summary>
+        [TestMethod]
+        [DataRow("Vault", "tesSUCCESS")]
+        [DataRow("AccountRoot", "tecNO_SPONSOR_PERMISSION")]
+        public void TestUAnalysis_TakesCodesThatXahauHasNoNameFor(string entry, string result)
+        {
+            JsonObject proof = ImportProofs.Build(
+                ImportProofs.SignedBy(ImportProofs.SetRegularKey(Account), LedgerKey.FromSeed(ImportProofs.Seed).PublicKey), result);
+            proof["transaction"]!["meta"] = new ProtocolCodec(ProtocolDefinitions.Xrpl).Encode(new JsonObject
+            {
+                ["TransactionIndex"] = 0,
+                ["AffectedNodes"] = new JsonArray(new JsonObject
+                {
+                    ["ModifiedNode"] = new JsonObject
+                    {
+                        ["LedgerEntryType"] = entry,
+                        ["LedgerIndex"] = WalletTransactions.Hash,
+                    },
+                }),
+                ["TransactionResult"] = result,
+            });
+            Xpop read = XpopReader.Read(ImportProofs.Hex(proof));
+
+            ImportAnalysis analysis = Analyze(read, Root());
+
+            Assert.AreEqual(0, analysis.Problems.Count, string.Join('\n', analysis.Problems));
+            Assert.AreEqual(result, read.InnerMetadata["TransactionResult"]!.GetValue<string>());
+            Assert.IsNull(Refusal(read));
+        }
+
+        [TestMethod]
+        public void TestUWallet_TakesTheTypeByItsNumberToo()
+        {
+            JsonObject import = WalletTransactions.Make("Import", Account, $"\"Blob\":\"{Read(AccountSet).Blob}\",\"Sequence\":null");
+            import["TransactionType"] = 97;
+
+            XahauWallet.Check(import, XahauNetwork.Mainnet);
         }
 
         [TestMethod]
@@ -735,6 +784,11 @@ namespace Xahau.Tests
                 new XahauWallet(two, XahauNetwork.Mainnet).SignFor(import).Blob).Blob;
 
             Assert.AreNotEqual(0, blob.Length);
+            // A quorum on the ledger does not count here.
+            XahauTransactionException missing = Assert.ThrowsExactly<XahauTransactionException>(
+                () => XahauWallet.Combine(new XahauWallet(one, XahauNetwork.Mainnet).SignFor(import).Blob));
+            Assert.AreEqual("Signers", missing.Path);
+            StringAssert.Contains(missing.Message, "Every signer of the transaction in the proof");
             Assert.AreEqual(true, Analyze(proof, isMissing: true).DisablesMasterKey);
             AssertOtherSigner(() => new XahauWallet(stranger, XahauNetwork.Mainnet).SignFor(import));
             // The key of a signer under another account.

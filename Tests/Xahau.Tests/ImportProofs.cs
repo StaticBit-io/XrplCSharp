@@ -63,13 +63,15 @@ namespace Xahau.Tests
             return transaction;
         }
 
-        /// <summary>The same <c>Import</c> with a proof that this wallet, as one of two signers, can sign.</summary>
-        internal static JsonObject ForSigner(JsonObject import, XahauWallet signer)
+        /// <summary>The same <c>Import</c> with a proof that these wallets, as its signers, can sign.</summary>
+        internal static JsonObject ForSigner(JsonObject import, params XahauWallet[] signers)
         {
             JsonObject result = import.DeepClone().AsObject();
-            result["Blob"] = Hex(Build(SignedByList(
-                SetRegularKey(import["Account"]!.GetValue<string>()),
-                (signer.Account, signer.PublicKey), (WalletTransactions.One, WalletTransactions.Key))));
+            List<(string, string)> list = signers.Select(signer => (signer.Account, signer.PublicKey)).ToList();
+            // A proof with one signer is refused.
+            if (list.Count == 1)
+                list.Add((WalletTransactions.One, WalletTransactions.Key));
+            result["Blob"] = Hex(Build(SignedByList(SetRegularKey(import["Account"]!.GetValue<string>()), list.ToArray())));
             return result;
         }
 

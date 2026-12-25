@@ -135,7 +135,8 @@ public sealed class XahauWallet
     /// <summary>Makes one transaction from the parts that several signers signed.</summary>
     /// <remarks>
     /// Every signature is verified. Whether the signers are on the list of the account, and whether their weight is enough,
-    /// only the ledger knows.
+    /// only the ledger knows. An <c>Import</c> is different: <b>every signer of the transaction in its proof has to sign</b>,
+    /// and nobody else, whatever the quorum.
     /// </remarks>
     /// <param name="blobs">
     /// The <see cref="XahauSignature.Blob"/> of each part, in any order. A part may have several signers already.
@@ -145,8 +146,8 @@ public sealed class XahauWallet
     /// <exception cref="ArgumentException">There is no part.</exception>
     /// <exception cref="XahauTransactionException">
     /// A part cannot be read or is not written as the node writes it, has no signer or a single signature, or is another
-    /// transaction than the first; an account signed twice or signed for itself; there are more than 32 signers; or a
-    /// signature is wrong or not in the form that the node takes.
+    /// transaction than the first; an account signed twice or signed for itself; there are more than 32 signers; a
+    /// signature is wrong or not in the form that the node takes; or the signers of an <c>Import</c> are not those of its proof.
     /// </exception>
     public static XahauSignature Combine(params string[] blobs)
     {
@@ -186,6 +187,12 @@ public sealed class XahauWallet
                 "Signers", $"There are {signers.Count} signers, and the node takes at most {SigningRules.MaxSigners}.");
         }
         whole!["Signers"] = new JsonArray(signers.Values.ToArray());
+        if (whole["TransactionType"]!.GetValue<string>() == "Import"
+            && ImportAnalysis.CombinedSignersProblem(
+                XpopReader.Read(whole["Blob"]!.GetValue<string>()), (JsonArray)whole["Signers"]!) is string problem)
+        {
+            throw BadPart("Signers", problem);
+        }
         return Finish(whole);
     }
 
@@ -431,7 +438,8 @@ public sealed class XahauWallet
         // known only when the number is filled in. A ticket takes the place of the number, which then is 0.
         if (!json.ContainsKey("Sequence"))
         {
-            bool isImport = json["TransactionType"] is JsonValue type && type.TryGetValue(out string? name) && name == "Import";
+            // Writes the name where the number of the type was.
+            bool isImport = TransactionShape.SendableType(json).Name == "Import";
             json["Sequence"] = isImport && !json.ContainsKey("TicketSequence") ? 1L : 0L;
         }
         if (!json.ContainsKey("Fee"))

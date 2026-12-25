@@ -21,7 +21,8 @@ namespace Xahau.Models.Transactions;
 /// <para>
 /// <b>A later import can take away the last way to sign.</b> A proof that removes the signer list, removes the regular key or
 /// sets one that nobody holds is carried out although the master key of the account is disabled: nobody can sign for it
-/// afterwards. <c>SetRegularKey</c> and <c>SignerListSet</c> of Xahau refuse that, an import does not.
+/// afterwards. <c>SetRegularKey</c> and <c>SignerListSet</c> of Xahau refuse to remove the last way to sign, an import does not.
+/// A regular key that nobody holds is taken in both ways: with a disabled master key and no signer list the account is lost.
 /// </para>
 /// <para>
 /// <b>Look at the signer list afterwards.</b> When the balance does not pay the reserve for it, the import succeeds without it and
@@ -41,6 +42,10 @@ namespace Xahau.Models.Transactions;
 /// <b>The first import</b> is for an account that does not exist. It has no <see cref="Issuer"/>, the <c>Sequence</c> 0 and the
 /// <c>Fee</c> 0, which <see cref="Client.XahauAutofill"/> fills in. For an account that exists, the <c>Sequence</c> and the fee are
 /// those of any transaction; the base fee of an <c>Import</c> is ten times the usual one.
+/// </para>
+/// <para>
+/// <b>Several signers.</b> When the transaction in the proof is signed by several, <b>every one of them has to sign the
+/// <c>Import</c></b>, with the same keys, also where fewer would reach the quorum (<c>temMALFORMED</c>).
 /// </para>
 /// <para>
 /// <b>Once.</b> The account keeps the sequence number of the transaction of the XRP Ledger that was imported last, and a proof that
