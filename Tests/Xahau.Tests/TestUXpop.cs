@@ -601,8 +601,9 @@ namespace Xahau.Tests
                 0,
                 Analyze(removal, Root(flags: AccountRootFlags.DisableMaster, regularKey: WalletTransactions.Two)).Problems.Count);
             Assert.AreEqual(0, Analyze(removal, Root()).Problems.Count);
-            // Unknown: without the account, and without its flags.
-            AssertProblem(Analyze(removal), "last way to sign");
+            // Unknown: without the account, and without its flags. Without a number it could be a first import too.
+            AssertProblem(Analyze(removal, outer: i => i with { Sequence = 7 }), "last way to sign");
+            Assert.AreEqual(2, Analyze(removal).Problems.Count);
             AssertProblem(Analyze(removal, Root(flags: null)), "last way to sign");
             AssertProblem(
                 Analyze(Read(t => t.Remove("RegularKey")), Root(flags: null, regularKey: WalletTransactions.Two)),
