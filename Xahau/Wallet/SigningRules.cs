@@ -207,7 +207,7 @@ internal static class SigningRules
     {
         JsonArray ids = holder.Json[name]!.AsArray();
         HashSet<string> seen = new(StringComparer.Ordinal);
-        if (ids.Count == 0)
+        if (ids.Count == 0 || ids.Count > most)
             throw holder.Refuse(name, $"There are from 1 to {most} ids.");
         foreach (JsonNode? id in ids)
         {

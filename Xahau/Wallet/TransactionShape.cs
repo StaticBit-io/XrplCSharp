@@ -354,7 +354,7 @@ internal sealed class TransactionShape
             throw XahauTransactionException.Value(path, "The value is not the address of an account.");
         if (_network is null)
             throw XahauTransactionException.Value(path, "The value is not a classic address.");
-        if (field is not null && extended.Test != _network.IsTest)
+        if (extended.Test != _network.IsTest)
         {
             throw XahauTransactionException.At(
                 XahauRefusalReason.OtherNetwork,
@@ -364,7 +364,7 @@ internal sealed class TransactionShape
 
         if (field is not null && TagFields.ContainsKey(field))
             _tags.Add((field, extended.Tag));
-        else if (extended.Tag is not null && field is not null)
+        else if (extended.Tag is not null)
             throw XahauTransactionException.Value(path, "The X-address has a tag, and there is no field for one here.");
         return JsonValue.Create(extended.ClassicAddress)!;
     }

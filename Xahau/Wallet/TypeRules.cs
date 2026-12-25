@@ -307,6 +307,7 @@ internal static class TypeRules
         if (fields.Count(tx.Has) != 1)
             throw tx.Refuse("Authorize", "The transaction has one of the fields that authorize or unauthorize, and only one.");
         SigningRules.RefuseZeroAccount(tx, "Authorize");
+        SigningRules.RefuseZeroAccount(tx, "Unauthorize");
         NotSelf(tx, "Authorize");
         Credentials(tx, "AuthorizeCredentials");
         Credentials(tx, "UnauthorizeCredentials");
