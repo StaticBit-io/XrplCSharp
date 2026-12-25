@@ -1,10 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Xahau.Json;
+using Xahau.Models.Methods;
+using Xahau.Models.Subscriptions;
 
 using Xrpl.Client;
 using Xrpl.Core;
@@ -110,6 +113,90 @@ public class XahauClient : IXahauClient
     }
 
     /// <inheritdoc/>
+    public event Func<IReadOnlyList<XahauWarning>, string, Task>? OnServerWarning
+    {
+        add => _connection.OnServerWarning += value;
+        remove => _connection.OnServerWarning -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<LedgerStream, Task>? OnLedgerClosed
+    {
+        add => _connection.OnLedgerClosed += value;
+        remove => _connection.OnLedgerClosed -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<TransactionStream, Task>? OnTransaction
+    {
+        add => _connection.OnTransaction += value;
+        remove => _connection.OnTransaction -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<ProposedTransactionStream, Task>? OnProposedTransaction
+    {
+        add => _connection.OnProposedTransaction += value;
+        remove => _connection.OnProposedTransaction -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<BookChangesResponse, Task>? OnBookChanges
+    {
+        add => _connection.OnBookChanges += value;
+        remove => _connection.OnBookChanges -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<XahauPathFindUpdate, Task>? OnPathFind
+    {
+        add => _connection.OnPathFind += value;
+        remove => _connection.OnPathFind -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<ServerStatusStream, Task>? OnServerStatus
+    {
+        add => _connection.OnServerStatus += value;
+        remove => _connection.OnServerStatus -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<ValidationStream, Task>? OnValidationReceived
+    {
+        add => _connection.OnValidationReceived += value;
+        remove => _connection.OnValidationReceived -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<ManifestStream, Task>? OnManifestReceived
+    {
+        add => _connection.OnManifestReceived += value;
+        remove => _connection.OnManifestReceived -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<ConsensusStream, Task>? OnConsensusPhase
+    {
+        add => _connection.OnConsensusPhase += value;
+        remove => _connection.OnConsensusPhase -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<PeerStatusStream, Task>? OnPeerStatusChange
+    {
+        add => _connection.OnPeerStatusChange += value;
+        remove => _connection.OnPeerStatusChange -= value;
+    }
+
+    /// <inheritdoc/>
+    public event Func<UnknownStream, Task>? OnUnknownStream
+    {
+        add => _connection.OnUnknownStream += value;
+        remove => _connection.OnUnknownStream -= value;
+    }
+
+    /// <inheritdoc/>
     public XahauNetwork Network { get; }
 
     /// <inheritdoc/>
@@ -135,11 +222,18 @@ public class XahauClient : IXahauClient
         OpenAsync(() => _connection.Connect(cancellationToken));
 
     /// <inheritdoc/>
-    public Task Disconnect() => _connection.Disconnect();
+    public Task Disconnect()
+    {
+        _connection.MarkClosed();
+        return _connection.Disconnect();
+    }
 
     /// <inheritdoc/>
-    public Task DisconnectAndWaitAsync(TimeSpan timeout, CancellationToken cancellationToken = default) =>
-        _connection.DisconnectAndWaitAsync(timeout, cancellationToken);
+    public Task DisconnectAndWaitAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        _connection.MarkClosed();
+        return _connection.DisconnectAndWaitAsync(timeout, cancellationToken);
+    }
 
     /// <inheritdoc/>
     public async Task ChangeServer(string server, CancellationToken cancellationToken = default)
@@ -189,14 +283,14 @@ public class XahauClient : IXahauClient
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            _ = _connection.Disconnect();
+            _ = Disconnect();
     }
 
     /// <summary>Closes the connection and waits until the socket is closed, for 5 seconds at most.</summary>
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
-            await _connection.DisconnectAndWaitAsync(CloseLimit).ConfigureAwait(false);
+            await DisconnectAndWaitAsync(CloseLimit).ConfigureAwait(false);
     }
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
@@ -224,8 +318,12 @@ public class XahauClient : IXahauClient
         OnError? handler = OnError;
         return handler is null
             ? Task.CompletedTask
-            : handler(error, errorMessage, message, data is string text ? Secrets.Mask(text) : data);
+            : handler(error, errorMessage, MaskQuoted(message), data is string text ? Secrets.Mask(text) : data);
     }
+
+    // The text of an exception can quote a message of the node. A plain sentence stays, whatever words it has.
+    private static string MaskQuoted(string message) =>
+        message is not null && message.Contains('{', StringComparison.Ordinal) ? Secrets.Mask(message) : message!;
 
     private static void CheckServer(string server)
     {
