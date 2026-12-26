@@ -420,7 +420,7 @@ namespace Xahau.Tests.Integration
                 Hooks = [HookOperation.Create(hook.Code, HookNamespace.Parse(HookFixtures.Namespace), HookMask.RunOn())],
             };
             async Task<bool?> ValidAsync(HookFixture hook)
-                => (await client.ValidateHookAsync(hook.Code).WaitAsync(RpcStand.Limit)).Valid;
+                => (await client.ValidateHook(hook.Code).WaitAsync(RpcStand.Limit)).Valid;
 
             // Before fixGuardDepth32 the limit was 16.
             Assert.AreEqual(true, await ValidAsync(HookFixture.Nested32));
