@@ -58,7 +58,6 @@ The part of the client libraries that depends on no network: the WebSocket trans
 and helpers. `Xrpl` and `Xahau` depend on it; an application does not install it on its own.
 
 - [LedgerKey](reference/Xrpl.Core.LedgerKey.html) - a key to sign with, from a seed, a private key or an external signer
-- [LedgerConnection](reference/Xrpl.Core.LedgerConnection.html) - the transport under both clients
 
 ### [Xahau](reference/Xahau.Client.html)
 

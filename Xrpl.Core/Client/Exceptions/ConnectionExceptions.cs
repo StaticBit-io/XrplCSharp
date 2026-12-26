@@ -222,7 +222,7 @@ namespace Xrpl.Client.Exceptions
     /// </description></item>
     /// <item><description>
     /// <see cref="OperationCanceledException.CancellationToken"/> is
-    /// <see cref="CancellationToken.None"/>: nobody cancelled anything, so a filter of the form
+    /// <see cref="System.Threading.CancellationToken.None"/>: nobody cancelled anything, so a filter of the form
     /// <c>when (ex.CancellationToken == myToken)</c> does not match here.
     /// </description></item>
     /// </list>
