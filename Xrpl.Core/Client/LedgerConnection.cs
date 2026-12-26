@@ -3959,6 +3959,10 @@ public abstract partial class LedgerConnection
         // the loop before its first attempt and vanishing as an unobserved task exception.
         CancellationToken ct = ownCts.Token;
 
+        // The session whose success is already accounted for: the one that was lost, if it had been open. Read here for the
+        // same reason, under the lock.
+        ConnectionSession? counted = _activeSession is { IsOpened: true } lost ? lost : null;
+
         // Yield so nothing beyond that read runs inline on the caller: StartReconnectLoop starts the
         // loop while holding _transitionLock, and a consumer notification executing under that
         // lock could deadlock against any path that takes it (Disconnect from a handler, say).
@@ -4005,6 +4009,16 @@ public abstract partial class LedgerConnection
                 if (over)
                 {
                     notNeeded = ReleaseReconnectLoopLocked(ownCts);
+                }
+                else if (_activeSession is { IsOpened: true } opened && !ReferenceEquals(opened, counted))
+                {
+                    // The attempt succeeded, and the connection was lost before this loop could end. That is a new loss,
+                    // and a loop for it would begin with a new budget; only which of the two was faster is different. Counting on
+                    // would end a client for good whose last allowed attempt has just been successful. What a
+                    // failing OnConnected handler has used up stays counted, as when it starts the loop.
+                    counted = opened;
+                    _reconnectAttempts = Volatile.Read(ref _connectHandlerFailures);
+                    _reconnectMode = ReconnectMode.LoopReconnect;
                 }
             }
 
