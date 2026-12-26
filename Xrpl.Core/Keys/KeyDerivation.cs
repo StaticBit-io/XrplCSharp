@@ -80,10 +80,11 @@ namespace Xrpl.Core
             if (IsRfc1751(encoding))
             {
                 byte[] entropy = RFC1751.RFC1751MnemonicToKey(mnemonic);
-                // After the decoder, whose errors say more. It takes missing words for the first one of the list, "A", and its two
-                // bits of parity for six words let one such phrase in four pass, with the key of another account.
+                // The decoder takes missing words for the first one of the list, "A", and its two bits of parity for six words
+                // let one such phrase in four pass, with the key of another account. A phrase that gives another number of bytes
+                // is left to the encoder of the seed, which refuses it.
                 int words = CountWords(mnemonic);
-                if (words != Rfc1751WordCount)
+                if (entropy.Length == Rfc1751EntropyLength && words != Rfc1751WordCount)
                 {
                     throw new ArgumentException($"An RFC 1751 phrase has {Rfc1751WordCount} words, not {words}.", nameof(mnemonic));
                 }
@@ -125,6 +126,8 @@ namespace Xrpl.Core
 
         /// <summary>The words of an RFC 1751 phrase for 128 bits.</summary>
         internal const int Rfc1751WordCount = 12;
+
+        private const int Rfc1751EntropyLength = 16;
 
         private static int CountWords(string phrase) =>
             phrase.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;

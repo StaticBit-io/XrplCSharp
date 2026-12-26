@@ -153,7 +153,8 @@ namespace Xrpl.Tests.ClientLib
         public async Task TestUExpiredAttempt_LeavesTheTimerOfTheNextOne()
         {
             TaskCompletionSource never = NewGate();
-            using ScriptedNode first = new ScriptedNode { Handshake = _ => never.Task };
+            TaskCompletionSource slow = NewGate();
+            using ScriptedNode first = new ScriptedNode { Handshake = _ => slow.Task };
             Observed<int> dialled = new Observed<int>();
             using ScriptedNode second = new ScriptedNode((session, request) => session.AnswerAsync(request))
             {
@@ -177,6 +178,8 @@ namespace Xrpl.Tests.ClientLib
             _ = connection.Connect(CancellationToken.None).ContinueWith(task => task.Exception, TaskScheduler.Default);
             await Within(expired.Task);
             Task change = connection.ChangeServer(second.Url);
+            // Too late for the client, and the end of that attempt: the next one begins.
+            slow.SetResult();
             await dialled.WaitAsync(number => number == 0);
             release.Set();
 
@@ -286,15 +289,15 @@ namespace Xrpl.Tests.ClientLib
             }
 
             using CancellationTokenSource cancellation = new CancellationTokenSource();
-            Task submit = way == "cancelled"
-                ? connection.Request(Command("submit"), cancellationToken: cancellation.Token)
-                : connection.Request(Command("submit"), timeout: TimeSpan.FromMilliseconds(50));
+            Task queued = way == "cancelled"
+                ? connection.Request(Command("queued"), cancellationToken: cancellation.Token)
+                : connection.Request(Command("queued"), timeout: TimeSpan.FromMilliseconds(50));
             Task fence = connection.Request(Command("fence"));
             cancellation.Cancel();
             Exception? failure = null;
             try
             {
-                await Within(submit);
+                await Within(queued);
             }
             catch (Exception error)
             {
@@ -305,8 +308,8 @@ namespace Xrpl.Tests.ClientLib
             reading.SetResult();
             await Within(fence);
             NodeSession session = await node.SessionAsync(0);
+            Assert.IsFalse(session.Requests.Items.Any(request => request.Command == "queued"), "written after its caller was told that it is over");
             Assert.AreEqual(61, session.Requests.Items.Count, "the sixty long ones and the fence");
-            Assert.IsFalse(session.Requests.Items.Any(request => request.Command == "submit"), "written after its caller was told that it is over");
             await Within(connection.Disconnect());
         }
 
