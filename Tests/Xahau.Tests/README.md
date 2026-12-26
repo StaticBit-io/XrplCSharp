@@ -8,7 +8,8 @@ The classes in `Xahau/Models/Transactions` without `Response` in their name are 
 
 1. Add `Xahau/Models/Transactions/<Type>.cs` with `public sealed record <Type> : XahauTransaction` and `internal override XahauTransactionType Type => XahauTransactionType.<Type>;`. The library has no list of these classes.
 2. Add samples to the test class of the group: a static field with `[RequestSamples]`, of the type `IReadOnlyList<XahauTransaction>`. Together they must set every member of the class.
-3. Remove the type from `WithoutClass` in `TestURequestClasses`.
+3. `WithoutClass` in `TestURequestClasses` is empty: every type that a user can sign has a class. A type that gets no class
+   yet has to be listed there.
 4. Test one or two typical mistakes per type with `XahauWallet.Check`, see `TestUPaymentRequests`.
 5. Add stand tests that send with `RequestStand.SendAsync`: one success, checked in the changed ledger object, and one refusal by the node with the expected code.
 6. Add the operations to `coverage.json`. If an amendment is not fully proven, say in `partial` what is missing. Raise the number in `.ci-config/xahau-expected-tests.txt`.
