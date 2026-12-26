@@ -365,6 +365,13 @@ namespace Xrpl.Client
             }
         }
 
+        /// <summary>
+        /// Completes when the callback for a handshake that failed for a reason of the network has returned. Whoever
+        /// calls <see cref="Connect"/> waits for it, once he has let go of what the callback may need: it runs a handler of the
+        /// application, which can open another connection and wait for it.
+        /// </summary>
+        internal Task HandshakeFailureReported { get; private set; } = Task.CompletedTask;
+
         private async Task ConnectAsync()
         {
             try
@@ -403,7 +410,7 @@ namespace Xrpl.Client
                 FailureReason = SocketFailureReason.NetworkDrop;
                 _ws?.Dispose();
                 _ws = null;
-                await CallOnDisconnectedAsync(null, "Network error during connection");
+                HandshakeFailureReported = CallOnDisconnectedAsync(null, "Network error during connection");
             }
             catch (Exception e)
             {

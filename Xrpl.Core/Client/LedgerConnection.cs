@@ -2045,12 +2045,12 @@ public abstract partial class LedgerConnection
     /// </param>
     private async Task ConnectCoreAsync(long generation, CancellationToken ct = default)
     {
+        WebSocketClient capturedSocket;
         await _connectLock.WaitAsync(ct);
         try
         {
             ct.ThrowIfCancellationRequested();
 
-            WebSocketClient capturedSocket;
             ConnectionSession capturedSession;
             lock (_transitionLock)
             {
@@ -2098,8 +2098,9 @@ public abstract partial class LedgerConnection
                     Debug.WriteLine($"{DateTime.Now}Connection timer error: {ex.Message}");
                 }
             };
-            timer.Start();
             Timer capturedTimer = timer;
+            capturedSession.AttemptTimer = capturedTimer;
+            capturedTimer.Start();
 
             capturedSocket.OnConnect(async (connectedSocket) =>
             {
@@ -2234,6 +2235,10 @@ public abstract partial class LedgerConnection
         {
             _connectLock.Release();
         }
+
+        // Without the lock: an OnDisconnect handler may await a ChangeServer or a Connect(), and that needs it. Still waited
+        // for, so that the next attempt does not begin while the handler of this one is at work.
+        await capturedSocket.HandshakeFailureReported;
     }
 
     /// <summary>
@@ -2250,14 +2255,13 @@ public abstract partial class LedgerConnection
     /// The takeover and the completion source the socket's close callback completes, when there
     /// was a socket to close.
     /// </returns>
-    private (Takeover Takeover, TaskCompletionSource<bool>? Tcs) TakeOverForDisconnect(
-        ConnectHandlerFailure? handlerFailure = null)
+    private (Takeover Takeover, TaskCompletionSource<bool>? Tcs) TakeOverForDisconnect()
     {
         (Takeover Takeover, TaskCompletionSource<bool>? Tcs) taken;
         CancellationTokenSource? retiredCts;
         lock (_transitionLock)
         {
-            taken = TakeOverForDisconnectLocked(handlerFailure, out retiredCts);
+            taken = TakeOverForDisconnectLocked(handlerFailure: null, out retiredCts);
         }
 
         retiredCts?.Cancel();
@@ -2305,9 +2309,41 @@ public abstract partial class LedgerConnection
         return (takeover, tcs);
     }
 
-    public async Task<int> Disconnect() => await DisconnectAsync(handlerFailure: null);
+    public async Task<int> Disconnect()
+    {
+        (Takeover takeover, _) = TakeOverForDisconnect();
+        return await FinishDisconnectAsync(takeover, handlerFailure: null);
+    }
 
-    private async Task<int> DisconnectAsync(ConnectHandlerFailure? handlerFailure)
+    /// <summary>
+    /// Disconnects for good because the <c>OnConnected</c> handler of <paramref name="failedSession"/> keeps failing, but only while
+    /// that session is the connection: one that has taken its place, on another server perhaps, is none of its business.
+    /// </summary>
+    /// <returns>Whether the session was still the connection.</returns>
+    private async Task<bool> TryGiveUpAsync(ConnectionSession failedSession, ConnectHandlerFailure handlerFailure)
+    {
+        Takeover takeover;
+        CancellationTokenSource? retiredCts;
+        lock (_transitionLock)
+        {
+            // Asked and taken in one critical section. The generation as well as the socket: an operation that has begun owns the
+            // connection from its first moment.
+            if (!Owns(failedSession.Generation) || !ReferenceEquals(ws, failedSession.Socket))
+            {
+                return false;
+            }
+
+            takeover = TakeOverForDisconnectLocked(handlerFailure, out retiredCts).Takeover;
+        }
+
+        retiredCts?.Cancel();
+        retiredCts?.Dispose();
+        await FinishDisconnectAsync(takeover, handlerFailure);
+        return true;
+    }
+
+    /// <summary>Announces a disconnect that is already in effect, and closes the socket.</summary>
+    private async Task<int> FinishDisconnectAsync(Takeover takeover, ConnectHandlerFailure? handlerFailure)
     {
         // The disconnect this path performs is not always the consumer's. Giving up on a broken
         // OnConnected handler ends here too, and hard-coding "the user disconnected" made the last
@@ -2317,7 +2353,6 @@ public abstract partial class LedgerConnection
             ? ConnectionStopReason.UserDisconnected
             : ConnectionStopReason.ConnectHandlerFailed;
 
-        (Takeover takeover, _) = TakeOverForDisconnect(handlerFailure);
         long generation = takeover.Generation;
         WebSocketClient? socketToClose = takeover.Socket;
 
@@ -2325,8 +2360,33 @@ public abstract partial class LedgerConnection
         // rejected continuation finds no socket to go into (issue #177). The rejection also lets
         // the ping handler exit quickly.
         ConnectionSupersededException takenDown = SweptBy(ConnectionTransitionKind.Disconnect, destination: null);
-        CoreRequests.RejectAll(takenDown);
-        CoreWaiters.RejectAllAwaiting(takenDown);
+        if (handlerFailure is not null && takeover.Session is not null)
+        {
+            // With the reason that is actually true. The requests in flight are being stopped because this
+            // client gave up connecting, not because anyone cancelled them - and a disconnect rejects with
+            // cancellation, which is right for a close the caller asked for and wrong for a failure. Connect()
+            // is where that difference shows: it is two operations, the connection and the server_info that
+            // SetNetworkId sends straight after, and the socket really does open for a moment before a failing
+            // handler brings it down. A caller that got as far as the second operation was told its own request
+            // had been cancelled, having cancelled nothing.
+            //
+            // Only what belongs to this session: the application may have begun something new since the takeover.
+            RejectRequestsOf(
+                takeover.Session,
+                new ConnectHandlerFailedException(handlerFailure.Message, handlerFailure.Failures, handlerFailure.Error));
+            lock (_transitionLock)
+            {
+                if (Owns(generation))
+                {
+                    CoreWaiters.RejectAllAwaiting(takenDown);
+                }
+            }
+        }
+        else
+        {
+            CoreRequests.RejectAll(takenDown);
+            CoreWaiters.RejectAllAwaiting(takenDown);
+        }
 
         await takeover.ProcessorExit;
         await WaitForPingToFinishAsync();
@@ -2790,10 +2850,7 @@ public abstract partial class LedgerConnection
                 return;
             }
 
-            // Only stop timer for current socket
-            timer?.Stop();
-            timer?.Dispose();
-            timer = null;
+            StopAttemptTimer(failedSession);
 
             // Use CloseSocketIntentionally for intentional disconnect or network drop to suppress
             // Critical error logging in WebSocketClient receive loop
@@ -2999,6 +3056,25 @@ public abstract partial class LedgerConnection
             // it would reset its counter - or a later transition took over during the callback.
             StartReconnectLoop(generation, lost: failedSession);
         }
+    }
+
+    /// <summary>
+    /// Stops the timer of the attempt that opened <paramref name="session"/>, and no later one.
+    /// </summary>
+    /// <remarks>
+    /// The field is shared by all attempts. A callback that is late for its own attempt finds the timer of the next one in it, and
+    /// without that timer a server that never answers the handshake would hold the client for ever.
+    /// </remarks>
+    private void StopAttemptTimer(ConnectionSession? session)
+    {
+        if (session?.AttemptTimer is not Timer own)
+        {
+            return;
+        }
+
+        own.Stop();
+        own.Dispose();
+        Interlocked.CompareExchange(ref CoreAttemptTimer, null, own);
     }
 
     /// <summary>
@@ -3281,10 +3357,7 @@ public abstract partial class LedgerConnection
             }
         }
 
-        // Only stop timer for current socket's callback
-        timer?.Stop();
-        timer?.Dispose();
-        timer = null;
+        StopAttemptTimer(openedSession);
 
         // Reset all intentional disconnect tracking now that new connection succeeded
         // This is the safe place to clear these - old socket callbacks will have already 
@@ -3453,32 +3526,20 @@ public abstract partial class LedgerConnection
                 stopReason: ConnectionStopReason.ConnectHandlerFailed,
                 announcingGeneration: failedSession.Generation);
 
-            // The notification above ran consumer code. A handler that answered "gave up" with a
-            // ChangeServer has already taken this socket out of ws and is opening another; the
-            // teardown below would then reject that connection's requests and close its socket.
-            if (!IsCurrentSocket(failedSocket))
-            {
-                failedSocket.Cancel();
-                failedSocket.Disconnect();
-                return;
-            }
-
-            // Rejected here, before Disconnect(), and with the reason that is actually true. The
-            // requests in flight are being stopped because this client gave up connecting, not
-            // because anyone cancelled them - and Disconnect() rejects with cancellation, which is
-            // right for a close the caller asked for and wrong for a failure. Connect() is where
-            // that difference shows: it is two operations, the connection and the server_info that
-            // SetNetworkId sends straight after, and the socket really does open for a moment
-            // before a failing handler brings it down. A caller that got as far as the second
-            // operation was told its own request had been cancelled, having cancelled nothing.
-            CoreRequests.RejectAll(new ConnectHandlerFailedException(gaveUp.Message, gaveUp.Failures, gaveUp.Error));
-
             // The cause travels with the disconnect this path performs. Everything that reports the
             // resulting state - a caller parked in WaitForConnectionAsync, an operation this
             // disconnect supersedes, the next request - then says the handler failed instead of
             // saying the consumer disconnected the client, which is the one thing that did not
             // happen here.
-            await DisconnectAsync(gaveUp);
+            //
+            // The notification above ran consumer code, and other threads go on meanwhile. If a
+            // ChangeServer has taken this socket out of ws, its connection stays as it is.
+            if (!await TryGiveUpAsync(failedSession, gaveUp))
+            {
+                failedSocket.Cancel();
+                failedSocket.Disconnect();
+            }
+
             return;
         }
 
