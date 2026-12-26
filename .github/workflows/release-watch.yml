@@ -445,6 +445,9 @@ jobs:
           WARNINGS: ${{ runner.temp }}/xahau-update-warnings.txt
         run: |
           set -euo pipefail
+          # Before anything is pushed: a pull request without this would look as if no rule moved.
+          changes_file=$(mktemp)
+          bash .ci-config/xahau-release-watch.sh changes "$OLD_RELEASE" "$NEW_RELEASE" > "$changes_file"
           git config user.name "${{ github.actor }}"
           git config user.email "${{ github.actor }}@users.noreply.github.com"
           git checkout -b "$BRANCH"
@@ -460,6 +463,7 @@ jobs:
             printf -- '- `Xahau/Protocol/transactions.json`, `ledger-entries.json`, `inner-objects.json` and `xahaud/`: the tables of transaction fields, ledger entry types and inner objects, and the sources they are made from\n'
             printf -- '- `.ci-config/xahau-genesis.json`: regenerated from the new `source.json`\n\n'
             printf 'The amendment state and `ledgerIndex` in `source.json` come from the stand, which started from the last known mainnet amendments. definitions-watch reports how mainnet differs.\n\n'
+            cat "$changes_file"
             printf '## Verification\n\n'
             printf 'The stand was restarted on the new genesis file; it runs the new release, is not amendment blocked, and `XahauProtocol diff` finds no difference.\n\n'
             printf '## Warnings of update\n\n```\n'
