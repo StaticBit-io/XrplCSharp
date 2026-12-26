@@ -74,6 +74,7 @@ namespace Xahau.Tests.Integration
             List<JsonNode> runs = await RunsAsync(client, party);
 
             Assert.AreEqual(2, runs.Count, "The first run and one repeat.");
+            Assert.AreNotEqual(runs[0]["tx"]!["ledger_index"]!.GetValue<uint>(), runs[1]["tx"]!["ledger_index"]!.GetValue<uint>());
             foreach (JsonNode run in runs)
             {
                 Assert.AreEqual("tesSUCCESS", run["meta"]!["TransactionResult"]!.GetValue<string>(), run.ToJsonString());

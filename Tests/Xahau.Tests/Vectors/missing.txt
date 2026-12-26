@@ -1,59 +1,51 @@
-# Readable types without a vector: kind, type, the task of the plan that supplies it, why there is none yet.
-# The task that adds the vector removes the line; what task 6.5 keeps stays with its reason.
-tx CheckCash task-5.5 none found in the history that was searched
-tx PaymentChannelClaim task-5.5 none found in the history that was searched
-tx PaymentChannelFund task-5.5 none found in the history that was searched
-entry PayChannel task-5.5 the channels that were found had failed to be created
-tx OracleDelete task-5.4 none found in the history that was searched
-entry ImportVLSequence task-6.2 no listed Import changes one
-entry AppLoader task-6.4 none found in the history that was searched
-tx EmitFailure task-6.5 pseudo-transaction, none found in the history that was searched
-tx SetFee task-6.5 pseudo-transaction, none found in the history that was searched
-tx UNLModify task-6.5 pseudo-transaction, none found in the history that was searched
-entry LedgerHashes task-6.5 written when a ledger closes, so no metadata names it
-entry NegativeUNL task-6.5 only UNLModify names it in metadata
-tx AccountDelete task-6.5 its amendment is not enabled on mainnet
-tx AMMBid task-6.5 its amendment is not enabled on mainnet
-tx AMMClawback task-6.5 its amendment is not enabled on mainnet
-tx AMMCreate task-6.5 its amendment is not enabled on mainnet
-tx AMMDelete task-6.5 its amendment is not enabled on mainnet
-tx AMMDeposit task-6.5 its amendment is not enabled on mainnet
-tx AMMVote task-6.5 its amendment is not enabled on mainnet
-tx AMMWithdraw task-6.5 its amendment is not enabled on mainnet
-entry AMM task-6.5 its amendment is not enabled on mainnet
-tx CredentialAccept task-6.5 its amendment is not enabled on mainnet
-tx CredentialCreate task-6.5 its amendment is not enabled on mainnet
-tx CredentialDelete task-6.5 its amendment is not enabled on mainnet
-tx DIDDelete task-6.5 its amendment is not enabled on mainnet
-tx DIDSet task-6.5 its amendment is not enabled on mainnet
-tx LedgerStateFix task-6.5 its amendment is not enabled on mainnet
-entry Credential task-6.5 its amendment is not enabled on mainnet
-entry DID task-6.5 its amendment is not enabled on mainnet
-tx MPTokenAuthorize task-6.5 its amendment is not enabled on mainnet
-tx MPTokenIssuanceCreate task-6.5 its amendment is not enabled on mainnet
-tx MPTokenIssuanceDestroy task-6.5 its amendment is not enabled on mainnet
-tx MPTokenIssuanceSet task-6.5 its amendment is not enabled on mainnet
-entry MPToken task-6.5 its amendment is not enabled on mainnet
-entry MPTokenIssuance task-6.5 its amendment is not enabled on mainnet
-tx NFTokenAcceptOffer task-6.5 its amendment is not enabled on mainnet
-tx NFTokenBurn task-6.5 its amendment is not enabled on mainnet
-tx NFTokenCancelOffer task-6.5 its amendment is not enabled on mainnet
-tx NFTokenCreateOffer task-6.5 its amendment is not enabled on mainnet
-tx NFTokenMint task-6.5 its amendment is not enabled on mainnet
-tx NFTokenModify task-6.5 its amendment is not enabled on mainnet
-entry NFTokenOffer task-6.5 its amendment is not enabled on mainnet
-entry NFTokenPage task-6.5 its amendment is not enabled on mainnet
-tx PermissionedDomainDelete task-6.5 its amendment is not enabled on mainnet
-tx PermissionedDomainSet task-6.5 its amendment is not enabled on mainnet
-entry PermissionedDomain task-6.5 its amendment is not enabled on mainnet
-tx XChainAccountCreateCommit task-6.5 its amendment is not enabled on mainnet
-tx XChainAddAccountCreateAttestation task-6.5 its amendment is not enabled on mainnet
-tx XChainAddClaimAttestation task-6.5 its amendment is not enabled on mainnet
-tx XChainClaim task-6.5 its amendment is not enabled on mainnet
-tx XChainCommit task-6.5 its amendment is not enabled on mainnet
-tx XChainCreateBridge task-6.5 its amendment is not enabled on mainnet
-tx XChainCreateClaimID task-6.5 its amendment is not enabled on mainnet
-tx XChainModifyBridge task-6.5 its amendment is not enabled on mainnet
-entry Bridge task-6.5 its amendment is not enabled on mainnet
-entry XChainOwnedClaimID task-6.5 its amendment is not enabled on mainnet
-entry XChainOwnedCreateAccountClaimID task-6.5 its amendment is not enabled on mainnet
+# Readable types without a vector: kind, type, and why there is none.
+# Types that only the stand has given are in stand.json (Tools/XahauVectors/record_stand.py).
+tx EmitFailure pseudo-transaction, none found in the history that was searched; no test of the stand makes one, TestUNewTransactions reads a hand-made one
+tx SetFee pseudo-transaction, none found in the history that was searched; no test of the stand makes one, TestUInheritedTransactions reads a hand-made one
+tx UNLModify pseudo-transaction, none found in the history that was searched; the stand has no validator list, TestUInheritedTransactions reads a hand-made one and TestIPseudoTransaction_IsNotTakenFromAClient submits one
+entry NegativeUNL only UNLModify names it in metadata; the stand has no validator list, no test of the stand makes one
+tx AccountDelete its amendment is not enabled on mainnet
+tx AMMBid its amendment is not enabled on mainnet
+tx AMMClawback its amendment is not enabled on mainnet
+tx AMMCreate its amendment is not enabled on mainnet
+tx AMMDelete its amendment is not enabled on mainnet
+tx AMMDeposit its amendment is not enabled on mainnet
+tx AMMVote its amendment is not enabled on mainnet
+tx AMMWithdraw its amendment is not enabled on mainnet
+entry AMM its amendment is not enabled on mainnet
+tx CredentialAccept its amendment is not enabled on mainnet
+tx CredentialCreate its amendment is not enabled on mainnet
+tx CredentialDelete its amendment is not enabled on mainnet
+tx DIDDelete its amendment is not enabled on mainnet
+tx DIDSet its amendment is not enabled on mainnet
+tx LedgerStateFix its amendment is not enabled on mainnet
+entry Credential its amendment is not enabled on mainnet
+entry DID its amendment is not enabled on mainnet
+tx MPTokenAuthorize its amendment is not enabled on mainnet
+tx MPTokenIssuanceCreate its amendment is not enabled on mainnet
+tx MPTokenIssuanceDestroy its amendment is not enabled on mainnet
+tx MPTokenIssuanceSet its amendment is not enabled on mainnet
+entry MPToken its amendment is not enabled on mainnet
+entry MPTokenIssuance its amendment is not enabled on mainnet
+tx NFTokenAcceptOffer its amendment is not enabled on mainnet
+tx NFTokenBurn its amendment is not enabled on mainnet
+tx NFTokenCancelOffer its amendment is not enabled on mainnet
+tx NFTokenCreateOffer its amendment is not enabled on mainnet
+tx NFTokenMint its amendment is not enabled on mainnet
+tx NFTokenModify its amendment is not enabled on mainnet
+entry NFTokenOffer its amendment is not enabled on mainnet
+entry NFTokenPage its amendment is not enabled on mainnet
+tx PermissionedDomainDelete its amendment is not enabled on mainnet
+tx PermissionedDomainSet its amendment is not enabled on mainnet
+entry PermissionedDomain its amendment is not enabled on mainnet
+tx XChainAccountCreateCommit its amendment is not enabled on mainnet
+tx XChainAddAccountCreateAttestation its amendment is not enabled on mainnet
+tx XChainAddClaimAttestation its amendment is not enabled on mainnet
+tx XChainClaim its amendment is not enabled on mainnet
+tx XChainCommit its amendment is not enabled on mainnet
+tx XChainCreateBridge its amendment is not enabled on mainnet
+tx XChainCreateClaimID its amendment is not enabled on mainnet
+tx XChainModifyBridge its amendment is not enabled on mainnet
+entry Bridge its amendment is not enabled on mainnet
+entry XChainOwnedClaimID its amendment is not enabled on mainnet
+entry XChainOwnedCreateAccountClaimID its amendment is not enabled on mainnet

@@ -189,7 +189,12 @@ namespace Xahau.Tests.Integration
             using Party issuer = parties[0];
             using Party holder = parties[1];
             await using XahauClient client = await RpcStand.ConnectAsync();
+            using Party other = (await PartiesAsync(1))[0];
+            await SendAsync(client, issuer, new AccountSet { Account = issuer.Address, SetFlag = AccountSetAsfFlag.asfDefaultRipple });
             await SendAsync(client, holder, Trust(holder, issuer, "100"));
+            await SendAsync(client, other, Trust(other, issuer, "100"));
+            await SendAsync(client, issuer, Pay(issuer, holder, Usd(issuer, "10")));
+            await SendAsync(client, issuer, Pay(issuer, other, Usd(issuer, "10")));
             TrustSet change = Trust(issuer, holder, "0");
 
             await SendAsync(
@@ -202,6 +207,16 @@ namespace Xahau.Tests.Integration
                 ? RippleStateFlags.LowFreeze | RippleStateFlags.LowDeepFreeze
                 : RippleStateFlags.HighFreeze | RippleStateFlags.HighDeepFreeze;
             Assert.AreEqual(both, frozen.EntryFlags & both);
+            // The holder can neither send nor receive the token, and cannot offer it.
+            await SendAsync(client, holder, Pay(holder, other, Usd(issuer, "1")), "tecPATH_DRY");
+            await SendAsync(client, other, Pay(other, holder, Usd(issuer, "1")), "tecPATH_DRY");
+            await SendAsync(client, holder, new OfferCreate
+            {
+                Account = holder.Address,
+                TakerPays = XahauAmount.Native(1_000_000),
+                TakerGets = Usd(issuer, "1"),
+            }, "tecUNFUNDED_OFFER");
+            Assert.AreEqual(10m, await HeldAsync(client, holder, issuer));
 
             await SendAsync(
                 client, issuer, change with { TypeFlags = TrustSetFlags.tfClearFreeze | TrustSetFlags.tfClearDeepFreeze });

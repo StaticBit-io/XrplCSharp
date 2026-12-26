@@ -38,6 +38,8 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(7u, entry.DestinationTag);
             Assert.AreEqual(Hash, entry.InvoiceId);
             Assert.IsTrue(await DropsAsync(client, writer) > 49_900_000, "Nothing is locked.");
+            // The check is in the history of its destination too.
+            Assert.AreEqual(created.Hash, (await AccountAsync(client, payee)).PreviousTxnId);
 
             CheckCash cash = new() { Account = payee.Address, CheckId = id, Amount = XahauAmount.Native(2_000_000) };
             await SendAsync(client, other, cash with { Account = other.Address }, "tecNO_PERMISSION");

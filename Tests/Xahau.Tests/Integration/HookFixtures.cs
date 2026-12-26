@@ -25,6 +25,33 @@ namespace Xahau.Tests.Integration
         /// </summary>
         internal static readonly HookFixture State = new HookFixture("state");
 
+        /// <summary>Emits the transaction described by its parameter <c>T</c>.</summary>
+        internal static readonly HookFixture Emit = new HookFixture("emit");
+
+        /// <summary>Writes into the namespace of the account in its parameter <c>A</c>.</summary>
+        internal static readonly HookFixture Foreign = new HookFixture("foreign");
+
+        /// <summary>Writes a state entry of as many bytes as its parameter <c>L</c> says.</summary>
+        internal static readonly HookFixture Big = new HookFixture("big");
+
+        /// <summary>Asks <c>sto_validate</c> about its parameter <c>V</c>.</summary>
+        internal static readonly HookFixture Sto = new HookFixture("sto");
+
+        /// <summary>Divides 2 by its parameter <c>D</c> with <c>float_divide</c>.</summary>
+        internal static readonly HookFixture Divide = new HookFixture("divide");
+
+        /// <summary>Draws a die of six sides.</summary>
+        internal static readonly HookFixture Dice = new HookFixture("dice");
+
+        /// <summary>Returns without <c>accept</c> or <c>rollback</c>.</summary>
+        internal static readonly HookFixture Silent = new HookFixture("silent");
+
+        /// <summary>Accepts from inside 32 nested blocks.</summary>
+        internal static readonly HookFixture Nested32 = new HookFixture("nested32");
+
+        /// <summary>Accepts from inside 33 nested blocks.</summary>
+        internal static readonly HookFixture Nested33 = new HookFixture("nested33");
+
         private HookFixture(string name)
         {
             Name = name;

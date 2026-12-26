@@ -1,0 +1,7 @@
+# Tests that coverage.json names and integration-xahau cannot run, read by check-xahau-coverage.py.
+#
+#   <test>  <link to a run that passed>  # <reason>
+#
+# The name is the full one. A line for a test that the table no longer names, or that did pass here,
+# is an error.
+Xahau.Tests.Integration.TestITestnetReward.TestIClaimReward_OfXahIsTakenByTheRewardHookOfTheTestNetwork  https://github.com/StaticBit-io/XrplCSharp/actions/runs/51847824703  # needs the public test network, run by hand with devnet-coverage.yml
