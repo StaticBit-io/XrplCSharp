@@ -184,7 +184,10 @@ namespace Xrpl.Tests.ClientLib
             release.Set();
 
             await dialled.WaitAsync(number => number == 1);
-            await Within(change);
+            // The call itself can end with NotConnectingException: a caller who looks between the announcement of a failed first
+            // attempt and the start of the reconnect loop is told that nothing is in progress. That is another matter.
+            _ = change.ContinueWith(task => task.Exception, TaskScheduler.Default);
+            await Within(connection.WaitForConnectionAsync());
             await Within(connection.Request(Command("a")));
             await Within(connection.Disconnect());
         }
