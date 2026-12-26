@@ -68,7 +68,10 @@ internal static class SigningRules
         return result;
     }
 
-    /// <summary>Checks a transaction that was decoded from its bytes, for the network it names itself.</summary>
+    /// <summary>
+    /// Checks a transaction that was decoded from its bytes, for the network it names itself. The rules are those of
+    /// <see cref="Check"/>; only what is about how somebody writes a value, and not about the value, does not apply.
+    /// </summary>
     /// <exception cref="XahauTransactionException">The transaction is refused.</exception>
     internal static JsonObject CheckDecoded(JsonObject transaction)
     {
@@ -228,6 +231,7 @@ internal static class SigningRules
         TransactionFields fields = new(transaction, string.Empty);
         CheckFlags(fields, type);
         CheckCommon(fields);
+        CheckOrder(fields, type);
         TypeRules.Check(type.Name, fields);
     }
 
@@ -252,6 +256,54 @@ internal static class SigningRules
         return all;
     }
 
+    /// <summary>
+    /// Whether a checked transaction is the first import, which makes its account: the only one of an account that does not exist,
+    /// and the only one with neither a <c>Sequence</c> nor a fee.
+    /// </summary>
+    internal static bool IsFirstImport(JsonObject transaction)
+        => transaction["TransactionType"]!.GetValue<string>() == "Import"
+            && !transaction.ContainsKey("Issuer")
+            && !transaction.ContainsKey("TicketSequence")
+            && transaction["Sequence"]!.GetValue<long>() == 0;
+
+    /// <summary>
+    /// What gives the transaction its place among those of the account: a <c>Sequence</c>, a ticket, or neither.
+    /// </summary>
+    private static void CheckOrder(TransactionFields fields, XahauTransactionFormat type)
+    {
+        if (fields.Has("TicketSequence"))
+        {
+            // Transactor.cpp:767-774.
+            if (fields.Number("Sequence") != 0)
+                throw fields.Refuse("Sequence", "With a TicketSequence the Sequence has to be 0.");
+            // Stricter than the node on purpose, which answers tefNO_TICKET: a ticket has the number of a Sequence, and none is 0.
+            if (fields.Number("TicketSequence") == 0)
+                throw fields.Refuse("TicketSequence", "No ticket has the number 0.");
+            // Transactor.cpp:280.
+            if (fields.Has("AccountTxnID"))
+                throw fields.Refuse("AccountTxnID", "The node takes no AccountTxnID together with a TicketSequence.");
+            return;
+        }
+        if (fields.Number("Sequence") != 0)
+            return;
+
+        if (IsFirstImport(fields.Json))
+        {
+            // Import.cpp:1010-1012, temBAD_FEE.
+            if (fields.Amount("Fee").Sign != 0)
+                throw fields.Refuse("Fee", "It has to be 0 in a first import, which has the Sequence 0.");
+        }
+        // Transactor.cpp:717-767: no account has this number. With a Time it stands for the order by time (STTx.cpp:202), and the
+        // amendment for that was looked at with the field.
+        else if (!fields.Has("Time"))
+        {
+            throw fields.Refuse(
+                "Sequence",
+                $"{type.Name} needs the next number of the account, or 0 with a TicketSequence. Only the first import of an account "
+                + "that does not exist, without an Issuer, has 0 alone.");
+        }
+    }
+
     private static void CheckCommon(TransactionFields fields)
     {
         // Transactor.cpp:214.
@@ -265,16 +317,6 @@ internal static class SigningRules
         // Transactor.cpp:111 and 271; empty with several signers.
         if (fields.Size("SigningPubKey") > 0)
             RequirePublicKey(fields, "SigningPubKey");
-
-        if (fields.Has("TicketSequence"))
-        {
-            // Transactor.cpp:767-774.
-            if (fields.Number("Sequence") != 0)
-                throw fields.Refuse("Sequence", "With a TicketSequence the Sequence has to be 0.");
-            // Transactor.cpp:280.
-            if (fields.Has("AccountTxnID"))
-                throw fields.Refuse("AccountTxnID", "The node takes no AccountTxnID together with a TicketSequence.");
-        }
 
         // Transactor.cpp:257-269: an empty one is refused here (fix20260929), and is allowed in a hook.
         if (fields.Has("HookName"))

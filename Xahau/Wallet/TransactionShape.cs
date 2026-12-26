@@ -148,8 +148,8 @@ internal sealed class TransactionShape
     /// <param name="transaction">The transaction, from <see cref="TransactionInput.Copy"/>.</param>
     /// <param name="type">Its type.</param>
     /// <param name="network">
-    /// The network it is for. Null for a transaction decoded from bytes: that holds no X-address, and its amounts are written
-    /// as the codec writes them, not as somebody has to give them.
+    /// The network it is for. Null for a transaction decoded from bytes: that holds no X-address, and its numbers and currencies
+    /// are written as the codec writes them, not as somebody has to give them. What a value means is checked in the same way.
     /// </param>
     /// <param name="isMainnet">Whether to refuse what waits for an amendment on the main network.</param>
     /// <returns>A new object.</returns>
@@ -482,16 +482,13 @@ internal sealed class TransactionShape
 
         place = TransactionInput.Join(path, "issuer");
         string issuer = Account(members["issuer"]!, place, null).GetValue<string>();
-        if (_network is not null)
+        // Zero: STAmount.cpp:149-155. ACCOUNT_ONE: SetTrust.cpp:118; elsewhere the node takes it and finds no such issuer, so
+        // this is stricter on purpose.
+        Refusing(place, "This account issues nothing.", () =>
         {
-            // Zero: STAmount.cpp:149-155. ACCOUNT_ONE: SetTrust.cpp:118; elsewhere the node takes it and finds no such
-            // issuer, so this is stricter on purpose.
-            Refusing(place, "This account issues nothing.", () =>
-            {
-                LedgerText.CheckCreatedIssuer(issuer);
-                return issuer;
-            });
-        }
+            LedgerText.CheckCreatedIssuer(issuer);
+            return issuer;
+        });
         return (currency, issuer);
     }
 
@@ -499,7 +496,13 @@ internal sealed class TransactionShape
         => Refusing(
             path,
             "The value is not a currency code that the node takes: three characters or 40 hex digits.",
-            () => _network is null ? LedgerText.CurrencyBytes(currency) : LedgerText.CreatedCurrencyBytes(currency));
+            () => LedgerText.CreatedCurrencyBytes(Written(currency)));
+
+    /// <summary>
+    /// A currency code as somebody can give it. The codec writes some bytes as characters that the node does not read as text;
+    /// in hex it takes them.
+    /// </summary>
+    private string Written(string currency) => _network is null ? LedgerText.CurrencyBytes(currency) : currency;
 
     /// <summary>
     /// The number without an exponent, however many zeros that takes. The codec reads the sign of an exponent by the rules of
@@ -537,7 +540,7 @@ internal sealed class TransactionShape
         RequireMembers(members, path, "currency", "issuer");
         (string currency, string issuer) = Token(members, path);
         // Issue.cpp:114.
-        if (_network is not null && LedgerText.IsNoCurrency(currency))
+        if (LedgerText.IsNoCurrency(currency))
             throw XahauTransactionException.Value(TransactionInput.Join(path, "currency"), "The node takes no issue of this currency.");
         return new JsonObject { ["currency"] = currency, ["issuer"] = issuer };
     }
@@ -573,9 +576,8 @@ internal sealed class TransactionShape
 
         const string problem =
             "A step goes through an account, or changes to a currency, an issuer or both, that a payment can use.";
-        XahauPathStep step = Refusing(path, problem, () => _network is null
-            ? XahauPathStep.Read(account, currency, issuer, null)
-            : XahauPathStep.Create(account, currency, issuer));
+        XahauPathStep step = Refusing(
+            path, problem, () => XahauPathStep.Create(account, currency is null ? null : Written(currency), issuer));
         if (type is not null && type != step.Type)
             throw XahauTransactionException.Rule(path, "The type contradicts the members.");
 
