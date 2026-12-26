@@ -72,26 +72,30 @@ namespace Xahau.Tests
         }
 
         /// <summary>
-        /// The fee depends on the length (<c>Escrow.cpp:473</c>). The pair is a real one, for bytes of zero, so that it also passes
-        /// where somebody looks at it.
+        /// The fee depends on the length (<c>Escrow.cpp:473</c>). The pair is a real one, so that it also passes where somebody looks
+        /// at it, and it is never the given one, however weak that is.
         /// </summary>
         [TestMethod]
-        [DataRow(1)]
-        [DataRow(32)]
-        [DataRow(127)]
-        [DataRow(128)]
-        public async Task TestUFee_IsAskedForAFulfillmentOfTheSameLength(int bytes)
+        [DataRow(1, false)]
+        [DataRow(32, false)]
+        [DataRow(127, false)]
+        [DataRow(128, false)]
+        [DataRow(1, true)]
+        [DataRow(32, true)]
+        public async Task TestUFee_IsAskedForAnotherFulfillmentOfTheSameLength(int bytes, bool isZeros)
         {
-            byte[] secret = RandomNumberGenerator.GetBytes(bytes);
-            secret[0] |= 1;
-            PreimageCondition pair = PreimageCondition.FromPreimage(secret);
-            PreimageCondition open = PreimageCondition.FromPreimage(new byte[bytes]);
+            PreimageCondition pair = PreimageCondition.FromPreimage(isZeros ? new byte[bytes] : RandomNumberGenerator.GetBytes(bytes));
 
             JsonObject priced = await PricedAsync(
                 "EscrowFinish", $"\"Condition\":\"{pair.Condition}\",\"Fulfillment\":\"{pair.Fulfillment}\"");
 
-            Assert.AreEqual(open.Condition, priced["Condition"]!.GetValue<string>());
-            Assert.AreEqual(open.Fulfillment, priced["Fulfillment"]!.GetValue<string>());
+            string fulfillment = priced["Fulfillment"]!.GetValue<string>();
+            PreimageCondition other = PreimageCondition.FromPreimage(Convert.FromHexString(fulfillment[^(2 * bytes)..]));
+            Assert.AreEqual(other.Condition, priced["Condition"]!.GetValue<string>());
+            Assert.AreEqual(other.Fulfillment, fulfillment);
+            Assert.AreEqual(pair.Fulfillment.Length, fulfillment.Length);
+            Assert.AreNotEqual(pair.Fulfillment, fulfillment);
+            Assert.AreNotEqual(pair.Condition, other.Condition);
         }
 
         /// <summary>The node reads a length that is written longer than needed, and charges the byte.</summary>
@@ -103,9 +107,33 @@ namespace Xahau.Tests
             JsonObject priced = await PricedAsync(
                 "EscrowFinish", $"\"Condition\":\"{condition}\",\"Fulfillment\":\"A081048081012A\"");
 
-            Assert.AreEqual("A0810480810100", priced["Fulfillment"]!.GetValue<string>());
+            string fulfillment = priced["Fulfillment"]!.GetValue<string>();
+            StringAssert.StartsWith(fulfillment, "A08104808101");
+            Assert.AreEqual(14, fulfillment.Length);
+            Assert.AreNotEqual("2A", fulfillment[^2..]);
             Assert.AreEqual(
-                PreimageCondition.FromPreimage(new byte[1]).Condition, priced["Condition"]!.GetValue<string>());
+                PreimageCondition.FromPreimage(Convert.FromHexString(fulfillment[^2..])).Condition,
+                priced["Condition"]!.GetValue<string>());
+        }
+
+        /// <summary>
+        /// The owner of a channel prices a transaction with a claim and decides against sending it. Whoever has seen the signature
+        /// can give it to the destination, which then can take the money.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUClaim_LeavesWithTheSubmissionOnly()
+        {
+            JsonObject claim = WalletTransactions.Change(
+                WalletTransactions.Valid("PaymentChannelClaim", Key.DerivedAddress), "\"Fee\":null,\"LastLedgerSequence\":120");
+            string signature = claim["Signature"]!.GetValue<string>();
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+
+            await node.Client.Submit(claim, new XahauWallet(Key, XahauNetwork.Mainnet), XahauSubmitOptions.WithoutRecord)
+                .WaitAsync(Observed<int>.Limit);
+
+            Assert.AreEqual(1, node.Count("submit"));
+            AssertOnlySubmitHas(node, signature);
+            StringAssert.Contains(node.Sent("fee")["tx_blob"]!.GetValue<string>(), new string('0', signature.Length));
         }
 
         /// <summary>A hook can wait for a secret too, and only it knows which of these holds one.</summary>
@@ -114,6 +142,7 @@ namespace Xahau.Tests
         [DataRow("Remit", "\"Blob\":\"@\"," + To)]
         [DataRow("Payment", To + ",\"Amount\":\"5\",\"Memos\":[{\"Memo\":{\"MemoType\":\"61\",\"MemoData\":\"@\"}}]")]
         [DataRow("Payment", To + ",\"Amount\":\"5\",\"HookParameters\":[{\"HookParameter\":{\"HookParameterName\":\"61\",\"HookParameterValue\":\"@\"}}]")]
+        [DataRow("SetHook", "\"Hooks\":[{\"Hook\":{\"HookHash\":\"" + WalletTransactions.Hash + "\",\"HookParameters\":[{\"HookParameter\":{\"HookParameterName\":\"61\",\"HookParameterValue\":\"@\"}}]}}]")]
         public async Task TestUWhatOnlyAHookUnderstands_LeavesWithTheSubmissionOnly(string type, string fields)
         {
             string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

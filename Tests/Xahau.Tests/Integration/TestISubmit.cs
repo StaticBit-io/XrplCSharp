@@ -221,6 +221,49 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(SubmitOutcome.Succeeded, next.Outcome);
         }
 
+        /// <summary>
+        /// The same payment once more with the same numbers, when the first is over or was submitted with a request. The call would
+        /// find the payment that was made and report it as its own.
+        /// </summary>
+        [TestMethod]
+        [DataRow("after the first")]
+        [DataRow("after the last ledger")]
+        [DataRow("after a request")]
+        public async Task TestIEqualPaymentLater_IsRefusedAndMadeOnce(string when)
+        {
+            await using Setup setup = await Setup.CreateAsync();
+            JsonObject payment = await setup.Client.Autofill(setup.Payment(), AutofillOptions.SignedBy(setup.Wallet.PublicKey));
+            uint last = payment["LastLedgerSequence"]!.GetValue<uint>() - 16;
+            payment["LastLedgerSequence"] = last;
+            XahauSignature signature = setup.Wallet.Sign(payment);
+
+            if (when == "after a request")
+                await setup.Client.Request<SubmitResponse>(new SubmitRequest { TxBlob = signature.Blob }).WaitAsync(Limit);
+            else
+                await setup.Client.SubmitAndWait(payment, setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
+            if (when == "after the last ledger")
+            {
+                while ((await setup.Client.Request<LedgerResponse>(new LedgerRequest { Ledger = XahauLedgerSpecifier.Validated })
+                    .WaitAsync(Limit)).Result.LedgerIndex <= last)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1));
+                }
+            }
+
+            Task<XahauTransactionOutcome> second = setup.Client.SubmitAndWait(payment, setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
+
+            if (when == "after the last ledger")
+                Assert.AreEqual("LastLedgerSequence", (await Assert.ThrowsExactlyAsync<XahauTransactionException>(() => second)).Path);
+            else
+                Assert.AreEqual(signature.Hash, (await Assert.ThrowsExactlyAsync<XahauDuplicateTransactionException>(() => second)).Hash);
+            // Whoever has the signature gets the one outcome.
+            XahauTransactionOutcome first = await setup.Client.SubmitAndWait(signature, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
+            Assert.AreEqual(SubmitOutcome.Succeeded, first.Outcome);
+            JsonObject info = await XahauStand.CallAsync(
+                "account_info", new JsonObject { ["account"] = setup.Receiver.Address, ["ledger_index"] = "validated" });
+            Assert.AreEqual("51000000", info["account_data"]!["Balance"]!.GetValue<string>());
+        }
+
         /// <summary>The bytes go out with <c>submit</c>; the node also takes the same transaction as JSON.</summary>
         [TestMethod]
         public async Task TestISeveralSigners_AreCombinedAndSubmitted()

@@ -176,12 +176,23 @@ namespace Xahau.Tests
         /// applied, and the advice to replace one with the same <c>Sequence</c> would be wrong.
         /// </summary>
         [TestMethod]
-        public async Task TestUTransactionThatIsOrderedByTime_IsNotSubmitted()
+        public async Task TestUTransactionThatIsOrderedByTime_IsNeitherSignedNorSubmitted()
         {
-            string blob = SignPrivate("\"Sequence\":0,\"Time\":\"0000000BA43B7400\"");
+            const string time = "\"Time\":\"0000000BA43B7400\"";
+            Assert.AreEqual(
+                "Time", Assert.ThrowsExactly<XahauTransactionException>(() => SignPrivate($"\"Sequence\":0,{time}")).Path);
+            // Signed by somebody else. The rule is looked at before the signature, so any one does.
+            JsonObject signed = XahauBinary.Decode(SignPrivate(time), out _)!;
+            signed["Sequence"] = 0;
+            string blob = XahauBinary.Encode(signed);
             await using LedgerNode node = await new LedgerNode(Private).ConnectAsync();
 
-            foreach (Func<Task> submit in new Func<Task>[] { () => node.Client.Submit(blob, XahauSubmitOptions.WithoutRecord), () => WaitAsync(node, blob) })
+            foreach (Func<Task> submit in new Func<Task>[]
+                {
+                    () => node.Client.Submit(blob, XahauSubmitOptions.WithoutRecord),
+                    () => WaitAsync(node, blob),
+                    () => node.Client.Request<JsonNode>("submit", new JsonObject { ["tx_blob"] = blob }),
+                })
             {
                 XahauTransactionException refused =
                     await Assert.ThrowsExactlyAsync<XahauTransactionException>(() => submit().WaitAsync(Observed<int>.Limit));

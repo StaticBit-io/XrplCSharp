@@ -369,6 +369,8 @@ namespace Xahau.Tests
             ("SetHook", "'Hooks':[{'Hook':{'CreateCode':'','Flags':1,'HookName':'6E616D65'}}]", "Hooks[0].Hook.HookName"),
             ("Invoke", "'Time':'0000E59B67503000'", "Time"),
             ("Import", "'Time':'0000000000000001'", "Time"),
+            ("Import", "'Issuer':null,'Sequence':0,'Fee':'0','Time':'0000000000000001'", "Time"),
+            ("Invoke", "'Time':'00000000000003E8','Sequence':0", "Time"),
             ("Invoke", "'JsonTxDelta':'00'", "JsonTxDelta"),
             ("Payment", "'CredentialIDs':[]", "CredentialIDs"),
             ("Payment", "'CredentialIDs':@9['##@hex31']", "CredentialIDs"),

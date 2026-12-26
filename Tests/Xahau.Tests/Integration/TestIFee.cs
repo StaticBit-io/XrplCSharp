@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -9,8 +10,12 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Client;
+using Xahau.Hooks;
+using Xahau.Models.Common;
 using Xahau.Models.Ledger;
 using Xahau.Models.Methods;
+using Xahau.Models.Transactions;
+using Xahau.Protocol;
 using Xahau.Wallet;
 
 using Xrpl.Core;
@@ -32,6 +37,8 @@ namespace Xahau.Tests.Integration
         [DataRow("payment")]
         [DataRow("memo")]
         [DataRow("hook")]
+        [DataRow("claim")]
+        [DataRow("parameters of a hook")]
         public async Task TestIFilledFee_IsAcceptedAndOneDropLessIsNot(string kind)
         {
             TestAccount sender = await XahauStand.FundAsync(50_000_000);
@@ -52,6 +59,41 @@ namespace Xahau.Tests.Integration
                 await HookFixtures.InstallAsync(receiver.Address, receiver.Secret, HookFixture.State);
                 payment["HookParameters"] = HookFixtures.StateKey("abc"u8.ToArray());
                 expected += await HookFeeAsync(client, receiver) + 4;
+            }
+            // For the next two the node is not shown what is sent: the signature of the claim, and the value of the parameter.
+            else if (kind == "claim")
+            {
+                string channel = await OpenChannelAsync(sender, receiver);
+                string claimed = XahauProtocol.Codec.EncodeForSigningClaim(channel, 1000);
+                payment = new JsonObject
+                {
+                    ["TransactionType"] = "PaymentChannelClaim",
+                    ["Account"] = sender.Address,
+                    ["Channel"] = channel,
+                    ["Amount"] = "1000",
+                    ["Balance"] = "1000",
+                    ["PublicKey"] = key.PublicKey,
+                    ["Signature"] = Convert.ToHexString(key.Sign(Convert.FromHexString(claimed))),
+                };
+            }
+            else if (kind == "parameters of a hook")
+            {
+                HookParameter parameter = new()
+                {
+                    HookParameterName = "61",
+                    HookParameterValue = Convert.ToHexString(RandomNumberGenerator.GetBytes(40)),
+                };
+                payment = new SetHook
+                {
+                    Account = sender.Address,
+                    Hooks =
+                    [
+                        HookOperation.Create(
+                            HookFixture.Accept.Code, HookNamespace.Parse(HookFixtures.Namespace),
+                            HookMask.RunOnAllExcept(XahauTransactionType.SetHook), parameters: [parameter]),
+                    ],
+                }.ToJson();
+                expected += (500 * HookFixture.Accept.Code.Length) + 41;
             }
 
             JsonObject filled = await client.Autofill(payment, AutofillOptions.SignedBy(key));

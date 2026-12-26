@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Client;
+using Xahau.Utils;
 using Xahau.Wallet;
 
 using Xrpl.Client.Exceptions;
@@ -23,6 +25,8 @@ namespace Xahau.Tests
     [TestClass]
     public class TestUDuplicates
     {
+        private const uint Last = LedgerNode.Before + 20;
+
         private static readonly LedgerKey Key = LedgerKey.FromEntropy(WalletTransactions.Entropy, "secp256k1");
         private static readonly LedgerKey SecondKey = LedgerKey.FromEntropy(new byte[16], "ed25519");
 
@@ -62,7 +66,7 @@ namespace Xahau.Tests
             Assert.AreEqual(1, node.Count("submit"));
             // The record of the first is not written over.
             CollectionAssert.AreEqual(new[] { hash }, records);
-            foreach (string word in new[] { hash, "submitted nothing", "Sequence", "ticket", "signed bytes again" })
+            foreach (string word in new[] { hash, "submitted nothing", "may be paying", "Sequence", "ticket", "signed bytes again", "Pending.Blob", "later ledger" })
                 StringAssert.Contains(refused.Message, word);
         }
 
@@ -83,12 +87,175 @@ namespace Xahau.Tests
             Assert.AreEqual(2, node.Count("submit"));
         }
 
+        /// <summary>
+        /// The first call has its answer and waits for the outcome, while the last ledger passes and others submit. A second one
+        /// would find the transaction of the first and report it too.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUEqualWhileTheFirstStillWaits_IsRefused()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet) { AppliedIn = LedgerNode.Before + 1 }.ConnectAsync();
+            TaskCompletionSource<Func<Task>> asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            node.Intercept = (session, request) =>
+                Task.FromResult(request.Command == "tx" && asked.TrySetResult(() => session.FailAsync(request, "txnNotFound")));
+
+            Task<XahauTransactionOutcome> first = node.Client.SubmitAndWait(Filled(), Wallet, XahauSubmitOptions.WithoutRecord);
+            Func<Task> answer = await asked.Task.WaitAsync(Observed<int>.Limit);
+            string? hash = node.Hash;
+            await PassAsync(node, Last + 5);
+            node.Hash = null;
+            await SubmitAsync(node, Payment("6"));
+            node.Hash = hash;
+
+            XrplException refused = await Assert.ThrowsAsync<XrplException>(() => SubmitAsync(node, Filled()));
+
+            Assert.IsNotInstanceOfType<XahauSubmittedException>(refused);
+            Assert.AreEqual(2, node.Count("submit"));
+            await answer();
+            Assert.AreEqual(SubmitOutcome.Succeeded, (await first.WaitAsync(Observed<int>.Limit)).Outcome);
+        }
+
+        /// <summary>
+        /// Numbers that the caller gives do not change. After the last ledger the same transaction can only be found, and it is that
+        /// of the earlier call. The reason says so, and it is the same for one that this client does not know.
+        /// </summary>
+        [TestMethod]
+        [DataRow("5")]
+        [DataRow("8")]
+        public async Task TestUEqualAfterTheLastLedger_IsRefusedWithThatReason(string amount)
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet) { AppliedIn = LedgerNode.Before + 1 }.ConnectAsync();
+            await SubmitAsync(node, Filled());
+            await PassAsync(node, Last + 5);
+            int records = 0;
+            XahauSubmitOptions options = XahauSubmitOptions.RecordWith((_, _) =>
+            {
+                records++;
+                return Task.CompletedTask;
+            });
+
+            XahauTransactionException refused = await Assert.ThrowsExactlyAsync<XahauTransactionException>(
+                () => node.Client.SubmitAndWait(Filled(amount), Wallet, options).WaitAsync(Observed<int>.Limit));
+
+            Assert.AreEqual("LastLedgerSequence", refused.Path);
+            StringAssert.Contains(refused.Message, Wallet.Sign(Filled(amount)).Hash);
+            Assert.AreEqual(0, records);
+            Assert.AreEqual(1, node.Count("submit"));
+        }
+
+        /// <summary>Several nodes answer behind one address, and the next one does not have the last ledger yet.</summary>
+        [TestMethod]
+        public async Task TestUEqualAtANodeThatLags_IsRefused()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            XahauSubmitResult first = await SubmitAsync(node, Filled());
+            await PassAsync(node, Last + 5);
+            node.Hash = null;
+            await SubmitAsync(node, Payment("6"));
+            node.Intercept = async (session, request) =>
+            {
+                if (request.Command != "account_info")
+                    return false;
+                await session.AnswerAsync(
+                    request, $"{{\"account_data\":{{\"Account\":\"{Key.DerivedAddress}\",\"Sequence\":7}},{LedgerNode.Source(Last - 2)}}}");
+                return true;
+            };
+
+            await AssertRefusedAsync(node, Filled(), first.Hash);
+            Assert.AreEqual(2, node.Count("submit"));
+        }
+
+        /// <summary>
+        /// Whoever submits bytes with a request of his own is never refused, but it is noted: a call that signs must not take his
+        /// transaction for its own.
+        /// </summary>
+        [TestMethod]
+        [DataRow("submit")]
+        [DataRow("inject")]
+        [DataRow("submit_multisigned")]
+        public async Task TestUEqualAfterARequest_IsRefused(string command)
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            XahauWallet[] signers = [new XahauWallet(SecondKey, XahauNetwork.Mainnet)];
+            bool isTogether = command == "submit_multisigned";
+            XahauSignature signature = isTogether ? XahauWallet.Combine(signers[0].SignFor(Filled()).Blob) : Wallet.Sign(Filled());
+            JsonObject Parameters() => isTogether
+                ? new JsonObject { ["tx_json"] = XahauBinary.Decode(signature.Blob, out _) }
+                : new JsonObject { ["tx_blob"] = signature.Blob };
+
+            await node.Client.Request<JsonNode>(command, Parameters()).WaitAsync(Observed<int>.Limit);
+
+            XahauDuplicateTransactionException refused = await Assert.ThrowsExactlyAsync<XahauDuplicateTransactionException>(
+                () => (isTogether
+                    ? node.Client.SubmitMultisigned(Filled(), signers, XahauSubmitOptions.WithoutRecord)
+                    : node.Client.Submit(Filled(), Wallet, XahauSubmitOptions.WithoutRecord)).WaitAsync(Observed<int>.Limit));
+            Assert.AreEqual(signature.Hash, refused.Hash);
+            await node.Client.Request<JsonNode>(command, Parameters()).WaitAsync(Observed<int>.Limit);
+            Assert.AreEqual(2, node.Received.Count(request => request.Command is "submit" or "inject" or "submit_multisigned"));
+        }
+
+        [TestMethod]
+        [DataRow("refused by the node")]
+        [DataRow("cancelled")]
+        [DataRow("too large")]
+        public async Task TestUAfterARequestThatSubmittedNothing_TheBytesAreFree(string way)
+        {
+            TransportOptions transport = new();
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet, transport).ConnectAsync();
+            using CancellationTokenSource cancelling = new();
+            Task Send() => node.Client.Request<JsonNode>(
+                "submit", new JsonObject { ["tx_blob"] = Wallet.Sign(Filled()).Blob }, cancelling.Token).WaitAsync(Observed<int>.Limit);
+
+            switch (way)
+            {
+                case "refused by the node":
+                    node.OnSubmit = (session, request) => session.FailAsync(request, "invalidTransaction");
+                    await Assert.ThrowsExactlyAsync<XahauNodeException>(Send);
+                    node.OnSubmit = null;
+                    break;
+                case "cancelled":
+                    await cancelling.CancelAsync();
+                    await Assert.ThrowsAsync<OperationCanceledException>(Send);
+                    break;
+                default:
+                    transport.MaxRequestBytes = 300;
+                    await Assert.ThrowsExactlyAsync<RequestTooLargeException>(Send);
+                    transport.MaxRequestBytes = 1_000_000;
+                    break;
+            }
+
+            await SubmitAsync(node, Filled());
+        }
+
+        /// <summary>
+        /// The step submits something itself, and its exception says that this may have reached the network. The transaction whose
+        /// record it was to store has not.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUStepThatFailsToSubmitAnother_SaysNothingWasSubmitted()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            XahauOutcomeUnknownException other = new(
+                "It is not known.", new XahauPendingTransaction(new string('C', 64), XahauNetwork.Mainnet.Id, Last, LedgerNode.Before, null));
+
+            XrplException failed = await Assert.ThrowsAsync<XrplException>(() => node.Client.Submit(
+                Filled(), Wallet, XahauSubmitOptions.RecordWith((_, _) => Task.FromException(other))).WaitAsync(Observed<int>.Limit));
+
+            Assert.IsNotInstanceOfType<XahauSubmittedException>(failed);
+            Assert.AreSame(other, failed.InnerException);
+            StringAssert.Contains(failed.Message, Wallet.Sign(Filled()).Hash);
+            Assert.AreEqual(0, node.Count("submit"));
+            // And the bytes are free.
+            await SubmitAsync(node, Filled());
+            Assert.AreEqual(1, node.Count("submit"));
+        }
+
         [TestMethod]
         public async Task TestUDifferentAtTheSameTime_BothAreSubmitted()
         {
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
             node.OnSubmit = (session, request) => node.AnswerSubmitAsync(
-                session, request, Utils.XahauBinary.TransactionHash(JsonNode.Parse(request.Text)!["tx_blob"]!.GetValue<string>()));
+                session, request, XahauBinary.TransactionHash(JsonNode.Parse(request.Text)!["tx_blob"]!.GetValue<string>()));
 
             XahauSubmitResult[] results = await Task.WhenAll(SubmitAsync(node, Payment("5")), SubmitAsync(node, Payment("6")));
 
@@ -123,8 +290,7 @@ namespace Xahau.Tests
             TransportOptions transport = new();
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet, transport).ConnectAsync();
             // Complete, so that nothing large is asked before.
-            JsonObject payment = WalletTransactions.Change(
-                Payment(), "\"NetworkID\":21337,\"Sequence\":7,\"LastLedgerSequence\":120,\"Fee\":\"12\"");
+            JsonObject payment = Filled();
             using CancellationTokenSource cancelling = new();
             Task Send(XahauSubmitOptions options) => node.Client.Submit(payment, Wallet, options, cancelling.Token).WaitAsync(Observed<int>.Limit);
 
@@ -158,13 +324,16 @@ namespace Xahau.Tests
 
         /// <summary>It may have been submitted, and that is what counts.</summary>
         [TestMethod]
-        public async Task TestUAfterAnUnknownOutcome_TheBytesAreNotFree()
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestUAfterAnUnknownOutcome_TheBytesAreNotFree(bool isCancelled)
         {
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
-            node.OnSubmit = (session, request) => session.FailAsync(request, "internal");
+            using CancellationTokenSource cancelling = new();
+            node.OnSubmit = (session, request) => isCancelled ? cancelling.CancelAsync() : session.FailAsync(request, "internal");
 
-            XahauOutcomeUnknownException unknown =
-                await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => SubmitAsync(node, Payment()));
+            XahauOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
+                () => node.Client.Submit(Payment(), Wallet, XahauSubmitOptions.WithoutRecord, cancelling.Token).WaitAsync(Observed<int>.Limit));
 
             await AssertRefusedAsync(node, Payment(), unknown.Hash);
             Assert.AreEqual(1, node.Count("submit"));
@@ -260,6 +429,10 @@ namespace Xahau.Tests
                 "wait" => (await client.SubmitAndWait(payment, Wallet, options)).Transaction.Hash!,
                 _ => (await client.SubmitMultisigned(payment, new[] { new XahauWallet(SecondKey, XahauNetwork.Mainnet) }, options)).Hash,
             };
+
+        /// <summary>One with numbers of its own, which are the same each time.</summary>
+        private static JsonObject Filled(string amount = "5") => WalletTransactions.Change(
+            Payment(amount), $"\"NetworkID\":21337,\"Sequence\":7,\"LastLedgerSequence\":{Last},\"Fee\":\"12\"");
 
         private static JsonObject Payment(string amount = "5") => new()
         {

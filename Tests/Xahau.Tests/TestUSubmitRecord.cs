@@ -346,7 +346,10 @@ namespace Xahau.Tests
             if (hasIt)
                 await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(Look);
             else
-                await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(Look);
+            {
+                XahauOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(Look);
+                StringAssert.Contains(unknown.Message, "the record does not say whether it was submitted before");
+            }
         }
 
         /// <summary>Only the task of the last of several would be awaited, and the transaction would leave before the first has ended.</summary>

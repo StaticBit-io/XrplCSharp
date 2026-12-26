@@ -531,7 +531,8 @@ namespace Xahau.Tests
         public async Task TestUFirstImport_CostsNothing(string more)
         {
             // The open ledger asks for more than usual, and the node then prices even a free transaction.
-            await using Setup setup = await Setup.CreateAsync(accountError: "\"error\":\"actNotFound\"", openLedgerFee: "5");
+            await using Setup setup = await Setup.CreateAsync(
+                accountError: $"\"error\":\"actNotFound\",\"account\":\"{Key.DerivedAddress}\"", openLedgerFee: "5");
 
             JsonObject filled = await setup.Client.Autofill(Make("Import", "\"Blob\":\"\"" + more), Signed);
 
@@ -554,10 +555,11 @@ namespace Xahau.Tests
 
         /// <summary>With the Sequence 0 of a missing account the import of one that exists would be refused, or worse.</summary>
         [TestMethod]
-        public async Task TestUFirstImport_IsNotOneBecauseAnotherAccountIsMissing()
+        [DataRow(",\"account\":\"" + WalletTransactions.One + "\"")]
+        [DataRow("")]
+        public async Task TestUFirstImport_IsNotOneBecauseAnotherAccountIsMissing(string named)
         {
-            await using Setup setup = await Setup.CreateAsync(
-                accountError: $"\"error\":\"actNotFound\",\"account\":\"{WalletTransactions.One}\"");
+            await using Setup setup = await Setup.CreateAsync(accountError: $"\"error\":\"actNotFound\"{named}");
 
             await Assert.ThrowsExactlyAsync<XahauNodeException>(
                 () => setup.Client.Autofill(Make("Import", "\"Blob\":\"\""), Signed));

@@ -155,6 +155,11 @@ namespace Xahau.Tests.Integration
             cases.Add(("Remit", secret, $"\"Destination\":\"{Nobody}\",\"Blob\":\"{secret}\""));
             cases.Add(("Payment", secret, $"\"Destination\":\"{Nobody}\",\"Amount\":\"5\",\"Memos\":[{{\"Memo\":{{\"MemoData\":\"{secret}\"}}}}],"
                 + $"\"HookParameters\":[{{\"HookParameter\":{{\"HookParameterName\":\"61\",\"HookParameterValue\":\"{secret}\"}}}}]"));
+            // In the hook that is installed, and in the transaction that does it.
+            string parameters = $"\"HookParameters\":[{{\"HookParameter\":{{\"HookParameterName\":\"61\",\"HookParameterValue\":\"{secret}\"}}}}]";
+            cases.Add(("SetHook", secret, $"\"Hooks\":[{{\"Hook\":{{\"HookHash\":\"{WalletTransactions.Hash}\",{parameters}}}}}],{parameters}"));
+            string claim = WalletTransactions.Fields["PaymentChannelClaim"];
+            cases.Add(("PaymentChannelClaim", JsonNode.Parse($"{{{claim}}}")!["Signature"]!.GetValue<string>(), claim));
 
             AutofillOptions options = AutofillOptions.SignedBy(party.Key);
             foreach ((string type, string hidden, string fields) in cases)
@@ -170,7 +175,7 @@ namespace Xahau.Tests.Integration
                 XahauAmount fee = await CostAsync(real);
 
                 Assert.IsTrue(fee.TryGetDrops(out long drops));
-                Assert.IsTrue(drops >= 110, $"{type}: the bytes cost nothing");
+                Assert.IsTrue(drops >= (type == "PaymentChannelClaim" ? 10 : 110), $"{type}: the bytes cost nothing");
                 Assert.AreEqual(fee, await CostAsync(asked), $"{type} {fields}");
             }
 
