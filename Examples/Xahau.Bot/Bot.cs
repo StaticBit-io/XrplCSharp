@@ -13,6 +13,7 @@ using Xahau.Models.Subscriptions;
 using Xahau.Models.Transactions;
 using Xahau.Wallet;
 
+using Xrpl.Client;
 using Xrpl.Client.Exceptions;
 using Xrpl.Core;
 
