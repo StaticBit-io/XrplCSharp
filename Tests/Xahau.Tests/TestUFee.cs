@@ -709,7 +709,9 @@ namespace Xahau.Tests
                     "server_info" => session.AnswerAsync(
                         request, "{\"info\":{\"network_id\":21337},\"native_currency_code\":\"XAH\"}"),
                     "account_info" when accountError is not null => FailAsync(session, request, accountError),
-                    "account_info" => session.AnswerAsync(request, account),
+                    // About the account that was asked for, unless the answer names another one.
+                    "account_info" => session.AnswerAsync(request, account.Replace(
+                        Key.DerivedAddress, JsonNode.Parse(request.Text)!["account"]!.GetValue<string>(), StringComparison.Ordinal)),
                     "fee" when feeError is not null => FailAsync(session, request, feeError),
                     "fee" => session.AnswerAsync(request, fee),
                     "ledger_current" => session.AnswerAsync(request, ledger),

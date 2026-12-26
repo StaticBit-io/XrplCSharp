@@ -148,7 +148,7 @@ namespace Xahau.Tests
         {
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
             JsonObject transaction = WalletTransactions.Make(
-                type, Key.DerivedAddress, $"\"Fee\":null,\"Owner\":\"{WalletTransactions.One}\",\"OfferSequence\":5,{fields}");
+                type, Key.DerivedAddress, $"\"Fee\":null,\"LastLedgerSequence\":120,\"Owner\":\"{WalletTransactions.One}\",\"OfferSequence\":5,{fields}");
             await node.Client.Autofill(transaction, AutofillOptions.SignedBy(Key)).WaitAsync(Observed<int>.Limit);
             return XahauBinary.Decode(node.Sent("fee")["tx_blob"]!.GetValue<string>(), out _)!;
         }
