@@ -1,5 +1,7 @@
 name: Protocol Watch
 
+# Watches of rippled, for the library Xrpl, and of xahaud, for the library Xahau.
+
 # Weekly diff of rippled develop's protocol definition files against the
 # baseline recorded in the tracking issue. When a watched file changes, a
 # comment lands on the issue with links to the diffs — the manual "did the
@@ -40,11 +42,37 @@ name: Protocol Watch
 # is neither implemented nor listed in .ci-config/rpc-methods-ignore.txt. The
 # diffs above report only what moves after their baseline; this compares the full
 # lists, so a method added before the baseline cannot stay unnoticed.
+#
+# xahau-protocol-watch is the same diff over xahaud: the macros, flags, formats and Indexes.cpp,
+# and every source the rules of the library Xahau are taken from. It compares the development
+# branch (dev), so a change is seen before a release carries it to the network; releases
+# themselves are release-watch's. Its baseline starts at the commit of the pinned release
+# (Xahau/Protocol/source.json). A listed file that is gone from dev is reported as removed or
+# renamed; a path that exists neither there nor at the pin is an error in the list.
+# The job xahau-rpc-methods is rpc-methods for xahaud, with its exclusions in
+# .ci-config/xahau-rpc-methods-ignore.txt and its own tracking issue, labelled xahau-rpc-methods.
+#
+# Inputs of a run started by hand:
+#   dry_run              no label, issue or comment, for rippled as well
+#   xahaud_changed_file  a watched path of xahaud, compared as a copy with one line added
+#   xahaud_added_method  a method name, added to a copy of xahaud's Handler.cpp
+# Either of the last two forces a dry run: an altered file must never be reported.
 
 on:
   schedule:
     - cron: '0 6 * * 1' # Mondays 06:00 UTC
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Write no label, issue or comment'
+        type: boolean
+        default: false
+      xahaud_changed_file:
+        description: 'Watched path of xahaud to compare as an altered copy (forces a dry run)'
+        type: string
+      xahaud_added_method:
+        description: 'Method added to a copy of Handler.cpp of xahaud (forces a dry run)'
+        type: string
 
 permissions:
   issues: write
@@ -52,6 +80,9 @@ permissions:
 env:
   UPSTREAM: XRPLF/rippled
   UPSTREAM_REF: develop
+  # A scheduled run has no inputs, so this is false there.
+  DRY_RUN: >-
+    ${{ inputs.dry_run == true || inputs.xahaud_changed_file != '' || inputs.xahaud_added_method != '' }}
 
 jobs:
   watch:
@@ -61,6 +92,9 @@ jobs:
     concurrency:
       group: ${{ matrix.label }}
       cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
     strategy:
       fail-fast: false
       matrix:
@@ -153,7 +187,23 @@ jobs:
               include/xrpl/protocol/STPathSet.h
               src/libxrpl/protocol/STPathSet.cpp
               src/libxrpl/protocol/Rules.cpp
+          - label: xahau-protocol-watch
+            title: 'Protocol watch: xahaud dev'
+            description: xahaud dev protocol and rules tracking
+            what: Sources the library Xahau takes its rules from
+            upstream: Xahau/xahaud
+            upstream_ref: dev
+            # The baseline is the commit of the pinned release, read from this file.
+            baseline_file: Xahau/Protocol/source.json
+            follow_up: 'definitions, tables and `transactions.json` (`Tools/XahauProtocol`), the signing and admission rules (`Xahau/Wallet`), autofill, fees and the outcome of a submission (`Xahau/Client`), Import, manifests, hooks and rewards, and RPC methods (`.ci-config/xahau-rpc-methods-ignore.txt`). A file that was moved has to be replaced in this list.'
+            # The list is a file: check-watched-sources.sh and xahau-release-watch.sh read it too.
+            watch_file: .ci-config/xahau-watched-sources.txt
     steps:
+      - uses: actions/checkout@v4
+        if: matrix.baseline_file
+        with:
+          persist-credentials: false
+
       - name: Compare watched files against tracked baseline
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -164,13 +214,38 @@ jobs:
           LABEL_DESCRIPTION: ${{ matrix.description }}
           WHAT: ${{ matrix.what }}
           BASELINE_REF: ${{ matrix.baseline_ref }}
+          BASELINE_FILE: ${{ matrix.baseline_file }}
+          WATCH_FILE: ${{ matrix.watch_file }}
           FOLLOW_UP: ${{ matrix.follow_up }}
+          UPSTREAM: ${{ matrix.upstream || env.UPSTREAM }}
+          UPSTREAM_REF: ${{ matrix.upstream_ref || env.UPSTREAM_REF }}
+          CHANGED_FILE: ${{ matrix.upstream == 'Xahau/xahaud' && inputs.xahaud_changed_file || '' }}
         run: |
           set -euo pipefail
+
+          if [ -n "$WATCH_FILE" ]; then
+            WATCH=$(sed -E 's/\r$//; /^[[:space:]]*(#|$)/d' "$WATCH_FILE")
+            if [ -z "$WATCH" ]; then
+              echo "::error::no paths in $WATCH_FILE"
+              exit 1
+            fi
+          fi
 
           # Resolve the upstream head first, then pin the contents lookups to it
           # so the recorded shas and the diff links refer to the same commit
           head_sha=$(gh api "repos/$UPSTREAM/commits/$UPSTREAM_REF" --jq .sha)
+          if ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::no commit sha for $UPSTREAM $UPSTREAM_REF"
+            exit 1
+          fi
+
+          if [ -n "$BASELINE_FILE" ]; then
+            BASELINE_REF=$(jq -er .commit "$BASELINE_FILE")
+            if ! [[ "$BASELINE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::no commit in $BASELINE_FILE"
+              exit 1
+            fi
+          fi
 
           # The path->blob-sha map of the explicit watch list at a ref.
           # Fail closed: only a genuine HTTP 404 means "removed upstream" (omit it
@@ -203,6 +278,40 @@ jobs:
           current=$(snapshot_at "$head_sha")
           echo "current: $current"
 
+          # Watched paths that upstream no longer has. A moved file is reported once, when its
+          # entry leaves the baseline, and is named in every later run. A path the pinned
+          # commit does not have either is a mistake or out of date, and would watch nothing.
+          if [ -n "$BASELINE_FILE" ]; then
+            gone=$(jq -rn --argjson cur "$current" --arg watch "$WATCH" \
+              '($watch | split("\n") | map(select(. != ""))) - ($cur | keys) | .[]')
+            if [ -n "$gone" ]; then
+              pinned=$(WATCH="$gone" snapshot_at "$BASELINE_REF")
+              unknown=$(jq -rn --argjson pin "$pinned" --arg gone "$gone" \
+                '($gone | split("\n")) - ($pin | keys) | .[]')
+              if [ -n "$unknown" ]; then
+                echo "::error::watched paths that exist neither on $UPSTREAM_REF nor at $BASELINE_REF, fix the list: $(echo $unknown)"
+                exit 1
+              fi
+              echo "::warning::watched paths gone from $UPSTREAM $UPSTREAM_REF: $(echo $gone)"
+              { echo "Gone from \`$UPSTREAM\` \`$UPSTREAM_REF\`:"; echo "$gone" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+
+          # A rehearsal of the report: one watched file is compared as a copy with a line added.
+          if [ -n "$CHANGED_FILE" ]; then
+            if ! grep -qxF "$CHANGED_FILE" <<< "$WATCH" || [ "$(jq --arg f "$CHANGED_FILE" 'has($f)' <<< "$current")" != "true" ]; then
+              echo "::error::not a watched file that exists on $UPSTREAM_REF: ${CHANGED_FILE@Q}"
+              exit 1
+            fi
+            mkdir -p /tmp/pw_copies
+            gh api -H 'Accept: application/vnd.github.raw' \
+              "repos/$UPSTREAM/contents/$CHANGED_FILE?ref=$head_sha" > /tmp/pw_copy
+            printf '\n// A line added by a rehearsal of this watch; upstream does not have it.\n' >> /tmp/pw_copy
+            copy_sha=$(git hash-object --no-filters /tmp/pw_copy)
+            cp /tmp/pw_copy "/tmp/pw_copies/$copy_sha"
+            current=$(jq -c --arg f "$CHANGED_FILE" --arg s "$copy_sha" '.[$f] = $s' <<< "$current")
+          fi
+
           baseline_body() {
             printf 'Automated baseline for the weekly %s (.github/workflows/protocol-watch.yml). Do not edit the JSON block by hand.\n\nLast checked upstream commit: %s\n\n```json\n%s\n```\n' "$ISSUE_LABEL" "$1" "$2"
           }
@@ -210,6 +319,15 @@ jobs:
           # Find the tracking issue
           issue=$(gh issue list --repo "$REPO" --label "$ISSUE_LABEL" --state open \
             --json number,body --jq '.[0] // empty')
+
+          if [ -z "$issue" ] && [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: there is no tracking issue labelled $ISSUE_LABEL, and none is created."
+            if [ -z "$BASELINE_REF" ]; then
+              exit 0
+            fi
+            baseline=$(snapshot_at "$BASELINE_REF")
+            issue=$(jq -cn --arg body "$(baseline_body "$BASELINE_REF" "$baseline")" '{number: 0, body: $body}')
+          fi
 
           if [ -z "$issue" ]; then
             gh label create "$ISSUE_LABEL" --repo "$REPO" \
@@ -283,6 +401,10 @@ jobs:
           DIFF_LINES_PER_FILE=80
 
           fetch_blob() {
+            if [ -f "/tmp/pw_copies/$1" ]; then
+              cat "/tmp/pw_copies/$1"
+              return
+            fi
             gh api "repos/$UPSTREAM/git/blobs/$1" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null
           }
 
@@ -342,7 +464,10 @@ jobs:
           marker="<!-- protocol-watch:$head_sha -->"
           # Capture first: an API failure must abort the run (set -e), and a
           # grep -q early-exit must not SIGPIPE the gh call under pipefail
-          existing_comments=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].body')
+          existing_comments=""
+          if [ "$number" != "0" ]; then
+            existing_comments=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].body')
+          fi
           if grep -qF "$marker" <<< "$existing_comments"; then
             echo "Notification for $head_sha already posted; updating the baseline only."
           else
@@ -351,7 +476,18 @@ jobs:
               links="$links"$'\n'"*The diffs would exceed a comment's size limit, so they are left out: follow the links.*"$'\n'
               comment=$(printf '%s\n%s changed on `%s` `%s` (checked at upstream commit %s):\n\n%s\nFollow-ups to consider: %s\n' "$marker" "$WHAT" "$UPSTREAM" "$UPSTREAM_REF" "$head_sha" "$links" "$FOLLOW_UP")
             fi
-            gh issue comment "$number" --repo "$REPO" --body "$comment"
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Dry run: this comment would be posted."
+              printf '%s\n' "$comment"
+              printf '%s\n' "$comment" >> "$GITHUB_STEP_SUMMARY"
+            else
+              gh issue comment "$number" --repo "$REPO" --body "$comment"
+            fi
+          fi
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: the baseline is not updated."
+            exit 0
           fi
 
           # Update the baseline in the issue body
@@ -432,3 +568,110 @@ jobs:
             echo "::error::An entry in .ci-config/rpc-methods-ignore.txt is stale: the method is implemented now or no longer exists on $UPSTREAM_REF. Drop the entry."
           fi
           exit "$rc"
+
+  xahau-rpc-methods:
+    name: xahau-rpc-methods
+    runs-on: ubuntu-latest
+    concurrency:
+      group: xahau-rpc-methods
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+    env:
+      XAHAUD_REF: dev
+      ISSUE_TITLE: 'RPC method watch: xahaud'
+      ISSUE_LABEL: xahau-rpc-methods
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Red while a method of xahaud has neither a request model under Xahau/ nor an entry in
+      # .ci-config/xahau-rpc-methods-ignore.txt, and while an entry there is stale.
+      - name: Check RPC method coverage against xahaud's Handler.cpp
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADDED_METHOD: ${{ inputs.xahaud_added_method }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/Xahau/xahaud/commits/$XAHAUD_REF" --jq .sha)
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::no commit sha for Xahau/xahaud $XAHAUD_REF"
+            exit 1
+          fi
+
+          args=(--node xahaud "$sha")
+          if [ -n "$ADDED_METHOD" ]; then
+            # A rehearsal: the handlers of upstream with one method more.
+            if ! [[ "$ADDED_METHOD" =~ ^[a-z0-9_]+$ ]]; then
+              echo "::error::not a method name: ${ADDED_METHOD@Q}"
+              exit 1
+            fi
+            copy=$(mktemp -d)
+            gh api "repos/Xahau/xahaud/tarball/$sha" > /tmp/xahaud.tar.gz
+            tar -xzf /tmp/xahaud.tar.gz -C "$copy" --strip-components=1 --wildcards '*/src/xrpld/rpc/*'
+            handler="$copy/src/xrpld/rpc/detail/Handler.cpp"
+            sed -i "/^Handler const handlerArray\[\]{/a {\"$ADDED_METHOD\", byRef(\&doPing), Role::USER, NO_CONDITION}," "$handler"
+            grep -qF "{\"$ADDED_METHOD\"," "$handler" || { echo "::error::the method was not added to the copy of Handler.cpp"; exit 1; }
+            args+=(--source "$copy")
+          fi
+
+          rc=0
+          bash .ci-config/check-rpc-methods.sh "${args[@]}" > /tmp/rpc-methods.txt || rc=$?
+          cat /tmp/rpc-methods.txt
+          {
+            echo "### RPC methods on \`Xahau/xahaud\` \`$XAHAUD_REF\` ($sha)"
+            echo
+            echo '```'
+            grep -vE '^(ok|ignored) ' /tmp/rpc-methods.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if grep -q '^MISSING' /tmp/rpc-methods.txt; then
+            echo "::error::xahaud $XAHAUD_REF has an RPC method the library Xahau neither implements nor excludes. Add a request model under Xahau/Models/Methods, or list it in .ci-config/xahau-rpc-methods-ignore.txt with its category and the evidence."
+          fi
+          if grep -q '^STALE' /tmp/rpc-methods.txt; then
+            echo "::error::An entry in .ci-config/xahau-rpc-methods-ignore.txt is stale: the method is implemented now or no longer exists on $XAHAUD_REF. Drop the entry."
+          fi
+          exit "$rc"
+
+      - name: Notify on tracking issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          findings=$(grep -E '^(MISSING|STALE) ' /tmp/rpc-methods.txt 2>/dev/null || true)
+          # The marker is of the findings alone, so the same ones are not posted every week. A run
+          # that failed before the comparison has none: its marker holds the month, so a watch
+          # that stays broken says so again.
+          seed=$findings
+          if [ -z "$findings" ]; then
+            findings="The run failed before the methods were compared."
+            seed="$findings $(date -u +%Y-%m)"
+          fi
+          marker="<!-- xahau-rpc-methods:$(printf '%s' "$seed" | sha256sum | cut -c1-16) -->"
+          comment=$(printf '%s\nRPC methods of `Xahau/xahaud` `%s` against the library Xahau:\n\n```\n%s\n```\n\n[Run](%s)\n' "$marker" "$XAHAUD_REF" "$findings" "$RUN_URL")
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: this comment would be posted on the issue labelled $ISSUE_LABEL."
+            printf '%s\n' "$comment"
+            exit 0
+          fi
+
+          number=$(gh issue list --repo "$REPO" --label "$ISSUE_LABEL" --state open --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            gh label create "$ISSUE_LABEL" --repo "$REPO" --description "xahaud RPC method tracking" --color 5319e7 2>/dev/null || true
+            url=$(gh issue create --repo "$REPO" --title "$ISSUE_TITLE" --label "$ISSUE_LABEL" \
+              --body "Findings of the job xahau-rpc-methods (.github/workflows/protocol-watch.yml) are posted as comments.")
+            number=${url##*/}
+          fi
+          latest=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[] | .body | split("\n")[0]' | tail -n 1)
+          if [ "${latest%$'\r'}" = "$marker" ]; then
+            echo "The latest comment is this report already."
+          else
+            gh issue comment "$number" --repo "$REPO" --body "$comment"
+          fi

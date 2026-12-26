@@ -25,6 +25,9 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    # A source of xahaud that the library cites and the watches do not list would change unseen.
+    - name: Check that the cited sources of xahaud are watched
+      run: bash .ci-config/check-watched-sources.sh
     - name: Use .NET ${{ env.DOTNET_VERSION }}
       uses: actions/setup-dotnet@v4
       with:

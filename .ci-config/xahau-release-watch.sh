@@ -4,6 +4,7 @@
 #
 #   .ci-config/xahau-release-watch.sh --check
 #   .ci-config/xahau-release-watch.sh bump <release>
+#   .ci-config/xahau-release-watch.sh changes <old release> <new release>
 #
 # --check reads the release in Xahau/Protocol/source.json and the newest release of
 # Xahau/xahaud that is neither a draft nor a prerelease, or XAHAU_RELEASE instead of the
@@ -19,6 +20,9 @@
 # genesis holds the last known mainnet amendments, so the enabled state stays that of
 # mainnet; how mainnet has moved since is for definitions-watch to report.
 #
+# changes prints, for the pull request of a bump, the comparison of the two release commits
+# and which of the files in xahau-watched-sources.txt differ between them or are gone.
+#
 # bump leaves the stand up, also after a failure, so that its log can be read.
 # Needs: gh (GH_TOKEN), docker compose, dotnet, python3, curl. Set XAHAU_WARNINGS to keep
 # what `update` warned about.
@@ -30,6 +34,7 @@ UPSTREAM=Xahau/xahaud
 SOURCE=Xahau/Protocol/source.json
 DOCKERFILE=.ci-config/Dockerfile.xahaud
 COMPOSE=.ci-config/docker-compose.xahau.yml
+WATCHED=.ci-config/xahau-watched-sources.txt
 NODE=http://127.0.0.1:5105
 # The tag ends up in a URL, a sed replacement and a branch name, and may come from a
 # workflow input: nothing but this form is accepted.
@@ -133,8 +138,65 @@ bump() {
   echo "The stand runs $release and agrees with the files."
 }
 
+# `path sha` of every file at a commit. A cut list would report files as gone.
+tree_of() {
+  local answer
+  answer=$(gh api "repos/$UPSTREAM/git/trees/$1?recursive=1") || return 1
+  python3 -c '
+import json, sys
+tree = json.load(sys.stdin)
+if tree["truncated"] or not tree["tree"]:
+    sys.exit("the list of files of " + sys.argv[1] + " is cut or empty")
+for entry in tree["tree"]:
+    if entry["type"] == "blob":
+        print(entry["path"], entry["sha"])' "$1" <<< "$answer" | tr -d '\r'
+}
+
+changes() {
+  require_release "$1"
+  require_release "$2"
+  local old new watched old_tree new_tree kind path differ="" gone=""
+  old=$(gh api "repos/$UPSTREAM/commits/${1//+/%2B}" --jq .sha)
+  new=$(gh api "repos/$UPSTREAM/commits/${2//+/%2B}" --jq .sha)
+  [[ "$old" =~ ^[0-9a-f]{40}$ && "$new" =~ ^[0-9a-f]{40}$ ]] \
+    || { echo "::error::no commit for $1 or $2" >&2; exit 1; }
+  watched=$(sed -E 's/\r$//; /^[[:space:]]*(#|$)/d' "$WATCHED")
+  [ -n "$watched" ] || { echo "::error::no paths in $WATCHED" >&2; exit 1; }
+  old_tree=$(tree_of "$old")
+  new_tree=$(tree_of "$new")
+
+  # A path that neither release has is one of dev, which the watch of dev looks after.
+  while read -r kind path; do
+    case "$kind" in
+      gone) gone+="- \`$path\`"$'\n' ;;
+      new) differ+="- \`$path\` (new)"$'\n' ;;
+      changed) differ+="- \`$path\`"$'\n' ;;
+    esac
+  done < <(awk '
+    FILENAME == ARGV[1] { before[$1] = $2; next }
+    FILENAME == ARGV[2] { after[$1] = $2; next }
+    ($0 in before) && !($0 in after) { print "gone", $0; next }
+    !($0 in before) && ($0 in after) { print "new", $0; next }
+    before[$0] != after[$0] { print "changed", $0 }
+  ' <(echo "$old_tree") <(echo "$new_tree") <(echo "$watched"))
+
+  printf '## Sources of the rules\n\n'
+  printf 'All changes between the two releases: https://github.com/%s/compare/%s...%s\n\n' "$UPSTREAM" "$old" "$new"
+  if [ -n "$differ" ]; then
+    printf 'Watched files that differ. Read them before merging: the library copies rules and limits from them.\n\n%s\n' "$differ"
+  else
+    printf 'No file of `%s` differs.\n\n' "$WATCHED"
+  fi
+  if [ -n "$gone" ]; then
+    printf 'Gone in the new release. They have to leave `%s`, and their new location has to be added:\n\n%s\n' "$WATCHED" "$gone"
+  else
+    printf 'No watched path is gone in the new release.\n\n'
+  fi
+}
+
 case "${1:-}" in
   --check) check ;;
+  changes) changes "${2:?usage: xahau-release-watch.sh changes <old> <new>}" "${3:?usage: xahau-release-watch.sh changes <old> <new>}" ;;
   bump) bump "${2:?usage: xahau-release-watch.sh bump <release>}" ;;
-  *) echo "usage: xahau-release-watch.sh --check | bump <release>" >&2; exit 2 ;;
+  *) echo "usage: xahau-release-watch.sh --check | bump <release> | changes <old> <new>" >&2; exit 2 ;;
 esac
