@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
@@ -44,11 +43,6 @@ namespace Xahau.Tests.Integration
         /// <summary>The namespace of every hook installed here.</summary>
         internal const string Namespace = "7E57000000000000000000000000000000000000000000000000000000000001";
 
-        /// <summary>Every type the library knows but <c>SetHook</c>, so that a test can remove what it installed.</summary>
-        private static readonly HookMask EveryType = HookMask.RunOn(Enum.GetValues<XahauTransactionType>()
-            .Where(type => type is not (XahauTransactionType.Unknown or XahauTransactionType.SetHook))
-            .ToArray());
-
         /// <summary>
         /// Installs a hook as the first of an account and waits until the ledger is validated. The hook runs on every
         /// transaction the account sends or receives, except <c>SetHook</c>.
@@ -66,7 +60,12 @@ namespace Xahau.Tests.Integration
             SetHook setHook = new()
             {
                 Account = account,
-                Hooks = [HookOperation.Create(hook.Code, HookNamespace.Parse(Namespace), EveryType, collect: collect)],
+                Hooks =
+                [
+                    HookOperation.Create(
+                        hook.Code, HookNamespace.Parse(Namespace), HookMask.RunOnAllExcept(XahauTransactionType.SetHook),
+                        collect: collect),
+                ],
             };
             // The node signs: several test classes have only the seed of an account.
             JsonNode result = await XahauStand.SubmitAsync(setHook.ToJson(), secret);

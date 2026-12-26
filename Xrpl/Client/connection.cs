@@ -300,11 +300,12 @@ public class Connection : LedgerConnection
         // the object again while the node is asked.
         RequestManager.ComposedRequest composed = PresentNode is null ? null : Compose();
         Stopwatch asking = new Stopwatch();
+        Stopwatch waiting = new Stopwatch();
         int attempts = Math.Max(1, config.MaxReconnectAttempts);
 
         for (int attempt = 1; ; attempt++)
         {
-            long? sessionId = await CoreWaitForSessionAsync(policyOverride, cancellationToken);
+            long? sessionId = await WaitForSessionAsync(isAgain: attempt > 1);
             SessionNode node = Volatile.Read(ref _node);
             if (sessionId is null || node is null || node.SessionId < sessionId)
             {
@@ -353,6 +354,38 @@ public class Connection : LedgerConnection
                 limit > asking.Elapsed ? limit - asking.Elapsed : limit,
                 cancellationToken,
                 CoreGetAdminCredentials(options));
+        }
+
+        // The call has one ConnectionAcquisitionTimeout for a connection, however often it loses the session it got.
+        async Task<long?> WaitForSessionAsync(bool isAgain)
+        {
+            TimeSpan limit = config.ConnectionAcquisitionTimeout;
+            waiting.Start();
+            try
+            {
+                if (!isAgain || limit == Timeout.InfiniteTimeSpan)
+                {
+                    // The first wait is that of every request, with the limit it has itself.
+                    return await CoreWaitForSessionAsync(policyOverride, cancellationToken);
+                }
+
+                TimeSpan left = limit > waiting.Elapsed ? limit - waiting.Elapsed : TimeSpan.Zero;
+                using CancellationTokenSource rest = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                // A timer takes no more than about 49 days; the limit of a connection may be longer.
+                rest.CancelAfter(left.TotalMilliseconds < int.MaxValue ? left : TimeSpan.FromMilliseconds(int.MaxValue));
+                try
+                {
+                    return await CoreWaitForSessionAsync(policyOverride, rest.Token);
+                }
+                catch (OperationCanceledException) when (rest.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new System.TimeoutException($"Connection was not established within {limit.TotalSeconds:F1} seconds");
+                }
+            }
+            finally
+            {
+                waiting.Stop();
+            }
         }
 
         async Task AskWithinAsync(SessionNode node, TimeSpan limit)
