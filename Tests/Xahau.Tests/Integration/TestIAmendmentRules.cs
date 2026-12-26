@@ -45,7 +45,7 @@ namespace Xahau.Tests.Integration
                 Amount = XahauAmount.Native(1),
             };
             XahauSignature signed = wallet.Sign(await client.Autofill(payment, AutofillOptions.SignedBy(key)));
-            JsonObject json = XahauProtocol.Codec.Decode(signed.Blob);
+            JsonObject json = XahauProtocol.Codec.Decode(signed.Blob).AsObject();
             json["TxnSignature"] = OtherForm(json["TxnSignature"]!.GetValue<string>());
 
             JsonObject refused = await XahauStand.CallAsync(
