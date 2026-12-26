@@ -13,6 +13,7 @@
   * Not covered: payment channel claims and attestations of a bridge, which name no network of a transaction, `sign` and `sign_for` of the node, and what is written to the socket directly
 * Reading from a node of Xahau works as before. `OnWarning` tells once per session (`foreignNetwork`) that binary answers are decoded wrongly
 * After an automatic reconnect the first transaction, or a `SubmitAndWait` that is still waiting, can send one more `server_info`; so can the first transaction after `client.connection.Connect()` without `client.Connect()`. None is sent if an answer has already told what the node is. It takes at most 5 seconds, and half of the timeout of the call. A node that does not say what it is gets the transaction as before. Clients that only read send nothing more
+* A transaction waits for a connection `ConnectionAcquisitionTimeout` once: a session lost between the question and the write does not start the time again
 * `XrplClient.networkID` follows the node after an automatic reconnect, with the first `Submit`. An id set by the application stays
 * `SubmitAndWait` and `WaitForTransactionOutcome`: when the client reconnects to a node of Xahau while it waits, the outcome is a `TransactionOutcomeUnknownException` with the `ForeignNetworkException` inside. A "not found" of such a node used to count as proof that the transaction has expired. A "not found" counts only if the client was on one node before and after it
 * `LedgerConnection.CoreAdmittedSessionId`, `CoreWaitForSessionAsync`, `PendingRequest.SessionId` (new, for client libraries)
