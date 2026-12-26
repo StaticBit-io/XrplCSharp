@@ -377,7 +377,7 @@ public class Connection : LedgerConnection
                 {
                     return await CoreWaitForSessionAsync(policyOverride, rest.Token);
                 }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (rest.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                 {
                     throw new System.TimeoutException($"Connection was not established within {limit.TotalSeconds:F1} seconds");
                 }
