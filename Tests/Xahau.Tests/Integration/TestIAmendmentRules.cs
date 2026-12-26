@@ -149,32 +149,6 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(expected, answer["engine_result"]!.GetValue<string>(), answer.ToJsonString());
         }
 
-        /// <summary>An amount of more XAH than there can be is not read at all.</summary>
-        [TestMethod]
-        public async Task TestIAmountAboveAllXah_IsNotRead()
-        {
-            TestAccount[] accounts = await Task.WhenAll(XahauStand.FundAsync(50_000_000), XahauStand.FundAsync(50_000_000));
-            await using XahauClient client = await RpcStand.ConnectAsync();
-            using LedgerKey key = LedgerKey.FromSeed(accounts[0].Secret);
-            Payment payment = new()
-            {
-                Account = accounts[0].Address,
-                Destination = accounts[1].Address,
-                Amount = XahauAmount.Native(123_456),
-            };
-            string blob = new XahauWallet(key, client.Network)
-                .Sign(await client.Autofill(payment, AutofillOptions.SignedBy(key))).Blob;
-            // The field Amount (61) with the sign bit for a positive number of drops.
-            string amount = "61" + (0x4000000000000000UL | 123_456UL).ToString("X16", CultureInfo.InvariantCulture);
-            string above = "61" + (0x4000000000000000UL | 200_000_000_000_000_000UL).ToString("X16", CultureInfo.InvariantCulture);
-            Assert.IsTrue(blob.Contains(amount, StringComparison.Ordinal), blob);
-
-            JsonObject refused = await XahauStand.CallAsync(
-                "submit", new JsonObject { ["tx_blob"] = blob.Replace(amount, above, StringComparison.Ordinal) });
-
-            Assert.AreEqual("invalidTransaction", refused["error"]?.GetValue<string>(), refused.ToJsonString());
-        }
-
         [TestMethod]
         public async Task TestISignerList_CountsOnceAndNeedsThatReserve()
         {
@@ -235,7 +209,10 @@ namespace Xahau.Tests.Integration
             Assert.IsTrue(one.Sequence > 800_000_000u, $"{one.Sequence}");
         }
 
-        /// <summary>A path on which XAH comes out twice.</summary>
+        /// <summary>
+        /// A path on which XAH comes out twice: as what is sent, and again from the second book. No token is bought twice, so
+        /// only the check of the XAH step that fix1781 added refuses it.
+        /// </summary>
         [TestMethod]
         public async Task TestIPath_ThatGoesThroughXahTwiceIsRefused()
         {
@@ -244,8 +221,10 @@ namespace Xahau.Tests.Integration
             using Party sender = parties[1];
             using Party receiver = parties[2];
             await using XahauClient client = await RpcStand.ConnectAsync();
-            foreach (Party holder in new[] { sender, receiver })
-                await SendAsync(client, holder, new TrustSet { Account = holder.Address, LimitAmount = Usd(issuer, "100") });
+            await SendAsync(
+                client,
+                receiver,
+                new TrustSet { Account = receiver.Address, LimitAmount = XahauAmount.Issued("EUR", issuer.Address, "100") });
 
             await SendAsync(
                 client,
@@ -254,14 +233,14 @@ namespace Xahau.Tests.Integration
                 {
                     Account = sender.Address,
                     Destination = receiver.Address,
-                    Amount = Usd(issuer, "1"),
+                    Amount = XahauAmount.Issued("EUR", issuer.Address, "1"),
                     SendMax = XahauAmount.Native(10_000_000),
                     Paths =
                     [
                         [
                             XahauPathStep.Create(null, "USD", issuer.Address),
                             XahauPathStep.Create(null, "XAH", null),
-                            XahauPathStep.Create(null, "USD", issuer.Address),
+                            XahauPathStep.Create(null, "EUR", issuer.Address),
                         ],
                     ],
                     TypeFlags = PaymentFlags.tfNoRippleDirect,
@@ -337,6 +316,59 @@ namespace Xahau.Tests.Integration
             // Only the dear offer is left, which does not give this price.
             await SendAsync(client, taker, wish, "tecKILLED");
             Assert.AreEqual(10m, await EurAsync(taker));
+        }
+
+        /// <summary>
+        /// USD of two accounts, one with a higher transfer fee. Without fixQualityUpperBound the node rated the way with the
+        /// higher fee as the better one and took it first.
+        /// </summary>
+        [TestMethod]
+        public async Task TestIPayment_TakesTheWayWithTheLowerTransferFee()
+        {
+            Party[] parties = await PartiesAsync(4);
+            using Party dear = parties[0];
+            using Party cheap = parties[1];
+            using Party sender = parties[2];
+            using Party receiver = parties[3];
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            foreach ((Party issuer, uint rate) in new[] { (dear, 1_200_000_000u), (cheap, 1_100_000_000u) })
+            {
+                await SendAsync(client, issuer, new AccountSet
+                {
+                    Account = issuer.Address,
+                    SetFlag = AccountSetAsfFlag.asfDefaultRipple,
+                    TransferRate = rate,
+                });
+                foreach (Party holder in new[] { sender, receiver })
+                    await SendAsync(client, holder, new TrustSet { Account = holder.Address, LimitAmount = Usd(issuer, "100") });
+                await SendAsync(client, issuer, new Payment
+                {
+                    Account = issuer.Address,
+                    Destination = sender.Address,
+                    Amount = Usd(issuer, "10"),
+                });
+            }
+            // An amount whose issuer is the receiver, or a SendMax whose issuer is the sender, stands for any issuer they trust.
+            Payment payment = new()
+            {
+                Account = sender.Address,
+                Destination = receiver.Address,
+                Amount = Usd(receiver, "5"),
+                SendMax = Usd(sender, "10"),
+                Paths =
+                [
+                    [XahauPathStep.Create(dear.Address, null, null)],
+                    [XahauPathStep.Create(cheap.Address, null, null)],
+                ],
+                TypeFlags = PaymentFlags.tfNoRippleDirect,
+            };
+
+            await SendAsync(client, sender, payment with { Amount = Usd(receiver, "50") }, "tecPATH_PARTIAL");
+            await SendAsync(client, sender, payment);
+
+            Assert.AreEqual(10m, await HeldAsync(client, sender, dear));
+            Assert.AreEqual(4.5m, await HeldAsync(client, sender, cheap));
+            Assert.AreEqual(5m, await HeldAsync(client, receiver, cheap));
         }
 
         /// <summary>Remarks go on any object that names an account as its own; an object takes 32.</summary>

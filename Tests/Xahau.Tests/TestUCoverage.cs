@@ -62,6 +62,13 @@ namespace Xahau.Tests
                                 if (string.IsNullOrWhiteSpace(operation![cell]?.GetValue<string>()))
                                     problems.Add($"{name}: an operation without \"{cell}\"");
                             }
+                            // "change": a named test fails on a node without the amendment. "operation": the tests run what
+                            // the amendment is part of and pass either way, so "partial" has to say what is not shown.
+                            string? shows = operation!["shows"]?.GetValue<string>();
+                            if (shows is not ("change" or "operation"))
+                                problems.Add($"{name}: \"shows\" is neither \"change\" nor \"operation\"");
+                            else if (shows == "operation" && !entry.ContainsKey("partial"))
+                                problems.Add($"{name}: shows the operation only and has no \"partial\"");
                         }
                         break;
                 }

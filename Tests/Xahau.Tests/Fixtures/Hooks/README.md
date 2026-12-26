@@ -14,7 +14,7 @@ Small hooks for the integration tests. `HookFixtures` installs them.
 | `divide.wasm` | `divide.wat` | Divides 2 by the parameter `D` with `float_divide`. |
 | `dice.wasm` | `dice.wat` | Calls `dice`. |
 | `silent.wasm` | `silent.wat` | Returns without `accept` or `rollback`. |
-| `nested20.wasm`, `nested33.wasm` | `.wat` of the same name | Accept from inside 20 and 33 nested blocks. |
+| `nested32.wasm`, `nested33.wasm` | `.wat` of the same name | Accept from inside 32 and 33 nested blocks. |
 
 A transaction without the parameter of `emit`, `foreign`, `big`, `sto` or `divide` passes.
 
@@ -27,7 +27,7 @@ A transaction without the parameter of `emit`, `foreign`, `big`, `sto` or `divid
 ```bash
 docker run --rm -v "$PWD/Tests/Xahau.Tests/Fixtures/Hooks:/hooks" -w /hooks ubuntu:24.04 sh -ec '
   apt-get update && apt-get install -y wabt
-  for hook in reject state emit foreign big sto divide dice silent nested20 nested33; do
+  for hook in reject state emit foreign big sto divide dice silent nested32 nested33; do
     wat2wasm $hook.wat -o $hook.wasm
   done'
 ```
@@ -45,7 +45,7 @@ e3325def6de1f7caf92c06dbce1ea32488604ca0441968747234a80868571170  sto.wasm
 25d4516b1f9c834f9a26d808f0a6a6cb0a66de9e408edbe83c7e564e881777c2  divide.wasm
 861e19bedfbc72ce7de3a499853659fc58d31e01d20801ecd89faccfbb0a5833  dice.wasm
 3559893d8a63ddf0e8f3e42e31a7ddb01719a00288dc2cdd603e7b1c848486c3  silent.wasm
-de83fd03ace35f3c974fa461963e6fa49b60d806f3ccbac047ca64622823a322  nested20.wasm
+b69535a0c47b8ce5e0cb7d3e2e723dcefdbe40a93b7a6602aa7da3c0a99ae79a  nested32.wasm
 efd28e7a9ebbf8611ae2cfede4d874e93499d8df128bd107fbff99a0ec0abd57  nested33.wasm
 ```
 

@@ -180,6 +180,36 @@ namespace Xahau.Tests.Integration
         /// Sent past the wallet. The node refuses what it cannot read, and takes a condition that nothing can fulfil, which the
         /// wallet refuses.
         /// </summary>
+        /// <summary>The hooks of the creator can reject a cancellation by somebody else, not one by the destination.</summary>
+        [TestMethod]
+        public async Task TestIEscrow_CancelledByTheDestinationIsNotRejectedByTheHookOfTheCreator()
+        {
+            TestAccount account = await XahauStand.FundAsync(50_000_000);
+            using Party owner = new(account);
+            Party[] parties = await PartiesAsync(2);
+            using Party receiver = parties[0];
+            using Party other = parties[1];
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            uint cancelAfter = await LedgerClock.NowAsync() + LedgerClock.Ahead;
+            XahauTransactionResponse created = (await SendAsync(client, owner, Create(owner, receiver) with
+            {
+                FinishAfter = cancelAfter - 1,
+                CancelAfter = cancelAfter,
+            }))!;
+            await HookFixtures.InstallAsync(account.Address, account.Secret, HookFixture.Reject);
+            EscrowCancel cancel = new() { Account = other.Address, Owner = owner.Address, OfferSequence = created.Sequence };
+            await LedgerClock.WaitPastAsync(cancelAfter);
+
+            XahauTransactionResponse refused = (await SendAsync(client, other, cancel, "tecHOOK_REJECTED"))!;
+            long before = await DropsAsync(client, owner);
+            XahauTransactionResponse declined =
+                (await SendAsync(client, receiver, cancel with { Account = receiver.Address }))!;
+
+            Assert.AreEqual(owner.Address, refused.Meta!.HookExecutions!.Single().HookAccount);
+            Assert.IsNull(declined.Meta!.HookExecutions, "A weak hook without collect does not run.");
+            Assert.AreEqual(before + Locked, await DropsAsync(client, owner));
+        }
+
         [TestMethod]
         public async Task TestIEscrowCreate_TheNodeTakesAConditionThatNothingFulfils()
         {

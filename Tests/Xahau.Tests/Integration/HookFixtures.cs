@@ -46,8 +46,8 @@ namespace Xahau.Tests.Integration
         /// <summary>Returns without <c>accept</c> or <c>rollback</c>.</summary>
         internal static readonly HookFixture Silent = new HookFixture("silent");
 
-        /// <summary>Accepts from inside 20 nested blocks.</summary>
-        internal static readonly HookFixture Nested20 = new HookFixture("nested20");
+        /// <summary>Accepts from inside 32 nested blocks.</summary>
+        internal static readonly HookFixture Nested32 = new HookFixture("nested32");
 
         /// <summary>Accepts from inside 33 nested blocks.</summary>
         internal static readonly HookFixture Nested33 = new HookFixture("nested33");

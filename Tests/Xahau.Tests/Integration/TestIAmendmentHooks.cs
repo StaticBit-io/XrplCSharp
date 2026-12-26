@@ -150,7 +150,6 @@ namespace Xahau.Tests.Integration
             using Party owner = new(accounts[0]);
             using Party writer = new(accounts[1]);
             using Party sender = new(accounts[2]);
-            await HookFixtures.InstallAsync(accounts[0].Address, accounts[0].Secret, HookFixture.Accept);
             await HookFixtures.InstallAsync(accounts[1].Address, accounts[1].Secret, HookFixture.Foreign);
             await using XahauClient client = await RpcStand.ConnectAsync();
             Invoke invoke = new()
@@ -163,6 +162,10 @@ namespace Xahau.Tests.Integration
             Task<HookStateEntry?> State() => EntryAsync<HookStateEntry>(
                 client, XahauLedgerEntrySelector.HookState(owner.Address, key, HookFixtures.Namespace));
 
+            // The owner has no hook and so no grant. Before fixHookMap the answer to that was INTERNAL_ERROR.
+            XahauTransactionResponse none = (await SendAsync(client, sender, invoke, "tecHOOK_REJECTED"))!;
+            Assert.AreEqual(NotAuthorized, none.Meta!.HookExecutions!.Single().ReturnCode);
+            await HookFixtures.InstallAsync(accounts[0].Address, accounts[0].Secret, HookFixture.Accept);
             XahauTransactionResponse refused = (await SendAsync(client, sender, invoke, "tecHOOK_REJECTED"))!;
             Assert.AreEqual(NotAuthorized, refused.Meta!.HookExecutions!.Single().ReturnCode);
             Assert.IsNull(await State());
@@ -326,11 +329,19 @@ namespace Xahau.Tests.Integration
             });
             Invoke Ask(string bytes) => new() { Account = hooked.Address, HookParameters = [Parameter("V", bytes)] };
 
+            // The field Paths: one step with an account, then the byte that says another path follows.
+            string open = "011201" + Convert.ToHexString(AccountId(RpcStand.Genesis)) + "FF";
+
             XahauTransactionResponse valid = (await SendAsync(client, hooked, Ask(issue)))!;
+            XahauTransactionResponse ended = (await SendAsync(client, hooked, Ask(open[..^2] + "00")))!;
+            XahauTransactionResponse unended = (await SendAsync(client, hooked, Ask(open), "tecHOOK_REJECTED"))!;
             XahauTransactionResponse cut = (await SendAsync(client, hooked, Ask(issue[..^2]), "tecHOOK_REJECTED"))!;
             XahauTransactionResponse tooShort = (await SendAsync(client, hooked, Ask("22"), "tecHOOK_REJECTED"))!;
 
             Assert.AreEqual(1L, valid.Meta!.HookExecutions!.Single().ReturnCode);
+            Assert.AreEqual(1L, ended.Meta!.HookExecutions!.Single().ReturnCode);
+            // Before fix20260929 paths that were not ended passed as valid.
+            Assert.AreEqual(0L, unended.Meta!.HookExecutions!.Single().ReturnCode);
             Assert.AreEqual(0L, cut.Meta!.HookExecutions!.Single().ReturnCode);
             // Before fix20261005 a single byte gave TOO_SMALL instead of "not valid".
             Assert.AreEqual(0L, tooShort.Meta!.HookExecutions!.Single().ReturnCode);
@@ -396,10 +407,10 @@ namespace Xahau.Tests.Integration
             async Task<bool?> ValidAsync(HookFixture hook)
                 => (await client.ValidateHookAsync(hook.Code).WaitAsync(RpcStand.Limit)).Valid;
 
-            // 20 levels are more than the 16 that were allowed before fixGuardDepth32.
-            Assert.AreEqual(true, await ValidAsync(HookFixture.Nested20));
+            // Before fixGuardDepth32 the limit was 16.
+            Assert.AreEqual(true, await ValidAsync(HookFixture.Nested32));
             Assert.AreEqual(false, await ValidAsync(HookFixture.Nested33));
-            await SendAsync(client, owner, Install(HookFixture.Nested20));
+            await SendAsync(client, owner, Install(HookFixture.Nested32));
             JsonNode answer = await XahauStand.SubmitAsync(Install(HookFixture.Nested33).ToJson(), account.Secret);
             Assert.AreEqual("temMALFORMED", answer["engine_result"]!.GetValue<string>(), answer.ToJsonString());
         }

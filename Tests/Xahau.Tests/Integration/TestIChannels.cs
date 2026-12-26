@@ -145,6 +145,11 @@ namespace Xahau.Tests.Integration
             Assert.IsFalse(XahauWallet.VerifyClaim(channel, tooMuch));
             await SendAsync(client, receiver, Take(receiver, channel, tooMuch), "tecUNFUNDED_PAYMENT");
 
+            // A balance above the amount is malformed and costs nothing; before fix1512 it was a claim that cost its fee.
+            Assert.AreEqual(
+                "temBAD_AMOUNT",
+                await RawAsync(account, new JsonObject { ["Channel"] = first, ["Balance"] = "2", ["Amount"] = "1" }));
+
             // An amount without a balance: the node takes the transaction and the fee and pays nothing. The wallet refuses it.
             Assert.AreEqual("tesSUCCESS", await RawAsync(account, new JsonObject { ["Channel"] = first, ["Amount"] = "1000000" }));
             Assert.AreEqual(Xah(0), (await ChannelAsync(client, first))!.Balance);

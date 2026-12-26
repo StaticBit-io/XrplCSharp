@@ -59,6 +59,24 @@ namespace Xahau.Tests.Integration
             AssertKnown(early);
         }
 
+        /// <summary>A node with the amendment XRPFees sends no <c>fee_ref</c>.</summary>
+        [TestMethod]
+        public async Task TestILedger_HasTheFeesInDropsAndNoFeeReference()
+        {
+            await using XahauClient client = await ConnectAsync();
+            Observed<LedgerStream> ledgers = new();
+            client.OnLedgerClosed += Adding(ledgers);
+
+            SubscribeResponse answer = (await CallAsync<SubscribeResponse>(
+                client, new SubscribeRequest { Streams = new[] { XahauStreams.Ledger } })).Result;
+            LedgerStream closed = await ledgers.WaitAsync(_ => true);
+
+            Assert.IsNotNull(answer.FeeBase);
+            Assert.IsNull(answer.FeeRef);
+            Assert.IsNotNull(closed.FeeBase);
+            Assert.IsNull(closed.FeeRef);
+        }
+
         [TestMethod]
         public async Task TestIBook_ItsOffersArriveUntilTheEnd()
         {
