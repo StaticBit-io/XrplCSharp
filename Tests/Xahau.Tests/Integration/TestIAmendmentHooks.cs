@@ -247,6 +247,21 @@ namespace Xahau.Tests.Integration
             foreach (AffectedNode node in sent.Meta.AffectedNodes!.Where(node => node.Kind == AffectedNodeKind.Modified))
                 Assert.IsNotNull(node.PreviousTxnId, node.LedgerEntryTypeName);
 
+            // A check moves the token too. Before IOUIssuerWeakTSH only a payment and an offer told the issuer.
+            XahauTransactionResponse written = (await SendAsync(client, first, new CheckCreate
+            {
+                Account = first.Address,
+                Destination = second.Address,
+                SendMax = Usd(collecting, "1"),
+            }))!;
+            XahauTransactionResponse cashed = (await SendAsync(client, second, new CheckCash
+            {
+                Account = second.Address,
+                CheckId = LedgerIds.Check(first.Address, written.Sequence!.Value),
+                Amount = Usd(collecting, "1"),
+            }))!;
+            Assert.AreEqual(collecting.Address, cashed.Meta!.HookExecutions!.Single().HookAccount);
+
             XahauTransactionResponse other = (await SendAsync(client, first, payment with { Amount = Usd(silent, "1") }))!;
 
             Assert.IsNull(other.Meta!.HookExecutions, "Without asfTshCollect no weak hook runs.");
@@ -348,7 +363,7 @@ namespace Xahau.Tests.Integration
         }
 
         [TestMethod]
-        public async Task TestIFloatDivide_GivesOneForEqualNumbers()
+        public async Task TestIFloatDivide_GivesTheExactQuotient()
         {
             TestAccount account = await XahauStand.FundAsync(50_000_000);
             using Party hooked = new(account);
@@ -356,11 +371,11 @@ namespace Xahau.Tests.Integration
             await using XahauClient client = await RpcStand.ConnectAsync();
             Invoke By(string divisor) => new() { Account = hooked.Address, HookParameters = [Parameter("D", divisor)] };
 
-            XahauTransactionResponse one = (await SendAsync(client, hooked, By("02")))!;
+            XahauTransactionResponse half = (await SendAsync(client, hooked, By("04")))!;
             XahauTransactionResponse zero = (await SendAsync(client, hooked, By("00"), "tecHOOK_REJECTED"))!;
 
-            // Before fixFloatDivide 2 divided by 2 was 0.999999999999999.
-            Assert.AreEqual(1_000_000L, one.Meta!.HookExecutions!.Single().ReturnCode);
+            // Before fixFloatDivide 2 divided by 4 was 0.4999999999999999.
+            Assert.AreEqual(500_000L, half.Meta!.HookExecutions!.Single().ReturnCode);
             Assert.AreEqual(DivisionByZero, zero.Meta!.HookExecutions!.Single().ReturnCode);
         }
 

@@ -271,11 +271,11 @@
      "shows": "change",
      "effect": "The emitted transaction has the account, fee and ledger window that prepare filled in"}]},
   {"amendment": "IOUIssuerWeakTSH", "applies": true, "reason": "", "operations": [
-    {"name": "Payment between holders of a token",
+    {"name": "A check that moves a token between holders",
      "succeeds": "Xahau.Tests.Integration.TestIAmendmentHooks.TestIWeakHook_RunsOnlyWithCollectAndCannotRefuse",
      "refused": "Xahau.Tests.Integration.TestIAmendmentHooks.TestIWeakHook_RunsOnlyWithCollectAndCannotRefuse",
      "shows": "change",
-     "effect": "The collect hook of the issuer runs weakly after the payment and cannot stop it; without asfTshCollect nothing runs"}]},
+     "effect": "The collect hook of the issuer runs weakly and cannot stop the transaction, after a CheckCash as after a payment; without asfTshCollect nothing runs"}]},
   {"amendment": "IOURewardClaim", "applies": true, "reason": "", "operations": [
     {"name": "ClaimReward with ClaimCurrency and tfOptOut",
      "succeeds": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfATokenStartsTheCountAndReachesTheHookOfTheIssuer",
@@ -604,11 +604,11 @@
      "shows": "operation",
      "effect": "What was held times the ledgers since is counted; tecHOOK_REJECTED starts no count"}]},
   {"amendment": "fixAmendmentMajorityCalc", "applies": false, "reason": "raises the share of validator votes an amendment needs to gain a majority from 80 percent or more to more than 80 percent; nothing a client sends or reads changes form", "operations": []},
-  {"amendment": "fixCheckThreading", "applies": true, "reason": "", "operations": [
+  {"amendment": "fixCheckThreading", "applies": true, "reason": "", "partial": "the changed case is the destination of a CheckCreate entering the history of that account; with Touch, which is enabled, the node changes the account anyway, so the ledger looks the same with and without the amendment (seen on a stand without it). A user finds the check in the account_tx of the destination", "operations": [
     {"name": "CheckCreate in the history of its destination",
      "succeeds": "Xahau.Tests.Integration.TestIChecks.TestICheck_OfXahIsCashedWithAnExactAmountOrALeastOne",
      "refused": "Xahau.Tests.Integration.TestIChecks.TestICheckCreate_IsRefusedByAnAccountThatTakesNoChecks",
-     "shows": "change",
+     "shows": "operation",
      "effect": "PreviousTxnID of the destination is the CheckCreate; tecNO_PERMISSION"}]},
   {"amendment": "fixCronStacking", "applies": true, "reason": "", "partial": "the changed case is a Cron made for one ledger that is applied in another: the node now refuses it, so that runs do not pile up. No test shows the node without the amendment running a job twice. A user can rely on one run for one due time", "operations": [
     {"name": "Cron, one run in its own ledger",
@@ -630,10 +630,10 @@
      "effect": "Only what is wanted is received, or all is given; tecKILLED"}]},
   {"amendment": "fixFloatDivide", "applies": true, "reason": "", "operations": [
     {"name": "A hook that divides with float_divide",
-     "succeeds": "Xahau.Tests.Integration.TestIAmendmentHooks.TestIFloatDivide_GivesOneForEqualNumbers",
-     "refused": "Xahau.Tests.Integration.TestIAmendmentHooks.TestIFloatDivide_GivesOneForEqualNumbers",
+     "succeeds": "Xahau.Tests.Integration.TestIAmendmentHooks.TestIFloatDivide_GivesTheExactQuotient",
+     "refused": "Xahau.Tests.Integration.TestIAmendmentHooks.TestIFloatDivide_GivesTheExactQuotient",
      "shows": "change",
-     "effect": "2 divided by 2 is 1; tecHOOK_REJECTED with DIVISION_BY_ZERO"}]},
+     "effect": "2 divided by 4 is 0.5, where it was 0.4999999999999999; tecHOOK_REJECTED with DIVISION_BY_ZERO"}]},
   {"amendment": "fixGuardDepth32", "applies": true, "reason": "", "operations": [
     {"name": "SetHook of code with nested blocks",
      "succeeds": "Xahau.Tests.Integration.TestIAmendmentHooks.TestINesting_IsAllowedTo32LevelsAndNoMore",
