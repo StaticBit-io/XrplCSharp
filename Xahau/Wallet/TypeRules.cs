@@ -316,6 +316,9 @@ internal static class TypeRules
                 throw entry.Refuse("Account", "The account is there twice.");
             if (account == tx.Text("Account"))
                 throw entry.Refuse("Account", "An account cannot be a signer for itself.");
+            // The node takes it, and then its weight can never be reached.
+            if (SpecialAccounts.Nobodys.Contains(account))
+                throw entry.Refuse("Account", "Nobody can sign for this account.");
             NotZero(entry, "SignerWeight");
             weight += entry.Number("SignerWeight");
         }
@@ -727,10 +730,9 @@ internal static class TypeRules
     /// <summary><c>Remit.cpp:54-228</c>.</summary>
     private static void Remit(TransactionFields tx)
     {
-        const string noAccount = "rrrrrrrrrrrrrrrrrrrrBZbvji";
         NotSelf(tx, "Destination");
         SigningRules.RefuseZeroAccount(tx, "Destination");
-        if (tx.Text("Destination") == noAccount)
+        if (tx.Text("Destination") == SpecialAccounts.One)
             throw tx.Refuse("Destination", "This is ACCOUNT_ONE, which is nobody's.");
         if (tx.Has("Inform") && (tx.Text("Inform") == tx.Text("Destination") || tx.Text("Inform") == tx.Text("Account")))
             throw tx.Refuse("Inform", "It is an account other than the source and the destination.");

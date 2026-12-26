@@ -22,16 +22,11 @@ internal static partial class LedgerText
     private const int MinExponent = -96;
     private const int MaxExponent = 80;
 
-    private const string ZeroAccount = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
-
-    /// <summary>ACCOUNT_ONE, which the ledger uses where an issuer stands for no account.</summary>
-    private const string NoAccount = "rrrrrrrrrrrrrrrrrrrrBZbvji";
-
     /// <summary>What the node prints for the currency 0x00..01, its "no currency"; it does not read it back.</summary>
     private const string NoCurrencyText = "1";
 
     /// <summary>The characters that the node takes in a code of three (<c>UintTypes.h</c>).</summary>
-    private const string CodeCharacters =
+    internal const string CodeCharacters =
         "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<>(){}[]|?!@#$%^&*";
 
     private static readonly string ZeroCurrency = new('0', 40);
@@ -171,7 +166,7 @@ internal static partial class LedgerText
     internal static void CheckIssuer(string issuer)
     {
         CheckAccount(issuer, nameof(issuer));
-        if (issuer == ZeroAccount)
+        if (issuer == SpecialAccounts.Zero)
             throw new ArgumentException("The issuer cannot be the zero account.", nameof(issuer));
     }
 
@@ -183,7 +178,7 @@ internal static partial class LedgerText
     internal static void CheckCreatedIssuer(string issuer)
     {
         CheckIssuer(issuer);
-        if (issuer == NoAccount)
+        if (issuer == SpecialAccounts.One)
             throw new ArgumentException($"'{issuer}' is ACCOUNT_ONE, which issues nothing.", nameof(issuer));
     }
 
@@ -209,7 +204,7 @@ internal static partial class LedgerText
     internal static void CheckRoutable(string address, string parameter)
     {
         CheckAccount(address, parameter);
-        if (address is ZeroAccount or NoAccount)
+        if (address is SpecialAccounts.Zero or SpecialAccounts.One)
             throw new ArgumentException($"A payment cannot be routed through '{address}'.", parameter);
     }
 

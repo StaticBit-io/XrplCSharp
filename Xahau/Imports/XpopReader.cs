@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Xahau.Utils;
 
 using Xrpl.BinaryCodec;
+using Xrpl.Utils;
 
 namespace Xahau.Imports;
 
@@ -35,8 +36,6 @@ public static class XpopReader
     private const int MaxDepth = 26;
 
     private const string Base58Characters = "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz";
-
-    private static readonly DateTimeOffset LedgerEpoch = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     private static readonly ProtocolCodec XrplLedger = new(ProtocolDefinitions.Xrpl);
 
@@ -313,7 +312,7 @@ public static class XpopReader
             throw At($"{place}.validators", "It is a list.");
         if (expiration <= effective)
             throw At($"{place}.expiration", "The list expires before it becomes valid.");
-        return (LedgerEpoch.AddSeconds(effective), LedgerEpoch.AddSeconds(expiration), sequence);
+        return (DateTimeUtils.FromRippleTime(effective), DateTimeUtils.FromRippleTime(expiration), sequence);
     }
 
     private static JsonObject Decode(string place, string hex)
