@@ -1,7 +1,9 @@
+extern alias bot;
 extern alias wallet;
 
 using System;
 using System.IO;
+using System.Threading;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -420,6 +422,57 @@ namespace Xahau.Tests
                 "Bot", seed, 1, null, "--hook", Receiver, "--server", node.Url, "--state", _folder.FullName);
 
             StringAssert.Contains(output, "stopped for good");
+        }
+
+        /// <summary>A wait for the connection that runs out is a passing trouble for a bot that never gives up.</summary>
+        [TestMethod]
+        public async Task TestUBot_GoesOnWhenTheNodeIsAwayLongerThanARequestWaits()
+        {
+            TransportOptions options = new()
+            {
+                StopAfterMaxAttempts = false, ConnectionAcquisitionTimeout = TimeSpan.FromMilliseconds(200),
+            };
+            await using LedgerNode node = new(XahauNetwork.Testnet, options);
+            (string seed, _) = NewAccount();
+            using LedgerKey key = LedgerKey.FromSeed(seed);
+            TaskCompletionSource read = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            node.Intercept = async (session, request) =>
+            {
+                switch (request.Command)
+                {
+                    case "ledger_entry":
+                        await session.AnswerAsync(request, $"{{{LedgerNode.Source(LedgerNode.Before)}}}");
+                        return true;
+                    case "subscribe":
+                        await session.AnswerAsync(request, $"{{\"ledger_index\":{LedgerNode.Before + 5}}}");
+                        return true;
+                    case "account_tx":
+                        await session.AnswerAsync(request, """{"transactions":[],"validated":true}""");
+                        read.TrySetResult();
+                        return true;
+                    default:
+                        return false;
+                }
+            };
+            bot::Xahau.Examples.Bot.Bot program = new(
+                node.Client, key, Receiver, _folder.FullName, from: null, max: null, maxFee: 100_000, minimum: 0);
+            using CancellationTokenSource stop = new();
+            await node.ConnectAsync();
+            await program.StartAsync(stop.Token);
+
+            node.Away = true;
+            node.Sessions[0].Drop();
+            while (node.Client.IsConnected())
+                await Task.Delay(10);
+            Task run = program.RunAsync(stop.Token);
+            // Several times as long as a request waits for the connection.
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            Assert.IsFalse(run.IsCompleted, run.Exception?.ToString());
+            node.Away = false;
+
+            await read.Task.WaitAsync(Observed<int>.Limit);
+            await stop.CancelAsync();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => run.WaitAsync(Observed<int>.Limit));
         }
 
         [TestMethod]

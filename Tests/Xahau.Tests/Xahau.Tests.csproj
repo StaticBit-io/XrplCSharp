@@ -42,6 +42,6 @@
     <!-- TestIExampleWallet and TestIExampleBot run these two against the stand. -->
     <!-- An alias: what TestUExamples sees of the wallet must not bring its Program into the way of the tools'. -->
     <ProjectReference Include="..\..\Examples\Xahau.Wallet\Xahau.Wallet.csproj" Aliases="wallet" />
-    <ProjectReference Include="..\..\Examples\Xahau.Bot\Xahau.Bot.csproj" />
+    <ProjectReference Include="..\..\Examples\Xahau.Bot\Xahau.Bot.csproj" Aliases="bot" />
   </ItemGroup>
 </Project>

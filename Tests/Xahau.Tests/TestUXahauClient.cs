@@ -50,6 +50,28 @@ namespace Xahau.Tests
             + "\"reserve_base_native\":1,\"reserve_inc_native\":0.2}}}";
         private const string TestnetInfo = "{\"info\":{\"network_id\":21338},\"native_currency_code\":\"XAH\"}";
 
+        /// <summary>One type to catch, whether the node did not answer or there was no connection to ask it on.</summary>
+        [TestMethod]
+        public async Task TestUAWaitForTheConnectionThatRunsOut_IsTheTimeoutOfTheLibrary()
+        {
+            TransportOptions options = new()
+            {
+                StopAfterMaxAttempts = false, ConnectionAcquisitionTimeout = TimeSpan.FromMilliseconds(200),
+            };
+            await using LedgerNode node = new(XahauNetwork.Testnet, options);
+            node.Away = true;
+
+            await Assert.ThrowsExactlyAsync<Xrpl.Client.Exceptions.TimeoutException>(
+                () => node.Client.Connect().WaitAsync(Observed<int>.Limit));
+            await Assert.ThrowsExactlyAsync<Xrpl.Client.Exceptions.TimeoutException>(
+                () => node.Client.Request<JsonElement>("ping").WaitAsync(Observed<int>.Limit));
+            await Assert.ThrowsExactlyAsync<Xrpl.Client.Exceptions.TimeoutException>(
+                () => node.Client.ChangeServer(node.Url).WaitAsync(Observed<int>.Limit));
+            Assert.AreEqual(
+                ConnectionWaitOutcome.TimedOut,
+                await node.Client.WaitForConnectionOutcomeAsync(TimeSpan.FromMilliseconds(50)));
+        }
+
         /// <summary>A derived client would be one that the rules of this one do not hold for.</summary>
         [TestMethod]
         public void TestUClient_CannotBeDerivedFrom() => Assert.IsTrue(typeof(XahauClient).IsSealed);
