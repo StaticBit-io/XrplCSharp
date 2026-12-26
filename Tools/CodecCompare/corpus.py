@@ -18,22 +18,19 @@ import time
 import urllib.request
 
 SERVER = "https://s2.ripple.com:51234/"
+# A rippled node: it takes any key as a marker of ledger_data, which the server above does not.
+OBJECT_SERVER = "https://xrplcluster.com/"
 SEED = 20261225
 # Thirty validated ledgers of the main network, about eight hours apart.
 LEDGERS = [109230000 - i * 7919 for i in range(30)]
-OBJECT_TYPES = [
-    "account", "amendments", "amm", "bridge", "check", "credential", "deposit_preauth", "did", "directory", "escrow",
-    "fee", "hashes", "mpt_issuance", "mptoken", "nft_offer", "nft_page", "nunl", "offer", "oracle", "payment_channel",
-    "permissioned_domain", "signer_list", "state", "ticket", "vault", "xchain_owned_claim_id",
-]
 
 
-def call(method, params):
+def call(method, params, server=SERVER):
     body = json.dumps({"method": method, "params": [params]}).encode()
     for attempt in range(6):
         time.sleep(0.6)
         try:
-            request = urllib.request.Request(SERVER, body, {"Content-Type": "application/json", "User-Agent": "codec-compare"})
+            request = urllib.request.Request(server, body, {"Content-Type": "application/json", "User-Agent": "codec-compare"})
             with urllib.request.urlopen(request, timeout=90) as response:
                 return json.load(response)["result"]
         except Exception as error:  # a public server refuses now and then
@@ -44,30 +41,34 @@ def call(method, params):
 
 def fetch(target):
     rows = []
+    # Objects of every type that a transaction of these ledgers has touched, up to a dozen of each.
+    touched = collections.defaultdict(dict)
     for index in LEDGERS:
         for binary in (False, True):
             result = call("ledger", {"ledger_index": index, "transactions": True, "expand": True, "binary": binary})
             for number, tx in enumerate(result["ledger"]["transactions"]):
                 rows.append({"source": "tx", "binary": binary, "id": f"{index}/{number}", "v": tx})
-    ledger = LEDGERS[0]
-
-    def objects(params, pages):
-        for _ in range(pages):
-            result = call("ledger_data", dict(params, ledger_index=ledger, limit=256))
-            for entry in result.get("state", []):
-                rows.append({"source": "object", "binary": params["binary"], "id": entry["index"], "v": entry})
-            if not result.get("marker"):
-                return
-            params = dict(params, marker=result["marker"])
-
+                for node in ((tx.get("metaData") or {}).get("AffectedNodes", []) if not binary else []):
+                    for change, content in node.items():
+                        found = touched[content["LedgerEntryType"]]
+                        if change != "DeletedNode" and len(found) < 12:
+                            found[content["LedgerIndex"]] = index
+    for found in touched.values():
+        for key, index in found.items():
+            for binary in (False, True):
+                result = call("ledger_entry", {"index": key, "ledger_index": index, "binary": binary}, OBJECT_SERVER)
+                value = result if binary else result.get("node")
+                if value and "error" not in result:
+                    rows.append({"source": "object", "binary": binary, "id": key, "v": dict(value, data=value["node_binary"]) if binary else value})
     chooser = random.Random(SEED)
-    for _ in range(8):
+    for _ in range(10):
         marker = "%064X" % chooser.getrandbits(256)
         for binary in (False, True):
-            objects({"binary": binary, "marker": marker}, 1)
-    for kind in OBJECT_TYPES:
-        for binary in (False, True):
-            objects({"binary": binary, "type": kind}, 2)
+            result = call("ledger_data", {"ledger_index": LEDGERS[0], "limit": 256, "marker": marker, "binary": binary}, OBJECT_SERVER)
+            if "error" in result:
+                raise SystemExit(result["error"])
+            for entry in result["state"]:
+                rows.append({"source": "object", "binary": binary, "id": entry["index"], "v": entry})
     with open(target, "w", encoding="utf-8") as output:
         for row in rows:
             output.write(json.dumps(row) + "\n")
@@ -350,7 +351,8 @@ def network(path):
             continue
         # As the server sends it, members a transaction does not have included, and without them.
         yield "raw", name + "/raw", value
-        body = {k: v for k, v in value.items() if k[:1].isupper() and k != "DeliveredAmount"}
+        # DeliverMax is what the API calls the Amount of a Payment; no field of the protocol has this name.
+        body = {k: v for k, v in value.items() if k[:1].isupper() and k not in ("DeliveredAmount", "DeliverMax")}
         yield "json", name, body
         meta = value.get("metaData") or value.get("meta")
         if isinstance(meta, dict):
@@ -417,7 +419,8 @@ def results(path):
 
 
 def shape(result):
-    return result if result.startswith("throws ") else "value"
+    # An operation is absent when the one it needs the result of has thrown.
+    return result if result.startswith("throws ") or result == "<absent>" else "value"
 
 
 def compare(corpus, old_path, new_path, report=None):

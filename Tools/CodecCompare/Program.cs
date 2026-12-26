@@ -36,7 +36,8 @@ internal static class Program
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         foreach (Type type in new[] { typeof(XrplBinaryCodec), typeof(XrplWallet) })
         {
-            Console.WriteLine($"{type.Assembly.GetName().Name} {type.Assembly.GetName().Version}");
+            // Says which build is under test: the published assembly and one built here differ in size.
+            Console.WriteLine($"{type.Assembly.Location}: {new FileInfo(type.Assembly.Location).Length} bytes");
         }
 
         if (args[0] == "bench")
@@ -216,7 +217,11 @@ internal static class Program
     private static void Bench(string corpus, string output)
     {
         List<JsonObject> items = File.ReadLines(corpus).Select(line => JsonNode.Parse(line)!.AsObject()).ToList();
-        List<JsonNode> json = items.Where(item => item["kind"]!.GetValue<string>() == "json" && Works(() => XrplBinaryCodec.Encode(item["v"]!.DeepClone())))
+        List<JsonNode> json = items.Where(item => item["kind"]!.GetValue<string>() == "json" && Works(() =>
+            {
+                XrplBinaryCodec.Encode(item["v"]!.DeepClone());
+                XrplBinaryCodec.EncodeForSigning(item["v"]!.DeepClone());
+            }))
             .Select(item => item["v"]).ToList();
         List<string> hex = items.Where(item => item["kind"]!.GetValue<string>() == "hex" && Works(() => XrplBinaryCodec.Decode(item["v"]!.GetValue<string>())))
             .Select(item => item["v"]!.GetValue<string>()).ToList();
