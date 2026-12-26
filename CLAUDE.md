@@ -165,7 +165,8 @@ Xrpl.BinaryCodec -> Xrpl.AddressCodec
 - **Moving the pin**: the `xahau` job of `release-watch.yml` does it and opens a pull request
   (`gh workflow run release-watch.yml --ref <branch> -f target=xahau`). By hand:
   `bash .ci-config/xahau-release-watch.sh bump <release>` (needs `gh`, Docker, `dotnet`, `python3`, `curl`; leaves the stand
-  up). It moves `Dockerfile.xahaud`, `Xahau/Protocol` and `xahau-genesis.json` together.
+  up). It moves `Dockerfile.xahaud`, `Xahau/Protocol` and `xahau-genesis.json` together. The pull request names the
+  watched sources of the node that differ between the two releases: read those against the rules.
 
 ## Build & Test
 

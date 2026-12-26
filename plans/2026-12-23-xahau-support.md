@@ -749,8 +749,8 @@ internal static void SigningRules.Check(JsonObject transaction, XahauNetwork net
 
 ### Task 7.1: Remaining watchers
 
-- [ ] `protocol-watch.yml`: a matrix entry for `xahaud` with the files of section 11 of the spec, baseline the pinned commit, its own issue. `rpc-methods`: a second run of the script from task 4.6. Both get `dry_run` and a replaceable input.
-- [ ] Start each by hand, once green and once on a changed copy of one upstream file. `protocol-watch` reports a change and ends green, so what counts there is the report. Links in the pull request. Commit `ci(xahau): watch protocol sources and RPC methods`.
+- [x] `protocol-watch.yml`: a matrix entry for `xahaud` with the files of section 11 of the spec, baseline the pinned commit, its own issue. `rpc-methods`: a second run of the script from task 4.6. Both get `dry_run` and a replaceable input.
+- [x] Start each by hand, once green and once on a changed copy of one upstream file. `protocol-watch` reports a change and ends green, so what counts there is the report. Links in the pull request. Commit `ci(xahau): watch protocol sources and RPC methods`.
 
 ### Task 7.2: Documentation
 
