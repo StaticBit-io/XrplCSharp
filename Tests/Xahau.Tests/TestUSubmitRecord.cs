@@ -335,7 +335,7 @@ namespace Xahau.Tests
         public async Task TestURecordWithoutTheFlag_IsNeverExpired(bool hasIt)
         {
             await using LedgerNode node = await Mainnet().ConnectAsync();
-            JsonObject stored = JsonSerializer.SerializeToNode(Record(Signed()))!.AsObject();
+            JsonObject stored = JsonSerializer.SerializeToNode(Record(Signed()) with { Sequence = 7 })!.AsObject();
             Assert.IsTrue(stored.ContainsKey("MayHaveBeenAppliedBefore"));
             if (!hasIt)
                 stored.Remove("MayHaveBeenAppliedBefore");
