@@ -2348,9 +2348,10 @@ public abstract partial class LedgerConnection
 
     /// <summary>
     /// Disconnects for good because the <c>OnConnected</c> handler of <paramref name="failedSession"/> keeps failing, but only while
-    /// that session is the connection: one that has taken its place, on another server perhaps, is none of its business.
+    /// that session is the connection: one that has taken its place, on another server perhaps, is none of its business. A session that
+    /// has just closed and has no successor still is: the end is announced already, and its close would dial again.
     /// </summary>
-    /// <returns>Whether the session was still the connection.</returns>
+    /// <returns>Whether the client was given up.</returns>
     private async Task<bool> TryGiveUpAsync(ConnectionSession failedSession, ConnectHandlerFailure handlerFailure)
     {
         Takeover takeover;
@@ -2359,7 +2360,9 @@ public abstract partial class LedgerConnection
         {
             // Asked and taken in one critical section. The generation as well as the socket: an operation that has begun owns the
             // connection from its first moment.
-            if (!Owns(failedSession.Generation) || !ReferenceEquals(ws, failedSession.Socket))
+            if (!Owns(failedSession.Generation) ||
+                !IsNewestLocked(failedSession) ||
+                (ws is not null && !ReferenceEquals(ws, failedSession.Socket)))
             {
                 return false;
             }
@@ -2369,12 +2372,18 @@ public abstract partial class LedgerConnection
 
         retiredCts?.Cancel();
         retiredCts?.Dispose();
-        await FinishDisconnectAsync(takeover, handlerFailure);
+        await FinishDisconnectAsync(takeover, handlerFailure, failedSession);
         return true;
     }
 
     /// <summary>Announces a disconnect that is already in effect, and closes the socket.</summary>
-    private async Task<int> FinishDisconnectAsync(Takeover takeover, ConnectHandlerFailure? handlerFailure)
+    /// <param name="takeover">What the disconnect has taken.</param>
+    /// <param name="handlerFailure">Why the client gives up, or null when the application disconnects it.</param>
+    /// <param name="failedSession">The session of that handler. The takeover does not have it when its socket was closed before.</param>
+    private async Task<int> FinishDisconnectAsync(
+        Takeover takeover,
+        ConnectHandlerFailure? handlerFailure,
+        ConnectionSession? failedSession = null)
     {
         // The disconnect this path performs is not always the consumer's. Giving up on a broken
         // OnConnected handler ends here too, and hard-coding "the user disconnected" made the last
@@ -2391,7 +2400,7 @@ public abstract partial class LedgerConnection
         // rejected continuation finds no socket to go into (issue #177). The rejection also lets
         // the ping handler exit quickly.
         ConnectionSupersededException takenDown = SweptBy(ConnectionTransitionKind.Disconnect, destination: null);
-        if (handlerFailure is not null && takeover.Session is not null)
+        if (handlerFailure is not null && failedSession is not null)
         {
             // With the reason that is actually true. The requests in flight are being stopped because this
             // client gave up connecting, not because anyone cancelled them - and a disconnect rejects with
@@ -2403,7 +2412,7 @@ public abstract partial class LedgerConnection
             //
             // Only what belongs to this session: the application may have begun something new since the takeover.
             RejectRequestsOf(
-                takeover.Session,
+                failedSession,
                 new ConnectHandlerFailedException(handlerFailure.Message, handlerFailure.Failures, handlerFailure.Error));
             lock (_transitionLock)
             {
@@ -2430,7 +2439,7 @@ public abstract partial class LedgerConnection
             {
                 SetConnectionState(
                     XrpConnectionState.Disconnected,
-                    message: "Already disconnected.",
+                    message: handlerFailure?.Message ?? "Already disconnected.",
                     stopReason: stopReason,
                     announcingGeneration: generation);
             }
@@ -3578,7 +3587,7 @@ public abstract partial class LedgerConnection
             // happen here.
             //
             // The notification above ran consumer code, and other threads go on meanwhile. If a
-            // ChangeServer has taken this socket out of ws, its connection stays as it is.
+            // ChangeServer has taken the client over, its connection stays as it is.
             if (!await TryGiveUpAsync(failedSession, gaveUp))
             {
                 failedSocket.Cancel();
