@@ -193,7 +193,7 @@ namespace Xrpl.Tests.Wallet.Tests
         public async Task Baseline_IsReadTheSameInEveryCulture(string separator)
         {
             CultureInfo before = CultureInfo.CurrentCulture;
-            // Made here: a runner without ICU knows no other culture than the invariant one.
+            // Made here: the test project runs with InvariantGlobalization, which knows no other culture.
             CultureInfo culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
             culture.NumberFormat.NumberDecimalSeparator = separator;
             culture.NumberFormat.NumberGroupSeparator = separator == "," ? "\u00A0" : ",";
