@@ -11,10 +11,14 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="coverage.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- TestUReadme compares the two. -->
+    <None Include="..\..\README.md" Link="Readme\README.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ReadmeSamples.cs" Link="Readme\ReadmeSamples.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Vectors\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\.ci-config\Dockerfile.xahaud" Link="Dockerfile.xahaud" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\.ci-config\xahaud-validators.txt" Link="xahaud-validators.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\Hooks\*.wasm" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\Xpop\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\Rpc\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\.ci-config\xahaud-rpc-methods.sh" Link="xahaud-rpc-methods.sh" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\Responses\**\*.json" CopyToOutputDirectory="PreserveNewest" />

@@ -55,7 +55,7 @@ public sealed class MintURIToken
     public string? URI { get; init; }
 
     /// <summary><see cref="URI"/> as text, which is the same value: of the two, the one that is set last counts.</summary>
-    /// <exception cref="ArgumentException">The text has half of a surrogate pair.</exception>
+    /// <exception cref="System.ArgumentException">The text has half of a surrogate pair.</exception>
     [JsonIgnore]
     public string? URIText
     {

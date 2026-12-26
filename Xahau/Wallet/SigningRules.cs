@@ -24,7 +24,7 @@ namespace Xahau.Wallet;
 /// </para>
 /// <para>
 /// Not here is what the node can only decide with a ledger. Of what it could refuse without one, the content of these is not
-/// looked at yet: the code of a hook, the proof of an <c>Import</c> and the document of an <c>AppLoader</c>.
+/// looked at yet: the code of a hook and the document of an <c>AppLoader</c>, and of the proof of an <c>Import</c> the signatures and hashes.
 /// <see cref="TypeRules"/> marks each place with <c>CONTENT</c>, also where the content is checked. The checks have
 /// to go there, and not into builders only, so that they hold for JSON and dictionaries too.
 /// </para>

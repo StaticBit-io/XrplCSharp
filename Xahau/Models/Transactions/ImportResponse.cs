@@ -2,7 +2,10 @@ using Xahau.Utils;
 
 namespace Xahau.Models.Transactions;
 
-/// <summary>Takes over what a transaction did on the XRP Ledger, shown by a proof that its validators signed.</summary>
+/// <summary>
+/// <b>XRP that is burned on the XRP Ledger for this is not credited as XAH.</b> Takes over what a transaction did on the XRP
+/// Ledger, shown by a proof that its validators signed. See <see cref="Import"/>.
+/// </summary>
 public sealed class ImportResponse : XahauTransactionResponse
 {
     /// <summary>The proof (XPOP): JSON as bytes in hex, up to 512 KiB. It is not the bytes of the transaction.</summary>

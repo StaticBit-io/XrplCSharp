@@ -19,7 +19,8 @@ public sealed record SetRegularKey : XahauTransaction
 
     /// <summary>
     /// The address that belongs to the new key, not the public key itself. It needs no account in the ledger and cannot be the
-    /// sender. <b><c>null</c> removes the regular key.</b>
+    /// sender. <b><c>null</c> removes the regular key.</b> The node takes an address that nobody holds the key of, such as the
+    /// account of zeros, and does not see it as a removal: with a disabled master key and no signer list the account is lost.
     /// </summary>
     public required string? RegularKey { get; init; }
 }
