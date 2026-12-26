@@ -327,7 +327,15 @@ namespace Xrpl.Client
         /// </remarks>
         /// <param name="message">The data to send</param>
         /// <exception cref="InvalidOperationException">The socket is not open.</exception>
-        public async Task SendMessageAsync(byte[] message)
+        public Task SendMessageAsync(byte[] message) => SendMessageAsync(message, isOver: null);
+
+        /// <summary><see cref="SendMessageAsync(byte[])"/> for a message that can become pointless while it waits.</summary>
+        /// <param name="message">The data to send</param>
+        /// <param name="isOver">
+        /// Asked once, when it is the turn of this message: whether nobody wants it any more. Then it is not written.
+        /// </param>
+        /// <exception cref="InvalidOperationException">The socket is not open, or the message is over.</exception>
+        internal async Task SendMessageAsync(byte[] message, Func<bool>? isOver)
         {
             ClientWebSocket? socket = _ws;
             if (socket is null || socket.State != WebSocketState.Open)
@@ -341,6 +349,11 @@ namespace Xrpl.Client
                 if (_refusesMessages || _isIntentionalDisconnect || socket.State != WebSocketState.Open)
                 {
                     throw new InvalidOperationException("The WebSocket was closed before the message could be written.");
+                }
+
+                if (isOver?.Invoke() == true)
+                {
+                    throw new InvalidOperationException("The message was withdrawn before it could be written.");
                 }
 
                 int messagesCount = (int)Math.Ceiling((double)message.Length / SendChunkSize);

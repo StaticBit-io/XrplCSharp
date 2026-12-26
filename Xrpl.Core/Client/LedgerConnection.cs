@@ -3170,7 +3170,9 @@ public abstract partial class LedgerConnection
                 throw new DisconnectedException("WebSocket connection was closed before request could be sent");
             }
 
-            return target.Socket.SendMessageAsync(payload);
+            // A request that is cancelled or times out while it waits for an earlier message is not written: its caller has been
+            // told that it is over, and what he does next may be the opposite of it.
+            return target.Socket.SendMessageAsync(payload, () => request.Promise.IsCompleted);
         }
     }
 
