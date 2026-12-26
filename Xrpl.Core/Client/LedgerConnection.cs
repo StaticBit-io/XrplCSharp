@@ -1678,7 +1678,7 @@ public abstract partial class LedgerConnection
     /// <summary>
     /// <see cref="WaitForConnectionAsync"/> for a caller whose wait began earlier: at
     /// <paramref name="signal"/>. A session refused since then is his answer, whatever has happened
-    /// after it. Null when the wait begins now.
+    /// after it, and an attempt was in progress then. Null when the wait begins now.
     /// </summary>
     private async Task WaitForConnectionFromAsync(
         ReadySignal? signal,
@@ -1707,8 +1707,10 @@ public abstract partial class LedgerConnection
         // which is why it is asked once. Asked on every pass it would fire on a caller that is
         // waiting perfectly correctly: a failed first attempt announces Disconnected and only then
         // starts the reconnect loop, and in between there is no socket, no loop and no active
-        // state - exactly the reading this answers with "call Connect()".
-        bool firstPass = true;
+        // state - exactly the reading this answers with "call Connect()". A caller whose wait began
+        // earlier can look for the first time in just that gap: a Connect() or a ChangeServer whose
+        // attempt has timed out, while the OnDisconnect handler still runs. So he is not asked.
+        bool firstPass = signal is null;
 
         while (true)
         {
