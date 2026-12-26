@@ -16,6 +16,7 @@ using Xahau.Wallet;
 using Xrpl.AddressCodec;
 using Xrpl.Client;
 using Xrpl.Core;
+using Xrpl.Keypairs;
 using Xrpl.Tests;
 
 namespace Xahau.Tests
@@ -516,6 +517,17 @@ namespace Xahau.Tests
             foreach (int signers in new[] { -1, 0, 33 })
                 Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => AutofillOptions.MultisignedBy(signers));
             Assert.AreEqual(AutofillOptions.SignedBy(Key), AutofillOptions.SignedBy(Key.PublicKey.ToLowerInvariant()));
+        }
+
+        /// <summary>A secret ed25519 key has the form of a public one, so no check can refuse it.</summary>
+        [TestMethod]
+        public void TestUOptions_DoNotPrintTheKeyThatWasGiven()
+        {
+            string secret = XrplKeypairs.DeriveKeypair(XrplKeypairs.GenerateSeed(algorithm: "ed25519")).PrivateKey;
+
+            string text = AutofillOptions.SignedBy(secret).ToString();
+
+            Assert.IsFalse(text.Contains(secret, StringComparison.OrdinalIgnoreCase), "the key is in the text");
         }
 
         [TestMethod]

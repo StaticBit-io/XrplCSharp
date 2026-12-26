@@ -127,6 +127,9 @@ namespace Xahau.Tests
                 "Wallet", seed, Exit.Unknown, null, "send", Receiver, "1", "--server", node.Url, "--state", _folder.FullName);
 
             StringAssert.Contains(output, "The record stays");
+            // A node without the old ledgers would give the same answer for ever.
+            if (!damaged)
+                StringAssert.Contains(output, "more history");
             Assert.IsFalse(output.Contains("Nothing was sent", StringComparison.Ordinal), output);
             Assert.IsTrue(store.Exists);
         }
@@ -370,6 +373,38 @@ namespace Xahau.Tests
             StringAssert.Contains(output, "unknown, looking again");
             StringAssert.Contains(output, $"recorded: {Hash}");
             Assert.AreEqual(1, node.Count("submit"));
+        }
+
+        /// <summary>A bot whose client will never connect again would print the same line for ever.</summary>
+        [TestMethod]
+        public async Task TestUBot_EndsWhenTheClientHasStoppedForGood()
+        {
+            await using LedgerNode node = new(XahauNetwork.Testnet);
+            // After the connection is lost, the address is that of another network.
+            node.Network = connection => connection == 0 ? XahauNetwork.Testnet.Id : XahauNetwork.Mainnet.Id;
+            node.Intercept = async (session, request) =>
+            {
+                switch (request.Command)
+                {
+                    case "ledger_entry":
+                        await session.AnswerAsync(request, $"{{{LedgerNode.Source(LedgerNode.Before)}}}");
+                        return true;
+                    case "subscribe":
+                        await session.AnswerAsync(request, $"{{\"ledger_index\":{LedgerNode.Before + 5}}}");
+                        return true;
+                    case "account_tx":
+                        session.Drop();
+                        return true;
+                    default:
+                        return false;
+                }
+            };
+            (string seed, _) = NewAccount();
+
+            string output = await ExampleProcess.RunAsync(
+                "Bot", seed, 1, null, "--hook", Receiver, "--server", node.Url, "--state", _folder.FullName);
+
+            StringAssert.Contains(output, "stopped for good");
         }
 
         [TestMethod]

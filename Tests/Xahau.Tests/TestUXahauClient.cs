@@ -50,6 +50,10 @@ namespace Xahau.Tests
             + "\"reserve_base_native\":1,\"reserve_inc_native\":0.2}}}";
         private const string TestnetInfo = "{\"info\":{\"network_id\":21338},\"native_currency_code\":\"XAH\"}";
 
+        /// <summary>A derived client would be one that the rules of this one do not hold for.</summary>
+        [TestMethod]
+        public void TestUClient_CannotBeDerivedFrom() => Assert.IsTrue(typeof(XahauClient).IsSealed);
+
         [TestMethod]
         [DataRow(MainnetInfo, 21337u, "XAH")]
         [DataRow("{\"info\":{\"network_id\":21338},\"native_currency_code\":\"XRP\"}", 21338u, "XRP")]
