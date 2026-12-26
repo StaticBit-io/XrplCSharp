@@ -281,6 +281,21 @@ namespace Xahau.Tests
             StringAssert.Contains(error.Message, "history");
         }
 
+        /// <summary>A used number can be that of a replacement which has paid: nothing is sent until a person has looked.</summary>
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task TestUWallet_AnExpiryWithAUsedSequenceKeepsTheRecord(bool used)
+        {
+            (PendingStore store, PendingRecord record) = Stored(Hash);
+
+            int exit = await Payments.FollowAsync(
+                store, "resume", () => throw new XahauTransactionExpiredException("late", record.Pending, sequenceWasUsed: used));
+
+            Assert.AreEqual(Exit.Expired, exit);
+            Assert.AreEqual(used, store.Exists);
+        }
+
         [TestMethod]
         public void TestUWallet_AWriteThatFailsLeavesNoDraft()
         {

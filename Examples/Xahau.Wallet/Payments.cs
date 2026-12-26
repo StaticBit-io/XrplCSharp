@@ -191,12 +191,13 @@ internal static class Payments
 
     /// <summary>
     /// The ways in which a wait ends. The outcome is told first and the record removed after it, and only where the outcome is
-    /// certain. What is not listed here leaves the record in place.
+    /// certain. What is not listed here leaves the record in place, and so does an expiry whose <c>Sequence</c> was used.
     /// </summary>
     internal static async Task<int> FollowAsync(PendingStore store, string again, Func<Task<XahauTransactionOutcome>> wait)
     {
         int exit;
         string hash;
+        bool keeps = false;
         try
         {
             XahauTransactionOutcome outcome = await wait();
@@ -224,9 +225,11 @@ internal static class Payments
             Console.WriteLine("expired: it was not applied and never will be. No fee was taken.");
             if (expired.SequenceWasUsed)
             {
+                // The record stays, so that nothing is sent before a person has looked.
+                keeps = true;
                 Console.WriteLine(
-                    "But another transaction has used its Sequence, and that one may have paid already. Look at 'history' before "
-                    + "you send again.");
+                    "But another transaction has used its Sequence, and that one may have paid already. Look at 'history', and "
+                    + $"remove {store.Path} only when you know what became of the payment.");
             }
             (exit, hash) = (Exit.Expired, expired.Hash);
         }
@@ -237,6 +240,9 @@ internal static class Payments
             store.Update(unknown.Pending);
             return Stays(store, again);
         }
+
+        if (keeps)
+            return exit;
 
         // The outcome is certain and told: a file that cannot be removed changes nothing about it.
         try
