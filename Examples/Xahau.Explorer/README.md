@@ -59,15 +59,15 @@ found: no unknown member or type, nothing unreadable, no mismatch, no exception
 
 ## Runs on mainnet
 
-Commit `27b5fb38`, `wss://xahau.network`, 2026-12-25. Each run ended with exit code 0 and
+Commit `31aa3d91`, `wss://xahau.network`, 2026-12-26. Each run ended with exit code 0 and
 `found: no unknown member or type, nothing unreadable, no mismatch, no exception`.
 
 | Options | Ledgers | Transactions | First ledger hash | Last ledger hash |
 | --- | --- | --- | --- | --- |
 | `--from 20000000 --count 1000` | 20000000-20000999 | 79693 | `3D2DFAFB...75F54E` | `CE89212C...B50D0E` |
-| `--from 1 --step 28090 --count 1000` | 1-28061911 | 58988 | `AEDC861F...728094` | `D0C14883...96619C` |
-| `--from 20000000 --count 100 --binary` | 20000000-20000099 | 15509 | `3D2DFAFB...75F54E` | `56155F02...0D750D5C` |
-| `--from 1 --step 283460 --count 100 --binary` | 1-28062541 | 6643 | `AEDC861F...728094` | `D967B451...4680AE` |
+| `--spread --count 1000` | 1-28071901 | 51469 | `AEDC861F...728094` | `D292F15A...26A3ED` |
+| `--from 20000000 --count 100 --binary` | 20000000-20000099 | 15509 | `3D2DFAFB...75F54E` | `56155F02...750D5C` |
+| `--spread --count 100 --binary` | 1-28072540 | 5522 | `AEDC861F...728094` | `F8567812...35A82C` |
 
 Ledger entry types that the metadata of these runs described: AccountRoot, Cron, DirectoryNode, EmittedTxn,
 FeeSettings, Hook, HookDefinition, HookState, Offer, Oracle, Random, RippleState, Ticket, UNLReport, URIToken.
