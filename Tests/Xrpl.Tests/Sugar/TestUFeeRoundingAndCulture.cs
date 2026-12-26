@@ -284,14 +284,16 @@ public class TestUFeeRoundingAndCulture
 
     /// <summary>A number in the answer of a node became a text of the culture, "1,5", which nothing reads as an amount.</summary>
     [TestMethod]
-    [DataRow("de-DE")]
-    [DataRow("en-US")]
-    public void TestUNumbersOfANode_BecomeTheSameTextInEveryCulture(string culture)
+    [DataRow(",")]
+    [DataRow(".")]
+    public void TestUNumbersOfANode_BecomeTheSameTextInEveryCulture(string separator)
     {
         CultureInfo originalCulture = CultureInfo.CurrentCulture;
+        CultureInfo culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NumberDecimalSeparator = separator;
         try
         {
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            CultureInfo.CurrentCulture = culture;
             JsonSerializerOptions options = new JsonSerializerOptions { Converters = { new NumberOrStringConverter() } };
 
             Assert.AreEqual("1.5", JsonSerializer.Deserialize<string>("1.5", options));

@@ -74,7 +74,7 @@ public static class SubmitSugar
     /// Two equal transactions that are filled in at the same time are <b>one</b>: they get the same <c>Sequence</c>, <c>Fee</c> and
     /// <c>LastLedgerSequence</c>, and with them the same bytes. The ledger applies them once, and both calls report that success as
     /// theirs. Submit for one account one after the other, or give each transaction a ticket or something of its own, such
-    /// as an <c>InvoiceID</c> or a memo; then the call that comes too late fails or expires.
+    /// as an <c>InvoiceID</c> or a memo; then the one that the ledger does not take is not reported as a success.
     /// </para>
     /// </remarks>
     public static Task<TransactionSummary> SubmitAndWait(
@@ -102,7 +102,7 @@ public static class SubmitSugar
     /// Two equal transactions that are filled in at the same time are <b>one</b>: they get the same <c>Sequence</c>, <c>Fee</c> and
     /// <c>LastLedgerSequence</c>, and with them the same bytes. The ledger applies them once, and both calls report that success as
     /// theirs. Submit for one account one after the other, or give each transaction a ticket or something of its own, such
-    /// as an <c>InvoiceID</c> or a memo; then the call that comes too late fails or expires.
+    /// as an <c>InvoiceID</c> or a memo; then the one that the ledger does not take is not reported as a success.
     /// </para>
     /// </remarks>
     public static async Task<TransactionSummary> SubmitAndWait(

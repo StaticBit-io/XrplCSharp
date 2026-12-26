@@ -188,15 +188,18 @@ namespace Xrpl.Tests.Wallet.Tests
 
         /// <summary>A balance with a fraction could not be read where a comma separates it, and counted as unknown.</summary>
         [TestMethod]
-        [DataRow("ru-RU")]
-        [DataRow("de-DE")]
-        [DataRow("en-US")]
-        public async Task Baseline_IsReadTheSameInEveryCulture(string culture)
+        [DataRow(",")]
+        [DataRow(".")]
+        public async Task Baseline_IsReadTheSameInEveryCulture(string separator)
         {
             CultureInfo before = CultureInfo.CurrentCulture;
+            // Made here: a runner without ICU knows no other culture than the invariant one.
+            CultureInfo culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            culture.NumberFormat.NumberDecimalSeparator = separator;
+            culture.NumberFormat.NumberGroupSeparator = separator == "," ? "\u00A0" : ",";
             try
             {
-                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+                CultureInfo.CurrentCulture = culture;
                 WalletSugar.Baseline known = await WalletSugar.ReadBaselineAsync(new ScriptedBalance(() => "25.5"), "rTest");
 
                 Assert.IsTrue(known.Known);

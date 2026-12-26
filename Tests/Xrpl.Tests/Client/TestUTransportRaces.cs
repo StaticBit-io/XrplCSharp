@@ -125,7 +125,7 @@ namespace Xrpl.Tests.ClientLib
             string url = $"ws://127.0.0.1:{((IPEndPoint)refusing.LocalEndpoint).Port}/";
             refusing.Stop();
             Connection.ConnectionOptions options = Options();
-            options.ConnectionAcquisitionTimeout = TimeSpan.FromMilliseconds(200);
+            options.ConnectionAttemptTimeout = TimeSpan.FromSeconds(10);
             Connection connection = new Connection(url, options);
             int inside = 0;
             Observed<int> overlaps = new Observed<int>();
