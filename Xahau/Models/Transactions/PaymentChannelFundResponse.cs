@@ -1,3 +1,6 @@
+using System;
+using System.Text.Json.Serialization;
+
 using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
@@ -13,4 +16,8 @@ public sealed class PaymentChannelFundResponse : XahauTransactionResponse
 
     /// <summary>The new time at which the channel closes, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? Expiration { get; init; }
+
+    /// <summary><see cref="Expiration"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate => LedgerTime.Read(Expiration);
 }

@@ -285,6 +285,13 @@ namespace Xrpl.Client.Exceptions
         {
 
         }
+
+        /// <summary>A timeout that another exception has caused, such as a wait that ended in <see cref="System.TimeoutException"/>.</summary>
+        /// <param name="message">The message.</param>
+        /// <param name="innerException">The cause, which <see cref="Exception.InnerException"/> gives.</param>
+        public TimeoutException(string message, Exception? innerException) : base(message, innerException)
+        {
+        }
     }
     /// <summary>
     /// Exception thrown when xrpl.js sees a response in the wrong format.

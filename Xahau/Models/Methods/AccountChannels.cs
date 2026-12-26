@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -104,9 +105,17 @@ public sealed class AccountChannel : XahauListEntry
     [JsonPropertyName("expiration")]
     public uint? Expiration { get; init; }
 
+    /// <summary><see cref="Expiration"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate => LedgerTime.Read(Expiration);
+
     /// <summary>The time after which the channel cannot stay open, if one was set.</summary>
     [JsonPropertyName("cancel_after")]
     public uint? CancelAfter { get; init; }
+
+    /// <summary><see cref="CancelAfter"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? CancelAfterDate => LedgerTime.Read(CancelAfter);
 
     /// <summary>The source tag, if one was set.</summary>
     [JsonPropertyName("source_tag")]

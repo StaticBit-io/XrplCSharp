@@ -1,3 +1,6 @@
+using System;
+using System.Text.Json.Serialization;
+
 using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
@@ -43,8 +46,8 @@ namespace Xahau.Models.Transactions;
 /// </para>
 /// <para>
 /// <b>Times</b> are whole seconds since 2000-01-01T00:00:00Z, not since 1970:
-/// <c>Xrpl.Utils.DateTimeUtils.ToRippleTime</c> of a <see cref="System.DateTimeOffset"/> gives them. A Unix time is taken as a
-/// time about 30 years later, and the money is locked until then.
+/// <see cref="FinishAfterDate"/> and <see cref="CancelAfterDate"/> take a <see cref="System.DateTimeOffset"/>. A Unix time given
+/// as the number is taken as a time about 30 years later, and the money is locked until then.
 /// </para>
 /// <para>An escrow counts against the reserve of the sender until it is gone.</para>
 /// </remarks>
@@ -72,8 +75,32 @@ public sealed record EscrowCreate : XahauTransaction
     /// </summary>
     public uint? CancelAfter { get; init; }
 
+    /// <summary>
+    /// <see cref="CancelAfter"/> as a time, which is the same value: of the two, the one that is set last counts, and only the
+    /// number is written. A time with any offset is taken; parts of a second are cut off, and it is read back in UTC.
+    /// </summary>
+    /// <exception cref="ArgumentException">The time is before 2000 or after 2136-02-07T06:28:15Z.</exception>
+    [JsonIgnore]
+    public DateTimeOffset? CancelAfterDate
+    {
+        get => LedgerTime.Read(CancelAfter);
+        init => CancelAfter = LedgerTime.From(value, nameof(CancelAfterDate));
+    }
+
     /// <summary>The escrow can be finished after this time only, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? FinishAfter { get; init; }
+
+    /// <summary>
+    /// <see cref="FinishAfter"/> as a time, which is the same value: of the two, the one that is set last counts, and only the
+    /// number is written. A time with any offset is taken; parts of a second are cut off, and it is read back in UTC.
+    /// </summary>
+    /// <exception cref="ArgumentException">The time is before 2000 or after 2136-02-07T06:28:15Z.</exception>
+    [JsonIgnore]
+    public DateTimeOffset? FinishAfterDate
+    {
+        get => LedgerTime.Read(FinishAfter);
+        init => FinishAfter = LedgerTime.From(value, nameof(FinishAfterDate));
+    }
 
     /// <summary>A number that tells the receiver whom the money is for. Some accounts refuse an escrow without one.</summary>
     public uint? DestinationTag { get; init; }

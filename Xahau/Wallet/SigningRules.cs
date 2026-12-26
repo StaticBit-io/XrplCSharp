@@ -37,7 +37,7 @@ internal static class SigningRules
     /// <summary><c>txMaxSizeBytes</c>, <c>Protocol.h:45</c>; <c>STTx.cpp:72</c> refuses more.</summary>
     private const int MaxTransactionBytes = 1024 * 1024;
 
-    internal const string ZeroAccount = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
+    internal const string ZeroAccount = SpecialAccounts.Zero;
 
     /// <summary>The characters of URLs, <c>STTx.cpp:571-576</c>.</summary>
     private const string MemoCharacters =

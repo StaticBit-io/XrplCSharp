@@ -46,6 +46,9 @@ namespace Xahau.Tests
         /// <summary>For a program that connects by itself.</summary>
         internal string Url => _node.Url;
 
+        /// <summary>Whether the node answers no new connection, as one that is restarted does.</summary>
+        internal volatile bool Away;
+
         /// <summary>The network of the node behind each connection, by the number of the connection.</summary>
         internal Func<int, uint> Network { get; set; }
 
@@ -160,6 +163,11 @@ namespace Xahau.Tests
         {
             if (request.Command == "server_info")
             {
+                if (Away)
+                {
+                    await session.FailAsync(request, "slowDown");
+                    return;
+                }
                 await session.AnswerAsync(
                     request, $$"""{"info":{"network_id":{{Network(session.Index)}}},"native_currency_code":"XAH"}""");
                 return;

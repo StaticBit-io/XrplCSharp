@@ -255,7 +255,7 @@ The program reads the seed from the environment variable `XAHAU_SEED` and the de
 
 For a key of your own on the test network, make a seed with `XrplKeypairs.GenerateSeed()` (namespace `Xrpl.Keypairs`), keep it
 where you keep secrets and give it to the program in `XAHAU_SEED`. Do not write it into the code or a log. Its address is
-`LedgerKey.FromSeed(seed).DerivedAddress`. The account needs test XAH: ask for it with `client.FundAsync(address)`, or use
+`LedgerKey.FromSeed(seed).DerivedAddress`. The account needs test XAH: ask for it with `client.Fund(address)`, or use
 the faucet page at <https://xahau-test.net>.
 
 A node's first answer to a submission is preliminary. `SubmitAndWait` waits for the outcome, and says so when it cannot

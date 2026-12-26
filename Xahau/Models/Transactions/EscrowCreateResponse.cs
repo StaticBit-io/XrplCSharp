@@ -1,3 +1,6 @@
+using System;
+using System.Text.Json.Serialization;
+
 using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
@@ -17,8 +20,16 @@ public sealed class EscrowCreateResponse : XahauTransactionResponse
     /// <summary>The time from which the funds can go back, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? CancelAfter { get; init; }
 
+    /// <summary><see cref="CancelAfter"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? CancelAfterDate => LedgerTime.Read(CancelAfter);
+
     /// <summary>The time before which the escrow cannot be finished, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? FinishAfter { get; init; }
+
+    /// <summary><see cref="FinishAfter"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? FinishAfterDate => LedgerTime.Read(FinishAfter);
 
     /// <summary>A number that tells the receiver whom the funds are for.</summary>
     public uint? DestinationTag { get; init; }

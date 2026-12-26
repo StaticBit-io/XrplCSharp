@@ -13,6 +13,7 @@ using Xahau.Models.Subscriptions;
 using Xahau.Models.Transactions;
 using Xahau.Wallet;
 
+using Xrpl.Client;
 using Xrpl.Client.Exceptions;
 using Xrpl.Core;
 
@@ -86,6 +87,12 @@ internal sealed class Bot
         };
         // The node forgets a subscription with the connection, so it is made again each time.
         client.OnConnected += SubscribeAsync;
+        // No ledger comes from a client that has stopped. 0 is no ledger: it wakes the loop, which asks the node and learns it.
+        client.OnConnectionStatus += status =>
+        {
+            if (status.StopReason != ConnectionStopReason.None)
+                _ledgers.Writer.TryWrite(0);
+        };
         client.OnDisconnect += (closed, _) =>
         {
             // The program closes the connection itself when it ends.
@@ -139,6 +146,11 @@ internal sealed class Bot
                 if (newest > _handled)
                     await CatchUpAsync(newest, stop);
             }
+            catch (Exception error) when (IXahauClient.HasStopped(error))
+            {
+                throw new InvalidOperationException(
+                    $"The client has stopped for good and connects no more: {error.Message}", error);
+            }
             // Passing troubles. Nothing is moved on, so the same ledgers are read again with the next one.
             // The transport ends a request with OperationCanceledException too, when the connection is closed.
             catch (Exception error) when (error is NotConnectedException or DisconnectedException or TimeoutException
@@ -173,14 +185,17 @@ internal sealed class Bot
         silence.CancelAfter(Silence);
         try
         {
-            return await _ledgers.Reader.ReadAsync(silence.Token);
+            uint ledger = await _ledgers.Reader.ReadAsync(silence.Token);
+            if (ledger > 0)
+                return ledger;
         }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested)
         {
             Console.WriteLine($"no ledger for {Silence.TotalSeconds} seconds, subscribing again");
             await SubscribeAsync();
-            return _handled;
         }
+        // A request, unlike the handlers above, says what is wrong with the client.
+        return await ValidatedAsync(stop);
     }
 
     private async Task<uint> ValidatedAsync(CancellationToken stop)
@@ -285,6 +300,14 @@ internal sealed class Bot
             catch (XahauOutcomeUnknownException unknown)
             {
                 pending = unknown.Pending;
+                if (unknown.InnerException is Exception cause && IXahauClient.HasStopped(cause))
+                {
+                    throw new InvalidOperationException(
+                        $"The client has stopped for good, and the outcome of {pending.Hash} is unknown: it may still be applied. "
+                        + "The next start looks at the state first, and sends again, for a second fee, if the entry is not there "
+                        + $"yet. {cause.Message}",
+                        unknown);
+                }
                 if (stop.IsCancellationRequested)
                 {
                     Console.WriteLine(

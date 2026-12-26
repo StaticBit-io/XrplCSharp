@@ -10,6 +10,8 @@ using Xahau.Json.Converters;
 using Xahau.Models.Common;
 using Xahau.Models.Metadata;
 
+using Xrpl.Utils;
+
 namespace Xahau.Models.Transactions;
 
 /// <summary>
@@ -31,9 +33,6 @@ namespace Xahau.Models.Transactions;
 [JsonConverter(typeof(TransactionConverter))]
 public abstract class XahauTransactionResponse
 {
-    /// <summary>The time from which ledger time counts seconds, 2000-01-01T00:00:00Z.</summary>
-    private static readonly DateTimeOffset LedgerEpoch = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
-
     // The library has to know every class to be able to read it.
     private protected XahauTransactionResponse()
     {
@@ -155,7 +154,7 @@ public abstract class XahauTransactionResponse
         get
         {
             if (Date is uint seconds)
-                return LedgerEpoch.AddSeconds(seconds);
+                return DateTimeUtils.FromRippleTime(seconds);
             return DateTimeOffset.TryParse(
                 CloseTimeIso, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset time)
                     ? time

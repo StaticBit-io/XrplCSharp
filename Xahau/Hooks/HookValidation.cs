@@ -28,7 +28,7 @@ public static class HookValidation
     /// <returns>The node's answer; see <see cref="HookValidateResponse.Valid"/> and <see cref="HookValidateResponse.Log"/>.</returns>
     /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
     /// <exception cref="XahauNodeException">The node refused the request.</exception>
-    public static async Task<HookValidateResponse> ValidateHookAsync(
+    public static async Task<HookValidateResponse> ValidateHook(
         this IXahauClient client, byte[] code, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);

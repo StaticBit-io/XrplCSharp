@@ -40,11 +40,6 @@ public sealed class ImportAnalysis
     private const ulong DefaultReserveBase = 1_000_000;
     private const ulong DefaultReserveIncrement = 200_000;
 
-    /// <summary>The accounts that a regular key can be given to so that nobody holds it (<c>Import.cpp:974-985</c>).</summary>
-    private static readonly string[] NobodysKeys = Enumerable.Range(0, 3)
-        .Select(number => XrplCodec.EncodeAccountID([.. new byte[19], (byte)number]))
-        .ToArray();
-
     private ImportAnalysis(IReadOnlyList<string> problems, bool? creates, bool? disablesMaster, ImportedKeys? keys)
     {
         Problems = problems;
@@ -233,7 +228,7 @@ public sealed class ImportAnalysis
     private static bool LocksTheNewAccount(JsonObject inner, ImportedKeys? keys)
         => !IsSignedByMasterKey(inner) && !IsSomebodysKey(keys?.RegularKey) && keys is not { Signers.Count: > 0 };
 
-    private static bool IsSomebodysKey(string? regularKey) => regularKey is not null && !NobodysKeys.Contains(regularKey);
+    private static bool IsSomebodysKey(string? regularKey) => regularKey is not null && !SpecialAccounts.Nobodys.Contains(regularKey);
 
     /// <summary>What the sender, the number and the fee of the <c>Import</c> have to be for the account that there is or is not.</summary>
     private static void AccountProblems(List<string> problems, Import outer, AccountRootEntry? account, bool isMissing)
