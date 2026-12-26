@@ -47,9 +47,10 @@ public sealed record XahauSubmitOptions
     /// </para>
     /// <para>
     /// <b>A step that submits something itself</b> has to deal with the exceptions of that submission. A
-    /// <see cref="XahauSubmittedException"/> that it lets through means for this transaction what any other exception of the step
-    /// means: it was not submitted. So the caller gets an <see cref="Xrpl.Client.Exceptions.XrplException"/> with that one inside. A
-    /// transaction of the same account that is sent there takes the <c>Sequence</c> of this one.
+    /// <see cref="XahauSubmittedException"/> that it lets through ends the call before it has submitted anything. The caller gets an
+    /// <see cref="Xrpl.Client.Exceptions.XrplException"/> with that one inside, and the message names the transaction that the step
+    /// submitted. <b>If the step submitted the very transaction of the record, that one may be applied.</b> Another transaction of the
+    /// same account that is sent there takes the <c>Sequence</c> of this one.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="store"/> is null.</exception>

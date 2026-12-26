@@ -150,6 +150,9 @@ internal sealed class XahauConnection : LedgerConnection
                 },
                 policyOverride: null,
                 cancellationToken).ConfigureAwait(false);
+            // A program that submits with requests of its own only tells the table no other ledger.
+            if (submitted is not null && ((XahauAnswer)answer).ValidatedLedger() is uint validated)
+                known.Validated(validated);
             return (command, (XahauAnswer)answer);
         }
         catch (Exception error) when (attempt is not null && XahauSubmit.WasNotSubmitted(error))

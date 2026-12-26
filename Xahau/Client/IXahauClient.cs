@@ -72,6 +72,13 @@ namespace Xahau.Client;
 /// longer, because the client waits that long for the handler to return.
 /// </para>
 /// <para>
+/// <b>A client of your own that hands requests on to another one</b> has to keep two promises that <see cref="XahauSubmit"/> gives.
+/// It lets the exceptions of a submission through unchanged, and it does nothing after one that can throw: "refused before it was
+/// processed" is read from the exception, and one from another request would say it about the submission. And what is submitted is
+/// known for the client that was called: use the same one for everything, because a request that is sent through the inner client
+/// is not known to the outer one, and the other way round.
+/// </para>
+/// <para>
 /// Every type a member needs can be created in a test. A later version can add members to this interface, and an
 /// implementation of your own, such as a fake in a test, then has to add them too.
 /// </para>

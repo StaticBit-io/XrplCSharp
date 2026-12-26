@@ -92,7 +92,8 @@ public sealed record XahauSubmitResult(XahauPendingTransaction Pending, string E
 /// <para>
 /// The client remembers what it has submitted until the last ledger of the transaction has passed. After that the methods that sign
 /// do not make the same transaction either: a <c>LastLedgerSequence</c> that you give and that is over is a
-/// <see cref="XahauTransactionException"/>. <b>A client does not know what another one has submitted</b>, in this process or
+/// <see cref="XahauTransactionException"/>. After a test network has begun anew, make a new client: the old one takes the low ledgers
+/// for ones that are over. <b>A client does not know what another one has submitted</b>, in this process or
 /// elsewhere: use one for each account. Bytes that you have signed already can be submitted as often as you like.
 /// </para>
 /// <para>
@@ -632,10 +633,13 @@ public static class XahauSubmit
             }
             catch (XahauSubmittedException error)
             {
-                // It is about something that the step has submitted. As it is, it would say that about this transaction.
+                // It is about something that the step has submitted. As it is, it would say that this call submitted.
+                string whose = string.Equals(error.Hash, hash, StringComparison.OrdinalIgnoreCase)
+                    ? "That is the same transaction, so it may be applied: find out what became of it before you send anything else."
+                    : $"That was transaction {error.Hash}, whose outcome may be unknown.";
                 throw new XrplException(
-                    $"The step that stores the record of transaction {hash} failed, so this transaction was not submitted. The step had "
-                    + $"submitted another one: {error.Message}",
+                    $"The step that stores the record of transaction {hash} failed, and this call submitted nothing. The step itself made "
+                    + $"a submission. {whose} {error.Message}",
                     error);
             }
         }

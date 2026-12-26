@@ -7,6 +7,8 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
+using Xahau.Json;
+
 using Xrpl.AddressCodec;
 
 namespace Xahau.Client;
@@ -79,7 +81,7 @@ internal static class Secrets
             if (reader.TokenType == JsonTokenType.PropertyName)
             {
                 isSecret = IsSecret(ref reader);
-                isUrl = !isSecret && reader.ValueTextEquals("url"u8);
+                isUrl = !isSecret && MemberReader.Is(ref reader, "url"u8);
                 reader.Read();
             }
             byte[]? replacement = isSecret ? Masked : MaskValue(ref reader, isUrl);
@@ -125,7 +127,8 @@ internal static class Secrets
             return null;
         if (IsSeed(text))
             return Hidden;
-        return text.Contains('{', StringComparison.Ordinal) ? Mask(text) : MaskLogin(text);
+        // The beginning of an object or of a list.
+        return text.AsSpan().ContainsAny('{', '[') ? Mask(text) : MaskLogin(text);
     }
 
     private static string MaskLogin(string text)
@@ -153,10 +156,11 @@ internal static class Secrets
         catch (InvalidOperationException)
         {
             // Half of a surrogate pair, so it cannot be looked at.
-            return isUrl || value.ValueSpan.Contains((byte)'{') ? Masked : null;
+            return isUrl || value.ValueSpan.ContainsAny((byte)'{', (byte)'[') ? Masked : null;
         }
-        // An address can have a brace in it and quotes nothing.
-        string masked = isUrl && !IsSeed(text) ? MaskLogin(text) : MaskText(text);
+        // An address can have a brace or a bracket in it, and is no JSON for that.
+        bool isAddress = isUrl && !IsSeed(text) && text.AsSpan().TrimStart() is not ['{' or '[', ..];
+        string masked = isAddress ? MaskLogin(text) : MaskText(text);
         return masked == text ? null : JsonSerializer.SerializeToUtf8Bytes(masked, Readable);
     }
 
@@ -170,7 +174,7 @@ internal static class Secrets
     private static bool IsSecret(ref Utf8JsonReader name)
     {
         // The node answers a message it cannot read with the whole text of it in this member.
-        if (name.CurrentDepth == 1 && name.ValueTextEquals("value"u8))
+        if (name.CurrentDepth == 1 && MemberReader.Is(ref name, "value"u8))
             return true;
 
         try

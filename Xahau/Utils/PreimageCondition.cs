@@ -72,7 +72,8 @@ public sealed class PreimageCondition
 
     /// <summary>
     /// A pair that fits together like the given one and has its form and its lengths, for other bytes: random ones, so that nothing
-    /// about the given ones can be told from them.
+    /// about the given ones can be told from them. A fulfillment without any bytes, which the node takes, gives itself: everybody
+    /// knows it, so there is nothing to hide, and there is no other of its length.
     /// </summary>
     /// <exception cref="ArgumentException">One of the two is nothing that the node can read.</exception>
     internal static (string Condition, string Fulfillment) StandIn(ReadOnlySpan<byte> condition, ReadOnlySpan<byte> fulfillment)
@@ -88,7 +89,7 @@ public sealed class PreimageCondition
         byte[] open = condition.ToArray();
         byte[] other = fulfillment.ToArray();
         Span<byte> bytes = other.AsSpan(other.Length - preimage.Length);
-        // There is no other empty one, and no secret in it. Of a single byte the same can come more than once.
+        // Of a single byte the same can come more than once.
         while (preimage.Length > 0 && bytes.SequenceEqual(preimage))
             RandomNumberGenerator.Fill(bytes);
         SHA256.HashData(bytes, open.AsSpan(hashAt, HashBytes));

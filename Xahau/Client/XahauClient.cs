@@ -245,6 +245,7 @@ public sealed class XahauClient : IXahauClient
     /// <inheritdoc/>
     public async Task ChangeServer(string server, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         CheckServer(server);
         await OpenAsync(() => _connection.ChangeServerAsync(server, cancellationToken)).ConfigureAwait(false);
     }
@@ -252,6 +253,7 @@ public sealed class XahauClient : IXahauClient
     /// <inheritdoc/>
     public async Task ChangeServer(string server, TransportOptions options, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         CheckServer(server);
         ArgumentNullException.ThrowIfNull(options);
         await OpenAsync(() => _connection.ChangeServerAsync(server, options, cancellationToken)).ConfigureAwait(false);

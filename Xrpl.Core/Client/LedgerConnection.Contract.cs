@@ -121,7 +121,7 @@ public abstract partial class LedgerConnection
 
     /// <summary>
     /// The reason that the server gave when it closed the connection, as it is put into events and exceptions. By default as
-    /// it came. It must not throw.
+    /// it came. When it throws, the reason is left out and the close is handled all the same.
     /// </summary>
     /// <param name="reason">The reason in the close frame; null when there is none.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
@@ -198,6 +198,19 @@ public abstract partial class LedgerConnection
     {
         OnWarning? handler = OnWarning;
         return handler is null ? Task.CompletedTask : handler.Invoke(warning, message);
+    }
+
+    // The words are those of the server, and nothing about them may keep the client from handling the close.
+    private string? DescribeCloseReasonSafely(string? reason)
+    {
+        try
+        {
+            return CoreDescribeCloseReason(reason);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // The report of a bad frame must not be lost to a second failure inside the library's reader.

@@ -341,7 +341,8 @@ before you pay again. Every other exception says that **this call** submitted no
 [`XahauDuplicateTransactionException`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Client.XahauDuplicateTransactionException.html)
 says that the same client is submitting, or has submitted, the very same transaction. That one may be paying, so do not tell a
 user that nothing was paid. Two equal payments that are filled in at the same moment are one transaction: for two, give each a
-ticket, or start the second when the first has returned.
+ticket, or start the second when the outcome of the first is known. Do not make a payment anew because the first one was
+refused: it can still be applied. Wait for its outcome, or submit its signed bytes again.
 
 To find out what became of a stored record, after a crash or an unknown outcome:
 
