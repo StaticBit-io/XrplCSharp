@@ -4,8 +4,8 @@ Date: 2026-12-23. Status: **revision 3, reviewed twice, owner decisions included
 Base: `dev` at 86ecc60a (`Xrpl` 11.32.1.0). Feature branch: `feat/xahau`. Nothing reaches `dev` until the
 whole feature is done (section 13).
 
-> **What changed in revision 2.** Three independent readers (GPT-6.3 Astra, Opus, Fable) checked the first
-> draft against the sources. What they found and what was confirmed there:
+> **What changed in revision 2.** Three independent reviews checked the first draft against the sources.
+> What they found and what was confirmed there:
 > - burning XRP credits **nothing** on Xahau any more (`ZeroB2M` is enabled). The draft presented it as a
 >   working path, which would have cost people money (8.4);
 > - "check the network after connecting" left a window in which a waiting `submit` goes out first (6.2);
@@ -18,7 +18,7 @@ whole feature is done (section 13).
 > - the test node came five phases after it was first needed (13).
 
 >
-> **What changed in revision 3.** The same three models, as new readers, checked the plan and found gaps here too.
+> **What changed in revision 3.** Three independent reviews checked the plan and found gaps here too.
 > - Admission is a state of the session, checked when a request is written, not a moment in the connect sequence (6.2).
 > - `RawJson` and `BaseResponse` stay in `Xrpl`: they promise XRPL converters and cannot keep that promise from a core
 >   that does not know them (5.1, 5.3).

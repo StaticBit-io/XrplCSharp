@@ -1,7 +1,5 @@
 # Xahau support Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A `Xahau` package that reads, signs and submits everything a user can do on Xahau, next to an `Xrpl` package whose API and bytes do not change.
 
 **Architecture:** The codec takes its protocol tables as an argument. Transport, JSON base and keys move to a new `Xrpl.Core`. `Xrpl` and `Xahau` are independent libraries on top of it, each with its own models, client and wallet.
@@ -40,7 +38,7 @@ One pull request per task, all into `feat/xahau`. Tasks of phases 0 to 3 change 
 - Tools and tests that run before `XahauClient` exists talk to the node with `HttpClient` and JSON-RPC. They do not reference `Xrpl`.
 - Public interfaces below are contracts: access modifiers, nullability and cancellation as written.
 - Unit test classes start with `TestU`, integration classes with `TestI`. MSTest `Assert` only.
-- Explicit types instead of `var`; comments in English that say why; commits in conventional format, English, without AI attribution.
+- Explicit types instead of `var`; comments in English that say why; commits in conventional format, English.
 - On the owner's machine every build and test goes through `build-lock.ps1 run`. The commands below leave the wrapper out.
 
 ## Review Focus
