@@ -165,7 +165,7 @@ public static partial class ManifestRelay
             && limited.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             string answered = error.PreliminaryResult is string result
-                ? $" The node had answered {result}. {Explain(result).Cause} {Explain(result).Next}".TrimEnd()
+                ? $" The node had answered {result}. {Explain(result, options.FailHard).Cause} {Explain(result, options.FailHard).Next}".TrimEnd()
                 : string.Empty;
             throw new XahauOutcomeUnknownException(
                 $"What became of transaction {error.Pending.Hash} is not known. It was not in a validated ledger within "
@@ -183,18 +183,22 @@ public static partial class ManifestRelay
     }
 
     /// <summary>What a preliminary result of a <c>SetManifest</c> says, and what can be done next, in words.</summary>
-    internal static (string? Cause, string? Next) Explain(string result)
+    internal static (string? Cause, string? Next) Explain(string result, bool failHard)
     {
         const string later = "The same manifest can be sent again.";
+        // With fail_hard the node neither keeps nor queues what it did not take with success at once.
+        const string dropped = "The node has dropped what it was given and took no fee. A copy that was submitted before can still be "
+            + "applied.";
+        string left = failHard ? dropped : "The node may also still apply this one.";
         return result switch
         {
             "tesSUCCESS" => (null, null),
             "terNO_ACCOUNT" => (
                 "The account of the master key is not in the ledger of the node. It pays the fee.",
-                $"Send XAH to it. {later} The node may also still apply this one."),
+                $"Send XAH to it. {later} {left}"),
             "terINSUF_FEE_B" => (
                 "The account of the master key does not have the fee.",
-                $"Send XAH to it. {later} The node may also still apply this one."),
+                $"Send XAH to it. {later} {left}"),
             "tefPAST_MANIFEST_SEQ" => (
                 "The ledger of the node has a manifest of this master key with this number or a higher one. It can be this very one, "
                 + "published before with another fee.",
@@ -214,7 +218,7 @@ public static partial class ManifestRelay
                 + "be changed or removed."),
             "telMANIFEST_FEE_MISMATCH" => ("The base fee of the network is another one.", "Ask for it again."),
             _ when result.StartsWith("tec", StringComparison.Ordinal) => (
-                null, "The result can still change. If it stays, the fee is taken and nothing else happens."),
+                null, failHard ? dropped : "The result can still change. If it stays, the fee is taken and nothing else happens."),
             _ => (null, $"That is not final. {later}"),
         };
     }

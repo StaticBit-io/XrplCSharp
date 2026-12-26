@@ -29,7 +29,7 @@ public sealed record XahauSubmitOptions
     /// <summary>
     /// Nothing is recorded. For a transaction that does no harm when it is made twice, or whose record the caller has already. If the
     /// process dies before the outcome is known, nobody can tell what became of the transaction. The signed bytes alone are no
-    /// record: with them the same bytes can be submitted again, which is safe, but not that they were <b>not</b> applied before.
+    /// record: submitting them again is safe, but they do not prove later that the transaction was <b>not</b> applied.
     /// </summary>
     public static XahauSubmitOptions WithoutRecord { get; } = new(store: null);
 
