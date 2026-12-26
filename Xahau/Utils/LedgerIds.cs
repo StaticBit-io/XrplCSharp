@@ -1,6 +1,8 @@
 using System;
 using System.Buffers.Binary;
 
+using Xahau.Models.Common;
+
 using Xrpl.AddressCodec;
 using Xrpl.BinaryCodec.Hashing;
 
@@ -28,10 +30,6 @@ public static class LedgerIds
     private const int CurrencyBytes = 20;
     private const int PublicKeyBytes = 33;
     private const int MaxUriBytes = 256;
-
-    // The characters xahaud allows in a three-character currency code.
-    private const string CurrencyCodeCharacters =
-        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789<>(){}[]|?!@#$%^&*";
 
     // The first two bytes of what is hashed, so that objects made of the same parts do not share an id.
     private enum Space : ushort
@@ -402,7 +400,7 @@ public static class LedgerIds
             bytes = new byte[CurrencyBytes];
             for (int i = 0; i < currency.Length; i++)
             {
-                if (!CurrencyCodeCharacters.Contains(currency[i]))
+                if (!LedgerText.CodeCharacters.Contains(currency[i]))
                     throw new ArgumentException("This is not a currency code.", parameter);
 
                 bytes[12 + i] = (byte)currency[i];

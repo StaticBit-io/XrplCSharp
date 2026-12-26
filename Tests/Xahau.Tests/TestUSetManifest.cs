@@ -357,7 +357,7 @@ namespace Xahau.Tests
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
 
             await Assert.ThrowsExactlyAsync<XahauTransactionException>(
-                () => ManifestRelay.SubmitAndWait(node.Client, "AAAA", XahauSubmitOptions.WithoutRecord, Observed<int>.Limit, default));
+                () => ManifestRelay.SubmitAndWait(node.Client, "AAAA", XahauSubmitOptions.WithoutRecord, Observed<int>.Limit));
             await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(
                 () => ManifestRelay.SubmitAndWait(node.Client, Text(), XahauSubmitOptions.WithoutRecord, TimeSpan.Zero, default));
 

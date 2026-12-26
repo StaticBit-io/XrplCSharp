@@ -1,3 +1,4 @@
+using System;
 using System.Text.Json.Serialization;
 
 using Xahau.Models.Common;
@@ -65,12 +66,23 @@ public sealed record OfferCreate : XahauTransaction
     public required XahauAmount TakerGets { get; init; }
 
     /// <summary>
-    /// When the offer ends, in seconds since 2000-01-01T00:00:00Z, the time of the ledger. From a
-    /// <see cref="System.DateTimeOffset"/> take <see cref="Xrpl.Utils.DateTimeUtils.ToRippleTime(System.DateTimeOffset)"/>. A Unix
-    /// time given as it is means a time about 30 years later, and the offer stays. An offer whose time has passed is refused with <c>tecEXPIRED</c>; one that
+    /// When the offer ends, in seconds since 2000-01-01T00:00:00Z, the time of the ledger. <see cref="ExpirationDate"/> takes a <see cref="System.DateTimeOffset"/>. A Unix
+    /// time given as the number means a time about 30 years later, and the offer stays. An offer whose time has passed is refused with <c>tecEXPIRED</c>; one that
     /// passes it in the book can no longer be taken and stays there, with its reserve, until it is removed.
     /// </summary>
     public uint? Expiration { get; init; }
+
+    /// <summary>
+    /// <see cref="Expiration"/> as a time, which is the same value: of the two, the one that is set last counts, and only the
+    /// number is written. A time with any offset is taken; parts of a second are cut off, and it is read back in UTC.
+    /// </summary>
+    /// <exception cref="ArgumentException">The time is before 2000 or after 2136-02-07T06:28:15Z.</exception>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate
+    {
+        get => LedgerTime.Read(Expiration);
+        init => Expiration = LedgerTime.From(value, nameof(ExpirationDate));
+    }
 
     /// <summary>
     /// An offer of the sender that this one replaces, by the sequence or ticket number of the transaction that placed it. The old

@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -1060,6 +1061,47 @@ namespace Xrpl.Tests.ClientLib
             Assert.AreEqual(5, connection.Lost);
             Assert.AreEqual("server_info,submit", (await node.SessionAsync(0)).Commands);
             connection.Losses = 0;
+            await connection.Disconnect();
+        }
+
+        [TestMethod]
+        public async Task TestUSessionLostAfterALongWait_WaitsOnlyForWhatIsLeft()
+        {
+            TaskCompletionSource reconnecting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource letIn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            // The question of the second session is never answered: the test ends that session instead.
+            using ScriptedNode node = new ScriptedNode();
+            node.Handshake = number =>
+            {
+                if (number == 0)
+                    return Task.CompletedTask;
+                if (number > 1)
+                    return new TaskCompletionSource().Task;
+                reconnecting.SetResult();
+                return letIn.Task;
+            };
+            XrplClient.ClientOptions options = Options();
+            // The waits of this test take real time: a limit is what is measured.
+            options.ConnectionAcquisitionTimeout = options.ConnectionAttemptTimeout = TimeSpan.FromSeconds(8);
+            Connection connection = new Connection(node.Url, options);
+            await Within(connection.Connect(CancellationToken.None));
+            (await node.SessionAsync(0)).Drop();
+            await Within(reconnecting.Task);
+
+            Task submit = connection.Request(Command("submit", "tx_blob", Blob()));
+            // More than half of the limit goes by before there is a connection.
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            letIn.SetResult();
+            NodeSession second = await node.SessionAsync(1);
+            await second.ReceivedAsync("server_info");
+            Stopwatch afterTheLoss = Stopwatch.StartNew();
+            second.Drop();
+
+            System.TimeoutException error = await Assert.ThrowsExactlyAsync<System.TimeoutException>(() => Within(submit));
+            StringAssert.Contains(error.Message, "Connection was not established");
+            // About 3 s are left. A limit of its own for the second wait would be 8 s.
+            Assert.IsTrue(afterTheLoss.Elapsed < TimeSpan.FromSeconds(6.5), $"waited {afterTheLoss.Elapsed} after the loss");
+            Assert.AreEqual("server_info", second.Commands, "nothing was written");
             await connection.Disconnect();
         }
 

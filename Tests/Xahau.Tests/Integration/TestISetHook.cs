@@ -91,9 +91,9 @@ namespace Xahau.Tests.Integration
             await using XahauClient client = await ConnectAsync();
             HookFixture[] fixtures = { HookFixture.Accept, HookFixture.Reject, HookFixture.State };
             foreach (HookFixture fixture in fixtures)
-                Assert.AreEqual(true, (await client.ValidateHookAsync(fixture.Code).WaitAsync(Limit)).Valid, fixture.Name);
+                Assert.AreEqual(true, (await client.ValidateHook(fixture.Code).WaitAsync(Limit)).Valid, fixture.Name);
             // The magic alone passes the wallet, and no more: the node has the real check.
-            Assert.AreEqual(false, (await client.ValidateHookAsync([0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]).WaitAsync(Limit)).Valid);
+            Assert.AreEqual(false, (await client.ValidateHook([0, 0x61, 0x73, 0x6D, 1, 0, 0, 0]).WaitAsync(Limit)).Valid);
 
             // On nothing, so that none of them can get in the way.
             await SendAsync(client, owner, Set(owner, fixtures

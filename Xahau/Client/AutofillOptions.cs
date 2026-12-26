@@ -72,6 +72,11 @@ public sealed record AutofillOptions
     }
 
     /// <summary>One signature with the key of this public key, the master key of the account or its regular key.</summary>
+    /// <remarks>
+    /// Use <see cref="SignedBy(LedgerKey)"/> when you have the key. <b>A secret ed25519 key has the same form as a public one</b>,
+    /// 33 bytes that start with ED, so no check can refuse it, and what is given here goes to the node as
+    /// <c>SigningPubKey</c> when the fee is asked for. Never give a secret key.
+    /// </remarks>
     /// <param name="publicKey">The public key in hex: 33 bytes that start with ED, 02 or 03.</param>
     /// <exception cref="ArgumentNullException"><paramref name="publicKey"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="publicKey"/> is not a public key.</exception>
@@ -105,7 +110,8 @@ public sealed record AutofillOptions
     /// <summary>How the transaction is signed, and the limits.</summary>
     public override string ToString()
     {
-        string signed = Signers == 0 ? $"signed by {PublicKey}" : $"{Signers} signers";
+        // The key stays out: what was given as a public key can be a secret one.
+        string signed = Signers == 0 ? "one signature" : $"{Signers} signers";
         string limit = MaxFeeDrops?.ToString(CultureInfo.InvariantCulture) ?? "the default";
         return $"{signed}, fee limit in drops: {limit}, last ledger: {LastLedgerDistance} after the open one";
     }

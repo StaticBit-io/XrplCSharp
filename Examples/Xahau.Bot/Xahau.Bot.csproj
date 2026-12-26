@@ -17,4 +17,9 @@
     <ProjectReference Include="..\..\Xahau\Xahau.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- TestUExamples runs the bot with a short wait for the connection, which no option of the program sets. -->
+    <InternalsVisibleTo Include="Xahau.Tests" />
+  </ItemGroup>
+
 </Project>

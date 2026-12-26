@@ -169,7 +169,7 @@ internal static class Cli
     internal static IEnumerable<string> Hooks(IEnumerable<HookExecution> executions)
         => executions.Select(hook =>
             $"hook of {hook.HookAccount}: {(hook.IsAccepted ? "accepted" : "refused")}, code {hook.ReturnCode} "
-            + $"\"{Printable(hook.ReturnText ?? Convert.ToHexString(hook.ReturnData))}\"");
+            + $"\"{Printable(hook.ReturnText ?? Convert.ToHexString(hook.ReturnData.Span))}\"");
 
     /// <summary>Text that others wrote must not move the cursor or start a line of its own.</summary>
     internal static string Printable(string text)

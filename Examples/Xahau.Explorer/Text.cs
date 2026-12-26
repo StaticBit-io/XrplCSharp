@@ -27,7 +27,7 @@ internal static class Text
     internal static string Said(HookExecution hook)
         => hook.ReturnData.Length == 0 ? ""
             : hook.ReturnText is string text ? $" \"{Printable(text)}\""
-            : $" 0x{Convert.ToHexString(hook.ReturnData)}";
+            : $" 0x{Convert.ToHexString(hook.ReturnData.Span)}";
 
     /// <summary>Text that others wrote must not move the cursor or start a line of its own.</summary>
     internal static string Printable(string text)

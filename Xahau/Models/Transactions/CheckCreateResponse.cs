@@ -1,3 +1,4 @@
+using System;
 using System.Text.Json.Serialization;
 
 using Xahau.Models.Common;
@@ -15,6 +16,10 @@ public sealed class CheckCreateResponse : XahauTransactionResponse
 
     /// <summary>The time after which the check cannot be cashed, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? Expiration { get; init; }
+
+    /// <summary><see cref="Expiration"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate => LedgerTime.Read(Expiration);
 
     /// <summary>A number that tells the receiver whom the check is for.</summary>
     public uint? DestinationTag { get; init; }

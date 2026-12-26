@@ -529,6 +529,7 @@ namespace Xahau.Tests
         [DataRow("\"Amount\":" + WalletTransactions.Token + ",\"SendMax\":\"9\",\"Paths\":[[{\"account\":\"rrrrrrrrrrrrrrrrrrrrBZbvji\"}]]", "Paths[0][0]")]
         [DataRow("\"TransactionType\":\"ClaimReward\",\"Destination\":null,\"Amount\":null,\"Issuer\":\"" + WalletTransactions.Two
             + "\",\"ClaimCurrency\":{\"currency\":\"0000000000000000000000000000000000000001\",\"issuer\":\"" + WalletTransactions.One + "\"}", "ClaimCurrency.currency")]
+        [DataRow("\"TransactionType\":\"SignerListSet\",\"Destination\":null,\"Amount\":null,\"SignerQuorum\":3,\"SignerEntries\":[{\"SignerEntry\":{\"Account\":\"rrrrrrrrrrrrrrrrrrrrBZbvji\",\"SignerWeight\":3}}]", "SignerEntries[0].SignerEntry.Account")]
         [DataRow("\"TransactionType\":\"Import\",\"Destination\":null,\"Amount\":null,\"Blob\":\"\",\"Sequence\":0", "Fee")]
         public async Task TestUBytesThatBreakARuleOfTheWallet_AreNotSent(string change, string path)
         {

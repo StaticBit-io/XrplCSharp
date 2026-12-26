@@ -32,7 +32,7 @@ the library does for an address of your own:
 dotnet run --project Examples/Xahau.Wallet -- faucet rAccount...
 ```
 
-In code that is `await client.FundAsync(address)`, for the test network only. By hand, use the page of the faucet. There is no
+In code that is `await client.Fund(address)`, for the test network only. By hand, use the page of the faucet. There is no
 faucet for the main network.
 
 The examples come with no seed. One that they can use is made by `XrplKeypairs.GenerateSeed()` (`Xrpl.Keypairs`, which the

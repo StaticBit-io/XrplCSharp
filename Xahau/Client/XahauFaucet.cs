@@ -64,11 +64,11 @@ public static class XahauFaucet
     /// The faucet refused or could not be reached, or the balance had not grown after a minute. In the last case the XAH can
     /// still arrive.
     /// </exception>
-    public static Task<XahauFaucetResult> FundAsync(
+    public static Task<XahauFaucetResult> Fund(
         this IXahauClient client, string address, HttpClient? httpClient = null, CancellationToken cancellationToken = default)
-        => FundAsync(client, address, httpClient ?? Shared, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1), cancellationToken);
+        => Fund(client, address, httpClient ?? Shared, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1), cancellationToken);
 
-    internal static async Task<XahauFaucetResult> FundAsync(
+    internal static async Task<XahauFaucetResult> Fund(
         IXahauClient client, string address, HttpClient http, TimeSpan interval, TimeSpan limit, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(client);

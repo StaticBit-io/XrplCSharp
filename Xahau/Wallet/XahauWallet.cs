@@ -276,8 +276,8 @@ public sealed class XahauWallet
     /// </description></item>
     /// <item><description>
     /// <c>SettleDelay</c>: the seconds you have when the sender asks to close. With 0 he can take the money back before your
-    /// claim arrives. Watch <c>Expiration</c>, or take each claim at once. <b>Do not accept a channel with a delay of many
-    /// years</b>: a <c>SettleDelay</c> above 2147483647 seconds does not protect you.
+    /// claim arrives. Watch <c>Expiration</c>, or take each claim at once. <b>Do not accept a channel whose delay is longer than
+    /// the wallet itself would create</b>, see <see cref="PaymentChannelCreate.SettleDelay"/>.
     /// </description></item>
     /// <item><description>
     /// For a token: the transfer fee (<c>TransferRate</c>) is taken from what you claim; a freeze, a ban on rippling or a

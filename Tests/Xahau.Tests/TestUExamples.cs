@@ -1,7 +1,9 @@
+extern alias bot;
 extern alias wallet;
 
 using System;
 using System.IO;
+using System.Threading;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -17,7 +19,9 @@ using Xahau.Models.Transactions;
 using Xahau.Tests.Integration;
 using Xahau.Utils;
 
+using Xrpl.Core;
 using Xrpl.Keypairs;
+using Xrpl.Tests;
 
 namespace Xahau.Tests
 {
@@ -127,6 +131,9 @@ namespace Xahau.Tests
                 "Wallet", seed, Exit.Unknown, null, "send", Receiver, "1", "--server", node.Url, "--state", _folder.FullName);
 
             StringAssert.Contains(output, "The record stays");
+            // A node without the old ledgers would give the same answer for ever.
+            if (!damaged)
+                StringAssert.Contains(output, "more history");
             Assert.IsFalse(output.Contains("Nothing was sent", StringComparison.Ordinal), output);
             Assert.IsTrue(store.Exists);
         }
@@ -384,6 +391,104 @@ namespace Xahau.Tests
             StringAssert.Contains(output, "unknown, looking again");
             StringAssert.Contains(output, $"recorded: {Hash}");
             Assert.AreEqual(1, node.Count("submit"));
+        }
+
+        /// <summary>A bot whose client will never connect again would print the same line for ever.</summary>
+        [TestMethod]
+        public async Task TestUBot_EndsWhenTheClientHasStoppedForGood()
+        {
+            await using LedgerNode node = new(XahauNetwork.Testnet);
+            // After the connection is lost, the address is that of another network.
+            node.Network = connection => connection == 0 ? XahauNetwork.Testnet.Id : XahauNetwork.Mainnet.Id;
+            node.Intercept = async (session, request) =>
+            {
+                switch (request.Command)
+                {
+                    case "ledger_entry":
+                        await session.AnswerAsync(request, $"{{{LedgerNode.Source(LedgerNode.Before)}}}");
+                        return true;
+                    case "subscribe":
+                        await session.AnswerAsync(request, $"{{\"ledger_index\":{LedgerNode.Before + 5}}}");
+                        return true;
+                    case "account_tx":
+                        session.Drop();
+                        return true;
+                    default:
+                        return false;
+                }
+            };
+            (string seed, _) = NewAccount();
+
+            string output = await ExampleProcess.RunAsync(
+                "Bot", seed, 1, null, "--hook", Receiver, "--server", node.Url, "--state", _folder.FullName);
+
+            StringAssert.Contains(output, "stopped for good");
+        }
+
+        /// <summary>A wait for the connection that runs out is a passing trouble for a bot that never gives up.</summary>
+        [TestMethod]
+        public async Task TestUBot_GoesOnWhenTheNodeIsAwayLongerThanARequestWaits()
+        {
+            TransportOptions options = new()
+            {
+                StopAfterMaxAttempts = false,
+                ConnectionAttemptTimeout = TimeSpan.FromSeconds(2), ConnectionAcquisitionTimeout = TimeSpan.FromSeconds(2),
+            };
+            await using LedgerNode node = new(XahauNetwork.Testnet, options);
+            (string seed, _) = NewAccount();
+            using LedgerKey key = LedgerKey.FromSeed(seed);
+            TaskCompletionSource read = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource subscribed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            node.Intercept = async (session, request) =>
+            {
+                switch (request.Command)
+                {
+                    case "ledger_entry":
+                        await session.AnswerAsync(request, $"{{{LedgerNode.Source(LedgerNode.Before)}}}");
+                        return true;
+                    case "subscribe":
+                        await session.AnswerAsync(request, $"{{\"ledger_index\":{LedgerNode.Before + 5}}}");
+                        subscribed.TrySetResult();
+                        return true;
+                    case "account_tx":
+                        await session.AnswerAsync(request, """{"transactions":[],"validated":true}""");
+                        read.TrySetResult();
+                        return true;
+                    default:
+                        return false;
+                }
+            };
+            bot::Xahau.Examples.Bot.Bot program = new(
+                node.Client, key, Receiver, _folder.FullName, from: null, max: null, maxFee: 100_000, minimum: 0);
+            using CancellationTokenSource stop = new();
+            await node.ConnectAsync();
+            await program.StartAsync(stop.Token);
+
+            // The bot subscribes on its own time. Its ledger has to be there before the node goes.
+            await subscribed.Task.WaitAsync(Observed<int>.Limit);
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+            node.Away = true;
+            node.Sessions[0].Drop();
+            while (node.Client.IsConnected())
+                await Task.Delay(10);
+            // The client has to be done with the loss, which ends the waits of that moment.
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+            Task run = program.RunAsync(stop.Token);
+            // More than twice as long as a request waits for the connection.
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(run.IsCompleted, run.Exception?.ToString());
+            node.Away = false;
+
+            await read.Task.WaitAsync(Observed<int>.Limit);
+            await stop.CancelAsync();
+            try
+            {
+                await run.WaitAsync(Observed<int>.Limit);
+            }
+            catch (OperationCanceledException)
+            {
+                // It was waiting for the next ledger.
+            }
         }
 
         [TestMethod]

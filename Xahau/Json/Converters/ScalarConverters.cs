@@ -51,15 +51,15 @@ internal sealed class HookReturnCodeConverter : JsonConverter<long>
 }
 
 /// <summary>Bytes as a string of hex digits.</summary>
-internal sealed class HexBytesConverter : JsonConverter<byte[]>
+internal sealed class HexBytesConverter : JsonConverter<ReadOnlyMemory<byte>>
 {
-    public override byte[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    public override ReadOnlyMemory<byte> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         => reader.TokenType == JsonTokenType.String && HexText.Bytes(reader.GetString()!) is byte[] bytes
             ? bytes
             : throw new JsonException("Bytes are a string of hex digits.");
 
-    public override void Write(Utf8JsonWriter writer, byte[] value, JsonSerializerOptions options)
-        => writer.WriteStringValue(Convert.ToHexString(value));
+    public override void Write(Utf8JsonWriter writer, ReadOnlyMemory<byte> value, JsonSerializerOptions options)
+        => writer.WriteStringValue(Convert.ToHexString(value.Span));
 }
 
 /// <summary>

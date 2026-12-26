@@ -31,9 +31,15 @@ namespace Xahau.Client;
 /// its address. They belong to one server: <see cref="ChangeServer(string, CancellationToken)"/> does not take them to another.
 /// The address itself is written into messages and logs; keep keys out of it.
 /// </para>
+/// <para>
+/// <b>It can stop for good.</b> By default it gives up after five failed attempts to connect in a row
+/// (<see cref="TransportOptions.MaxReconnectAttempts"/>, <see cref="TransportOptions.StopAfterMaxAttempts"/>). A program that
+/// is to wait for its node for as long as it takes clears the second. <see cref="IXahauClient.HasStopped"/> tells such an end
+/// from a passing trouble.
+/// </para>
 /// <para>All members can be used from several threads.</para>
 /// </remarks>
-public class XahauClient : IXahauClient
+public sealed class XahauClient : IXahauClient
 {
     // How long DisposeAsync waits for the close to be answered; a node that is gone answers nothing.
     private static readonly TimeSpan CloseLimit = TimeSpan.FromSeconds(5);
@@ -304,16 +310,37 @@ public class XahauClient : IXahauClient
         // Disposed between the look above and the start: that disconnect came too early to stop this.
         if (IsDisposed)
             await _connection.Disconnect().ConfigureAwait(false);
-        await opening.ConfigureAwait(false);
+        try
+        {
+            await opening.ConfigureAwait(false);
+        }
+        catch (System.TimeoutException error)
+        {
+            throw OfTheLibrary(error);
+        }
     }
 
     private async Task<XahauResponse<T>> SendAsync<T>(JsonObject request, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-        (string command, XahauAnswer answer) = await _connection.SendAsync(
-            request, SubmittedTransactions.Of(this), cancellationToken).ConfigureAwait(false);
+        string command;
+        XahauAnswer answer;
+        try
+        {
+            (command, answer) = await _connection.SendAsync(
+                request, SubmittedTransactions.Of(this), cancellationToken).ConfigureAwait(false);
+        }
+        catch (System.TimeoutException error)
+        {
+            throw OfTheLibrary(error);
+        }
         return answer.Read<T>(command);
     }
+
+    // The transport ends a wait for the connection with the TimeoutException of System, and every other wait with that of the
+    // library: a caller gets one type.
+    private static Xrpl.Client.Exceptions.TimeoutException OfTheLibrary(System.TimeoutException error)
+        => new(error.Message, error);
 
     private Task RaiseErrorAsync(string error, string errorMessage, string message, object data)
     {

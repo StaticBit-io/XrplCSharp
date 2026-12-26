@@ -17,6 +17,10 @@ public sealed class OfferCreateResponse : XahauTransactionResponse
     /// <summary>The time after which the offer is gone, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? Expiration { get; init; }
 
+    /// <summary><see cref="Expiration"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate => LedgerTime.Read(Expiration);
+
     /// <summary>The sequence or ticket number of an earlier offer to cancel.</summary>
     public uint? OfferSequence { get; init; }
 

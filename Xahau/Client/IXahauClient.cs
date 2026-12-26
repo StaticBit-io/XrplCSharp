@@ -62,15 +62,47 @@ namespace Xahau.Client;
 /// <c>streamMessagesDropped</c>, read from the last ledger seen before that report.
 /// </para>
 /// <para>
+/// <b>A gap in the stream of all transactions</b> (<c>transactions</c>), which an explorer follows, cannot be filled with
+/// <c>account_tx</c>: read each ledger that is missing with <see cref="LedgerRequest"/>, with its transactions and expanded.
+/// </para>
+/// <para>
 /// <b>A handler can close the client or change the server.</b> After <see cref="Disconnect"/> or <c>Dispose</c> the handlers
 /// that have not begun are not called any more, not even for the same message. After <see cref="ChangeServer(string, CancellationToken)"/>
 /// they still get that message, and none of those that were waiting. Inside a handler these calls can take 2 seconds
 /// longer, because the client waits that long for the handler to return.
 /// </para>
-/// <para>Every type a member needs can be created in a test.</para>
+/// <para>
+/// Every type a member needs can be created in a test. A later version can add members to this interface, and an
+/// implementation of your own, such as a fake in a test, then has to add them too.
+/// </para>
 /// </remarks>
 public interface IXahauClient : IDisposable, IAsyncDisposable
 {
+    /// <summary>
+    /// Whether an exception says that the client has stopped for good: no later request succeeds unless somebody brings it back.
+    /// That is so when it has given up reconnecting, was disconnected, was never connected, has refused the node, was closed
+    /// with a code after which it does not reconnect, gave up because the handler of <see cref="OnConnected"/> kept failing, or
+    /// is disposed. With <c>false</c> a later attempt can succeed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <see cref="Connect"/> or <see cref="ChangeServer(string, CancellationToken)"/> brings it back, after a
+    /// <see cref="NetworkMismatchException"/> only <see cref="ChangeServer(string, CancellationToken)"/>, and after
+    /// <c>Dispose</c> nothing. When the options have credentials or headers, another server needs
+    /// <see cref="ChangeServer(string, TransportOptions, CancellationToken)"/>: without options for it the change is refused.
+    /// </para>
+    /// <para>
+    /// Ask only after <see cref="Connect"/> or <see cref="ChangeServer(string, CancellationToken)"/> has returned, about what
+    /// <see cref="Request{T}(XahauRequest, CancellationToken)"/> throws, and about the <see cref="Exception.InnerException"/> of
+    /// a <see cref="XahauOutcomeUnknownException"/>.
+    /// </para>
+    /// </remarks>
+    /// <param name="error">The exception.</param>
+    static bool HasStopped(Exception error)
+        => error is ObjectDisposedException
+            // The transport throws the base type for one failed attempt too, after which it goes on trying.
+            || (error is NotConnectedException and not RequestRefusedException && error.GetType() != typeof(NotConnectedException));
+
     /// <summary>The network the client is for. It never changes.</summary>
     XahauNetwork Network { get; }
 
@@ -221,6 +253,9 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
 
     /// <summary>Connects, and returns when the node has proved to be one of <see cref="Network"/>.</summary>
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
+    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">
+    /// No connection within <see cref="TransportOptions.ConnectionAcquisitionTimeout"/>.
+    /// </exception>
     /// <exception cref="NetworkMismatchException">The node serves another network.</exception>
     /// <exception cref="NotConnectedException">The client gave up, or was disconnected meanwhile.</exception>
     Task Connect(CancellationToken cancellationToken = default);
@@ -244,6 +279,9 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <exception cref="InvalidOperationException">
     /// The options have credentials or headers, and the address is another server. The connection stays as it is.
     /// </exception>
+    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">
+    /// No connection within <see cref="TransportOptions.ConnectionAcquisitionTimeout"/>.
+    /// </exception>
     /// <exception cref="NetworkMismatchException">The node serves another network. The client does not go back.</exception>
     /// <exception cref="NotConnectedException">The client gave up, or was disconnected meanwhile.</exception>
     Task ChangeServer(string server, CancellationToken cancellationToken = default);
@@ -254,6 +292,9 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
     /// <exception cref="ArgumentException">
     /// <paramref name="server"/> is not such an address, or <paramref name="options"/> has an unusable value.
+    /// </exception>
+    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">
+    /// No connection within <see cref="TransportOptions.ConnectionAcquisitionTimeout"/>.
     /// </exception>
     /// <exception cref="NetworkMismatchException">The node serves another network. The client does not go back.</exception>
     /// <exception cref="NotConnectedException">The client gave up, or was disconnected meanwhile.</exception>
@@ -310,7 +351,11 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <exception cref="NetworkMismatchException">The node serves another network. Nothing was sent.</exception>
     /// <exception cref="NotConnectedException">There is no connection, and the client is not making one.</exception>
     /// <exception cref="DisconnectedException">The connection ended before the answer came.</exception>
-    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">No answer within <see cref="TransportOptions.RequestTimeout"/>.</exception>
+    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">
+    /// No answer within <see cref="TransportOptions.RequestTimeout"/>; or no connection within
+    /// <see cref="TransportOptions.ConnectionAcquisitionTimeout"/>, and then nothing was sent. It is the type of the library for
+    /// both, not <see cref="System.TimeoutException"/>.
+    /// </exception>
     /// <exception cref="UnreadableResultException">
     /// The request was carried out, and its result is not a <typeparamref name="T"/>.
     /// </exception>

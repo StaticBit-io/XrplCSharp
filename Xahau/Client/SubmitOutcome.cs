@@ -9,13 +9,19 @@ namespace Xahau.Client;
 /// <summary>What became of a transaction that is in a validated ledger.</summary>
 public enum SubmitOutcome
 {
-    /// <summary>It did what it says: <c>tesSUCCESS</c>.</summary>
+    /// <summary>
+    /// <c>tesSUCCESS</c>: the transaction was applied. <b>It does not say how much arrived</b>: a payment with
+    /// <c>tfPartialPayment</c> succeeds also when it delivers a small part of its <c>Amount</c>. What arrived is
+    /// <see cref="XahauTransactionResponse.DeliveredAmount"/>.
+    /// </summary>
     Succeeded,
 
     /// <summary>
-    /// It did a part, and there is more to do: <c>tesPARTIAL</c>. Clearing a large namespace of hook state takes several
-    /// transactions, for example. The fee is taken and the <c>Sequence</c> is used, so the next one is a new transaction with
-    /// the next number: fill the original in again, sign and submit it, until the outcome is <see cref="Succeeded"/>.
+    /// <c>tesPARTIAL</c>: it did a part, and there is more to do. This is not a partial payment, which is
+    /// <see cref="Succeeded"/>. A <c>SetHook</c> that clears a namespace of hook state with more than 256 entries ends so. The fee
+    /// is taken and the <c>Sequence</c> is used. <b>Finish with <see cref="Hooks.HookOperation.ClearNamespace"/> of that
+    /// namespace only</b>, in new transactions, until the outcome is <see cref="Succeeded"/>: do not send the original again, see
+    /// <see cref="Hooks.HookOperation"/>.
     /// </summary>
     AppliedPartially,
 
@@ -44,6 +50,10 @@ public static partial class SubmitOutcomes
     /// transaction, which cannot be, and when the result is missing or is one that this library does not
     /// know. <c>null</c> is neither a success nor a failure. It is what <c>SubmitAndWait</c> decides by, too.
     /// </summary>
+    /// <remarks>
+    /// <b><see cref="SubmitOutcome.Succeeded"/> is not proof of payment in full.</b> Before you credit a payment, read
+    /// <see cref="XahauTransactionResponse.DeliveredAmount"/>, never its <c>Amount</c>.
+    /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="transaction"/> is null.</exception>
     public static SubmitOutcome? GetOutcome(this XahauTransactionResponse transaction)
     {
