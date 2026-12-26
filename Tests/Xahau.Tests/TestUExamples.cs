@@ -278,6 +278,21 @@ namespace Xahau.Tests
             StringAssert.Contains(error.Message, "history");
         }
 
+        /// <summary>A used number can be that of a replacement which has paid: nothing is sent until a person has looked.</summary>
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task TestUWallet_AnExpiryWithAUsedSequenceKeepsTheRecord(bool used)
+        {
+            (PendingStore store, PendingRecord record) = Stored(Hash);
+
+            int exit = await Payments.FollowAsync(
+                store, "resume", () => throw new XahauTransactionExpiredException("late", record.Pending, sequenceWasUsed: used));
+
+            Assert.AreEqual(Exit.Expired, exit);
+            Assert.AreEqual(used, store.Exists);
+        }
+
         [TestMethod]
         public void TestUWallet_AWriteThatFailsLeavesNoDraft()
         {
@@ -319,9 +334,8 @@ namespace Xahau.Tests
             Assert.AreEqual("SetHook", sent["TransactionType"]!.GetValue<string>());
             // It guards payments, can be removed, and takes no collect flag of whoever created the code before.
             JsonNode hook = sent["Hooks"]![0]!["Hook"]!;
-            HookMask runsOn = HookMask.Parse(hook["HookOn"]!.GetValue<string>());
-            Assert.IsTrue(runsOn.Triggers(XahauTransactionType.Payment));
-            Assert.IsFalse(runsOn.Triggers(XahauTransactionType.SetHook));
+            Assert.AreEqual(
+                HookMask.RunOnAllExcept(XahauTransactionType.SetHook), HookMask.Parse(hook["HookOn"]!.GetValue<string>()));
             Assert.AreEqual(0u, hook["Flags"]!.GetValue<uint>());
             Assert.IsFalse(output.Contains("stopped", StringComparison.Ordinal), output);
         }

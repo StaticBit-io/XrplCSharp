@@ -12,6 +12,10 @@
                 },
                 {
                     "files": [ "*.csproj" ],
+                    "src": "../Xahau"
+                },
+                {
+                    "files": [ "*.csproj" ],
                     "src": "../Base/Xrpl.AddressCodec"
                 },
                 {

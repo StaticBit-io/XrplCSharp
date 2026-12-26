@@ -83,6 +83,73 @@ namespace Xahau.Tests
             Assert.IsFalse(Types.Any(HookMask.RunOn().Triggers));
         }
 
+        /// <summary>A zero bit for every number that is not named, so a type that the network gets later is in the set.</summary>
+        [TestMethod]
+        public void TestURunOnAllExcept_HasAZeroBitForEveryNumberThatIsNotNamed()
+        {
+            // SetHook alone is what 64 zeros say: its bit is the one that is the other way round.
+            Assert.AreEqual(new string('0', 64), HookMask.RunOnAllExcept(XahauTransactionType.SetHook).ToString());
+            // Payment is bit 0, Invoke is 99.
+            Assert.AreEqual(
+                new string('0', 38) + "08" + new string('0', 23) + "1",
+                HookMask.RunOnAllExcept(
+                    XahauTransactionType.SetHook, XahauTransactionType.Invoke, XahauTransactionType.Payment).ToString());
+        }
+
+        [TestMethod]
+        public void TestURunOnAllExcept_TriggersEveryTypeButTheNamedOnes()
+        {
+            foreach (XahauTransactionType named in Types)
+            {
+                HookMask mask = HookMask.RunOnAllExcept(XahauTransactionType.SetHook, named);
+                XahauTransactionType[] left = Types
+                    .Where(type => type != named && type != XahauTransactionType.SetHook)
+                    .ToArray();
+
+                Assert.AreEqual(mask, HookMask.Parse(mask.ToString()));
+                CollectionAssert.AreEqual(left, Types.Where(mask.Triggers).ToArray(), named.ToString());
+                foreach (XahauTransactionType type in Types)
+                    Assert.AreEqual(NodeRuns(mask.ToString(), type), mask.Triggers(type), $"{type} without {named}");
+                Assert.AreEqual(mask, HookMask.RunOnAllExcept(named, XahauTransactionType.SetHook, named));
+            }
+        }
+
+        /// <summary>For the types known today it is the mask of <c>RunOn</c> with all of them; they differ in the rest.</summary>
+        [TestMethod]
+        public void TestURunOnAllExcept_DiffersFromRunOnOnlyForNumbersWithoutAType()
+        {
+            HookMask allExcept = HookMask.RunOnAllExcept(XahauTransactionType.SetHook);
+            HookMask named = HookMask.RunOn(Types.Where(type => type != XahauTransactionType.SetHook).ToArray());
+
+            foreach (XahauTransactionType type in Types)
+                Assert.AreEqual(named.Triggers(type), allExcept.Triggers(type), type.ToString());
+            Assert.AreNotEqual(named, allExcept);
+            // A number that the node may give a type later, 200: the first mask runs on it, the second does not.
+            Assert.IsTrue(NodeRuns(allExcept.ToString(), (XahauTransactionType)200));
+            Assert.IsFalse(NodeRuns(named.ToString(), (XahauTransactionType)200));
+        }
+
+        /// <summary>A hook that runs on <c>SetHook</c> can refuse its own removal, so the call has to say that it does not.</summary>
+        [TestMethod]
+        public void TestURunOnAllExcept_WithoutSetHookNamedIsRefused()
+        {
+            ArgumentException none = Assert.ThrowsExactly<ArgumentException>(() => HookMask.RunOnAllExcept());
+            StringAssert.Contains(none.Message, nameof(XahauTransactionType.SetHook));
+            Assert.ThrowsExactly<ArgumentException>(() => HookMask.RunOnAllExcept(XahauTransactionType.Payment));
+            Assert.ThrowsExactly<ArgumentException>(() => HookMask.MayEmitAllExcept(XahauTransactionType.Payment));
+            Assert.ThrowsExactly<ArgumentException>(
+                () => HookMask.RunOnAllExcept(XahauTransactionType.SetHook, XahauTransactionType.Unknown));
+            Assert.ThrowsExactly<ArgumentException>(
+                () => HookMask.RunOnAllExcept(XahauTransactionType.SetHook, (XahauTransactionType)200));
+            Assert.ThrowsExactly<ArgumentNullException>(() => HookMask.RunOnAllExcept(null!));
+        }
+
+        [TestMethod]
+        public void TestUMayEmitAllExcept_IsTheSameEncoding()
+            => Assert.AreEqual(
+                HookMask.RunOnAllExcept(XahauTransactionType.SetHook, XahauTransactionType.Payment),
+                HookMask.MayEmitAllExcept(XahauTransactionType.Payment, XahauTransactionType.SetHook));
+
         [TestMethod]
         public void TestUMayEmit_IsTheSameEncoding()
             => Assert.AreEqual(

@@ -58,7 +58,7 @@ A node's answer to a submission is preliminary. `SubmitAndWait` ends only in one
 | Succeeded: in a validated ledger | 0 | Prints what was **delivered**, from the metadata. |
 | Failed: a `tec` result in a ledger (fee taken), or malformed (no fee) | 1 | Prints the result and what hooks said. |
 | Nothing was sent: a check, the answer "no", an error before the submission, or one with which the library says that nothing was submitted | 2 | Says why, and removes the record that this run has stored. |
-| Expired: the last ledger passed without it | 3 | Says so, and warns when another transaction has used its `Sequence`. |
+| Expired: the last ledger passed without it | 3 | Says so. When another transaction has used its `Sequence`, warns and keeps the record. |
 | **Unknown** | 4 | Keeps the record and sends nothing. |
 
 Unknown is not failure: the payment may be in a ledger, or still get into one. **Sending it again is how a payment happens
@@ -73,7 +73,8 @@ XahauTransactionOutcome outcome = await client.SubmitAndWait(payment, wallet, op
 XahauTransactionOutcome later = await client.WaitForOutcome(await store.LoadAsync());
 ```
 
-The wallet removes the record only when the outcome is certain, and `send` refuses while there is one. `resume`
+The wallet removes the record only when the outcome is certain and nothing else may have paid, and `send` refuses while there is
+one. After an expiry whose `Sequence` another transaction has used, look at `history` and remove the file yourself. `resume`
 calls `WaitForOutcome`, which submits nothing. The record is also there after a crash or a second Ctrl+C.
 An error of the wallet's own files or output after the submission, and any error in `resume`, ends with 4, and the record stays. Only one program
 at a time works with a key: the wallet and the [bot](../Xahau.Bot/README.md) take the same lock

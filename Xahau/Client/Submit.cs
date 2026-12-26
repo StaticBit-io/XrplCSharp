@@ -666,7 +666,7 @@ public static class XahauSubmit
             return (null, null);
         // Its fee cannot be raised and it has no number of its own, so the advice below does not fit.
         if (transaction["TransactionType"]!.GetValue<string>() == "SetManifest")
-            return ManifestRelay.Explain(result);
+            return ManifestRelay.Explain(result, failHard);
         if (result == "tesPARTIAL")
         {
             // Nothing about a next transaction: the result in the ledger can be tesSUCCESS or a failure.
