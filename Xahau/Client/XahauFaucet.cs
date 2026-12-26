@@ -170,11 +170,11 @@ public static class XahauFaucet
             XahauResponse<AccountInfoResponse> response = await client.Request<AccountInfoResponse>(
                 new AccountInfoRequest { Account = address, Ledger = XahauLedgerSpecifier.Validated }, cancellationToken)
                 .ConfigureAwait(false);
-            return response.Result.AccountData?.Balance is XahauAmount balance && balance.TryGetDrops(out long drops)
+            return AccountAnswer.Read(response, address).Balance is XahauAmount balance && balance.TryGetDrops(out long drops)
                 ? drops
                 : throw FeeEstimate.Missing(response, "account_info", "account_data.Balance");
         }
-        catch (XahauNodeException error) when (error.Error == "actNotFound")
+        catch (XahauNodeException error) when (AccountAnswer.SaysMissing(error, address, mayBeUnnamed: true))
         {
             return 0;
         }

@@ -52,9 +52,19 @@ public sealed record XahauSubmitOptions
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="store"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="store"/> is made of several with <c>+=</c>. Only the task of the last one could be awaited, and the transaction
+    /// would be sent while another still stores. Call them in one step, and await each.
+    /// </exception>
     public static XahauSubmitOptions RecordWith(Func<XahauPendingTransaction, CancellationToken, Task> store)
     {
         ArgumentNullException.ThrowIfNull(store);
+        if (!store.HasSingleTarget)
+        {
+            throw new ArgumentException(
+                "There are several steps in one delegate, and only the last of them would be awaited. Give one that awaits each.",
+                nameof(store));
+        }
         return new XahauSubmitOptions(store);
     }
 

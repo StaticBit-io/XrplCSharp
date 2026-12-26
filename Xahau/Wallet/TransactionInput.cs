@@ -57,6 +57,30 @@ internal static partial class TransactionInput
             ?? throw XahauTransactionException.Value(string.Empty, "A transaction is an object with named members.");
     }
 
+    /// <summary>
+    /// A copy as nested dictionaries and lists of plain values, for a caller who gave a dictionary. Nothing in it belongs to
+    /// anybody else.
+    /// </summary>
+    /// <param name="copy">The transaction, from <see cref="Copy"/>.</param>
+    internal static Dictionary<string, object> Plain(JsonObject copy)
+    {
+        Dictionary<string, object> result = new(StringComparer.Ordinal);
+        foreach ((string name, JsonNode? value) in copy)
+            result[name] = PlainValue(value!);
+        return result;
+    }
+
+    private static object PlainValue(JsonNode value) => value switch
+    {
+        JsonObject members => Plain(members),
+        JsonArray items => items.Select(item => PlainValue(item!)).ToList(),
+        // These are all that Copy makes.
+        JsonValue scalar when scalar.TryGetValue(out string? text) => text,
+        JsonValue scalar when scalar.TryGetValue(out bool flag) => flag,
+        JsonValue scalar when scalar.TryGetValue(out long number) => number,
+        _ => value.GetValue<ulong>(),
+    };
+
     /// <summary>The path of a member. A name that no field has is cut, see <see cref="MaxUnknownName"/>.</summary>
     internal static string Join(string path, string name)
     {

@@ -32,7 +32,8 @@ public sealed record AutofillOptions
     /// The most drops of XAH that the fee may be, 1,000,000 being one XAH. If the transaction costs more,
     /// <see cref="FeeLimitExceededException"/> is thrown; the fee is never cut. <c>null</c>, the default, is 2 XAH, and for a
     /// <c>SetHook</c> with code 500 drops more for each byte of it, which is what the node charges for them. A number here
-    /// replaces both. A <c>Fee</c> that the transaction has already is not compared with it.
+    /// replaces both. It also holds for a <c>Fee</c> that the transaction has already, which is refused in the same way when it is
+    /// higher; with <c>null</c> such a <c>Fee</c> stays, whatever it is.
     /// </summary>
     public ulong? MaxFeeDrops { get; init; }
 
