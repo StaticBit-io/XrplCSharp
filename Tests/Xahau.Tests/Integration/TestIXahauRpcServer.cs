@@ -83,6 +83,11 @@ namespace Xahau.Tests.Integration
             Assert.IsTrue(hooked.Drops.BaseFee!.TryGetDrops(out long withHook));
             Assert.IsTrue(hooked.Drops.BaseFeeNoHooks!.TryGetDrops(out long without));
             Assert.IsTrue(withHook > without, $"{withHook} is not more than {without}");
+            // The levels of the queue, which the fee of a transaction is compared with.
+            Assert.IsTrue(plain.Levels!.OpenLedgerLevel >= plain.Levels.ReferenceLevel);
+            Assert.IsNotNull(plain.Drops.OpenLedgerFee);
+            Assert.IsTrue(plain.ExpectedLedgerSize > 0);
+            Assert.IsTrue(plain.MaxQueueSize > 0);
         }
 
         [TestMethod]

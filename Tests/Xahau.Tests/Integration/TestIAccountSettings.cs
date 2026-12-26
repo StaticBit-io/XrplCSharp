@@ -400,6 +400,7 @@ namespace Xahau.Tests.Integration
         [DataRow("trust line for XAH", "temBAD_LIMIT")]
         [DataRow("set and clear", "temINVALID_FLAG")]
         [DataRow("transfer rate", "temBAD_TRANSFER_RATE")]
+        [DataRow("transfer rate above 100 percent", "temBAD_TRANSFER_RATE")]
         [DataRow("tick size", "temBAD_TICK_SIZE")]
         [DataRow("state scale", "temMALFORMED")]
         [DataRow("own key", "temBAD_REGKEY")]
@@ -436,6 +437,7 @@ namespace Xahau.Tests.Integration
                     ClearFlag = AccountSetAsfFlag.asfTshCollect,
                 },
                 "transfer rate" => new AccountSet { Account = account, TransferRate = 5 },
+                "transfer rate above 100 percent" => new AccountSet { Account = account, TransferRate = 2_000_000_001 },
                 "tick size" => new AccountSet { Account = account, TickSize = 17 },
                 "state scale" => new AccountSet { Account = account, HookStateScale = 17 },
                 "own key" => new SetRegularKey { Account = account, RegularKey = account },

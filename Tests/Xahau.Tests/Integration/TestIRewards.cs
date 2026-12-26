@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -107,6 +108,49 @@ namespace Xahau.Tests.Integration
             RippleStateEntry line = (await LineAsync(client, holder, issuer))!;
             Assert.IsNull(line.LowReward);
             Assert.IsNull(line.HighReward);
+        }
+
+        /// <summary>
+        /// The node takes <c>tfFullyCanonicalSig</c> beside <c>tfOptOut</c> since fixRewardClaimFlags, and reads the
+        /// transaction as a claim, not as the end of the count. Sent past the wallet, which refuses the pair.
+        /// </summary>
+        [TestMethod]
+        public async Task TestIClaimReward_WithAFlagBesideOptOutIsAClaim()
+        {
+            TestAccount[] accounts = await Task.WhenAll(XahauStand.FundAsync(50_000_000), XahauStand.FundAsync(50_000_000));
+            using Party issuer = new(accounts[0]);
+            using Party holder = new(accounts[1]);
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            await SendAsync(client, holder, new TrustSet { Account = holder.Address, LimitAmount = Usd(issuer, "1000") });
+            await SendAsync(client, issuer, new Payment
+            {
+                Account = issuer.Address,
+                Destination = holder.Address,
+                Amount = Usd(issuer, "40"),
+            });
+            await HookFixtures.InstallAsync(accounts[0].Address, accounts[0].Secret, HookFixture.Accept);
+            ClaimReward claim = new()
+            {
+                Account = holder.Address,
+                Issuer = issuer.Address,
+                ClaimCurrency = XahauIssue.Issued("USD", issuer.Address),
+                TypeFlags = ClaimRewardFlags.tfOptOut | ClaimRewardFlags.tfFullyCanonicalSig,
+            };
+
+            JsonNode withoutIssuer = await XahauStand.SubmitAsync((claim with { Issuer = null }).ToJson(), accounts[1].Secret);
+            JsonNode answer = await XahauStand.SubmitAsync(claim.ToJson(), accounts[1].Secret);
+
+            Assert.AreEqual("temMALFORMED", withoutIssuer["engine_result"]!.GetValue<string>(), withoutIssuer.ToJsonString());
+            Assert.AreEqual("tesSUCCESS", answer["engine_result"]!.GetValue<string>(), answer.ToJsonString());
+            DateTime limit = DateTime.UtcNow + RpcStand.Limit;
+            TrustLineReward? started = null;
+            while (started is null)
+            {
+                Assert.IsTrue(DateTime.UtcNow < limit, "The claim started no count.");
+                await Task.Delay(1000);
+                RippleStateEntry line = (await LineAsync(client, holder, issuer))!;
+                started = line.LowLimit!.Issuer == holder.Address ? line.LowReward : line.HighReward;
+            }
         }
 
         [TestMethod]

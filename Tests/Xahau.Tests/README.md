@@ -30,3 +30,17 @@ The classes in `Xahau/Models/Transactions` without `Response` in their name are 
 - The classes check nothing. A rule belongs in `Xahau/Wallet/TypeRules.cs`, where it also holds for JSON and dictionaries, with the place in the sources of `xahaud`.
 - Look for requests that the node silently ignores: it answers `tesSUCCESS`, takes the fee and does nothing. Read `doApply` of the transactor for flags and fields without effect, and for combinations that cancel each other. If that depends on the transaction alone, the wallet refuses it. If it depends on the ledger, the documentation has to warn. `TestIWhatTheNodeIgnores_TheWalletRefuses` has examples.
 - Document what cannot be undone, and what can cost the user the account or the tokens.
+
+## The coverage table
+
+`coverage.json` answers for each enabled or retired amendment of `source.json` what it means for the library. A new amendment needs an answer.
+
+- `"applies": false` has a `reason` that says what the amendment does, and no operations.
+- `"applies": true` has operations, each with a test that succeeds, a test that is refused and the effect. Where nothing can be refused, `refused` is `none: <reason>`.
+- Each operation has `shows`. `change`: a named test fails on a node without the amendment; answer it from the place in `xahaud` that reads the amendment, not from the name of the test. `operation`: the tests run what the amendment is part of and pass either way. Then `partial` says what the changed case is and what a user should know about it.
+
+`TestUCoverage` checks the table. In CI `.ci-config/check-xahau-coverage.py` fails when a named test, unit or stand, did not pass. A test that only runs by hand is listed with the link to its run in `.ci-config/xahau-coverage-by-hand.txt`; the listing does not excuse a failure.
+
+## Vectors
+
+`Vectors/tx.json`, `meta.json` and `entry.json` hold bytes and JSON of the public networks; `Tools/XahauVectors` writes them from the ledgers of its `ledgers.txt`. `stand.json` holds those of types that they did not give, recorded once from the stand after a run of the integration tests with `python3 Tools/XahauVectors/record_stand.py`. `missing.txt` lists the types that no file has.
