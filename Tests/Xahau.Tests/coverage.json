@@ -322,28 +322,10 @@
      "refused": "Xahau.Tests.Integration.TestIOracles.TestIOracleDelete_RemovesTheOracleAndFreesTheReserve",
      "effect": "Oracle object removed; tecNO_ENTRY"}]},
   {"amendment": "RNG", "applies": true, "reason": "", "partial": "a draw that succeeds: the stand has no validator key, so no Entropy and no Random object. The Entropy vectors are used instead", "operations": [
-    {"name": "Reading Entropy and Random",
-     "succeeds": "Xahau.Tests.TestUTransactionModels.TestUVectors_ReadIntoTheirClassAndWriteBack",
-     "refused": "Xahau.Tests.Integration.TestIAmendmentRules.TestIPseudoTransaction_IsNotTakenFromAClient",
-     "effect": "Entropy vectors of the network read into their class; a client that submits one, which has no key and no signature, gets invalidTransaction"},
-    {"name": "A hook that calls dice",
+    {"name": "Entropy, Random and a hook that draws",
      "succeeds": "Xahau.Tests.TestUTransactionModels.TestUVectors_ReadIntoTheirClassAndWriteBack",
      "refused": "Xahau.Tests.Integration.TestIAmendmentHooks.TestIDice_HasNoEntropyOnTheStand",
-     "effect": "tecHOOK_REJECTED with TOO_LITTLE_ENTROPY where no validator gives entropy"}]},
-  {"amendment": "Remarks", "applies": true, "reason": "", "operations": [
-    {"name": "SetRemarks on an account, a URI token and a trust line",
-     "succeeds": "Xahau.Tests.Integration.TestIRemarks.TestISetRemarks_OnAnAccountKeepsAnImmutableOne",
-     "refused": "Xahau.Tests.Integration.TestIRemarks.TestISetRemarks_OnAnAccountKeepsAnImmutableOne",
-     "effect": "Remarks on the objects; tecIMMUTABLE, tecNO_PERMISSION, tecNO_TARGET"},
-    {"name": "SetRemarks on every other kind of object",
-     "succeeds": "Xahau.Tests.Integration.TestIAmendmentRules.TestISetRemarks_OnEveryKindOfObjectAndNoMoreThan32",
-     "refused": "Xahau.Tests.Integration.TestIAmendmentRules.TestISetRemarks_OnEveryKindOfObjectAndNoMoreThan32",
-     "effect": "Remarks on an offer, check, escrow, channel, ticket, preauthorization and oracle; tecTOO_MANY_REMARKS for a 33rd"}]},
-  {"amendment": "Remit", "applies": true, "reason": "", "operations": [
-    {"name": "Remit with amounts, a URI token, a minted one and Inform to a new account",
-     "succeeds": "Xahau.Tests.Integration.TestIRemit.TestIRemit_CreatesTheReceiverAndTheSenderPaysEveryReserve",
-     "refused": "Xahau.Tests.Integration.TestIRemit.TestIRemit_IsRefusedAsAWholeAndByTheReceiversSettings",
-     "effect": "AccountRoot, RippleState and URIToken made, reserves paid by the sender; tecUNFUNDED_PAYMENT, tecDUPLICATE"}]},
+     "effect": "Entropy transactions of the network read into their class; a hook that calls dice where no validator gives entropy gets TOO_LITTLE_ENTROPY and the transaction tecHOOK_REJECTED"}]},
   {"amendment": "RequireFullyCanonicalSig", "applies": true, "reason": "", "operations": [
     {"name": "Signature of a transaction",
      "succeeds": "Xahau.Tests.Integration.TestIAmendmentRules.TestISignature_ThatIsNotFullyCanonicalIsRefused",
@@ -446,8 +428,8 @@
      "refused": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ByTimeGoesToTheDestinationWhoeverFinishes",
      "effect": "Escrow.DestinationNode: the destination finds it in its directory; tecNO_PERMISSION before the time"}]},
   {"amendment": "fix1528", "applies": false, "reason": "changes how validators agree on the close time of a ledger; a client sends and reads nothing different", "operations": []},
-  {"amendment": "fix1543", "applies": true, "reason": "", "operations": [
-    {"name": "Flags of EscrowCreate and PaymentChannel transactions",
+  {"amendment": "fix1543", "applies": true, "reason": "", "partial": "the flags of the three payment channel transactions, checked by the same rule", "operations": [
+    {"name": "Flags of EscrowCreate",
      "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_ByTimeGoesToTheDestinationWhoeverFinishes",
      "refused": "Xahau.Tests.Integration.TestIAmendmentRules.TestIWhatTheNodeChecksSinceAnAmendment_IsRefused",
      "effect": "temINVALID_FLAG for a flag without meaning"}]},
@@ -467,11 +449,11 @@
      "refused": "Xahau.Tests.Integration.TestIChecks.TestICheck_OfXahIsCashedWithAnExactAmountOrALeastOne",
      "effect": "A CheckCash with DeliverMin says what arrived; tecPATH_PARTIAL"}]},
   {"amendment": "fix1781", "applies": true, "reason": "", "operations": [
-    {"name": "Payment with a path through XAH",
+    {"name": "XAH inside a path",
      "succeeds": "Xahau.Tests.Integration.TestIAmendmentRules.TestIOfferCreate_CrossesThroughXahWhereThatIsCheaper",
      "refused": "Xahau.Tests.Integration.TestIAmendmentRules.TestIPath_ThatGoesThroughXahTwiceIsRefused",
      "effect": "XAH comes out of a path once; temBAD_PATH_LOOP"}]},
-  {"amendment": "fix20250131", "applies": true, "reason": "", "operations": [
+  {"amendment": "fix20250131", "applies": true, "reason": "", "partial": "that SetHook refuses code with memory.copy or memory.fill", "operations": [
     {"name": "Remit to an account",
      "succeeds": "Xahau.Tests.Integration.TestIRemit.TestIRemit_CreatesTheReceiverAndTheSenderPaysEveryReserve",
      "refused": "Xahau.Tests.Integration.TestIAmendmentRules.TestIWhatTheNodeChecksSinceAnAmendment_IsRefused",
