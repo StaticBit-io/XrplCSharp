@@ -459,7 +459,7 @@ on the transaction id, since there is no `LastLedgerSequence`. The options of a 
   taken for a final one. The client does not subscribe again after a reconnect; `IXahauClient` says how to fill the gap.
   `url` subscriptions and the experimental `account_history_tx_stream` have no model.
 - **X-addresses** say "test" or "not test", not which network. A flag that contradicts the client's network is an error.
-- A **faucet helper** for the public test network: `XahauFaucet.FundAsync`.
+- A **faucet helper** for the public test network: `XahauFaucet.Fund`.
 
 ## 10. CI and stand
 

@@ -26,8 +26,7 @@ namespace Xahau.Models.Methods;
 /// hold these, and the node takes them as they are.
 /// </para>
 /// <para>
-/// Do not simulate with the <c>Sequence</c> of a transaction that is still pending: the pending one can be lost. An
-/// answer of <c>terQUEUED</c> is no forecast.
+/// Do not simulate with the <c>Sequence</c> of a pending transaction. An answer of <c>terQUEUED</c> is no forecast.
 /// </para>
 /// </remarks>
 public sealed class SimulateRequest : XahauApiRequest

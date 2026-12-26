@@ -101,6 +101,9 @@ namespace Xahau.Tests
             ("SignerListSet", "'SignerEntries':null", "SignerEntries"),
             ("SignerListSet", "'SignerEntries':[]", "SignerEntries"),
             ("SignerListSet", "'SignerQuorum':4", "SignerQuorum"),
+            // Nobody can sign for these, so their weight would never be there.
+            ("SignerListSet", "'SignerEntries':[{'SignerEntry':{'Account':'rrrrrrrrrrrrrrrrrrrrrhoLvTp','SignerWeight':3}}]", "SignerEntries[0].SignerEntry.Account"),
+            ("SignerListSet", "'SignerEntries':[{'SignerEntry':{'Account':'rrrrrrrrrrrrrrrrrrrrBZbvji','SignerWeight':3}}]", "SignerEntries[0].SignerEntry.Account"),
             ("SignerListSet", "'SignerEntries':@2[{'SignerEntry':{'Account':'@one','SignerWeight':3}}]", "SignerEntries[1].SignerEntry.Account"),
             ("SignerListSet", "'SignerEntries':[{'SignerEntry':{'Account':'@self','SignerWeight':3}}]", "SignerEntries[0].SignerEntry.Account"),
             ("SignerListSet", "'SignerEntries':[{'SignerEntry':{'Account':'@one','SignerWeight':0}}]", "SignerEntries[0].SignerEntry.SignerWeight"),

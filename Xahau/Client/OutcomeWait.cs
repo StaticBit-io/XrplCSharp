@@ -196,7 +196,7 @@ internal sealed class OutcomeWait
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                if (HasStopped(error) || ++failed >= FailedReadsBeforeUnknown)
+                if (IXahauClient.HasStopped(error) || ++failed >= FailedReadsBeforeUnknown)
                     throw Unknown($"Reading it failed: {error.Message}", error);
                 continue;
             }
@@ -519,10 +519,6 @@ internal sealed class OutcomeWait
     private string Answered => _preliminary is null
         ? string.Empty
         : $" The node had answered {_preliminary}.{(_cause is null ? string.Empty : " " + _cause)}";
-
-    /// <summary>Whether no later request can succeed without somebody connecting the client again.</summary>
-    private static bool HasStopped(Exception error)
-        => error is ObjectDisposedException || (error is NotConnectedException and not RequestRefusedException);
 
     private static bool IsSame(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 }

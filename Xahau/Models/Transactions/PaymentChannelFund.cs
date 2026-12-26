@@ -1,3 +1,6 @@
+using System;
+using System.Text.Json.Serialization;
+
 using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
@@ -33,4 +36,16 @@ public sealed record PaymentChannelFund : XahauTransaction
     /// (<c>temBAD_EXPIRATION</c>). After it no claim is paid.
     /// </summary>
     public uint? Expiration { get; init; }
+
+    /// <summary>
+    /// <see cref="Expiration"/> as a time, which is the same value: of the two, the one that is set last counts, and only the
+    /// number is written. A time with any offset is taken; parts of a second are cut off, and it is read back in UTC.
+    /// </summary>
+    /// <exception cref="ArgumentException">The time is before 2000 or after 2136-02-07T06:28:15Z.</exception>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate
+    {
+        get => LedgerTime.Read(Expiration);
+        init => Expiration = LedgerTime.From(value, nameof(ExpirationDate));
+    }
 }

@@ -51,7 +51,9 @@ covers programs with the same `--state` on one machine. The seed is handled as i
 A stream does not repeat what happened while nobody listened, so the bot takes no data from a stream. The stream `ledger` only
 says that there is something new, and what is new is read with `account_tx`, from the last ledger that was handled. That ledger
 is kept in a file in `xahau-examples` in the folder of the user for application data, or in `--state`. A reconnect, a restart and a dropped message are then one and the same case. The client
-reconnects by itself (`StopAfterMaxAttempts = false`) and the bot subscribes again in `OnConnected`.
+reconnects by itself (`StopAfterMaxAttempts = false`) and the bot subscribes again in `OnConnected`. When the client has stopped
+for good, for example because the address turns out to serve another network, the bot ends with exit code 1
+(`IXahauClient.HasStopped`).
 
 Before a payment is recorded the entry is looked for, so reading a ledger twice costs nothing. Without the file the bot starts
 at the validated ledger, or at `--from`. A node that no longer has the ledgers to catch up on stops the bot with a message,

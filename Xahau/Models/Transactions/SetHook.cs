@@ -18,7 +18,7 @@ namespace Xahau.Models.Transactions;
 /// <para>
 /// <b>A hook can lock the account.</b> One that refuses payments blocks them. When one runs on <c>SetHook</c> and refuses it,
 /// no <c>SetHook</c> that you sign can change or delete a hook again, see <see cref="Xahau.Hooks.HookMask.RunOn"/> for the
-/// exceptions. Check the code (<see cref="Xahau.Hooks.HookValidation.ValidateHookAsync"/>) and try it on the test
+/// exceptions. Check the code (<see cref="Xahau.Hooks.HookValidation.ValidateHook"/>) and try it on the test
 /// network first.
 /// </para>
 /// <para>

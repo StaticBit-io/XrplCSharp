@@ -1,3 +1,4 @@
+using System;
 using System.Text.Json.Serialization;
 
 using Xahau.Json.Converters;
@@ -31,6 +32,10 @@ public sealed class CheckEntry : XahauThreadedEntry
     /// <summary>When the check expires, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? Expiration { get; init; }
 
+    /// <summary><see cref="Expiration"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate => LedgerTime.Read(Expiration);
+
     /// <summary>A 256-bit reference of the sender, in hex.</summary>
     [JsonPropertyName("InvoiceID")]
     public string? InvoiceId { get; init; }
@@ -63,8 +68,16 @@ public sealed class EscrowEntry : XahauThreadedEntry
     /// <summary>After this time the escrow can be cancelled, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? CancelAfter { get; init; }
 
+    /// <summary><see cref="CancelAfter"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? CancelAfterDate => LedgerTime.Read(CancelAfter);
+
     /// <summary>After this time the escrow can be finished, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? FinishAfter { get; init; }
+
+    /// <summary><see cref="FinishAfter"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? FinishAfterDate => LedgerTime.Read(FinishAfter);
 
     /// <summary>A number of the sender for its own use.</summary>
     public uint? SourceTag { get; init; }
@@ -108,8 +121,16 @@ public sealed class PayChannelEntry : XahauThreadedEntry
     /// <summary>When the channel closes, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? Expiration { get; init; }
 
+    /// <summary><see cref="Expiration"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate => LedgerTime.Read(Expiration);
+
     /// <summary>The fixed end of the channel, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? CancelAfter { get; init; }
+
+    /// <summary><see cref="CancelAfter"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? CancelAfterDate => LedgerTime.Read(CancelAfter);
 
     /// <summary>A number of the sender for its own use.</summary>
     public uint? SourceTag { get; init; }

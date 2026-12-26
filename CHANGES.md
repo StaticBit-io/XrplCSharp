@@ -12,9 +12,11 @@ Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.
   * Not covered: payment channel claims and attestations of a bridge, which name no network of a transaction, `sign` and `sign_for` of the node, and what is written to the socket directly
 * `OnWarning` tells once per session (`foreignNetwork`) that binary answers of a node of Xahau are decoded wrongly
 * After an automatic reconnect the first transaction, or a `SubmitAndWait` that is still waiting, can send one more `server_info`; so can the first transaction after `client.connection.Connect()` without `client.Connect()`. None is sent if an answer has already told what the node is. It takes at most 5 seconds, and half of the timeout of the call
+* A transaction waits for a connection `ConnectionAcquisitionTimeout` once: a session lost between the question and the write does not start the time again
 * `XrplClient.networkID` follows the node after an automatic reconnect, with the first `Submit`
 * `SubmitAndWait` and `WaitForTransactionOutcome`: when the client reconnects to a node of Xahau while it waits, the outcome is a `TransactionOutcomeUnknownException` with the `ForeignNetworkException` inside. A "not found" of such a node used to count as proof that the transaction has expired. A "not found" counts only if the client was on one node before and after it
 * `Xrpl` depends on `Xrpl.Core`. The types that moved there keep their namespaces and are forwarded. Update an application through its package or its `.deps.json`: new DLLs beside an old manifest fail with `FileNotFoundException` for `Xrpl.Core`
+* `TimeoutException(string message, Exception? innerException)` (new)
 * The lowest `Xrpl` version that can stand next to `Xahau` or `Xrpl.Core` is 11.34.0. With an earlier one, code that uses a moved type does not compile (`CS0433`, or `CS0121` for an extension method)
 * `XrplWallet.Key` (new): the key of the wallet as a `LedgerKey`. `LedgerKey`, `KeyDerivation` and `DerivedKey` are new public types of `Xrpl.Core`. Reading `Key` makes a copy of the private key that lives until it is disposed, and throws `InvalidOperationException` on a wallet without one. A logger that enumerates properties reads it
 * `XrplSigningKey`: the remarks are corrected. For Ed25519, Chaos.NaCl leaves the SHA-512 of the seed and the nonce of a signature in arrays that it does not clear. The behaviour is not new
@@ -46,7 +48,8 @@ The first version of the client library of the Xahau network, for .NET 10 and .N
 * Transaction classes for the 33 types that the wallet signs, among them `Remit`, `Invoke`, `URIToken*`, `SetHook`, `ClaimReward`, `CronSet`, `SetRemarks` and `Import`, and `ManifestRelay` for `SetManifest`
 * Hooks: `HookOperation`, `HookMask`, `HookTriggers`, `HookNamespace`, `HookHashes`, `HookValidation`
 * `Import`: `XpopReader` and `ImportAnalysis`. XRP burned on the XRP Ledger is not credited
-* `XahauFaucet.FundAsync`: test XAH from the faucet of the test network
+* `XahauFaucet.Fund`: test XAH from the faucet of the test network
+* Times of the ledger can be written and read as `DateTimeOffset` too (`ExpirationDate`, `FinishAfterDate`, `CancelAfterDate`, `StartTimeDate`); `IXahauClient.HasStopped` tells that the client has stopped for good
 * Examples: `Xahau.Wallet`, `Xahau.Bot`, `Xahau.Explorer`
 * Tests and tools: `Tests/Xahau.Tests` with a standalone `xahaud` stand (CI job `integration-xahau`), `Tools/XahauProtocol`, `Tools/XahauVectors`, `Tools/XahauXpop`; the watches of `xahaud` in `protocol-watch`, `release-watch` and `definitions-watch`
 
