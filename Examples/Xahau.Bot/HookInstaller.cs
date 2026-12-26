@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -34,14 +33,16 @@ internal static class HookInstaller
             Console.WriteLine("Nothing was sent.");
             return 2;
         }
-        // Every type, so that nothing gets past the hook, but SetHook, so that it can be removed.
-        XahauTransactionType[] guarded = Enum.GetValues<XahauTransactionType>()
-            .Where(type => type is not (XahauTransactionType.Unknown or XahauTransactionType.SetHook))
-            .ToArray();
         SetHook setHook = new()
         {
             Account = wallet.Account,
-            Hooks = [HookOperation.Create(code, HookNamespace.Parse(Namespace), HookMask.RunOn(guarded))],
+            // Every type, those the network gets later too, so that nothing gets past the hook, but SetHook, so that it can
+            // be removed.
+            Hooks =
+            [
+                HookOperation.Create(
+                    code, HookNamespace.Parse(Namespace), HookMask.RunOnAllExcept(XahauTransactionType.SetHook)),
+            ],
         };
         try
         {
