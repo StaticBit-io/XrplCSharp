@@ -500,6 +500,8 @@ namespace Xahau.Tests
             client.Dispose();
 
             await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.ChangeServer("ws://localhost:2")));
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.ChangeServer("no address")));
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.ChangeServer("no address", Admin())));
         }
 
         [TestMethod]
@@ -994,10 +996,15 @@ namespace Xahau.Tests
         [DataRow(Seed)]
         [DataRow("http://user:hidden@host")]
         [DataRow("cannot reach http://user:hidden@host")]
+        [DataRow("[\\\"" + Seed + "\\\"]")]
+        [DataRow("{\\\"url\\\":\\\"{\\\\\\\"password\\\\\\\":\\\\\\\"hidden\\\\\\\"}\\\"}")]
+        [DataRow("{\\\"\\\\ud800\\\":\\\"hidden\\\"}")]
         public async Task TestUWordsOfTheNode_ShowNoSecret(string words)
         {
+            // As they stand in JSON; the reason of a close is no JSON.
+            string reason = JsonSerializer.Deserialize<string>($"\"{words}\"")!;
             using ScriptedNode node = Node(TestnetInfo, (session, request) => request.Command == "fee"
-                ? session.CloseAsync(1002, words)
+                ? session.CloseAsync(1002, reason)
                 : session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":\"success\",\"type\":\"response\",\"result\":{{}},"
                     + $"\"warning\":\"{words}\",\"warnings\":[{{\"id\":1,\"message\":\"{words}\"}}]}}"));
             using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
@@ -1033,6 +1040,29 @@ namespace Xahau.Tests
             }
         }
 
+        /// <summary>Whatever a node writes there, a close is a close: the client tells it and connects again.</summary>
+        [TestMethod]
+        [DataRow("{\"\\ud800\":1}")]
+        [DataRow("[\"\\ud800\"]")]
+        public async Task TestUCloseWithAnyReason_IsReportedAndTheClientReconnects(string reason)
+        {
+            using ScriptedNode node = Node(TestnetInfo);
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            Observed<string> closes = new();
+            client.OnDisconnect += (code, _) =>
+            {
+                closes.Add($"{code}");
+                return Task.CompletedTask;
+            };
+            await Within(client.Connect());
+
+            await (await node.SessionAsync(0)).CloseAsync(1001, reason);
+
+            Assert.AreEqual("1001", await closes.WaitAsync(_ => true));
+            await node.SessionAsync(1);
+            await Within(client.Request<JsonElement>("fee"));
+        }
+
         [TestMethod]
         [DataRow("not json at all", "not json at all")]
         [DataRow("{\"secret\":\"hidden\"", Secrets.Withheld)]
@@ -1042,6 +1072,12 @@ namespace Xahau.Tests
         [DataRow("{\"url\":\"http://host/x\",\"b\":{\"url\":7}}", "{\"url\":\"http://host/x\",\"b\":{\"url\":7}}")]
         [DataRow("cut http://a:b@host", Secrets.Withheld)]
         [DataRow(Seed, Secrets.Withheld)]
+        [DataRow("[\"" + Seed + "\"]", "[\"<masked>\"]")]
+        [DataRow("{\"m\":\"[\\\"" + Seed + "\\\"]\"}", "{\"m\":\"[\\\"<masked>\\\"]\"}")]
+        [DataRow("{\"url\":\"{\\\"password\\\":\\\"hidden\\\"}\"}", "{\"url\":\"{\\\"password\\\":\\\"<masked>\\\"}\"}")]
+        [DataRow("{\"url\":\" [\\\"" + Seed + "\\\"]\"}", "{\"url\":\" [\\\"<masked>\\\"]\"}")]
+        [DataRow("{\"url\":\"http://a:b@[::1]:5/{x}\"}", "{\"url\":\"http://<masked>@[::1]:5/{x}\"}")]
+        [DataRow("{\"\\ud800\":\"hidden\",\"b\":1}", "{\"\\ud800\":\"<masked>\",\"b\":1}")]
         [DataRow("{\"privateKey\":\"a\",\"private_key_hex\":\"a\"}", "{\"privateKey\":\"<masked>\",\"private_key_hex\":\"<masked>\"}")]
         [DataRow("{\"value\":\"{}\",\"a\":{\"value\":\"5\"}}", "{\"value\":\"<masked>\",\"a\":{\"value\":\"5\"}}")]
         [DataRow("{\"m\":\"bad: {\\\"secret\\\":\\\"hidden\\\"}\"}", "{\"m\":\"" + Secrets.Withheld + "\"}")]

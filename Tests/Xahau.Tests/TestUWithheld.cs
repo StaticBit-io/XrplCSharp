@@ -98,6 +98,19 @@ namespace Xahau.Tests
             Assert.AreNotEqual(pair.Condition, other.Condition);
         }
 
+        /// <summary>Everybody knows the empty one, so there is nothing to withhold and no other of its length.</summary>
+        [TestMethod]
+        public async Task TestUFeeOfAnEmptyPreimage_IsAskedForItself()
+        {
+            JsonObject given = JsonNode.Parse($"{{{WalletTransactions.Fields["EscrowFinish"]}}}")!.AsObject();
+
+            JsonObject priced = await PricedAsync(
+                "EscrowFinish", $"\"Condition\":\"{given["Condition"]}\",\"Fulfillment\":\"{given["Fulfillment"]}\"");
+
+            Assert.AreEqual("A0028000", priced["Fulfillment"]!.GetValue<string>());
+            Assert.AreEqual(given["Condition"]!.GetValue<string>(), priced["Condition"]!.GetValue<string>());
+        }
+
         /// <summary>The node reads a length that is written longer than needed, and charges the byte.</summary>
         [TestMethod]
         public async Task TestUFulfillmentWithALongerHeader_KeepsItsLength()

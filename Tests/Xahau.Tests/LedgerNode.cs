@@ -157,7 +157,7 @@ namespace Xahau.Tests
             => session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"{error}\",{members}}}");
 
         internal Task AnswerSubmitAsync(NodeSession session, NodeRequest request, string? hash = null) => session.AnswerAsync(
-            request, $$$"""{"engine_result":"{{{EngineResult}}}","tx_json":{"TransactionType":"Payment","hash":"{{{hash ?? Hash}}}"}}""");
+            request, $$$"""{"engine_result":"{{{EngineResult}}}","validated_ledger_index":{{{Validated}}},"tx_json":{"TransactionType":"Payment","hash":"{{{hash ?? Hash}}}"}}""");
 
         private async Task AnswerAsync(NodeSession session, NodeRequest request)
         {
