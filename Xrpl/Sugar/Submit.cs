@@ -44,6 +44,10 @@ public static class SubmitSugar
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <param name="wallet">A wallet to sign a transaction. It must be provided when submitting an unsigned transaction.</param>
     /// <returns>A promise that contains SubmitResponse</returns>
+    /// <remarks>
+    /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
+    /// already. Look it up by its hash before you send another one, or use <see cref="SubmitRequestAndWait"/>.
+    /// </remarks>
     public static async Task<Submit> Submit(
         this IXrplClient client,
         Dictionary<string, object> transaction,
@@ -131,8 +135,9 @@ public static class SubmitSugar
     /// Outcomes, and what each means for submitting again:
     /// <list type="bullet">
     /// <item><description>a <see cref="TransactionSummary"/>: validated with <c>tesSUCCESS</c>;</description></item>
-    /// <item><description><see cref="TransactionFailedException"/>: final failure, applied with a <c>tec</c>
-    /// (<see cref="TransactionFailedException.ReachedLedger"/>) or refused by the node;</description></item>
+    /// <item><description><see cref="TransactionFailedException"/>: applied with a <c>tec</c>
+    /// (<see cref="TransactionFailedException.ReachedLedger"/>), which is final, or refused by the node. A refusal with a
+    /// <c>tem</c> is reported at once, and without <paramref name="failHard"/> it is not proven final, see below;</description></item>
     /// <item><description><see cref="TransactionExpiredException"/>: never applied, a replacement is safe;</description></item>
     /// <item><description><see cref="TransactionOutcomeUnknownException"/>: possibly applied, find out with
     /// <see cref="WaitForTransactionOutcome"/> before sending a replacement. Any failure of the submit
@@ -147,6 +152,14 @@ public static class SubmitSugar
     /// Once the submit request is sent it is a <see cref="TransactionWaitCanceledException"/>, whose
     /// <c>Hash</c>, <c>LastLedgerSequence</c> and <c>MinLedger</c> resume the wait with
     /// <see cref="WaitForTransactionOutcome"/>.
+    /// <para>
+    /// <b>A <c>tem</c> without <paramref name="failHard"/></b>: rippled up to 3.4.1 keeps the transaction and tries it again in
+    /// later ledgers, and any version passes it on while the node is not in full mode. Where the ledger decides about the
+    /// code (<c>temDISABLED</c>, <c>temBAD_PATH</c>), it can still be applied. Before you send a replacement, call
+    /// <see cref="WaitForTransactionOutcome"/> with the hash of the exception, the <c>LastLedgerSequence</c> of the transaction
+    /// and a ledger that was validated before the submission; <see cref="TransactionExpiredException"/> is the proof. Or submit
+    /// with <paramref name="failHard"/>: then the node neither keeps it nor passes it on.
+    /// </para>
     /// <para>
     /// With <paramref name="failHard"/> a refusal is reported at once and is about <b>this</b> submission only. If the same signed
     /// transaction was submitted before without it, a copy can still be held by a node and be applied: find out with
@@ -442,6 +455,10 @@ public static class SubmitSugar
     /// <param name="signedTransaction">signed Transaction</param>
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <returns></returns>
+    /// <remarks>
+    /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
+    /// already. Look it up by its hash before you send another one, or use <see cref="SubmitRequestAndWait"/>.
+    /// </remarks>
     /// <exception cref="ForeignNetworkException">The transaction or the node belongs to Xahau. Nothing was sent.</exception>
     public static async Task<Submit> SubmitRequest(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
     {
@@ -724,8 +741,10 @@ public static class SubmitSugar
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The provisional result of the submission is final only for a <c>tem</c>, which no ledger
-    /// accepts. Without <paramref name="failHard"/> rippled holds a locally submitted transaction
+    /// The provisional result of the submission is taken as final only for a <c>tem</c>. That is not proven: up to 3.4.1
+    /// rippled keeps such a transaction too and tries it again, and a node that is not in full mode relays it, so
+    /// where the ledger decides about the code it can still be applied. Under <paramref name="failHard"/> neither happens.
+    /// Without <paramref name="failHard"/> rippled holds a locally submitted transaction
     /// whatever its <c>ter</c>, <c>tef</c> or <c>tel</c>, retries it in later ledgers until its
     /// <c>LastLedgerSequence</c>, and relays it when it is not in full mode; a <c>tec</c> was
     /// applied to the open ledger. All of those are waited for. Under <paramref name="failHard"/>

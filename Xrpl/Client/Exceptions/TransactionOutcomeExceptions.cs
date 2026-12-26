@@ -15,10 +15,10 @@ namespace Xrpl.Client.Exceptions
     /// </para>
     /// <para>
     /// <see cref="SearchedAll"/> tells how that was established. <c>true</c>: the lookup itself
-    /// answered <c>searched_all</c>. <c>false</c>: rippled gives <c>searched_all</c> only for ranges
-    /// where every ledger holds a transaction, which a quiet network does not have, so each ledger
-    /// of the range was read validated and none of them lists the transaction. Either is
-    /// conclusive.
+    /// answered <c>searched_all</c>, twice in a row on one connection. <c>false</c>: rippled gives
+    /// <c>searched_all</c> only for ranges where every ledger holds a transaction, which a quiet network
+    /// does not have, so each ledger of the range was read validated. None of them lists the transaction,
+    /// and <c>transaction_entry</c> finds it in none of them. Either is conclusive.
     /// </para>
     /// <para>
     /// Not a <see cref="ValidationException"/>: that one says the transaction was refused before it
@@ -43,7 +43,7 @@ namespace Xrpl.Client.Exceptions
         public string PreliminaryResult { get; }
 
         /// <summary>
-        /// Whether the expiry was proven by the lookup's own <c>searched_all</c>, rather than by
+        /// Whether the expiry was proven by the lookup's own <c>searched_all</c>, given twice, rather than by
         /// reading each ledger of the range.
         /// </summary>
         public bool SearchedAll { get; }

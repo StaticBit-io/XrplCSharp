@@ -162,6 +162,24 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <see cref="TransportOptions.StopAfterMaxAttempts"/> is set, as it is by default;
     /// <see cref="OnConnectionStatus"/> then says <see cref="ConnectionStopReason.ReconnectExhausted"/>.
     /// </summary>
+    /// <remarks>
+    /// <b>A handler that calls <c>ChangeServer</c> or <c>Connect</c> has to pause before it, and to limit its attempts.</b> The
+    /// client dials at once, and when that fails it calls the handler again, inside the call that the first one still waits
+    /// for. Its own pause and <see cref="TransportOptions.MaxReconnectAttempts"/> are for the attempts it makes by itself. So without
+    /// a network, a handler without a pause dials without end, and its calls pile up in memory.
+    /// <code>
+    /// int failures = 0;
+    /// client.OnConnected += () => { failures = 0; return Task.CompletedTask; };
+    /// client.OnDisconnect += async (code, reason) =>
+    /// {
+    ///     // The event also comes when the application disconnects. After five failures the client goes on by itself.
+    ///     if (stopping || ++failures > 5)
+    ///         return;
+    ///     await Task.Delay(TimeSpan.FromSeconds(1 &lt;&lt; failures));
+    ///     await client.ChangeServer(servers[failures % servers.Length]);
+    /// };
+    /// </code>
+    /// </remarks>
     event OnDisconnect? OnDisconnect;
 
     /// <summary>

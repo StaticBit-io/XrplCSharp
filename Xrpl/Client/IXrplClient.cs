@@ -137,6 +137,24 @@ namespace Xrpl.Client
         /// the reconnect; it is reported through <see cref="OnError"/> as <c>disconnectHandlerError</c>.
         /// With several handlers attached, only the task of the last one is observed.
         /// </summary>
+        /// <remarks>
+        /// <b>A handler that calls <c>ChangeServer</c> or <c>Connect</c> has to pause before it, and to limit its attempts.</b> The
+        /// client dials at once, and when that fails it calls the handler again, inside the call that the first one still waits
+        /// for. Its own pause and <see cref="Xrpl.Core.TransportOptions.MaxReconnectAttempts"/> are for the attempts it makes by itself. So without
+        /// a network, a handler without a pause dials without end, and its calls pile up in memory.
+        /// <code>
+        /// int failures = 0;
+        /// client.OnConnected += () => { failures = 0; return Task.CompletedTask; };
+        /// client.OnDisconnect += async (code, reason) =>
+        /// {
+        ///     // The event also comes when the application disconnects. After five failures the client goes on by itself.
+        ///     if (stopping || ++failures > 5)
+        ///         return;
+        ///     await Task.Delay(TimeSpan.FromSeconds(1 &lt;&lt; failures));
+        ///     await client.ChangeServer(servers[failures % servers.Length]);
+        /// };
+        /// </code>
+        /// </remarks>
         event OnDisconnect OnDisconnect;
 
         /// <summary>
@@ -468,6 +486,10 @@ namespace Xrpl.Client
         /// <param name="autoFill">use autofill for tx</param>
         /// <param name="failHard">yse fail hard</param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
+        /// <remarks>
+        /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
+        /// already.
+        /// </remarks>
         Task<Submit> Submit(Dictionary<string, object> tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// Submits a transaction to the XRP Ledger for processing.
@@ -480,6 +502,10 @@ namespace Xrpl.Client
         /// <param name="autoFill">use autofill for tx</param>
         /// <param name="failHard">yse fail hard</param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
+        /// <remarks>
+        /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
+        /// already.
+        /// </remarks>
         Task<Submit> Submit(ITransactionRequest tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// The tx method retrieves information on a single transaction, by its identifying hash, using

@@ -704,6 +704,9 @@ session. The announcement, the start of the timer and both kinds of ping check s
   It reports a loss. A handler that awaits a new subscription there waits for the connection that waits for the handler.
   Subscriptions are restored from `OnConnected`, which from 3.5 comes after admission.
 - An operation that another thread starts meanwhile does not wait for these handlers.
+  The handler of a failed handshake can therefore overlap with `OnConnected` of the connection that such an operation opens.
+- A handler of a failed handshake that calls `ChangeServer` or `Connect` dials again without a pause and outside
+  `MaxReconnectAttempts`. The handler has to pause and to limit its attempts (documented on the event of both clients).
 
 Task 5.7 needs the identity of the node for `submit` only. `Connection` can start reading it in `CoreAdmitSessionAsync`, return
 `Accepted` at once and send the `submit` with `CoreSendAsync(sessionId, create)`. That reading does not use the token of the step,

@@ -16,6 +16,12 @@ namespace Xrpl.Client.Exceptions
     /// until the first transaction whose message contains the substring somewhere else.
     /// </para>
     /// <para>
+    /// A <c>tem</c> for a transaction that was submitted without <c>fail_hard</c> is what the node says now and no proof
+    /// that it is never applied: rippled up to 3.4.1 tries it again in later ledgers, and a node that is not in full mode
+    /// passes it on. Before you send a replacement, call <c>WaitForTransactionOutcome</c> with <see cref="Hash"/>: it ends in a
+    /// <see cref="TransactionExpiredException"/> when the transaction can no longer be applied.
+    /// </para>
+    /// <para>
     /// This derives from <see cref="RippleException"/> and keeps the message it always had, so a
     /// <c>catch (RippleException)</c> and anything matching on the text carry on unchanged. What is
     /// new is beside the message rather than inside it.

@@ -332,7 +332,8 @@ namespace Xrpl.Client
         /// <summary><see cref="SendMessageAsync(byte[])"/> for a message that can become pointless while it waits.</summary>
         /// <param name="message">The data to send</param>
         /// <param name="isOver">
-        /// Asked once, when it is the turn of this message: whether nobody wants it any more. Then it is not written.
+        /// Asked once, when it is the turn of this message: whether nobody wants it any more. Then it is not written. A message
+        /// that is given up later is written all the same, so its caller's cancellation can mean "already written".
         /// </param>
         /// <exception cref="InvalidOperationException">The socket is not open, or the message is over.</exception>
         internal async Task SendMessageAsync(byte[] message, Func<bool>? isOver)
