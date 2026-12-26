@@ -432,7 +432,8 @@ namespace Xahau.Tests
         {
             TransportOptions options = new()
             {
-                StopAfterMaxAttempts = false, ConnectionAcquisitionTimeout = TimeSpan.FromMilliseconds(200),
+                StopAfterMaxAttempts = false,
+                ConnectionAttemptTimeout = TimeSpan.FromSeconds(2), ConnectionAcquisitionTimeout = TimeSpan.FromSeconds(2),
             };
             await using LedgerNode node = new(XahauNetwork.Testnet, options);
             (string seed, _) = NewAccount();
@@ -467,8 +468,8 @@ namespace Xahau.Tests
             while (node.Client.IsConnected())
                 await Task.Delay(10);
             Task run = program.RunAsync(stop.Token);
-            // Several times as long as a request waits for the connection.
-            await Task.Delay(TimeSpan.FromSeconds(1));
+            // More than twice as long as a request waits for the connection.
+            await Task.Delay(TimeSpan.FromSeconds(5));
             Assert.IsFalse(run.IsCompleted, run.Exception?.ToString());
             node.Away = false;
 

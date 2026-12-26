@@ -56,7 +56,8 @@ namespace Xahau.Tests
         {
             TransportOptions options = new()
             {
-                StopAfterMaxAttempts = false, ConnectionAcquisitionTimeout = TimeSpan.FromMilliseconds(200),
+                StopAfterMaxAttempts = false,
+                ConnectionAttemptTimeout = TimeSpan.FromSeconds(2), ConnectionAcquisitionTimeout = TimeSpan.FromSeconds(2),
             };
             await using LedgerNode node = new(XahauNetwork.Testnet, options);
             node.Away = true;
