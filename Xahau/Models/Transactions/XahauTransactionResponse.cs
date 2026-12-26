@@ -33,7 +33,6 @@ namespace Xahau.Models.Transactions;
 [JsonConverter(typeof(TransactionConverter))]
 public abstract class XahauTransactionResponse
 {
-    /// <summary>The time from which ledger time counts seconds, 2000-01-01T00:00:00Z.</summary>
     // The library has to know every class to be able to read it.
     private protected XahauTransactionResponse()
     {

@@ -172,7 +172,9 @@ public sealed class CronEntry : XahauThreadedEntry
     /// <summary>The next run, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? StartTime { get; init; }
 
-    /// <summary><see cref="StartTime"/> as a time in UTC.</summary>
+    /// <summary>
+    /// <see cref="StartTime"/> as a time in UTC. The number 0, which means as soon as possible, reads as 2000-01-01T00:00:00Z.
+    /// </summary>
     [JsonIgnore]
     public DateTimeOffset? StartTimeDate => LedgerTime.Read(StartTime);
 

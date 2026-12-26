@@ -115,6 +115,7 @@ namespace Xahau.Tests
             Exception[] passing =
             [
                 new NotConnectedException(),
+                new Xrpl.Client.Exceptions.TimeoutException("no answer"),
                 new RequestRefusedException("refused at once"),
                 new DisconnectedException("lost"),
                 new OperationCanceledException(),

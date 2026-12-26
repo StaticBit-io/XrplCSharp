@@ -10,6 +10,8 @@ using Xahau.Models.Common;
 using Xahau.Protocol;
 using Xahau.Utils;
 
+using Xrpl.Utils;
+
 namespace Xahau.Wallet;
 
 /// <summary>The rules of each type of transaction, after the <c>preflight</c> of its transactor.</summary>
@@ -31,7 +33,7 @@ internal static class TypeRules
     private static ReadOnlySpan<byte> WasmMagic => [0x00, 0x61, 0x73, 0x6D];
 
     /// <summary><c>epoch_offset</c>: the year 2000 in seconds of Unix.</summary>
-    private const uint LedgerEpoch = 946_684_800;
+    private const uint LedgerEpoch = (uint)DateTimeUtils.RippleEpochUnixSeconds;
 
     private const uint QualityOne = 1_000_000_000;
 

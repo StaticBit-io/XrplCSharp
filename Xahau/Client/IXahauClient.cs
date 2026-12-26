@@ -79,13 +79,22 @@ namespace Xahau.Client;
 public interface IXahauClient : IDisposable, IAsyncDisposable
 {
     /// <summary>
-    /// Whether an exception says that the client has stopped for good: no later request succeeds unless somebody calls
-    /// <see cref="Connect"/> again, and after <c>Dispose</c> none at all. That is so when it has given up reconnecting, was
-    /// disconnected, was never connected, has refused the node, or is disposed. With <c>false</c> a later attempt can succeed.
+    /// Whether an exception says that the client has stopped for good: no later request succeeds unless somebody brings it back.
+    /// That is so when it has given up reconnecting, was disconnected, was never connected, has refused the node, was closed
+    /// with a code after which it does not reconnect, gave up because the handler of <see cref="OnConnected"/> kept failing, or
+    /// is disposed. With <c>false</c> a later attempt can succeed.
     /// </summary>
     /// <remarks>
-    /// Ask it about what <see cref="Request{T}(XahauRequest, CancellationToken)"/> and <see cref="Connect"/> throw, and about the
-    /// <see cref="Exception.InnerException"/> of a <see cref="XahauOutcomeUnknownException"/>.
+    /// <para>
+    /// <see cref="Connect"/> or <see cref="ChangeServer(string, CancellationToken)"/> brings it back, after a
+    /// <see cref="NetworkMismatchException"/> only <see cref="ChangeServer(string, CancellationToken)"/>, and after
+    /// <c>Dispose</c> nothing.
+    /// </para>
+    /// <para>
+    /// Ask only after <see cref="Connect"/> or <see cref="ChangeServer(string, CancellationToken)"/> has returned, about what
+    /// <see cref="Request{T}(XahauRequest, CancellationToken)"/> throws, and about the <see cref="Exception.InnerException"/> of
+    /// a <see cref="XahauOutcomeUnknownException"/>.
+    /// </para>
     /// </remarks>
     /// <param name="error">The exception.</param>
     static bool HasStopped(Exception error)
@@ -243,6 +252,9 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
 
     /// <summary>Connects, and returns when the node has proved to be one of <see cref="Network"/>.</summary>
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
+    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">
+    /// No connection within <see cref="TransportOptions.ConnectionAcquisitionTimeout"/>.
+    /// </exception>
     /// <exception cref="NetworkMismatchException">The node serves another network.</exception>
     /// <exception cref="NotConnectedException">The client gave up, or was disconnected meanwhile.</exception>
     Task Connect(CancellationToken cancellationToken = default);
@@ -262,6 +274,9 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <param name="server">Its address, <c>ws://</c> or <c>wss://</c>.</param>
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
     /// <exception cref="ArgumentException"><paramref name="server"/> is not such an address.</exception>
+    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">
+    /// No connection within <see cref="TransportOptions.ConnectionAcquisitionTimeout"/>.
+    /// </exception>
     /// <exception cref="NetworkMismatchException">The node serves another network. The client does not go back.</exception>
     /// <exception cref="NotConnectedException">The client gave up, or was disconnected meanwhile.</exception>
     Task ChangeServer(string server, CancellationToken cancellationToken = default);
@@ -272,6 +287,9 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
     /// <exception cref="ArgumentException">
     /// <paramref name="server"/> is not such an address, or <paramref name="options"/> has an unusable value.
+    /// </exception>
+    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">
+    /// No connection within <see cref="TransportOptions.ConnectionAcquisitionTimeout"/>.
     /// </exception>
     /// <exception cref="NetworkMismatchException">The node serves another network. The client does not go back.</exception>
     /// <exception cref="NotConnectedException">The client gave up, or was disconnected meanwhile.</exception>
@@ -326,7 +344,11 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <exception cref="NetworkMismatchException">The node serves another network. Nothing was sent.</exception>
     /// <exception cref="NotConnectedException">There is no connection, and the client is not making one.</exception>
     /// <exception cref="DisconnectedException">The connection ended before the answer came.</exception>
-    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">No answer within <see cref="TransportOptions.RequestTimeout"/>.</exception>
+    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">
+    /// No answer within <see cref="TransportOptions.RequestTimeout"/>; or no connection within
+    /// <see cref="TransportOptions.ConnectionAcquisitionTimeout"/>, and then nothing was sent. It is the type of the library for
+    /// both, not <see cref="System.TimeoutException"/>.
+    /// </exception>
     /// <exception cref="UnreadableResultException">
     /// The request was carried out, and its result is not a <typeparamref name="T"/>.
     /// </exception>

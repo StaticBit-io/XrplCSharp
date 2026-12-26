@@ -304,7 +304,8 @@ internal sealed class Bot
                 {
                     throw new InvalidOperationException(
                         $"The client has stopped for good, and the outcome of {pending.Hash} is unknown: it may still be applied. "
-                        + cause.Message,
+                        + "The next start looks at the state first, and sends again, for a second fee, if the entry is not there "
+                        + $"yet. {cause.Message}",
                         unknown);
                 }
                 if (stop.IsCancellationRequested)

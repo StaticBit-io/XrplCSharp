@@ -309,14 +309,39 @@ public sealed class XahauClient : IXahauClient
         // Disposed between the look above and the start: that disconnect came too early to stop this.
         if (IsDisposed)
             await _connection.Disconnect().ConfigureAwait(false);
-        await opening.ConfigureAwait(false);
+        try
+        {
+            await opening.ConfigureAwait(false);
+        }
+        catch (System.TimeoutException error)
+        {
+            throw OfTheLibrary(error);
+        }
     }
 
     private async Task<XahauResponse<T>> SendAsync<T>(JsonObject request, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-        (string command, XahauAnswer answer) = await _connection.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        string command;
+        XahauAnswer answer;
+        try
+        {
+            (command, answer) = await _connection.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (System.TimeoutException error)
+        {
+            throw OfTheLibrary(error);
+        }
         return answer.Read<T>(command);
+    }
+
+    // The transport ends a wait for the connection with the TimeoutException of System, and every other wait with that of the
+    // library: a caller gets one type. Its constructor takes no inner exception, so the original goes with the data.
+    private static Xrpl.Client.Exceptions.TimeoutException OfTheLibrary(System.TimeoutException error)
+    {
+        Xrpl.Client.Exceptions.TimeoutException timeout = new(error.Message);
+        timeout.Data[nameof(System.TimeoutException)] = error;
+        return timeout;
     }
 
     private Task RaiseErrorAsync(string error, string errorMessage, string message, object data)
