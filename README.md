@@ -225,8 +225,10 @@ dotnet add package Xahau
 ```
 
 It targets .NET 10 and .NET 11. The reference is in the [API documentation](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Client.html),
-and complete programs are in [`Examples`](Examples): a [wallet](Examples/Xahau.Wallet), a [bot](Examples/Xahau.Bot) and an
-[explorer](Examples/Xahau.Explorer).
+and complete programs are in [`Examples`](https://github.com/StaticBit-io/XrplCSharp/tree/release/Examples): a
+[wallet](https://github.com/StaticBit-io/XrplCSharp/tree/release/Examples/Xahau.Wallet), a
+[bot](https://github.com/StaticBit-io/XrplCSharp/tree/release/Examples/Xahau.Bot) and an
+[explorer](https://github.com/StaticBit-io/XrplCSharp/tree/release/Examples/Xahau.Explorer).
 
 ### Connect and read
 
@@ -249,8 +251,12 @@ if (info.Result.AccountData!.Balance!.TryGetXah(out decimal xah))
 
 ### Send a first payment on the test network
 
-The program reads the seed from the environment variable `XAHAU_SEED` and the destination from the command line. The account
-needs test XAH: use the faucet page at <https://xahau-test.net>, or `client.FundAsync(address)`.
+The program reads the seed from the environment variable `XAHAU_SEED` and the destination from the command line.
+
+For a key of your own on the test network, make a seed with `XrplKeypairs.GenerateSeed()` (namespace `Xrpl.Keypairs`), keep it
+where you keep secrets and give it to the program in `XAHAU_SEED`. Do not write it into the code or a log. Its address is
+`LedgerKey.FromSeed(seed).DerivedAddress`. The account needs test XAH: ask for it with `client.FundAsync(address)`, or use
+the faucet page at <https://xahau-test.net>.
 
 A node's first answer to a submission is preliminary. `SubmitAndWait` waits for the outcome, and says so when it cannot
 learn it. A program can die while it waits, so it stores a record **before** anything is sent, and never sends again while an outcome is unknown.
@@ -300,8 +306,14 @@ try
 catch (XahauSubmittedException error)
 {
     Console.WriteLine(error.Message);
-    // Unknown is not failed: the payment may still be applied. Keep the record and do not pay again.
-    if (error is not XahauOutcomeUnknownException)
+    if (error is XahauOutcomeUnknownException unknown)
+    {
+        // Unknown is not failed: it may still be applied. Store what the wait has learned, and do not pay again.
+        File.WriteAllText(record + ".new", JsonSerializer.Serialize(unknown.Pending));
+        File.Move(record + ".new", record, overwrite: true);
+    }
+    // A used Sequence can mean that a replacement has paid: the record stays until a person has looked.
+    else if (error is not XahauTransactionExpiredException { SequenceWasUsed: true })
         File.Delete(record);
     return;
 }
@@ -318,6 +330,9 @@ Console.WriteLine($"{outcome.Outcome}: {outcome.Transaction.Result} in ledger {o
 File.Delete(record);
 ```
 
+The record is a file in the current folder. Start the program from the same folder each time, or give a full path: otherwise
+the open payment is not found, and it can be made again.
+
 [`XahauSubmittedException`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Client.XahauSubmittedException.html)
 covers the three endings after which something may have reached the network: failed, expired and unknown. For an expired
 transaction, look at
@@ -329,9 +344,15 @@ XahauPendingTransaction pending = JsonSerializer.Deserialize<XahauPendingTransac
 XahauTransactionOutcome later = await client.WaitForOutcome(pending);
 ```
 
-`WaitForOutcome` submits nothing and ends with the same exceptions. For the main network use
-`XahauNetwork.Mainnet` and a node of it, such as `wss://xahau.network`. The
-[wallet example](Examples/Xahau.Wallet) also handles a damaged record and two processes at once.
+`WaitForOutcome` submits nothing and ends with the same exceptions. Delete the record when it returns, on
+`XahauTransactionFailedException`, and on `XahauTransactionExpiredException` whose `SequenceWasUsed` is `false`. After another
+unknown outcome store its `Pending` in the record and ask again later. When `SequenceWasUsed` is `true`, or the record cannot
+be read, look at the transactions of the account first, and delete the record only when you know what became of the payment.
+An unreadable record does not show that nothing was sent.
+
+For the main network use `XahauNetwork.Mainnet` and a node of it, such as `wss://xahau.network`. The
+[wallet example](https://github.com/StaticBit-io/XrplCSharp/tree/release/Examples/Xahau.Wallet) also handles a damaged record
+and two processes at once.
 
 ### What is supported
 
@@ -369,8 +390,9 @@ XahauTransactionOutcome later = await client.WaitForOutcome(pending);
 
 ### What is not supported
 
-- **Quoting and path finding in the library.** The engine of `Xrpl` follows the rules of `rippled`, not of `xahaud`; it is
-  the next feature. Until then, ask a node with `book_offers` or `ripple_path_find`.
+- **Quoting and path finding in the library.** The engine of `Xrpl` follows the rules of `rippled`, not of `xahaud`. Ask a
+  node with `book_offers` or `ripple_path_find`.
+- **`url` subscriptions and `account_history_tx_stream`** have no model.
 - **Admin methods and the `catalogue_*` methods.** They need an administrator of the node.
 - **Trimming and native AOT.** The library uses reflection to read its tables and to write its classes.
 - **Making an XPOP**, the proof that an `Import` carries, and burning XRP for it.

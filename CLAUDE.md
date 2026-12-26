@@ -160,10 +160,11 @@ Xrpl.BinaryCodec -> Xrpl.AddressCodec
 - **Money paths**: every exception of a submitting method that is not a `XahauSubmittedException` says that nothing was
   submitted, and "failed" and "expired" need a proof. Change `Submit.cs`, `OutcomeWait.cs` and `Autofill.cs` with that in mind.
 - No `InternalsVisibleTo` from `Xrpl.Core` to `Xrpl` or `Xahau`: what they use of it is public API.
-- **`Tests/Xahau.Tests/coverage.json`** lists every enabled or retired amendment with its operations, one test that succeeds
-  and one that the node refuses; `partial` says what is not proven. `TestUProtocol` checks the list and that the named tests exist.
+- **`Tests/Xahau.Tests/coverage.json`**: every enabled amendment has an entry, with its operations, a test that succeeds and
+  one that is refused; `partial` says what is not proven. CI checks that the named tests ran.
 - **Moving the pin**: the `xahau` job of `release-watch.yml` does it and opens a pull request
-  (`gh workflow run release-watch.yml --ref <branch> -f target=xahau`). By hand:
+  into `XAHAU_BASE_BRANCH` of that workflow (`feat/xahau` until it is merged, `dev` from then on; start it with
+  `gh workflow run release-watch.yml --ref <branch> -f target=xahau`). By hand:
   `bash .ci-config/xahau-release-watch.sh bump <release>` (needs `gh`, Docker, `dotnet`, `python3`, `curl`; leaves the stand
   up). It moves `Dockerfile.xahaud`, `Xahau/Protocol` and `xahau-genesis.json` together. The pull request names the
   watched sources of the node that differ between the two releases: read those against the rules.
@@ -223,7 +224,7 @@ docker compose -f .ci-config/docker-compose.xahau.yml down
 The stand is a standalone `xahaud` with network id 21337, JSON-RPC on 5105 and WebSocket on 6106, so it runs next to the XRPL
 stands. It starts from `xahau-genesis.json`, not from nothing: a new chain with this id disables its only funded account. It has
 no reward or governance hooks. In CI the job `integration-xahau` runs it, apart from the three shards, and
-`check-xahau-tests.py` compares the run with `.ci-config/xahau-expected-tests.txt`: exactly `ran <n>` tests (197 now), and
+`check-xahau-tests.py` compares the run with `.ci-config/xahau-expected-tests.txt`: exactly `ran <n>` tests, and
 only the listed ones skipped. A new test raises the number.
 
 ### Integration Tests for Unreleased Amendments (nightly stand)

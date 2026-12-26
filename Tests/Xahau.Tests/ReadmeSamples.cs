@@ -67,8 +67,14 @@ namespace Xahau.Tests
             catch (XahauSubmittedException error)
             {
                 Console.WriteLine(error.Message);
-                // Unknown is not failed: the payment may still be applied. Keep the record and do not pay again.
-                if (error is not XahauOutcomeUnknownException)
+                if (error is XahauOutcomeUnknownException unknown)
+                {
+                    // Unknown is not failed: it may still be applied. Store what the wait has learned, and do not pay again.
+                    File.WriteAllText(record + ".new", JsonSerializer.Serialize(unknown.Pending));
+                    File.Move(record + ".new", record, overwrite: true);
+                }
+                // A used Sequence can mean that a replacement has paid: the record stays until a person has looked.
+                else if (error is not XahauTransactionExpiredException { SequenceWasUsed: true })
                     File.Delete(record);
                 return;
             }
