@@ -71,6 +71,32 @@ public sealed class PreimageCondition
     public override string ToString() => Condition;
 
     /// <summary>
+    /// A pair that fits together like the given one and has its form and its lengths, for other bytes: random ones, so that nothing
+    /// about the given ones can be told from them. A fulfillment without any bytes, which the node takes, gives itself: everybody
+    /// knows it, so there is nothing to hide, and there is no other of its length.
+    /// </summary>
+    /// <exception cref="ArgumentException">One of the two is nothing that the node can read.</exception>
+    internal static (string Condition, string Fulfillment) StandIn(ReadOnlySpan<byte> condition, ReadOnlySpan<byte> fulfillment)
+    {
+        if (!TryReadCondition(condition, out _, out ReadOnlySpan<byte> fingerprint)
+            || !TryReadFulfillment(fulfillment, out ReadOnlySpan<byte> preimage))
+        {
+            throw new ArgumentException("It is no condition with its fulfillment.");
+        }
+
+        // What stands around the two is kept: the node takes a length that is written longer than needed.
+        condition.Overlaps(fingerprint, out int hashAt);
+        byte[] open = condition.ToArray();
+        byte[] other = fulfillment.ToArray();
+        Span<byte> bytes = other.AsSpan(other.Length - preimage.Length);
+        // Of a single byte the same can come more than once.
+        while (preimage.Length > 0 && bytes.SequenceEqual(preimage))
+            RandomNumberGenerator.Fill(bytes);
+        SHA256.HashData(bytes, open.AsSpan(hashAt, HashBytes));
+        return (Convert.ToHexString(open), Convert.ToHexString(other));
+    }
+
+    /// <summary>
     /// Reads a condition as <c>Condition::deserialize</c> does (<c>Condition.cpp</c>): what it refuses, the node refuses.
     /// </summary>
     internal static bool TryReadCondition(ReadOnlySpan<byte> data, out int cost, out ReadOnlySpan<byte> fingerprint)

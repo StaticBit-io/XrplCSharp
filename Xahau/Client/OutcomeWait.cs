@@ -17,7 +17,7 @@ namespace Xahau.Client;
 /// <summary>Finds out what became of a submitted transaction. It only reads.</summary>
 /// <remarks>
 /// <para>
-/// <b>Applied</b> is what <c>tx</c> says, for this hash, from a validated ledger with an index.
+/// <b>Applied</b> is what <c>tx</c> says, for this hash, from a validated ledger with an index that can hold the transaction.
 /// </para>
 /// <para>
 /// <b>Not applied</b> needs a proof, and "not found" is none: the node that was given the transaction keeps it in a cache and
@@ -229,8 +229,17 @@ internal sealed class OutcomeWait
 
         if (!IsSame(found.Hash, _pending.Hash))
             throw new XrplException("The node answered 'tx' with another transaction than the one that was asked for.");
-        if (found.IsFromValidatedLedger())
+        // By the signed bytes and not by what the answer says about them.
+        bool canBeThere = found.LedgerIndex is not 0 && !(found.LedgerIndex > _pending.LastLedgerSequence);
+        if (canBeThere && found.IsFromValidatedLedger())
             return found;
+        if (!canBeThere)
+        {
+            // No ledger 0 has anything, and none after the last one has this. Such an answer proves no outcome, but whoever gives
+            // it knows the transaction, so nobody is told either that it was never applied.
+            Saw(index: null, isApplied: false);
+            return null;
+        }
 
         // In version 2 of the API the node gives the index with a validated ledger only (populateJsonResponse, Tx.cpp). One of
         // the two alone is not enough for an outcome, and too much for "not applied". The copy in the cache has neither.
@@ -244,6 +253,7 @@ internal sealed class OutcomeWait
     {
         (uint validated, _) = await ValidatedLedgerAsync(_client, _cancellationToken).ConfigureAwait(false);
         _newest = Math.Max(_newest, validated);
+        SubmittedTransactions.Of(_client).Validated(validated);
         while (!_wasSeen && _next <= _end && _next <= validated)
         {
             XahauLedgerHeader? ledger = await LedgerAsync((uint)_next).ConfigureAwait(false);
@@ -297,7 +307,7 @@ internal sealed class OutcomeWait
     private async Task<(XahauTransactionResponse? Found, Exception? Verdict)> ProveAbsenceAsync()
     {
         // A Sequence that had been used before the first ledger stays used, whoever used it.
-        if (_pending.TicketSequence is null && (_pending.MayHaveBeenAppliedBefore || _pending.Sequence is null))
+        if (_pending.TicketSequence is null && (_pending.MayHaveBeenAppliedBefore != false || _pending.Sequence is null))
             return (null, Unprovable());
 
         for (; _withoutIt < _ledgers.Count; _withoutIt++)
@@ -311,7 +321,7 @@ internal sealed class OutcomeWait
         if (_pending.TicketSequence is null && _pending.Sequence == 0)
             return (null, Expired(null, isUsed: false));
         (uint ledger, bool isUsed) = await ReadNumberAsync().ConfigureAwait(false);
-        if (isUsed && _pending.MayHaveBeenAppliedBefore)
+        if (isUsed && _pending.MayHaveBeenAppliedBefore != false)
             return (null, Unprovable());
         return (null, ledger < _newest ? null : Expired(ledger, isUsed));
     }
@@ -348,11 +358,12 @@ internal sealed class OutcomeWait
             XahauResponse<AccountInfoResponse> info = await _client.Request<AccountInfoResponse>(
                 new AccountInfoRequest { Account = account, Ledger = XahauLedgerSpecifier.Validated }, _cancellationToken)
                 .ConfigureAwait(false);
-            uint next = info.Result.AccountData?.Sequence
+            uint next = AccountAnswer.Read(info, account).Sequence
                 ?? throw FeeEstimate.Missing(info, "account_info", "account_data.Sequence");
             return (ValidatedLedger(info, "account_info").Index, next > _pending.Sequence);
         }
-        catch (XahauNodeException error) when (error.Error == "actNotFound" && ValidatedLedger(error) is not null)
+        catch (XahauNodeException error) when (AccountAnswer.SaysMissing(error, account)
+            && ValidatedLedger(error) is not null)
         {
             // An account that is not there has used no number.
             return (ValidatedLedger(error)!.Value.Index, false);
@@ -473,8 +484,10 @@ internal sealed class OutcomeWait
         : $"it is in none of the ledgers from {_pending.LedgerBefore} to {_pending.LastLedgerSequence}, the last one that could take it";
 
     private XahauOutcomeUnknownException Unprovable() => Unknown(
-        $"As far as the node shows, {Searched}. But it may have been submitted before and be in an earlier ledger, and nothing rules "
-        + "that out.");
+        $"As far as the node shows, {Searched}. But "
+        + (_pending.MayHaveBeenAppliedBefore is null
+            ? "the record does not say whether it was submitted before, so it may be in an earlier ledger, and nothing rules that out."
+            : "it may have been submitted before and be in an earlier ledger, and nothing rules that out."));
 
     private XahauTransactionExpiredException Expired(uint? ledger, bool isUsed)
     {

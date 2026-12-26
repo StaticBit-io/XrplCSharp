@@ -10,6 +10,7 @@ namespace Xahau.Models.Common;
 internal readonly record struct LedgerNumber(bool Negative, ulong Mantissa, int Exponent);
 
 /// <summary>The rules for the texts that amounts, issues and path steps are made of.</summary>
+/// <remarks>No message repeats the text: somebody may have put a seed into the wrong place, and messages end up in logs.</remarks>
 internal static partial class LedgerText
 {
     internal const string NativeCode = "XAH";
@@ -50,7 +51,7 @@ internal static partial class LedgerText
             || !long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long drops))
         {
             throw new ArgumentException(
-                $"'{value}' is not a number of drops: whole, in digits, and within a 64-bit integer.", nameof(value));
+                "This is not a number of drops: whole, in digits, and within a 64-bit integer.", nameof(value));
         }
         return drops;
     }
@@ -60,7 +61,7 @@ internal static partial class LedgerText
         ArgumentNullException.ThrowIfNull(value);
         Match match = Number().Match(value);
         if (!match.Success)
-            throw new ArgumentException($"The value '{value}' is not a number.", nameof(value));
+            throw new ArgumentException("The value is not a number.", nameof(value));
 
         string whole = match.Groups[2].Value;
         string fraction = match.Groups[3].Value;
@@ -69,7 +70,7 @@ internal static partial class LedgerText
         if (significant.Length == 0)
             return default;
         if (significant.Length > Digits)
-            throw new ArgumentException($"The value '{value}' has more than {Digits} significant digits.", nameof(value));
+            throw new ArgumentException($"The value has more than {Digits} significant digits.", nameof(value));
 
         int written = 0;
         bool readable = !match.Groups[4].Success
@@ -77,7 +78,7 @@ internal static partial class LedgerText
         long exponent = (long)written - fraction.Length + all.Length - significant.Length;
         long stored = exponent - (Digits - significant.Length);
         if (!readable || stored is < MinExponent or > MaxExponent)
-            throw new ArgumentException($"The value '{value}' is outside the range of a token amount.", nameof(value));
+            throw new ArgumentException("The value is outside the range of a token amount.", nameof(value));
 
         return new LedgerNumber(
             match.Groups[1].Value == "-", ulong.Parse(significant, CultureInfo.InvariantCulture), (int)exponent);
@@ -105,7 +106,7 @@ internal static partial class LedgerText
             return string.Concat(ZeroCurrency.AsSpan(0, 24), Convert.ToHexString(code), ZeroCurrency.AsSpan(0, 10));
         }
         throw new ArgumentException(
-            $"'{currency}' is not a currency code: three characters or 40 hex digits.", nameof(currency));
+            "This is not a currency code: three characters or 40 hex digits.", nameof(currency));
     }
 
     /// <summary>
@@ -117,19 +118,19 @@ internal static partial class LedgerText
         if (currency == NoCurrencyText)
         {
             throw new ArgumentException(
-                $"The node does not read the currency '{currency}'; write it as {NoCurrency}.", nameof(currency));
+                $"The node does not read this currency as {NoCurrencyText}; write it as {NoCurrency}.", nameof(currency));
         }
         if (currency.Length == 3 && currency != NativeCode && currency.AsSpan().IndexOfAnyExcept(CodeCharacters) >= 0)
         {
             throw new ArgumentException(
-                $"'{currency}' has a character that the node does not take in a currency code.", nameof(currency));
+                "There is a character that the node does not take in a currency code.", nameof(currency));
         }
 
         string bytes = CurrencyBytes(currency);
         if (IsBadCurrency(bytes))
         {
             throw new ArgumentException(
-                $"'{currency}' looks like XAH and is not: the node refuses it. XAH itself is written \"XAH\".",
+                "The currency looks like XAH and is not: the node refuses it. XAH itself is written \"XAH\".",
                 nameof(currency));
         }
         return bytes;
@@ -160,7 +161,7 @@ internal static partial class LedgerText
     {
         ArgumentNullException.ThrowIfNull(address, parameter);
         if (!XrplCodec.IsValidClassicAddress(address))
-            throw new ArgumentException($"'{address}' is not a classic address.", parameter);
+            throw new ArgumentException("This is not a classic address.", parameter);
     }
 
     internal static void CheckIssuer(string issuer)
@@ -179,7 +180,7 @@ internal static partial class LedgerText
     {
         CheckIssuer(issuer);
         if (issuer == SpecialAccounts.One)
-            throw new ArgumentException($"'{issuer}' is ACCOUNT_ONE, which issues nothing.", nameof(issuer));
+            throw new ArgumentException("The issuer is ACCOUNT_ONE, which issues nothing.", nameof(issuer));
     }
 
     /// <summary>
@@ -195,7 +196,7 @@ internal static partial class LedgerText
             || !ulong.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out _))
         {
             throw new ArgumentException(
-                $"The node does not read the value '{value}'; write it in scientific form, such as 15e-1 or 1e20.",
+                "The node does not read the value like this; write it in scientific form, such as 15e-1 or 1e20.",
                 nameof(value));
         }
     }
@@ -205,7 +206,7 @@ internal static partial class LedgerText
     {
         CheckAccount(address, parameter);
         if (address is SpecialAccounts.Zero or SpecialAccounts.One)
-            throw new ArgumentException($"A payment cannot be routed through '{address}'.", parameter);
+            throw new ArgumentException("A payment cannot be routed through the account of zeros or ACCOUNT_ONE.", parameter);
     }
 
     private static bool IsHex(string text)

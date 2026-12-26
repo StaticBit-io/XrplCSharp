@@ -1,10 +1,13 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+
+using Xahau.Json;
 
 using Xrpl.AddressCodec;
 
@@ -30,6 +33,8 @@ internal static class Secrets
         "masterkey", "masterseed", "masterseedhex",
         "validationkey", "validationprivatekey", "validationseed",
     };
+
+    private const string Hidden = "<masked>";
 
     private static readonly byte[] Masked = "\"<masked>\""u8.ToArray();
 
@@ -59,7 +64,10 @@ internal static class Secrets
     private static string Plain(string text)
         => string.Concat(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant));
 
-    /// <summary>Copies a JSON value with every secret in it, at any depth, replaced.</summary>
+    /// <summary>
+    /// Copies a JSON value with every secret in it, at any depth, replaced: the members with the name of one, and in every text a
+    /// seed, the login of an address, and what a quoted piece of JSON has of them.
+    /// </summary>
     /// <exception cref="JsonException">It is not one JSON value.</exception>
     internal static byte[] Mask(ReadOnlySpan<byte> json)
     {
@@ -68,13 +76,15 @@ internal static class Secrets
         int copied = 0;
         while (reader.Read())
         {
-            if (reader.TokenType != JsonTokenType.PropertyName)
-                continue;
-
-            bool isSecret = IsSecret(ref reader);
-            bool isUrl = !isSecret && reader.ValueTextEquals("url"u8);
-            reader.Read();
-            byte[]? replacement = isSecret ? Masked : isUrl ? MaskUrl(ref reader) : null;
+            bool isSecret = false;
+            bool isUrl = false;
+            if (reader.TokenType == JsonTokenType.PropertyName)
+            {
+                isSecret = IsSecret(ref reader);
+                isUrl = !isSecret && MemberReader.Is(ref reader, "url"u8);
+                reader.Read();
+            }
+            byte[]? replacement = isSecret ? Masked : MaskValue(ref reader, isUrl);
             if (replacement is null)
                 continue;
 
@@ -99,7 +109,7 @@ internal static class Secrets
         }
         catch (JsonException)
         {
-            return HasLogin(text) || text.Contains("\\u", StringComparison.Ordinal)
+            return IsSeed(text) || HasLogin(text) || text.Contains("\\u", StringComparison.Ordinal)
                 || Plain(text) is string plain && Names.Any(name => plain.Contains(name, StringComparison.Ordinal))
                 ? Withheld
                 : text;
@@ -107,38 +117,64 @@ internal static class Secrets
     }
 
     /// <summary>
-    /// What to write instead of an address with a login, such as the <c>url</c> of a <c>subscribe</c>; null to keep it.
+    /// The same for a word or a sentence that comes from a node, wherever it goes: a text that is a seed, the login of an address in
+    /// it, and what a piece of JSON that it quotes has of them. A sentence without these stays, whatever words it has.
     /// </summary>
-    private static byte[]? MaskUrl(ref Utf8JsonReader value)
+    [return: NotNullIfNotNull(nameof(text))]
+    internal static string? MaskText(string? text)
+    {
+        if (text is null)
+            return null;
+        if (IsSeed(text))
+            return Hidden;
+        // The beginning of an object or of a list.
+        return text.AsSpan().ContainsAny('{', '[') ? Mask(text) : MaskLogin(text);
+    }
+
+    private static string MaskLogin(string text)
+    {
+        // Up to the last @: a password that is not escaped can hold every other separator. An @ behind the host costs
+        // the host in the text, and no secret is shown.
+        return HasLogin(text)
+            ? $"{text[..(text.IndexOf("://", StringComparison.Ordinal) + 3)]}{Hidden}{text[text.LastIndexOf('@')..]}"
+            : text;
+    }
+
+    /// <summary>What to write instead of a text with a secret in it; null to keep it, and for what is no text.</summary>
+    /// <param name="value">The reader at the value.</param>
+    /// <param name="isUrl">Whether it is an address, such as the <c>url</c> of a <c>subscribe</c>.</param>
+    private static byte[]? MaskValue(ref Utf8JsonReader value, bool isUrl)
     {
         if (value.TokenType != JsonTokenType.String)
             return null;
 
-        string url;
+        string text;
         try
         {
-            url = value.GetString()!;
+            text = value.GetString()!;
         }
         catch (InvalidOperationException)
         {
-            return Masked;
+            // Half of a surrogate pair, so it cannot be looked at.
+            return isUrl || value.ValueSpan.ContainsAny((byte)'{', (byte)'[') ? Masked : null;
         }
-        if (!HasLogin(url))
-            return null;
-
-        // Up to the last @: a password that is not escaped can hold every other separator. An @ behind the host costs
-        // the host in the text, and no secret is shown.
-        string masked = $"{url[..(url.IndexOf("://", StringComparison.Ordinal) + 3)]}<masked>{url[url.LastIndexOf('@')..]}";
-        return JsonSerializer.SerializeToUtf8Bytes(masked, Readable);
+        // An address can have a brace or a bracket in it, and is no JSON for that.
+        bool isAddress = isUrl && !IsSeed(text) && text.AsSpan().TrimStart() is not ['{' or '[', ..];
+        string masked = isAddress ? MaskLogin(text) : MaskText(text);
+        return masked == text ? null : JsonSerializer.SerializeToUtf8Bytes(masked, Readable);
     }
 
-    private static bool HasLogin(string text) =>
+    /// <summary>
+    /// Whether a text has an address with a login. Everything between "://" and a later "@" counts, because a password that is not
+    /// escaped can hold every other separator.
+    /// </summary>
+    internal static bool HasLogin(string text) =>
         text.IndexOf("://", StringComparison.Ordinal) is >= 0 and int start && text.IndexOf('@', start) >= 0;
 
     private static bool IsSecret(ref Utf8JsonReader name)
     {
         // The node answers a message it cannot read with the whole text of it in this member.
-        if (name.CurrentDepth == 1 && name.ValueTextEquals("value"u8))
+        if (name.CurrentDepth == 1 && MemberReader.Is(ref name, "value"u8))
             return true;
 
         try

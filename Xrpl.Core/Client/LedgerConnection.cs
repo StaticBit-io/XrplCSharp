@@ -3566,7 +3566,7 @@ public abstract partial class LedgerConnection
 
     private async Task OnceClose(int? code, string? description, WebSocketClient closingSocket, long sessionId)
     {
-        var (severity, userMessage) = DescribeClose(code, description);
+        var (severity, userMessage) = DescribeClose(code, DescribeCloseReasonSafely(description));
 
         // Check if this callback is from a retiring session using session ID
         bool isActiveSession;

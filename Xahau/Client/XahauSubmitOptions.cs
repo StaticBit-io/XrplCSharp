@@ -46,15 +46,27 @@ public sealed record XahauSubmitOptions
     /// open, so give each its own place, by its <see cref="XahauPendingTransaction.Hash"/> for example, or refuse the second.
     /// </para>
     /// <para>
-    /// <b>A step that submits something itself</b> has to deal with the exceptions of that submission. One that it lets through reaches
-    /// the caller as if it were about this transaction, which was not sent; only <see cref="XahauSubmittedException.Hash"/> shows the
-    /// difference. A transaction of the same account that is sent there takes the <c>Sequence</c> of this one.
+    /// <b>A step that submits something itself</b> has to deal with the exceptions of that submission. A
+    /// <see cref="XahauSubmittedException"/> that it lets through ends the call before it has submitted anything. The caller gets an
+    /// <see cref="Xrpl.Client.Exceptions.XrplException"/> with that one inside, and the message names the transaction that the step
+    /// submitted. <b>If the step submitted the very transaction of the record, that one may be applied.</b> Another transaction of the
+    /// same account that is sent there takes the <c>Sequence</c> of this one.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="store"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="store"/> is made of several with <c>+=</c>. Only the task of the last one could be awaited, and the transaction
+    /// would be sent while another still stores. Call them in one step, and await each.
+    /// </exception>
     public static XahauSubmitOptions RecordWith(Func<XahauPendingTransaction, CancellationToken, Task> store)
     {
         ArgumentNullException.ThrowIfNull(store);
+        if (!store.HasSingleTarget)
+        {
+            throw new ArgumentException(
+                "There are several steps in one delegate, and only the last of them would be awaited. Give one that awaits each.",
+                nameof(store));
+        }
         return new XahauSubmitOptions(store);
     }
 

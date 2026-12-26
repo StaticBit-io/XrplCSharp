@@ -358,7 +358,7 @@ public static class LedgerIds
     {
         ArgumentNullException.ThrowIfNull(address, parameter);
         if (!XrplCodec.IsValidClassicAddress(address))
-            throw new ArgumentException($"'{address}' is not a classic address.", parameter);
+            throw new ArgumentException("This is not a classic address.", parameter);
 
         return XrplCodec.DecodeAccountID(address);
     }
@@ -401,7 +401,7 @@ public static class LedgerIds
             for (int i = 0; i < currency.Length; i++)
             {
                 if (!LedgerText.CodeCharacters.Contains(currency[i]))
-                    throw new ArgumentException($"'{currency}' is not a currency code.", parameter);
+                    throw new ArgumentException("This is not a currency code.", parameter);
 
                 bytes[12 + i] = (byte)currency[i];
             }

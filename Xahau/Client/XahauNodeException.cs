@@ -12,8 +12,9 @@ namespace Xahau.Client;
 /// <summary>The node answered a request with an error.</summary>
 /// <remarks>
 /// Nothing here holds a secret: in the request and in the answer the values of <c>secret</c>, <c>seed</c>,
-/// <c>passphrase</c>, the admin credentials and similar members are replaced with <c>&lt;masked&gt;</c>. A secret that was
-/// sent in a member of another name is not recognized.
+/// <c>passphrase</c>, the admin credentials and similar members are replaced with <c>&lt;masked&gt;</c>, also where a text such as
+/// <see cref="ErrorMessage"/> quotes them as JSON, and so are family seeds and the logins of addresses. Another secret in a member
+/// of another name, or in the words of a sentence, is not recognized.
 /// </remarks>
 public sealed class XahauNodeException : XrplException
 {

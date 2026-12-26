@@ -47,6 +47,19 @@ namespace Xahau.Tests
             Assert.AreEqual(Account, JsonNode.Parse(faucet.Body!)!["destination"]!.GetValue<string>());
         }
 
+        /// <summary>An error that does not say which account is missing is no balance of zero.</summary>
+        [TestMethod]
+        public async Task TestUXahauFaucet_AMissingAccountWithoutANameIsNoBalance()
+        {
+            await using Stand stand = await Stand.ConnectAsync(21338, "1000000000", afterAsking: 0, namesTheMissing: false);
+            Faucet faucet = new(HttpStatusCode.OK, Answer(Account), stand.Funded);
+
+            XahauNodeException error = await Assert.ThrowsExactlyAsync<XahauNodeException>(() => FundAsync(stand, faucet));
+
+            Assert.AreEqual("actNotFound", error.Error);
+            Assert.IsNull(faucet.Request, "The faucet was asked.");
+        }
+
         [TestMethod]
         [DataRow(HttpStatusCode.TooManyRequests, "slow down", "HTTP 429")]
         [DataRow(HttpStatusCode.OK, "<html></html>", "not the expected JSON")]
@@ -60,6 +73,18 @@ namespace Xahau.Tests
 
             StringAssert.Contains(error.Message, expected);
             Assert.IsFalse(error.ToString().Contains(Secret, StringComparison.Ordinal), error.ToString());
+        }
+
+        [TestMethod]
+        public async Task TestUXahauFaucet_TheBalanceOfAnotherAccountIsNoAnswer()
+        {
+            await using Stand stand =
+                await Stand.ConnectAsync(21338, "1000000000", afterAsking: 0, named: WalletTransactions.One);
+            Faucet faucet = new(HttpStatusCode.OK, Answer(Account), stand.Funded);
+
+            XahauFaucetException error = await Assert.ThrowsExactlyAsync<XahauFaucetException>(() => FundAsync(stand, faucet));
+
+            StringAssert.Contains(error.Message, "account_data.Account");
         }
 
         [TestMethod]
@@ -124,7 +149,7 @@ namespace Xahau.Tests
 
             internal void Funded() => _asked = true;
 
-            internal static async Task<Stand> ConnectAsync(uint network, string balance, int afterAsking)
+            internal static async Task<Stand> ConnectAsync(uint network, string balance, int afterAsking, string? named = null, bool namesTheMissing = true)
             {
                 Stand stand = new() { _questionsLeft = afterAsking };
                 stand._node = new ScriptedNode((session, request) =>
@@ -133,9 +158,10 @@ namespace Xahau.Tests
                         return session.AnswerAsync(request, $$$"""{"info":{"network_id":{{{network}}}}}""");
                     return stand._asked && stand._questionsLeft-- <= 0
                         ? session.AnswerAsync(request, $$$"""
-                            {"account_data":{"LedgerEntryType":"AccountRoot","Account":"{{{Account}}}","Balance":"{{{balance}}}"},
+                            {"account_data":{"LedgerEntryType":"AccountRoot","Account":"{{{named ?? Account}}}","Balance":"{{{balance}}}"},
                              "ledger_index":5,"validated":true}
                             """)
+                        : namesTheMissing ? LedgerNode.FailAsync(session, request, "actNotFound", $"\"account\":\"{Account}\"")
                         : session.FailAsync(request, "actNotFound");
                 });
                 stand.Client = new XahauClient(

@@ -157,7 +157,7 @@ namespace Xahau.Tests
             => session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"{error}\",{members}}}");
 
         internal Task AnswerSubmitAsync(NodeSession session, NodeRequest request, string? hash = null) => session.AnswerAsync(
-            request, $$$"""{"engine_result":"{{{EngineResult}}}","tx_json":{"TransactionType":"Payment","hash":"{{{hash ?? Hash}}}"}}""");
+            request, $$$"""{"engine_result":"{{{EngineResult}}}","validated_ledger_index":{{{Validated}}},"tx_json":{"TransactionType":"Payment","hash":"{{{hash ?? Hash}}}"}}""");
 
         private async Task AnswerAsync(NodeSession session, NodeRequest request)
         {
@@ -181,15 +181,15 @@ namespace Xahau.Tests
                 case "account_info" when text["ledger_index"]!.GetValue<string>() == "current":
                     await session.AnswerAsync(
                         request,
-                        $$"""{"account_data":{"Sequence":{{Sequence}}},"ledger_current_index":{{Validated + 2}},"queue_data":{"txn_count":0},"validated":false}""");
+                        $$"""{"account_data":{"Account":"{{Asked(text)}}","Sequence":{{Sequence}}},"ledger_current_index":{{Validated + 2}},"queue_data":{"txn_count":0},"validated":false}""");
                     break;
                 case "account_info" when Sequence is null:
-                    await FailAsync(session, request, "actNotFound", Source(Validated));
+                    await FailAsync(session, request, "actNotFound", $"\"account\":\"{Asked(text)}\",{Source(Validated)}");
                     break;
                 case "account_info":
                     await session.AnswerAsync(
                         request,
-                        $$"""{"account_data":{"Sequence":{{Sequence + (UsedIn <= Validated ? 1 : 0)}}},{{Source(Validated)}}}""");
+                        $$"""{"account_data":{"Account":"{{Asked(text)}}","Sequence":{{Sequence + (UsedIn <= Validated ? 1 : 0)}}},{{Source(Validated)}}}""");
                     break;
                 case "ledger_entry" when HasTicket:
                     await session.AnswerAsync(request, $"{{{Ticket(text["ticket"]!["account"]!.GetValue<string>(), text["ticket"]!["ticket_seq"]!.GetValue<uint>())},{Source(Validated)}}}");
@@ -228,6 +228,8 @@ namespace Xahau.Tests
                     break;
             }
         }
+
+        private static string Asked(JsonNode request) => request["account"]!.GetValue<string>();
 
         private Task AnswerEntryAsync(NodeSession session, NodeRequest request, JsonNode text)
         {

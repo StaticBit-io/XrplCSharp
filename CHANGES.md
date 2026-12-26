@@ -35,7 +35,7 @@ Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.
 ### `Xrpl.Core` 1.0.0
 
 * The transport, request matching, connection exceptions, keys and helpers that `Xrpl` and `Xahau` share. Targets .NET 10 and .NET 11. A dependency of both; an application does not install it on its own
-* For client libraries: `LedgerKey`, `KeyDerivation`, `DerivedKey`, `TransportOptions`, `LedgerConnection` with session admission (`CoreAdmitSessionAsync`, `SessionAdmission`, `SessionRejectedException`), `LedgerRequestManager`
+* For client libraries: `LedgerKey`, `KeyDerivation`, `DerivedKey`, `TransportOptions`, `LedgerConnection` with session admission (`CoreAdmitSessionAsync`, `SessionAdmission`, `SessionRejectedException`), with the server and its options read together (`CoreServerInUse`) and a say in how the reason of a close is shown (`CoreDescribeCloseReason`), `LedgerRequestManager`
 
 ### `Xahau` 1.0.0
 
@@ -45,7 +45,10 @@ The first version of the client library of the Xahau network, for .NET 10 and .N
 * `XahauWallet`: signing with the rules of the node, several signers, regular keys, payment channel claims in XAH and tokens (`SignClaim`, `VerifyClaim`)
 * `XahauAutofill`, with the fee of the very transaction, hooks included, and a limit for it
 * `Submit`, `SubmitAndWait`, `SubmitMultisigned` and `WaitForOutcome`. `XahauSubmitOptions.RecordWith` gives the caller the `XahauPendingTransaction` of the signed transaction before anything is sent. `XahauSubmittedException` is the base of the three endings after which something may have reached the network; every other exception says that the call submitted nothing
+* `XahauDuplicateTransactionException`: the methods that sign refuse to submit a transaction that the same client is submitting or has submitted, with whatever method. Two equal payments that are filled in at once are one transaction. The refused call submitted nothing; the other one may be paying, also after a refusal: wait for its outcome before a new payment
 * Transaction classes for the 33 types that the wallet signs, among them `Remit`, `Invoke`, `URIToken*`, `SetHook`, `ClaimReward`, `CronSet`, `SetRemarks` and `Import`, and `ManifestRelay` for `SetManifest`
+* A transaction with a `Time` and neither a `Sequence` nor a ticket is refused: it could not be replaced safely
+* A `SignerListSet` with an account that nobody can sign for is refused, also as signed bytes that somebody else has made
 * Hooks: `HookOperation`, `HookMask`, `HookTriggers`, `HookNamespace`, `HookHashes`, `HookValidation`
 * `Import`: `XpopReader` and `ImportAnalysis`. XRP burned on the XRP Ledger is not credited
 * `XahauFaucet.Fund`: test XAH from the faucet of the test network

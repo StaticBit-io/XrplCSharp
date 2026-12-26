@@ -74,7 +74,14 @@ public static class XahauAutofill
     /// <c>SetManifest</c>. That is found before the node is asked for anything. Only a value that comes from the answers, such
     /// as a fee of more XAH than there is, is refused later.
     /// </exception>
-    /// <exception cref="FeeLimitExceededException">The transaction costs more than the limit.</exception>
+    /// <exception cref="FeeLimitExceededException">
+    /// The transaction costs more than the limit, or brings a <c>Fee</c> above an <see cref="AutofillOptions.MaxFeeDrops"/> that is set.
+    /// </exception>
+    /// <exception cref="Xrpl.Client.Exceptions.RequestTooLargeException">
+    /// The request for the fee has the transaction in it and is larger than
+    /// <see cref="Xrpl.Core.TransportOptions.MaxRequestBytes"/>, as with a large <c>Import</c>. It was not sent. When no fee is asked for,
+    /// because the transaction brings one or is a first import, the submission is the first request that can be too large.
+    /// </exception>
     /// <exception cref="XahauNodeException">
     /// The node refused a request: <c>actNotFound</c> when the account does not exist, <c>invalidTransaction</c>, with the
     /// reason in <see cref="XahauNodeException.ErrorException"/> and in the message, when it cannot read the transaction.
@@ -133,9 +140,10 @@ public static class XahauAutofill
 
     /// <inheritdoc cref="Autofill{T}(IXahauClient, T, AutofillOptions, CancellationToken)" />
     /// <returns>
-    /// A new dictionary that is ready to be signed. It has the values of <paramref name="transaction"/>, not copies of them, so
-    /// do not change a nested object while the method runs. <c>NetworkID</c>, <c>Sequence</c> and <c>LastLedgerSequence</c> are
-    /// filled in as <see cref="uint"/> and <c>Fee</c> as text.
+    /// A new dictionary that is ready to be signed. It holds what was priced: <paramref name="transaction"/> is read once, at the
+    /// start, and nothing of it is in the result. So the values are texts, truth values and whole numbers (<see cref="long"/>, and
+    /// <see cref="uint"/> for <c>NetworkID</c>, <c>Sequence</c> and <c>LastLedgerSequence</c>), objects are
+    /// <c>Dictionary&lt;string, object&gt;</c> and lists <c>List&lt;object&gt;</c>, also where an amount or another type stood.
     /// </returns>
     public static async Task<Dictionary<string, object>> Autofill(
         this IXahauClient client,
@@ -146,12 +154,12 @@ public static class XahauAutofill
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(options);
         JsonObject json = TransactionInput.Copy(transaction);
-        Dictionary<string, object> filled = new(transaction, StringComparer.Ordinal);
         XahauFilledFields fields = await FillAsync(client, json, options, cancellationToken).ConfigureAwait(false);
-        filled.TryAdd("NetworkID", fields.NetworkId);
-        filled.TryAdd("Sequence", fields.Sequence);
-        filled.TryAdd("LastLedgerSequence", fields.LastLedgerSequence);
-        filled.TryAdd("Fee", fields.Fee.Value);
+        Dictionary<string, object> filled = TransactionInput.Plain(json);
+        filled["NetworkID"] = fields.NetworkId;
+        filled["Sequence"] = fields.Sequence;
+        filled["LastLedgerSequence"] = fields.LastLedgerSequence;
+        filled["Fee"] = fields.Fee.Value;
         return filled;
     }
 
@@ -166,9 +174,14 @@ public static class XahauAutofill
 
         // Before the first request, so that a transaction that cannot be signed costs nobody anything.
         JsonObject transaction = Checked(client, json, options);
-        bool usesTicket = transaction.ContainsKey("TicketSequence");
-        bool canBeFirstImport = transaction["TransactionType"]!.GetValue<string>() == "Import"
-            && !transaction.ContainsKey("Issuer") && !usesTicket;
+        if (!needsFee && options.MaxFeeDrops is ulong most
+            && XahauAmount.Drops(transaction["Fee"]!.GetValue<string>()).TryGetDrops(out long given) && (ulong)given > most)
+        {
+            throw new FeeLimitExceededException((ulong)given, most);
+        }
+        bool usesTicket = SigningRules.OrderOf(transaction) == TransactionOrder.Ticket;
+        // What it would be with the number of an account that does not exist.
+        bool canBeFirstImport = SigningRules.OrderOf(transaction, sequence: 0) == TransactionOrder.FirstImport;
 
         uint? openLedger = null;
         if (needsSequence && !usesTicket)
@@ -185,10 +198,9 @@ public static class XahauAutofill
 
         // Last, because the fee is that of a complete transaction.
         transaction = Checked(client, json, options);
-        // Import.cpp:1011 refuses any other fee when there is no account. The estimate is not 0 while the open ledger asks for
-        // more than usual (TxQ.cpp:2190-2194), so it is not made. An account that exists never has the Sequence 0.
-        bool isFirstImport = canBeFirstImport && transaction["Sequence"]!.GetValue<long>() == 0;
-        if (needsFee && !isFirstImport)
+        // The fee has to be 0 then. The estimate is not while the open ledger asks for more than usual (TxQ.cpp:2190-2194), so it
+        // is not made.
+        if (needsFee && SigningRules.OrderOf(transaction) != TransactionOrder.FirstImport)
         {
             ulong fee = await FeeEstimate.AskAsync(client, transaction, options, cancellationToken).ConfigureAwait(false);
             json["Fee"] = fee.ToString(CultureInfo.InvariantCulture);
@@ -218,7 +230,7 @@ public static class XahauAutofill
         {
             response = await client.Request<AccountInfoResponse>(request, cancellationToken).ConfigureAwait(false);
         }
-        catch (XahauNodeException e) when (mayBeMissing && e.Error == "actNotFound")
+        catch (XahauNodeException e) when (mayBeMissing && AccountAnswer.SaysMissing(e, account))
         {
             return (0, null);
         }
@@ -226,7 +238,7 @@ public static class XahauAutofill
         UnreadableResultException Missing(string member) => FeeEstimate.Missing(response, "account_info", member);
 
         AccountInfoResponse info = response.Result;
-        uint next = info.AccountData?.Sequence ?? throw Missing("account_data.Sequence");
+        uint next = AccountAnswer.Read(response, account).Sequence ?? throw Missing("account_data.Sequence");
         uint openLedger = info.LedgerCurrentIndex ?? throw Missing("ledger_current_index");
 
         // Without the queue the number could be that of a transaction in it. The new one would then replace the old one there

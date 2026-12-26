@@ -187,12 +187,8 @@ public sealed class XahauWallet
                 "Signers", $"There are {signers.Count} signers, and the node takes at most {SigningRules.MaxSigners}.");
         }
         whole!["Signers"] = new JsonArray(signers.Values.ToArray());
-        if (whole["TransactionType"]!.GetValue<string>() == "Import"
-            && ImportAnalysis.CombinedSignersProblem(
-                XpopReader.Read(whole["Blob"]!.GetValue<string>()), (JsonArray)whole["Signers"]!) is string problem)
-        {
+        if (SignersOfProofProblem(whole) is string problem)
             throw BadPart("Signers", problem);
-        }
         return Finish(whole);
     }
 
@@ -343,11 +339,33 @@ public sealed class XahauWallet
 
     /// <summary>
     /// Checks the signature of a transaction that is to be sent, whoever made it: one, or those of several signers, and every one
-    /// verifies and is in the form that the node takes. Whether the key belongs to the account, only the ledger knows.
+    /// verifies and is in the form that the node takes. Those of an <c>Import</c> are the ones of its proof. Whether the key belongs
+    /// to the account, only the ledger knows.
     /// </summary>
     /// <param name="transaction">The transaction, checked and in the spelling of <see cref="SigningRules"/>.</param>
     /// <exception cref="XahauTransactionException">It is not signed like that.</exception>
     internal static void RequireSigned(JsonObject transaction)
+    {
+        RequireSignatures(transaction);
+        if (SignersOfProofProblem(transaction) is string problem)
+            throw XahauTransactionException.At(XahauRefusalReason.OtherSigner, "Blob", problem);
+    }
+
+    /// <summary>
+    /// Why the node refuses an <c>Import</c> because of who has signed it, and <c>null</c> for any other transaction. The proof has
+    /// been read by the rules.
+    /// </summary>
+    private static string? SignersOfProofProblem(JsonObject signed)
+    {
+        if (signed["TransactionType"]!.GetValue<string>() != "Import")
+            return null;
+        Xpop proof = XpopReader.Read(signed["Blob"]!.GetValue<string>());
+        return signed["Signers"] is JsonArray signers
+            ? ImportAnalysis.CombinedSignersProblem(proof, signers)
+            : ImportAnalysis.OuterSignerProblem(proof, signed["SigningPubKey"]!.GetValue<string>(), signer: null);
+    }
+
+    private static void RequireSignatures(JsonObject transaction)
     {
         // STTx.cpp:384: one signature and several exclude each other.
         string publicKey = transaction["SigningPubKey"]!.GetValue<string>();
@@ -434,14 +452,10 @@ public sealed class XahauWallet
     {
         if (!json.ContainsKey("NetworkID"))
             json["NetworkID"] = (long)network.Id;
-        // Not 0 for an Import: with that number it is a first import, for which the rules refuse more, and whether it is one is
-        // known only when the number is filled in. A ticket takes the place of the number, which then is 0.
+        // Not 0: only a first import has that number, for which the rules refuse more, and whether it is one is known only when the
+        // number is filled in. A ticket takes the place of the number, which then is 0.
         if (!json.ContainsKey("Sequence"))
-        {
-            // Writes the name where the number of the type was.
-            bool isImport = TransactionShape.SendableType(json).Name == "Import";
-            json["Sequence"] = isImport && !json.ContainsKey("TicketSequence") ? 1L : 0L;
-        }
+            json["Sequence"] = json.ContainsKey("TicketSequence") ? 0L : 1L;
         if (!json.ContainsKey("Fee"))
             json["Fee"] = "0";
     }

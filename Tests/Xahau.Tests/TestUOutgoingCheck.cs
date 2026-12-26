@@ -243,6 +243,35 @@ namespace Xahau.Tests
             await node.AssertNothingArrivedAsync();
         }
 
+        /// <summary>The node would call this address with the password in it, and everybody on the way reads it.</summary>
+        [TestMethod]
+        [DataRow("subscribe", "\"url\":\"https://user:hidden@host/x\"")]
+        [DataRow("subscribe", "\"url\":\"https://hidden@host/x\"")]
+        [DataRow("ping", "\"a\":[{\"b\":\"wss://user:hid/den@host\"}]")]
+        [DataRow("ping", "\"https://user:hidden@host\":1")]
+        public async Task TestUAddressWithALogin_IsNotSent(string command, string members)
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+
+            ArgumentException refused = await Assert.ThrowsExactlyAsync<ArgumentException>(
+                () => node.Client.Request<JsonElement>(command, JsonNode.Parse("{" + members + "}")!.AsObject())
+                    .WaitAsync(Observed<int>.Limit));
+
+            Assert.IsFalse(refused.ToString().Contains("hid", StringComparison.Ordinal), refused.Message);
+            await node.AssertNothingArrivedAsync();
+        }
+
+        [TestMethod]
+        public async Task TestUAddressWithoutALogin_IsSent()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+
+            await node.Client.Request<JsonElement>("subscribe", new JsonObject { ["url"] = "https://host:8080/a?b=c%40d" })
+                .WaitAsync(Observed<int>.Limit);
+
+            Assert.AreEqual(1, node.Count("subscribe"));
+        }
+
         /// <summary>A text that only looks like a seed is none: the checksum decides.</summary>
         [TestMethod]
         public async Task TestUTextLikeASeed_IsSent()
@@ -486,6 +515,82 @@ namespace Xahau.Tests
                 OutgoingCheck.Verify(together, XahauNetwork.Mainnet);
                 OutgoingCheck.Verify(Decoded(together).ToJsonString(), XahauNetwork.Mainnet);
             }
+        }
+
+        /// <summary>
+        /// The signature is right and the rules of the wallet are broken: whoever signed it, by bytes it meets the same rules as by
+        /// JSON.
+        /// </summary>
+        [TestMethod]
+        [DataRow("\"Sequence\":0", "Sequence")]
+        [DataRow("\"Sequence\":0,\"TicketSequence\":0", "TicketSequence")]
+        [DataRow("\"Amount\":{\"currency\":\"USD\",\"issuer\":\"rrrrrrrrrrrrrrrrrrrrBZbvji\",\"value\":\"1\"}", "Amount.issuer")]
+        [DataRow("\"Amount\":{\"currency\":\"0000000000000000000000005841480000000000\",\"issuer\":\"" + WalletTransactions.One + "\",\"value\":\"1\"}", "Amount.currency")]
+        [DataRow("\"Amount\":" + WalletTransactions.Token + ",\"SendMax\":\"9\",\"Paths\":[[{\"account\":\"rrrrrrrrrrrrrrrrrrrrBZbvji\"}]]", "Paths[0][0]")]
+        [DataRow("\"TransactionType\":\"ClaimReward\",\"Destination\":null,\"Amount\":null,\"Issuer\":\"" + WalletTransactions.Two
+            + "\",\"ClaimCurrency\":{\"currency\":\"0000000000000000000000000000000000000001\",\"issuer\":\"" + WalletTransactions.One + "\"}", "ClaimCurrency.currency")]
+        [DataRow("\"TransactionType\":\"SignerListSet\",\"Destination\":null,\"Amount\":null,\"SignerQuorum\":3,\"SignerEntries\":[{\"SignerEntry\":{\"Account\":\"rrrrrrrrrrrrrrrrrrrrBZbvji\",\"SignerWeight\":3}}]", "SignerEntries[0].SignerEntry.Account")]
+        [DataRow("\"TransactionType\":\"Import\",\"Destination\":null,\"Amount\":null,\"Blob\":\"\",\"Sequence\":0", "Fee")]
+        public async Task TestUBytesThatBreakARuleOfTheWallet_AreNotSent(string change, string path)
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            JsonObject transaction = WalletTransactions.Change(Payment(21337), change);
+            string blob = SignedByHand(transaction, Key);
+
+            foreach (Func<Task> send in new Func<Task>[]
+                {
+                    () => node.Client.Submit(blob, XahauSubmitOptions.WithoutRecord),
+                    () => node.Client.Request<JsonElement>("submit", new JsonObject { ["tx_blob"] = blob }),
+                })
+            {
+                XahauTransactionException refused = (XahauTransactionException)await AssertRefusedAsync(send, change);
+                Assert.AreEqual(path, refused.Path, refused.Message);
+            }
+            await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>
+        /// The node takes an <c>Import</c> only from the signers of its proof. A part that one of two has signed is no transaction to
+        /// send, although its signature is right, and neither is one that another key has signed.
+        /// </summary>
+        [TestMethod]
+        [DataRow("a part")]
+        [DataRow("another key")]
+        public async Task TestUImportWithoutTheSignersOfItsProof_IsNotSent(string kind)
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            JsonObject import = WalletTransactions.Valid("Import", Key.DerivedAddress);
+            string blob;
+            if (kind == "a part")
+            {
+                XahauWallet second = new(SecondKey, XahauNetwork.Mainnet);
+                XahauWallet third = new(LedgerKey.FromSeed(ImportProofs.Seed), XahauNetwork.Mainnet, ImportSigner);
+                blob = second.SignFor(ImportProofs.ForSigner(import, second, third)).Blob;
+            }
+            else
+            {
+                blob = SignedByHand(import, SecondKey);
+            }
+
+            foreach (Func<Task> send in new Func<Task>[]
+                {
+                    () => node.Client.Submit(blob, XahauSubmitOptions.WithoutRecord),
+                    () => node.Client.Request<JsonElement>("inject", new JsonObject { ["tx_blob"] = blob }),
+                })
+            {
+                XahauTransactionException refused = (XahauTransactionException)await AssertRefusedAsync(send, kind);
+                Assert.AreEqual(XahauRefusalReason.OtherSigner, refused.Reason, refused.Message);
+            }
+            await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>The bytes of any transaction with a signature that is right, as another program makes them.</summary>
+        private static string SignedByHand(JsonObject transaction, LedgerKey key)
+        {
+            transaction["SigningPubKey"] = key.PublicKey;
+            transaction["TxnSignature"] = Convert.ToHexString(
+                key.Sign(Convert.FromHexString(XahauBinary.EncodeForSigning(transaction))));
+            return XahauBinary.Encode(transaction);
         }
 
         private static async Task<Exception> AssertRefusedAsync(Func<Task> send, string message)

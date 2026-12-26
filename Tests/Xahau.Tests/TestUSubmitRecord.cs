@@ -262,6 +262,106 @@ namespace Xahau.Tests
                 StringAssert.Contains(text, $"{member.Name} = {member.GetValue(record)}");
         }
 
+        /// <summary>
+        /// A store can lose or mix up something. With a last ledger that is too early, or the number of another transaction, one that
+        /// can still be applied would look expired.
+        /// </summary>
+        [TestMethod]
+        [DataRow("Hash")]
+        [DataRow("NetworkId")]
+        [DataRow("Account")]
+        [DataRow("Sequence")]
+        [DataRow("TicketSequence")]
+        [DataRow("LastLedgerSequence")]
+        [DataRow("Blob")]
+        public async Task TestURecordThatContradictsItsBytes_IsRefused(string member)
+        {
+            await using LedgerNode node = await Mainnet().ConnectAsync();
+            XahauPendingTransaction record = Record(Signed());
+            XahauSignature other = new XahauWallet(Key, XahauNetwork.Testnet).Sign(WalletTransactions.Make(
+                "Payment", Key.DerivedAddress, $"\"NetworkID\":21338,\"Destination\":\"{WalletTransactions.One}\",\"Amount\":\"5\""));
+            record = member switch
+            {
+                "Hash" => record with { Hash = new string('A', 64) },
+                "NetworkId" => record with { Hash = other.Hash, Blob = other.Blob, LastLedgerSequence = null },
+                "Account" => record with { Account = WalletTransactions.One },
+                "Sequence" => record with { Sequence = 8 },
+                "TicketSequence" => record with { TicketSequence = 3 },
+                "LastLedgerSequence" => record with { LastLedgerSequence = Last - 1 },
+                _ => record with { Blob = "1200" },
+            };
+
+            ArgumentException refused = await Assert.ThrowsExactlyAsync<ArgumentException>(
+                () => node.Client.WaitForOutcome(record).WaitAsync(Observed<int>.Limit));
+
+            StringAssert.StartsWith(refused.Message, member + " ");
+            await node.AssertNothingArrivedAsync();
+        }
+
+        /// <summary>What was lost is in the bytes: a ticket, for example, without which the transaction would look like another kind.</summary>
+        [TestMethod]
+        [DataRow(false, true)]
+        [DataRow(true, true)]
+        [DataRow(true, false)]
+        public async Task TestURecordThatLostMembers_TakesThemFromItsBytes(bool withTicket, bool ticketIsThere)
+        {
+            await using LedgerNode node = Mainnet();
+            node.HasTicket = ticketIsThere;
+            await node.ConnectAsync();
+            XahauPendingTransaction record = Record(Signed(withTicket ? ",\"Sequence\":0,\"TicketSequence\":3" : string.Empty)) with
+            {
+                Account = null, Sequence = null, TicketSequence = null, LastLedgerSequence = null,
+            };
+            Task<XahauTransactionOutcome> Look()
+                => XahauSubmit.WaitForOutcomeAsync(node.Client, record, TimeSpan.Zero, default).WaitAsync(Observed<int>.Limit);
+
+            if (ticketIsThere)
+            {
+                XahauTransactionExpiredException expired =
+                    await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(Look);
+                Assert.AreEqual(Last, expired.Pending.LastLedgerSequence);
+                Assert.AreEqual(withTicket ? 3u : (uint?)null, expired.Pending.TicketSequence);
+            }
+            else
+            {
+                await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(Look);
+            }
+        }
+
+        /// <summary>A store that has lost the member must not make "unknown" of an earlier copy into "never applied".</summary>
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task TestURecordWithoutTheFlag_IsNeverExpired(bool hasIt)
+        {
+            await using LedgerNode node = await Mainnet().ConnectAsync();
+            JsonObject stored = JsonSerializer.SerializeToNode(Record(Signed()) with { Sequence = 7 })!.AsObject();
+            Assert.IsTrue(stored.ContainsKey("MayHaveBeenAppliedBefore"));
+            if (!hasIt)
+                stored.Remove("MayHaveBeenAppliedBefore");
+            XahauPendingTransaction record = stored.Deserialize<XahauPendingTransaction>()!;
+            Task<XahauTransactionOutcome> Look()
+                => XahauSubmit.WaitForOutcomeAsync(node.Client, record, TimeSpan.Zero, default).WaitAsync(Observed<int>.Limit);
+
+            if (hasIt)
+                await Assert.ThrowsExactlyAsync<XahauTransactionExpiredException>(Look);
+            else
+            {
+                XahauOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(Look);
+                StringAssert.Contains(unknown.Message, "the record does not say whether it was submitted before");
+            }
+        }
+
+        /// <summary>Only the task of the last of several would be awaited, and the transaction would leave before the first has ended.</summary>
+        [TestMethod]
+        public void TestUSeveralStepsInOne_AreRefused()
+        {
+            Func<XahauPendingTransaction, CancellationToken, Task> store = (_, _) => Task.CompletedTask;
+            store += (_, _) => Task.CompletedTask;
+
+            Assert.ThrowsExactly<ArgumentException>(() => XahauSubmitOptions.RecordWith(store));
+        }
+
         // After the submission
 
         /// <summary>
@@ -451,6 +551,7 @@ namespace Xahau.Tests
                 () => SendAsync(node.Client, "wait json", options).WaitAsync(Observed<int>.Limit));
 
             Assert.IsInstanceOfType<Xrpl.Client.Exceptions.TimeoutException>(unknown.InnerException);
+            Assert.IsFalse(XahauSubmit.WasNotSubmitted(unknown.InnerException), "a timeout proves nothing");
             Assert.AreEqual(isSent ? 1 : 0, node.Count("submit"));
         }
 
@@ -490,6 +591,25 @@ namespace Xahau.Tests
             Assert.IsTrue(typeof(XahauSubmittedException).IsAbstract);
             Assert.AreEqual(0, typeof(XahauSubmittedException).GetConstructors().Length);
         }
+
+        /// <summary>What the library throws is caught with one class, whatever part of it throws.</summary>
+        [TestMethod]
+        public void TestUExceptions_HaveOneBase()
+        {
+            Type[] others = typeof(XahauClient).Assembly.GetExportedTypes()
+                .Where(type => type.IsSubclassOf(typeof(Exception)) && !type.IsSubclassOf(typeof(global::Xrpl.Client.Exceptions.XrplException)))
+                .ToArray();
+
+            Assert.AreEqual(0, others.Length, string.Join(", ", others.Select(type => type.Name)));
+        }
+
+        private static XahauPendingTransaction Record(XahauSignature signed)
+            => new(signed.Hash, 21337, Last, LedgerNode.Before, LedgerNode.LedgerHash(LedgerNode.Before))
+            {
+                Blob = signed.Blob,
+                Account = Key.DerivedAddress,
+                MayHaveBeenAppliedBefore = false,
+            };
 
         private static async Task<string> SendAsync(IXahauClient client, string way, XahauSubmitOptions options)
         {
@@ -586,9 +706,9 @@ namespace Xahau.Tests
             ["Amount"] = "5",
         };
 
-        private static XahauSignature Signed() => Wallet.Sign(WalletTransactions.Make(
+        private static XahauSignature Signed(string more = "") => Wallet.Sign(WalletTransactions.Make(
             "Payment",
             Key.DerivedAddress,
-            $"\"LastLedgerSequence\":{Last},\"Destination\":\"{WalletTransactions.One}\",\"Amount\":\"5\""));
+            $"\"LastLedgerSequence\":{Last},\"Destination\":\"{WalletTransactions.One}\",\"Amount\":\"5\"" + more));
     }
 }
