@@ -311,6 +311,13 @@ public static partial class ManifestRelay
         {
             throw NoManifest("The text is not base64 with its padding.");
         }
+        return Read(bytes);
+    }
+
+    internal static JsonObject Read(byte[] bytes)
+    {
+        XahauTransactionException NoManifest(string problem) => XahauTransactionException.Value("Manifest", problem);
+
         if (bytes.Length > 0 && bytes[0] == (byte)'{')
         {
             throw NoManifest(

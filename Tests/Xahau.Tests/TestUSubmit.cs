@@ -602,13 +602,15 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
-        [DataRow("{\"account_data\":{\"Sequence\":7},\"ledger_hash\":\"A\",\"ledger_index\":100}")]
-        [DataRow("{\"account_data\":{\"Sequence\":7},\"ledger_hash\":\"A\",\"ledger_index\":100,\"validated\":false}")]
-        [DataRow("{\"account_data\":{\"Sequence\":7},\"ledger_hash\":\"A\",\"validated\":true}")]
-        [DataRow("{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":102,\"ledger_index\":102,\"validated\":true}")]
-        [DataRow("{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":102,\"ledger_hash\":\"A\",\"ledger_index\":102,\"validated\":true}")]
-        [DataRow("{\"account_data\":{},\"ledger_hash\":\"" + WalletTransactions.Hash + "\",\"ledger_index\":100,\"validated\":true}")]
-        [DataRow("{\"account_data\":{\"Sequence\":7},\"ledger_hash\":\"A\",\"ledger_index\":100,\"validated\":true}")]
+        [DataRow("{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_hash\":\"A\",\"ledger_index\":100}")]
+        [DataRow("{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_hash\":\"A\",\"ledger_index\":100,\"validated\":false}")]
+        [DataRow("{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_hash\":\"A\",\"validated\":true}")]
+        [DataRow("{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_current_index\":102,\"ledger_index\":102,\"validated\":true}")]
+        [DataRow("{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_current_index\":102,\"ledger_hash\":\"A\",\"ledger_index\":102,\"validated\":true}")]
+        [DataRow("{\"account_data\":{\"Account\":\"@\"},\"ledger_hash\":\"" + WalletTransactions.Hash + "\",\"ledger_index\":100,\"validated\":true}")]
+        [DataRow("{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_hash\":\"A\",\"ledger_index\":100,\"validated\":true}")]
+        [DataRow("{\"account_data\":{\"Sequence\":7},\"ledger_hash\":\"" + WalletTransactions.Hash + "\",\"ledger_index\":100,\"validated\":true}")]
+        [DataRow("{\"account_data\":{\"Account\":\"" + WalletTransactions.One + "\",\"Sequence\":7},\"ledger_hash\":\"" + WalletTransactions.Hash + "\",\"ledger_index\":100,\"validated\":true}")]
         public async Task TestUNoSureLedgerBefore_NothingIsSubmitted(string account)
         {
             await using LedgerNode node = Mainnet("tesSUCCESS");
@@ -616,7 +618,7 @@ namespace Xahau.Tests
             {
                 if (request.Command != "account_info")
                     return false;
-                await session.AnswerAsync(request, account);
+                await session.AnswerAsync(request, Named(account));
                 return true;
             };
             await node.ConnectAsync();
@@ -789,7 +791,7 @@ namespace Xahau.Tests
                 string source = answer == "not validated"
                     ? LedgerNode.Source(Last).Replace("true", "false", StringComparison.Ordinal)
                     : LedgerNode.Source(Last - 1);
-                await session.AnswerAsync(request, "{\"account_data\":{\"Sequence\":7}," + source + "}");
+                await session.AnswerAsync(request, Named("{\"account_data\":{\"Account\":\"@\",\"Sequence\":7}," + source + "}"));
                 return true;
             };
             await node.ConnectAsync();
@@ -813,7 +815,7 @@ namespace Xahau.Tests
             {
                 if (request.Command != "account_info" || Interlocked.Increment(ref asked) > 1)
                     return false;
-                await session.AnswerAsync(request, "{\"account_data\":{\"Sequence\":7}," + LedgerNode.Source(Last + 5) + "}");
+                await session.AnswerAsync(request, Named("{\"account_data\":{\"Account\":\"@\",\"Sequence\":7}," + LedgerNode.Source(Last + 5) + "}"));
                 return true;
             };
             await node.ConnectAsync();
@@ -823,6 +825,101 @@ namespace Xahau.Tests
 
             Assert.IsTrue(expired.SequenceWasUsed);
             Assert.AreEqual(node.Validated, expired.SequenceLedger);
+        }
+
+        /// <summary>
+        /// The free number of another account would say that a payment which used its own was never made. So does an error about
+        /// another account, and one that names none is no proof.
+        /// </summary>
+        [TestMethod]
+        [DataRow("another account")]
+        [DataRow("no account")]
+        [DataRow("another one is missing")]
+        [DataRow("somebody is missing")]
+        public async Task TestUNumberOfAnotherAccount_IsNoProof(string answer)
+        {
+            await using LedgerNode node = Mainnet("tesSUCCESS");
+            int asked = 0;
+            node.Intercept = async (session, request) =>
+            {
+                if (request.Command != "account_info" || Interlocked.Increment(ref asked) == 1)
+                    return false;
+                string source = LedgerNode.Source(node.Validated);
+                await (answer switch
+                {
+                    "another account" => session.AnswerAsync(
+                        request, $"{{\"account_data\":{{\"Account\":\"{WalletTransactions.One}\",\"Sequence\":7}},{source}}}"),
+                    "no account" => session.AnswerAsync(request, $"{{\"account_data\":{{\"Sequence\":7}},{source}}}"),
+                    "another one is missing" => LedgerNode.FailAsync(
+                        session, request, "actNotFound", $"\"account\":\"{WalletTransactions.One}\",{source}"),
+                    _ => LedgerNode.FailAsync(session, request, "actNotFound", source),
+                });
+                return true;
+            };
+            await node.ConnectAsync();
+
+            await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => WaitAsync(node));
+        }
+
+        /// <summary>The error is about another account, so nothing is known about this one and nothing is sent.</summary>
+        [TestMethod]
+        public async Task TestUAnotherAccountIsMissingBefore_NothingIsSubmitted()
+        {
+            await using LedgerNode node = Mainnet("tesSUCCESS");
+            node.Intercept = async (session, request) =>
+            {
+                if (request.Command != "account_info")
+                    return false;
+                await LedgerNode.FailAsync(
+                    session, request, "actNotFound", $"\"account\":\"{WalletTransactions.One}\",{LedgerNode.Source(node.Validated)}");
+                return true;
+            };
+            await node.ConnectAsync();
+
+            await Assert.ThrowsExactlyAsync<XahauNodeException>(() => WaitAsync(node));
+
+            await node.Client.Request<JsonNode>("ping").WaitAsync(Observed<int>.Limit);
+            Assert.AreEqual(0, node.Count("submit"));
+        }
+
+        /// <summary>
+        /// No ledger 0 has it, and none after its last one. What such an answer says is neither a success nor a failure, and the
+        /// ledgers settle it.
+        /// </summary>
+        [TestMethod]
+        [DataRow(0u, "tecKILLED", true)]
+        [DataRow(0u, "tesSUCCESS", true)]
+        [DataRow(Last + 1, "tecKILLED", true)]
+        [DataRow(Last + 1, "tesSUCCESS", true)]
+        [DataRow(Last + 1, "tesSUCCESS", false)]
+        public async Task TestUAnswerFromALedgerThatCannotHaveIt_IsNoOutcome(uint index, string result, bool wasApplied)
+        {
+            await using LedgerNode node = Mainnet("tesSUCCESS");
+            node.AppliedIn = wasApplied ? LedgerNode.Before + 2 : null;
+            int asked = 0;
+            node.Intercept = async (session, request) =>
+            {
+                if (request.Command != "tx" || Interlocked.Increment(ref asked) > 1)
+                    return false;
+                await session.AnswerAsync(request, $$$"""
+                    {"tx_json":{"TransactionType":"Payment"},"hash":"{{{Hash}}}","ledger_index":{{{index}}},
+                     "meta":{"TransactionResult":"{{{result}}}",{{{LedgerNode.Metadata}}}},"validated":true}
+                    """);
+                return true;
+            };
+            await node.ConnectAsync();
+
+            if (wasApplied)
+            {
+                XahauTransactionOutcome outcome = await WaitAsync(node);
+                Assert.AreEqual(SubmitOutcome.Succeeded, outcome.Outcome);
+                Assert.AreEqual(LedgerNode.Before + 2, outcome.Transaction.LedgerIndex);
+                return;
+            }
+            // Somebody has said that it was applied, so "send another one" is no advice.
+            XahauOutcomeUnknownException unknown =
+                await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => WaitAsync(node));
+            StringAssert.Contains(unknown.Message, "do not send another one");
         }
 
         /// <summary>An account that does not exist has used no number.</summary>
@@ -1023,7 +1120,7 @@ namespace Xahau.Tests
             await using LedgerNode node = await Mainnet("tesSUCCESS").ConnectAsync();
 
             await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
-                () => LookAsync(node, Pending() with { Account = null, Sequence = null }));
+                () => LookAsync(node, Pending() with { Blob = null, Account = null, Sequence = null }));
         }
 
         [TestMethod]
@@ -1033,6 +1130,8 @@ namespace Xahau.Tests
                 await new LedgerNode(XahauNetwork.Mainnet, validated: uint.MaxValue).ConnectAsync();
             XahauPendingTransaction pending = Pending() with
             {
+                // The bytes have another last ledger.
+                Blob = null,
                 LastLedgerSequence = uint.MaxValue,
                 LedgerBefore = uint.MaxValue,
                 LedgerBeforeHash = LedgerNode.LedgerHash(uint.MaxValue),
@@ -1345,6 +1444,10 @@ namespace Xahau.Tests
             Assert.AreEqual(expected, Read(",\"ledger_index\":101").GetOutcome());
             // The wait does not take such an answer for one from a validated ledger either.
             Assert.IsNull(Read(string.Empty).GetOutcome());
+            // Nor one from a ledger that cannot have it.
+            Assert.IsNull(Read(",\"ledger_index\":0").GetOutcome());
+            Assert.IsNull(Read(",\"ledger_index\":101,\"LastLedgerSequence\":100").GetOutcome());
+            Assert.AreEqual(expected, Read(",\"ledger_index\":101,\"LastLedgerSequence\":101").GetOutcome());
         }
 
         private static XahauPendingTransaction Pending()
@@ -1353,7 +1456,11 @@ namespace Xahau.Tests
                 Blob = Blob,
                 Account = Key.DerivedAddress,
                 Sequence = LedgerNode.NextSequence,
+                MayHaveBeenAppliedBefore = false,
             };
+
+        /// <summary>An answer with the account of the tests where the sign is.</summary>
+        private static string Named(string answer) => answer.Replace("@", Key.DerivedAddress, StringComparison.Ordinal);
 
         /// <summary>The ledgers whose lists were asked for.</summary>
         private static int[] LedgersRead(LedgerNode node)

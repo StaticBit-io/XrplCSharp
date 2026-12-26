@@ -364,13 +364,26 @@ namespace Xahau.Tests
             await node.AssertNothingArrivedAsync();
         }
 
+        /// <summary>Somebody has passed the token of his validator, which holds a secret key. No copy of it stays in the memory.</summary>
+        [TestMethod]
+        [DataRow("{\"manifest\":\"AAAA\",\"validation_secret_key\":\"0123\"}")]
+        [DataRow("no manifest")]
+        public void TestURefusedBytes_AreCleared(string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+
+            Assert.ThrowsExactly<XahauTransactionException>(() => ManifestRelay.Read(bytes));
+
+            Assert.IsTrue(bytes.All(value => value == 0));
+        }
+
         [TestMethod]
         public async Task TestUSubmitAndWait_ThatHasNoTimeToSubmit_SaysSo()
         {
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
             node.Intercept = (_, request) => Task.FromResult(request.Command == "fee");
 
-            await Assert.ThrowsExactlyAsync<TimeoutException>(() => RelayAsync(node, TimeSpan.FromMilliseconds(200)));
+            await Assert.ThrowsExactlyAsync<global::Xrpl.Client.Exceptions.TimeoutException>(() => RelayAsync(node, TimeSpan.FromMilliseconds(200)));
 
             Assert.AreEqual(0, node.Count("submit"));
         }

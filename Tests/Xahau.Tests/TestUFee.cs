@@ -80,11 +80,73 @@ namespace Xahau.Tests
             JsonObject given = Make(
                 "Payment", Payment + ",\"NetworkID\":21337,\"Sequence\":3,\"LastLedgerSequence\":5,\"Fee\":\"9000000\",\"Flags\":2147483648");
 
-            // The limit is for the estimate, and there is none.
-            JsonObject filled = await FillAsync(setup.Client, given, way, Signed with { MaxFeeDrops = 1 });
+            JsonObject filled = await FillAsync(setup.Client, given, way, Signed with { MaxFeeDrops = 9_000_000 });
 
             AssertSame(given, filled);
+            // Without a limit of the caller there is none: the default one is for the estimate.
+            AssertSame(given, await FillAsync(setup.Client, given, way));
             Assert.AreEqual("server_info", setup.Session.Commands);
+        }
+
+        /// <summary>The transaction can come from somebody else, and who sets a limit means the fee that is paid.</summary>
+        [TestMethod]
+        [DataRow("json")]
+        [DataRow("dictionary")]
+        [DataRow("class")]
+        public async Task TestUFeeOfTheCallerAboveHisLimit_IsRefused(string way)
+        {
+            await using Setup setup = await Setup.CreateAsync();
+
+            FeeLimitExceededException refused = await Assert.ThrowsExactlyAsync<FeeLimitExceededException>(
+                () => FillAsync(setup.Client, Make("Payment", Payment + ",\"Fee\":\"50000000\""), way, Signed with { MaxFeeDrops = 100_000 }));
+
+            Assert.AreEqual(50_000_000ul, refused.RequiredDrops);
+            Assert.AreEqual(100_000ul, refused.LimitDrops);
+            await setup.AssertNothingAskedAsync();
+        }
+
+        /// <summary>What comes back is what was priced, whatever the caller does with his objects meanwhile.</summary>
+        [TestMethod]
+        public async Task TestUDictionary_ComesBackAsItWasPriced()
+        {
+            Dictionary<string, object> amount = new() { ["currency"] = "USD", ["issuer"] = WalletTransactions.Two, ["value"] = "1" };
+            List<object> memos = new() { WalletTransactions.Dictionary(JsonNode.Parse("{\"Memo\":{\"MemoData\":\"AB\"}}")!.AsObject()) };
+            Dictionary<string, object> given = new()
+            {
+                ["TransactionType"] = "Payment",
+                ["Account"] = Key.DerivedAddress,
+                ["Destination"] = WalletTransactions.One,
+                ["Amount"] = amount,
+                ["SendMax"] = XahauAmount.Native(7),
+                ["Flags"] = 2147483648u,
+                ["Memos"] = memos,
+            };
+            await using LedgerNode node = new(XahauNetwork.Mainnet)
+            {
+                Intercept = (_, request) =>
+                {
+                    if (request.Command == "fee")
+                    {
+                        amount["value"] = "9";
+                        memos.Clear();
+                    }
+                    return Task.FromResult(false);
+                },
+            };
+            await node.ConnectAsync();
+
+            Dictionary<string, object> filled = await node.Client.Autofill(given, Signed).WaitAsync(Observed<int>.Limit);
+
+            Dictionary<string, object> returned = (Dictionary<string, object>)filled["Amount"];
+            Assert.AreEqual("1", returned["value"]);
+            Assert.AreEqual(1, ((List<object>)filled["Memos"]).Count);
+            Assert.AreEqual("7", filled["SendMax"]);
+            Assert.AreEqual(2147483648L, filled["Flags"]);
+            Assert.AreEqual(LedgerNode.NextSequence, filled["Sequence"]);
+            // Nor does the result lead back to the object of the caller.
+            returned["value"] = "5";
+            Assert.AreEqual("9", amount["value"]);
+            new XahauWallet(Key, XahauNetwork.Mainnet).Sign(filled);
         }
 
         [TestMethod]
@@ -421,13 +483,16 @@ namespace Xahau.Tests
         // What the node or a gateway answers
 
         [TestMethod]
-        [DataRow("account_info", "{\"queue_data\":{\"txn_count\":0},\"ledger_current_index\":900}", "account_data.Sequence")]
-        [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"queue_data\":{\"txn_count\":0},\"ledger_index\":899}", "ledger_current_index")]
-        [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900}", "queue_data.txn_count")]
-        [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":1}}", "queue_data.transactions")]
-        [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":1,\"transactions\":[{}]}}", "queue_data.transactions[].seq")]
-        [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":0,\"transactions\":[{\"seq\":7}]}}", "queue_data.transactions")]
-        [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":2,\"transactions\":[{\"seq\":7}]}}", "queue_data.transactions")]
+        [DataRow("account_info", "{\"queue_data\":{\"txn_count\":0},\"ledger_current_index\":900}", "account_data.Account")]
+        [DataRow("account_info", "{\"account_data\":{\"Sequence\":7},\"queue_data\":{\"txn_count\":0},\"ledger_current_index\":900}", "account_data.Account")]
+        [DataRow("account_info", "{\"account_data\":{\"Account\":\"" + WalletTransactions.One + "\",\"Sequence\":7},\"queue_data\":{\"txn_count\":0},\"ledger_current_index\":900}", "account_data.Account")]
+        [DataRow("account_info", "{\"account_data\":{\"Account\":\"@\"},\"queue_data\":{\"txn_count\":0},\"ledger_current_index\":900}", "account_data.Sequence")]
+        [DataRow("account_info", "{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"queue_data\":{\"txn_count\":0},\"ledger_index\":899}", "ledger_current_index")]
+        [DataRow("account_info", "{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_current_index\":900}", "queue_data.txn_count")]
+        [DataRow("account_info", "{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":1}}", "queue_data.transactions")]
+        [DataRow("account_info", "{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":1,\"transactions\":[{}]}}", "queue_data.transactions[].seq")]
+        [DataRow("account_info", "{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":0,\"transactions\":[{\"seq\":7}]}}", "queue_data.transactions")]
+        [DataRow("account_info", "{\"account_data\":{\"Account\":\"@\",\"Sequence\":7},\"ledger_current_index\":900,\"queue_data\":{\"txn_count\":2,\"transactions\":[{\"seq\":7}]}}", "queue_data.transactions")]
         [DataRow("fee", "{\"fee_hooks_feeunits\":\"10\"}", "drops.open_ledger_fee")]
         [DataRow("fee", "{\"fee_hooks_feeunits\":\"10\",\"drops\":{\"base_fee\":\"10\"}}", "drops.open_ledger_fee")]
         [DataRow("fee", "{\"fee_hooks_feeunits\":\"10\",\"drops\":{\"open_ledger_fee\":\"-1\"}}", "drops.open_ledger_fee")]
@@ -436,7 +501,7 @@ namespace Xahau.Tests
         {
             await using Setup setup = command == "fee"
                 ? await Setup.CreateAsync(fee: answer)
-                : await Setup.CreateAsync(account: answer);
+                : await Setup.CreateAsync(account: answer.Replace("@", Key.DerivedAddress, StringComparison.Ordinal));
 
             UnreadableResultException thrown = await Assert.ThrowsExactlyAsync<UnreadableResultException>(
                 () => setup.Client.Autofill(Make("Payment", Payment), Signed));
@@ -485,6 +550,17 @@ namespace Xahau.Tests
 
             Assert.AreEqual(7, filled["Sequence"]!.GetValue<int>());
             Assert.AreEqual("100", filled["Fee"]!.GetValue<string>());
+        }
+
+        /// <summary>With the Sequence 0 of a missing account the import of one that exists would be refused, or worse.</summary>
+        [TestMethod]
+        public async Task TestUFirstImport_IsNotOneBecauseAnotherAccountIsMissing()
+        {
+            await using Setup setup = await Setup.CreateAsync(
+                accountError: $"\"error\":\"actNotFound\",\"account\":\"{WalletTransactions.One}\"");
+
+            await Assert.ThrowsExactlyAsync<XahauNodeException>(
+                () => setup.Client.Autofill(Make("Import", "\"Blob\":\"\""), Signed));
         }
 
         [TestMethod]
@@ -536,7 +612,7 @@ namespace Xahau.Tests
         }
 
         private static string Account(string queue) =>
-            $$"""{"account_data":{"Sequence":7},"ledger_current_index":{{OpenLedger}},"queue_data":{{queue}},"validated":false}""";
+            $$"""{"account_data":{"Account":"{{Key.DerivedAddress}}","Sequence":7},"ledger_current_index":{{OpenLedger}},"queue_data":{{queue}},"validated":false}""";
 
         /// <summary>A transaction with nothing but its type, its account and these members.</summary>
         private static JsonObject Make(string type, string fields) => WalletTransactions.Prove(JsonNode.Parse(

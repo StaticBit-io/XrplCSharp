@@ -14,6 +14,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xahau.Json;
 using Xahau.Models.Common;
 using Xahau.Protocol;
+using Xahau.Utils;
 
 using Xrpl.BinaryCodec;
 using Xrpl.BinaryCodec.Enums;
@@ -723,6 +724,43 @@ namespace Xahau.Tests
             buffer[1] = (byte)'2';
 
             Assert.AreEqual("[1]", raw.ToString());
+        }
+
+        /// <summary>Somebody may have put a seed into the wrong place, and the text of an exception ends up in a log.</summary>
+        [TestMethod]
+        public void TestURefusedValues_AreNotInTheMessage()
+        {
+            const string wrong = "hidden";
+            Action[] refused =
+            {
+                () => XahauAmount.Issued(wrong, Issuer, "1"),
+                () => XahauAmount.Issued("hi\u0001", Issuer, "1"),
+                () => XahauAmount.Issued("USD", wrong, "1"),
+                () => XahauAmount.Issued("USD", Issuer, wrong),
+                () => XahauAmount.Issued("USD", Issuer, "00.7654321"),
+                () => XahauAmount.Issued("USD", Issuer, "76543210987654321"),
+                () => XahauAmount.Issued("USD", Issuer, "7654321e99"),
+                () => XahauAmount.Issued("USD", AccountOne, "1"),
+                () => XahauIssue.Issued(wrong, Issuer),
+                () => XahauIssue.Issued("USD", wrong),
+                () => XahauPathStep.Create(wrong, null, null),
+                () => XahauPathStep.Create(AccountOne, null, null),
+                () => XahauPathStep.Create(null, wrong, null),
+                () => XahauPathStep.Create(null, null, wrong),
+                () => LedgerIds.Escrow(wrong, 1),
+                () => LedgerIds.RippleState(Issuer, Other, wrong),
+                () => XahauAmount.Drops(wrong),
+            };
+            for (int i = 0; i < refused.Length; i++)
+            {
+                ArgumentException error = Assert.ThrowsExactly<ArgumentException>(refused[i], $"{i}");
+                foreach (string value in new[] { wrong, "hi\u0001", "7654321", AccountOne })
+                    Assert.IsFalse(error.ToString().Contains(value, StringComparison.Ordinal), $"{i}: {error.Message}");
+            }
+
+            JsonException read = Assert.ThrowsExactly<JsonException>(
+                () => Read<XahauAmount>($$"""{"currency":"USD","issuer":"{{wrong}}","value":"1"}"""));
+            Assert.IsFalse(read.ToString().Contains(wrong, StringComparison.Ordinal), read.ToString());
         }
 
         [TestMethod]

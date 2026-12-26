@@ -37,6 +37,10 @@ namespace Xahau.Tests
             ("Invoke", "'Fee':'-1'", "Fee"),
             ("Invoke", "'Fee':@usd", "Fee"),
             ("Invoke", "'TicketSequence':5", "Sequence"),
+            ("Invoke", "'Sequence':0", "Sequence"),
+            ("Invoke", "'TicketSequence':0,'Sequence':0", "TicketSequence"),
+            ("Import", "'Sequence':0,'Fee':'0'", "Sequence"),
+            ("Import", "'Issuer':null,'Sequence':0", "Fee"),
             ("Invoke", "'TicketSequence':5,'Sequence':0,'AccountTxnID':'@hash'", "AccountTxnID"),
             ("Invoke", "'HookParameters':@17[{'HookParameter':{'HookParameterName':'4E','HookParameterValue':'56'}}]", "HookParameters"),
             ("Invoke", "'HookParameters':[{'HookParameter':{'HookParameterName':'@hex33','HookParameterValue':'56'}}]", "HookParameters[0].HookParameter.HookParameterName"),
@@ -297,6 +301,7 @@ namespace Xahau.Tests
         private static readonly (string Type, string Change)[] Accepted =
         {
             ("Invoke", "'TicketSequence':5,'Sequence':0"),
+            ("Import", "'Issuer':null,'Sequence':0,'Fee':'0'"),
             ("Invoke", "'Flags':2147483648"),
             ("Invoke", "'Memos':[{'Memo':{'MemoData':'@hex1019'}}]"),
             ("Invoke", "'Memos':[]"),

@@ -185,6 +185,42 @@ namespace Xahau.Tests.Integration
             Assert.IsTrue(expired.SequenceLedger >= refused.Pending.LastLedgerSequence);
         }
 
+        /// <summary>
+        /// Two equal payments wanted at once. The numbers are given, so that both are the same bytes however the stand is timed: the
+        /// receiver gets one payment, and one call says that it made none.
+        /// </summary>
+        [TestMethod]
+        public async Task TestIEqualPaymentsAtOnce_OneIsMadeAndTheOtherIsRefused()
+        {
+            await using Setup setup = await Setup.CreateAsync();
+            JsonObject payment = await setup.Client.Autofill(setup.Payment(), AutofillOptions.SignedBy(setup.Wallet.PublicKey));
+            async Task<Exception?> SendAsync()
+            {
+                try
+                {
+                    await setup.Client.SubmitAndWait(payment, setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
+                    return null;
+                }
+                catch (Exception error)
+                {
+                    return error;
+                }
+            }
+
+            Exception?[] ends = await Task.WhenAll(SendAsync(), SendAsync());
+
+            Assert.AreEqual(1, ends.Count(error => error is null), string.Join('\n', ends.Select(error => $"{error}")));
+            Assert.IsInstanceOfType<XahauDuplicateTransactionException>(ends.Single(error => error is not null));
+            JsonObject info = await XahauStand.CallAsync(
+                "account_info", new JsonObject { ["account"] = setup.Receiver.Address, ["ledger_index"] = "validated" });
+            Assert.AreEqual("51000000", info["account_data"]!["Balance"]!.GetValue<string>());
+
+            // The next one, after the first has returned, is another payment.
+            XahauTransactionOutcome next = await setup.Client.SubmitAndWait(
+                setup.Payment(), setup.Wallet, XahauSubmitOptions.WithoutRecord).WaitAsync(Limit);
+            Assert.AreEqual(SubmitOutcome.Succeeded, next.Outcome);
+        }
+
         /// <summary>The bytes go out with <c>submit</c>; the node also takes the same transaction as JSON.</summary>
         [TestMethod]
         public async Task TestISeveralSigners_AreCombinedAndSubmitted()
