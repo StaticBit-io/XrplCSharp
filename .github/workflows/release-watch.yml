@@ -17,9 +17,7 @@ name: Release Watch
 #                 so that an invented number can never reach an issue or a branch
 #
 # The rippled bump is pushed and opened from the default branch only: its PR goes to dev, and a
-# branch cut from another ref would carry that ref with it. The weekly run by hand on
-# feat/xahau is therefore
-#   gh workflow run release-watch.yml --ref feat/xahau -f target=xahau
+# branch cut from another ref would carry that ref with it.
 # Weekly check: is the CI standalone stand on the latest stable rippled
 # release? When a newer stable release is published to the apt channel, the
 # workflow regenerates the stand config for it (.ci-config/generate-amendments.sh),
@@ -74,8 +72,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The base of the Xahau bump PR: feat/xahau until task 7.4 merges it, dev from then on.
-  XAHAU_BASE_BRANCH: feat/xahau
+  # The base of the Xahau bump PR.
+  XAHAU_BASE_BRANCH: dev
   XAHAU_ISSUE_TITLE: 'Release watch: xahaud'
   XAHAU_ISSUE_LABEL: xahau-release-watch
   # A scheduled run has no inputs, so this is false there.
