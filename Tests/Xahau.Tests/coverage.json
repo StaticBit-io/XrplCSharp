@@ -1,5 +1,5 @@
 [
-  {"amendment": "BalanceRewards", "applies": true, "reason": "", "partial": "a payout, which needs the waiting time of the reward hook. The stand has no such hook; the claim of XAH is proven on the public test network, run by hand (.ci-config/xahau-coverage-by-hand.txt)", "operations": [
+  {"amendment": "BalanceRewards", "applies": true, "reason": "", "partial": "a payout, which needs the waiting time of the reward hook. The stand has no such hook; the claim of XAH is proven on the public test network, run by hand (.ci-config/xahau-coverage-by-hand.txt). On a stand without the amendment that claim is \"change\" only by the refusal of the stand, tecNO_TARGET: the run by hand is not repeated without it", "operations": [
     {"name": "ClaimReward of XAH and tfOptOut",
      "succeeds": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfXahNeedsTheHookOfTheGenesisAccount",
      "refused": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfXahTakesNoOtherIssuer",
@@ -592,17 +592,17 @@
      "shows": "change",
      "effect": "TouchCount of the owner of the state grows by exactly one; tecHOOK_REJECTED without the grant"}]},
   {"amendment": "fix240819", "applies": true, "reason": "", "partial": "no test changes the balance of an account that counts XAH rewards: the stand has no reward hook on its genesis account, and the run on the test network claims and moves nothing. A user's reward counts the balance from before each change, for the time it was held", "operations": [
-    {"name": "Reward fields of a trust line",
-     "succeeds": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfATokenStartsTheCountAndReachesTheHookOfTheIssuer",
-     "refused": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_IsRefusedByTheHookOfTheIssuer",
+    {"name": "The XAH reward count of an account",
+     "succeeds": "Xahau.Tests.Integration.TestITestnetReward.TestIClaimReward_OfXahIsTakenByTheRewardHookOfTheTestNetwork",
+     "refused": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfXahNeedsTheHookOfTheGenesisAccount",
      "shows": "operation",
-     "effect": "LowReward or HighReward with its accumulator follows the balance; tecHOOK_REJECTED leaves none"}]},
+     "effect": "The claim starts the count in AccountRoot; tecNO_TARGET without a reward hook"}]},
   {"amendment": "fix240911", "applies": true, "reason": "", "partial": "no test changes the balance of an account that counts XAH rewards, for the reason given at fix240819. A user's reward counts every period, however long it is", "operations": [
-    {"name": "Reward accumulator that grows with the balance",
-     "succeeds": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfATokenStartsTheCountAndReachesTheHookOfTheIssuer",
-     "refused": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_IsRefusedByTheHookOfTheIssuer",
+    {"name": "The XAH reward count of an account over a long time",
+     "succeeds": "Xahau.Tests.Integration.TestITestnetReward.TestIClaimReward_OfXahIsTakenByTheRewardHookOfTheTestNetwork",
+     "refused": "Xahau.Tests.Integration.TestIRewards.TestIClaimReward_OfXahNeedsTheHookOfTheGenesisAccount",
      "shows": "operation",
-     "effect": "What was held times the ledgers since is counted; tecHOOK_REJECTED starts no count"}]},
+     "effect": "The claim starts the count in AccountRoot; tecNO_TARGET without a reward hook"}]},
   {"amendment": "fixAmendmentMajorityCalc", "applies": false, "reason": "raises the share of validator votes an amendment needs to gain a majority from 80 percent or more to more than 80 percent; nothing a client sends or reads changes form", "operations": []},
   {"amendment": "fixCheckThreading", "applies": true, "reason": "", "partial": "the changed case is the destination of a CheckCreate entering the history of that account; with Touch, which is enabled, the node changes the account anyway, so the ledger looks the same with and without the amendment (seen on a stand without it). A user finds the check in the account_tx of the destination", "operations": [
     {"name": "CheckCreate in the history of its destination",

@@ -176,10 +176,6 @@ namespace Xahau.Tests.Integration
             Assert.IsNull(await EscrowAsync(client, timedId));
         }
 
-        /// <summary>
-        /// Sent past the wallet. The node refuses what it cannot read, and takes a condition that nothing can fulfil, which the
-        /// wallet refuses.
-        /// </summary>
         /// <summary>The hooks of the creator can reject a cancellation by somebody else, not one by the destination.</summary>
         [TestMethod]
         public async Task TestIEscrow_CancelledByTheDestinationIsNotRejectedByTheHookOfTheCreator()
@@ -210,6 +206,10 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(before + Locked, await DropsAsync(client, owner));
         }
 
+        /// <summary>
+        /// Sent past the wallet. The node refuses what it cannot read, and takes a condition that nothing can fulfil, which the
+        /// wallet refuses.
+        /// </summary>
         [TestMethod]
         public async Task TestIEscrowCreate_TheNodeTakesAConditionThatNothingFulfils()
         {
