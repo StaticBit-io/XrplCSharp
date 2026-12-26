@@ -30,9 +30,15 @@ namespace Xahau.Client;
 /// proxy may need, are part of the handshake: they reach the server before anything is known about it, so make sure of
 /// its address. The address itself is written into messages and logs; keep keys out of it.
 /// </para>
+/// <para>
+/// <b>It can stop for good.</b> By default it gives up after five failed attempts to connect in a row
+/// (<see cref="TransportOptions.MaxReconnectAttempts"/>, <see cref="TransportOptions.StopAfterMaxAttempts"/>). A program that
+/// is to wait for its node for as long as it takes clears the second. <see cref="IXahauClient.HasStopped"/> tells such an end
+/// from a passing trouble.
+/// </para>
 /// <para>All members can be used from several threads.</para>
 /// </remarks>
-public class XahauClient : IXahauClient
+public sealed class XahauClient : IXahauClient
 {
     // How long DisposeAsync waits for the close to be answered; a node that is gone answers nothing.
     private static readonly TimeSpan CloseLimit = TimeSpan.FromSeconds(5);

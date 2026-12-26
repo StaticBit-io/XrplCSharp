@@ -127,7 +127,8 @@ public static partial class ManifestRelay
     /// </exception>
     /// <exception cref="OperationCanceledException">Cancelled before anything was submitted.</exception>
     public static Task<XahauTransactionOutcome> SubmitAndWait(
-        IXahauClient client, string manifestBase64, XahauSubmitOptions options, TimeSpan timeout, CancellationToken cancellationToken)
+        IXahauClient client, string manifestBase64, XahauSubmitOptions options, TimeSpan timeout,
+        CancellationToken cancellationToken = default)
         => SubmitAndWaitAsync(client, manifestBase64, options, timeout, XahauSubmit.PollInterval, cancellationToken);
 
     internal static async Task<XahauTransactionOutcome> SubmitAndWaitAsync(

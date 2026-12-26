@@ -70,14 +70,14 @@ public sealed class HookExecution
     [JsonRequired]
     [JsonPropertyName("HookReturnString")]
     [JsonConverter(typeof(HexBytesConverter))]
-    public byte[] ReturnData { get; init; } = [];
+    public ReadOnlyMemory<byte> ReturnData { get; init; }
 
     /// <summary>
     /// <see cref="ReturnData"/> as text, without the zero bytes with which hooks written in C end it; <c>null</c> when the
     /// bytes are not valid UTF-8.
     /// </summary>
     [JsonIgnore]
-    public string? ReturnText => HexText.Decode(ReturnData.AsSpan().TrimEnd((byte)0));
+    public string? ReturnText => HexText.Decode(ReturnData.Span.TrimEnd((byte)0));
 
     /// <summary>How many instructions the hook ran.</summary>
     [JsonRequired]

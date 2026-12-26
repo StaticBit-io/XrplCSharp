@@ -43,7 +43,7 @@ public static class HookOperation
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Check the code first</b> with <see cref="HookValidation.ValidateHookAsync"/>. The wallet checks its size and that it
+    /// <b>Check the code first</b> with <see cref="HookValidation.ValidateHook"/>. The wallet checks its size and that it
     /// is WebAssembly, and nothing more.
     /// </para>
     /// <para>

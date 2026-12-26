@@ -109,7 +109,7 @@ namespace Xahau.Tests
         }
 
         private static Task<XahauFaucetResult> FundAsync(Stand stand, Faucet faucet, TimeSpan? limit = null)
-            => XahauFaucet.FundAsync(
+            => XahauFaucet.Fund(
                 stand.Client, Account, new HttpClient(faucet), TimeSpan.FromMilliseconds(1),
                 limit ?? TimeSpan.FromSeconds(30), CancellationToken.None);
 

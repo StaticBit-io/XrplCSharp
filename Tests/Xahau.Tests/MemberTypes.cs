@@ -73,7 +73,7 @@ namespace Xahau.Tests
                     "UInt64" => (type == typeof(ulong) && attribute == typeof(HexUInt64Converter))
                         || (type == typeof(long) && attribute == typeof(HookReturnCodeConverter)),
                     "Blob" => (type == typeof(string) && !converted)
-                        || (type == typeof(byte[]) && attribute == typeof(HexBytesConverter)),
+                        || (type == typeof(ReadOnlyMemory<byte>) && attribute == typeof(HexBytesConverter)),
                     "Hash128" or "Hash160" or "Hash192" or "Hash256" or "AccountID" or "Currency"
                         => type == typeof(string) && !converted,
                     "Amount" => type == typeof(XahauAmount) && !converted,

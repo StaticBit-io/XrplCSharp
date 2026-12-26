@@ -255,6 +255,7 @@ internal static class Payments
     {
         Console.WriteLine("It is not a failure: it may have been applied, or can still be. Do not send it again.");
         Console.WriteLine($"The record stays in {store.Path}. Later run: {again}");
+        Console.WriteLine("A node that no longer has the old ledgers cannot tell: then give --server with one that has more history.");
         return Exit.Unknown;
     }
 

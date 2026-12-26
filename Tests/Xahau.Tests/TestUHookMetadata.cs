@@ -64,7 +64,7 @@ namespace Xahau.Tests
         {
             HookExecution execution = Execution($"\"HookReturnString\":\"{hex}\"");
 
-            CollectionAssert.AreEqual(Convert.FromHexString(hex), execution.ReturnData);
+            CollectionAssert.AreEqual(Convert.FromHexString(hex), execution.ReturnData.ToArray());
             Assert.AreEqual(text, execution.ReturnText);
         }
 

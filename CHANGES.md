@@ -22,7 +22,7 @@
   * `AutofillOptions.LastLedgerDistance`: how many ledgers after the open one the transaction can be applied, from 4 to 200, 20 by default
   * `XahauSubmittedException` is the base of `XahauTransactionFailedException`, `XahauTransactionExpiredException` and `XahauOutcomeUnknownException`; every other exception says that the call submitted nothing. A cancellation after the submission may have begun is an `XahauOutcomeUnknownException` with the `OperationCanceledException` inside
   * `XahauAmount.Xah(decimal)` and `XahauAmount.TryGetXah`: an amount in XAH, never rounded
-  * `XahauFaucet.FundAsync`: test XAH from the faucet of the Xahau test network
+  * `XahauFaucet.Fund`: test XAH from the faucet of the Xahau test network
   * Tests: `TestUSubmitRecord`
 * `Field.FromJson` and `Field.FromParser`: assigning only one of them keeps it. Reading the other one used to put the codec's own delegate back over it
 * `Xrpl.BinaryCodec`: a currency whose bytes hold `XRP` in the ISO position (`0000000000000000000000005852500000000000`) decodes to its 40 hex digits, as rippled writes it (`UintTypes.cpp`, `to_string`). It decoded to `XRP`, and encoding that text again gave the native currency. This covers amounts, issues, path steps and currency fields, `Currency.ToString`, and `Currency.IsoCode` and `Currency.GetCurrencyCodeFromTlcBytes`, which are now `null` for it. The bytes such a value encodes to are the same

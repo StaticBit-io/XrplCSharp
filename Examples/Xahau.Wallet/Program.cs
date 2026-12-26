@@ -97,7 +97,7 @@ try
             done = await Payments.ResumeAsync(client, store!, again, stop.Token);
             return done.Value;
         default:
-            XahauFaucetResult funded = await client.FundAsync(words[1], cancellationToken: stop.Token);
+            XahauFaucetResult funded = await client.Fund(words[1], cancellationToken: stop.Token);
             Console.WriteLine($"funded: the balance of {words[1]} is {Cli.Amount(funded.Balance)}");
             return Exit.Done;
     }
