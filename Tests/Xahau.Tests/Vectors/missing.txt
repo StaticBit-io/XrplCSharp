@@ -1,16 +1,9 @@
 # Readable types without a vector: kind, type, and why there is none.
-tx CheckCash none found in the history that was searched
-tx PaymentChannelClaim none found in the history that was searched
-tx PaymentChannelFund none found in the history that was searched
-entry PayChannel the channels that were found had failed to be created
-tx OracleDelete none found in the history that was searched
-entry ImportVLSequence no listed Import changes one
-entry AppLoader none found in the history that was searched
-tx EmitFailure pseudo-transaction, none found in the history that was searched
-tx SetFee pseudo-transaction, none found in the history that was searched
-tx UNLModify pseudo-transaction, none found in the history that was searched
-entry LedgerHashes written when a ledger closes, so no metadata names it
-entry NegativeUNL only UNLModify names it in metadata
+# Types that only the stand has given are in stand.json (Tools/XahauVectors/record_stand.py).
+tx EmitFailure pseudo-transaction, none found in the history that was searched; no test of the stand makes one, TestUNewTransactions reads a hand-made one
+tx SetFee pseudo-transaction, none found in the history that was searched; no test of the stand makes one, TestUInheritedTransactions reads a hand-made one
+tx UNLModify pseudo-transaction, none found in the history that was searched; the stand has no validator list, TestUInheritedTransactions reads a hand-made one and TestIPseudoTransaction_IsNotTakenFromAClient submits one
+entry NegativeUNL only UNLModify names it in metadata; the stand has no validator list, no test of the stand makes one
 tx AccountDelete its amendment is not enabled on mainnet
 tx AMMBid its amendment is not enabled on mainnet
 tx AMMClawback its amendment is not enabled on mainnet

@@ -15,7 +15,7 @@ using Xrpl.BinaryCodec;
 
 namespace Xahau.Tests
 {
-    /// <summary>The codec against what the network itself says about its bytes.</summary>
+    /// <summary>The codec against what a node itself says about its bytes: of the public networks, and of the stand.</summary>
     [TestClass]
     public class TestUVectors
     {
@@ -26,10 +26,12 @@ namespace Xahau.Tests
 
         /// <summary>How many vectors the files hold, so that a test cannot pass over a part of them.</summary>
         private static readonly IReadOnlyDictionary<string, int> VectorsOfKind =
-            new Dictionary<string, int> { ["tx"] = 284, ["meta"] = 284, ["entry"] = 190 };
+            new Dictionary<string, int> { ["tx"] = 288, ["meta"] = 288, ["entry"] = 194 };
 
         private static readonly Lazy<IReadOnlyList<Vector>> Vectors = new(() => new[] { "tx", "meta", "entry" }
             .SelectMany(kind => Read(kind + ".json"))
+            // What the public networks did not give, recorded from the stand: network "stand".
+            .Concat(Read("stand.json"))
             .ToList());
 
         [TestMethod]
@@ -173,7 +175,7 @@ namespace Xahau.Tests
         public void TestUVectors_AreOfTheTypeAndKindTheySay()
             => AssertEveryVector(vector =>
             {
-                if (vector.Network is not ("mainnet" or "testnet"))
+                if (vector.Network is not ("mainnet" or "testnet" or "stand"))
                     return "network: unknown";
                 string? type = vector.Kind switch
                 {

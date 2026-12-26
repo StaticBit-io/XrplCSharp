@@ -289,12 +289,6 @@ jobs:
       if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
       run: python3 .ci-config/check-xahau-coverage.py TestResults/xahau/xahau.trx TestResults/xahau/xahau-unit.trx
 
-    # TEMPORARY: records the vectors of the stand and prints them, so that the file can be committed.
-    - name: Record stand vectors
-      if: ${{ !cancelled() }}
-      run: |
-        python3 Tools/XahauVectors/record_stand.py --output stand.json || true
-        echo "STANDVECTORS $(gzip -9 -c stand.json | base64 -w0)"
     - name: Show the node's log
       if: failure()
       run: |

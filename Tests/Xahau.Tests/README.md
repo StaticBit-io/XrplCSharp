@@ -38,3 +38,7 @@ The classes in `Xahau/Models/Transactions` without `Response` in their name are 
 - `"applies": true` has operations, each with a test that succeeds, a test that is refused and the effect. Where nothing can be refused, `refused` is `none: <reason>`. What is not proven is in `partial`.
 
 `TestUCoverage` checks the table. In CI `.ci-config/check-xahau-coverage.py` fails when a named test, unit or stand, did not pass. A test that only runs by hand is listed with the link to its run in `.ci-config/xahau-coverage-by-hand.txt`.
+
+## Vectors
+
+`Vectors/tx.json`, `meta.json` and `entry.json` hold bytes and JSON of the public networks; `Tools/XahauVectors` writes them from the ledgers of its `ledgers.txt`. `stand.json` holds those of types that they did not give, recorded once from the stand after a run of the integration tests with `python3 Tools/XahauVectors/record_stand.py`. `missing.txt` lists the types that no file has.
