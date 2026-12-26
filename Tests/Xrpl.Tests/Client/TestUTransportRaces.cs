@@ -71,6 +71,119 @@ namespace Xrpl.Tests.ClientLib
         }
 
         /// <summary>
+        /// The same from the status handler that is told so: the application answers "gave up" with another server.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUGivingUpOnAHandler_LeavesTheServerOfTheStatusHandlerAlone()
+        {
+            using ScriptedNode first = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            using ScriptedNode second = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = 1;
+            Connection connection = new Connection(first.Url, options);
+            TaskCompletionSource handler = NewGate();
+            int handled = 0;
+            connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? handler.Task : Task.CompletedTask;
+            Task? switching = null;
+            connection.OnConnectionStatus += info =>
+            {
+                if (info.StopReason != ConnectionStopReason.ConnectHandlerFailed || switching is not null)
+                    return;
+                // Through before the client goes on with giving up.
+                switching = Task.Run(() => connection.ChangeServer(second.Url));
+                switching.Wait(Observed<string>.Limit);
+            };
+            await Within(connection.Connect(CancellationToken.None));
+            ConnectionSession failed = connection.NewestSession!;
+
+            handler.SetException(new InvalidOperationException("handler"));
+            // All that the client does about the failed handler.
+            await Within(failed.Opening);
+
+            Assert.IsNotNull(switching, "the client did not give up");
+            await Within(switching);
+            Assert.AreEqual(second.Url, connection.GetUrl());
+            await Within(connection.Request(Command("a")));
+            Assert.AreEqual("a", (await second.SessionAsync(0)).Commands);
+            await Within(connection.NewestSession!.Opening);
+            Assert.AreEqual(XrpConnectionState.Connected, connection.CurrentConnectionState);
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// The node closes the connection while the client announces that it gives up because of the handler. The client has said
+        /// that it stops, so it stops; it used to dial again.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUGivingUpOnAHandler_HoldsWhenTheNodeClosesMeanwhile()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = 1;
+            // Long enough that the client has given up before the first attempt of a reconnect.
+            options.ReconnectBaseDelay = options.ReconnectMaxDelay = TimeSpan.FromSeconds(1);
+            Connection connection = new Connection(node.Url, options);
+            TaskCompletionSource handler = NewGate();
+            int handled = 0;
+            connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? handler.Task : Task.CompletedTask;
+            await Within(connection.Connect(CancellationToken.None));
+            NodeSession session = await node.SessionAsync(0);
+            bool? closed = null;
+            connection.OnConnectionStatus += info =>
+            {
+                if (info.StopReason != ConnectionStopReason.ConnectHandlerFailed || closed is not null)
+                    return;
+                session.CloseAsync(1001).GetAwaiter().GetResult();
+                closed = SpinWait.SpinUntil(() => connection.State() == System.Net.WebSockets.WebSocketState.Closed, Observed<string>.Limit);
+            };
+            Observed<string> statuses = Statuses(connection);
+            ConnectionSession failed = connection.NewestSession!;
+
+            handler.SetException(new InvalidOperationException("handler"));
+            await Within(failed.Opening);
+            Assert.AreEqual(true, closed, "the close has to come before the client goes on");
+            await Task.WhenAny(node.SessionAsync(1), Task.Delay(TimeSpan.FromSeconds(3)));
+
+            Assert.AreEqual(1, node.Sessions.Items.Count, string.Join(" ", statuses.Items));
+            Assert.AreEqual("Disconnected/ConnectHandlerFailed", statuses.Items.Last(), string.Join(" ", statuses.Items));
+            Assert.AreEqual(ConnectionWaitOutcome.ConnectHandlerFailed, await connection.WaitForConnectionOutcomeAsync());
+            await Assert.ThrowsExactlyAsync<ConnectHandlerFailedException>(() => Within(connection.Request(Command("a"))));
+
+            await Within(connection.Connect(CancellationToken.None));
+            await Within(connection.Request(Command("b")));
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// The first attempt times out, and the caller who waits for it looks while the application is still being told so. The
+        /// client dials again right after that, but the caller was told that no attempt was in progress.
+        /// </summary>
+        [TestMethod]
+        [DataRow("Connect")]
+        [DataRow("ChangeServer")]
+        public async Task TestUFirstAttemptThatTimesOut_IsNotTheEndOfTheCall(string way)
+        {
+            TaskCompletionSource never = NewGate();
+            using ScriptedNode node = new ScriptedNode((session, request) => session.AnswerAsync(request))
+            {
+                Handshake = number => number == 0 ? never.Task : Task.CompletedTask,
+            };
+            Connection.ConnectionOptions options = Options();
+            options.ConnectionAttemptTimeout = TimeSpan.FromSeconds(1);
+            Connection connection = new Connection(way == "Connect" ? node.Url : "ws://127.0.0.1:1/", options);
+            TaskCompletionSource<Task> begun = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Until the caller has looked: he is told at once, or he waits.
+            connection.OnDisconnect += async (_, _) => await Task.WhenAny(await begun.Task, Task.Delay(500));
+
+            Task call = way == "Connect" ? connection.Connect(CancellationToken.None) : connection.ChangeServer(node.Url);
+            begun.SetResult(call);
+
+            await Within(call);
+            await Within(connection.Request(Command("a")));
+            await Within(connection.Disconnect());
+        }
+
+        /// <summary>
         /// Nobody listens at the address, and the handler that is told so moves the client to another server and
         /// waits for it. The failed attempt used to hold the lock of the connection attempts until the handler
         /// returned, which waited for that lock: for ever, and no later attempt got through either.
@@ -184,10 +297,7 @@ namespace Xrpl.Tests.ClientLib
             release.Set();
 
             await dialled.WaitAsync(number => number == 1);
-            // The call itself can end with NotConnectingException: a caller who looks between the announcement of a failed first
-            // attempt and the start of the reconnect loop is told that nothing is in progress. That is another matter.
-            _ = change.ContinueWith(task => task.Exception, TaskScheduler.Default);
-            await Within(connection.WaitForConnectionAsync());
+            await Within(change);
             await Within(connection.Request(Command("a")));
             await Within(connection.Disconnect());
         }

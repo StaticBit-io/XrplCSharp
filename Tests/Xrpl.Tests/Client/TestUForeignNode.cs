@@ -630,11 +630,14 @@ namespace Xrpl.Tests.ClientLib
         [TestMethod]
         [DataRow("found")]
         [DataRow("not found")]
+        [DataRow("not found in a validated ledger")]
+        [DataRow("not found in a ledger that is not validated")]
         [DataRow("no such ledger")]
         [DataRow("unknown command")]
         public async Task TestUListOfALedgerThatIsCutOff_IsNoProof(string entry)
         {
             string hash = new string('A', 64);
+            string ledgerHash = new string('C', 64);
             int asked = 0;
             using ScriptedNode node = new ScriptedNode(async (session, request) =>
             {
@@ -650,6 +653,11 @@ namespace Xrpl.Tests.ClientLib
                         Interlocked.Increment(ref asked);
                         if (entry == "found")
                             await session.AnswerAsync(request, "{\"tx_json\":{},\"metadata\":{},\"ledger_index\":100,\"validated\":true}");
+                        else if (entry.StartsWith("not found in", StringComparison.Ordinal))
+                            // As rippled answers: with the ledger it has looked in. Clio sends the error alone.
+                            await session.SendAsync(
+                                $"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"transactionNotFound\","
+                                + $"\"ledger_hash\":\"{ledgerHash}\",\"ledger_index\":100,\"validated\":{(entry.EndsWith("a validated ledger", StringComparison.Ordinal) ? "true" : "false")}}}");
                         else
                             await session.FailAsync(request, entry switch
                             {
@@ -664,7 +672,8 @@ namespace Xrpl.Tests.ClientLib
                         string index = !request.Text.Contains("validated", StringComparison.Ordinal) ? "100" : entry == "found" ? "102" : "200";
                         await session.AnswerAsync(
                             request,
-                            $"{{\"ledger\":{{\"closed\":true,\"ledger_index\":\"{index}\",\"transactions\":[\"{new string('B', 64)}\"]}},\"ledger_index\":{index},\"validated\":true}}");
+                            $"{{\"ledger\":{{\"closed\":true,\"ledger_hash\":\"{ledgerHash}\",\"ledger_index\":\"{index}\",\"transactions\":[\"{new string('B', 64)}\"]}},"
+                            + $"\"ledger_hash\":\"{ledgerHash}\",\"ledger_index\":{index},\"validated\":true}}");
                         break;
                     default:
                         await AnswerAsync(session, request, Info());
@@ -680,6 +689,7 @@ namespace Xrpl.Tests.ClientLib
                     Assert.IsTrue((await Within(outcome)).Validated);
                     break;
                 case "not found":
+                case "not found in a validated ledger":
                     await Assert.ThrowsExactlyAsync<TransactionExpiredException>(() => Within(outcome));
                     break;
                 default:
@@ -689,7 +699,55 @@ namespace Xrpl.Tests.ClientLib
 
             NodeRequest question = (await node.SessionAsync(0)).Requests.Items.First(request => request.Command == "transaction_entry");
             StringAssert.Contains(question.Text, hash);
-            StringAssert.Contains(question.Text, "\"ledger_index\":100");
+            // The ledger that was read, and not whatever has its number at another node behind the same address.
+            StringAssert.Contains(question.Text, $"\"ledger_hash\":\"{ledgerHash}\"");
+            Assert.IsFalse(question.Text.Contains("ledger_index", StringComparison.Ordinal), question.Text);
+            await client.Disconnect();
+        }
+
+        /// <summary>
+        /// One answer with <c>searched_all</c> before a reconnect and one after it are two first answers: each can have missed the
+        /// ledger that was being saved. The payment is in it.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUSearchedAllOfTwoSessions_IsNoProof()
+        {
+            int lookups = 0;
+            using ScriptedNode node = new ScriptedNode(async (session, request) =>
+            {
+                switch (request.Command)
+                {
+                    case "tx" when session.Index == 1 && Interlocked.Increment(ref lookups) > 1:
+                        await session.AnswerAsync(request, "{\"validated\":true,\"ledger_index\":105,\"meta\":{\"TransactionResult\":\"tesSUCCESS\"}}");
+                        break;
+                    case "tx":
+                        await session.SendAsync(
+                            $"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"txnNotFound\",\"searched_all\":true}}");
+                        break;
+                    case "ledger":
+                        await session.AnswerAsync(
+                            request,
+                            "{\"ledger\":{\"closed\":true,\"ledger_index\":\"105\"},\"ledger_index\":105,\"validated\":true}");
+                        if (session.Index == 0)
+                        {
+                            // The answer has to be read before the connection goes.
+                            await Task.Delay(100);
+                            session.Drop();
+                        }
+
+                        break;
+                    default:
+                        await AnswerAsync(session, request, Info());
+                        break;
+                }
+            });
+            XrplClient client = await ConnectAsync(node);
+
+            TransactionSummary outcome = await Within(
+                client.WaitForTransactionOutcome(new string('A', 64), lastLedgerSequence: 110, minLedger: 100));
+
+            Assert.IsTrue(outcome.Validated);
+            Assert.AreEqual(2, lookups, "the second session was asked twice");
             await client.Disconnect();
         }
 

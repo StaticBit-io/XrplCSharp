@@ -296,6 +296,39 @@ public class TestUSubmitOutcome
         Assert.IsTrue(summary.Validated);
     }
 
+    /// <summary>
+    /// The last ledger is validated, and the first answer with <c>searched_all</c> comes only now. The second one decides a poll
+    /// later; to read the ledgers of the range meanwhile, up to 256 with two requests each, only brings the load limits
+    /// of the node closer.
+    /// </summary>
+    [TestMethod]
+    [DataRow(1u)]
+    [DataRow(50u)]
+    public async Task SearchedAllAfterTheLastLedgerIsAskedOnceMoreAndNoLedgerIsRead(uint past)
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(LastLedger + past)
+            .NotFound(searchedAll: true);
+
+        TransactionExpiredException error = await Assert.ThrowsExactlyAsync<TransactionExpiredException>(() => script.Run("tesSUCCESS"));
+
+        Assert.IsTrue(error.SearchedAll);
+        CollectionAssert.AreEqual(new[] { "lookup", "validated", "lookup" }, script.Calls);
+    }
+
+    /// <summary>The client was on another node between the two answers, so they are not two of the same.</summary>
+    [TestMethod]
+    public async Task TwoAnswersWithSearchedAllAndAChangedNodeBetweenAreNoProof()
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .LookupThrows(new SubmitSugar.NodeChangedException())
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .Found(validated: true);
+
+        Assert.IsTrue((await script.Run("tesSUCCESS")).Validated);
+    }
+
     /// <summary>The two answers have to follow each other: they can come from different nodes behind one address.</summary>
     [TestMethod]
     public async Task TwoAnswersWithSearchedAllAndAnotherBetweenAreNoProof()
