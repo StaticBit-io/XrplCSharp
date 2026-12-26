@@ -1,0 +1,33 @@
+# Temporary: builds the documentation once, without deploying it. Removed before the merge.
+name: tmp docfx
+
+on:
+  push:
+    branches: [ claude/xahau-7-2-docs ]
+
+permissions:
+  contents: read
+
+jobs:
+  docfx:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: |
+          10.0.x
+          11.0.x
+    - run: dotnet tool install -g docfx
+    - run: dotnet restore
+    - run: docfx DocFx/docfx.json
+    - name: Check the pages the documents link to
+      run: |
+        for page in Xahau.Client Xahau.Client.XahauNetwork Xahau.Client.XahauSubmit Xahau.Client.XahauSubmittedException \
+          Xahau.Client.XahauTransactionExpiredException Xahau.Client.XahauTransactionFailedException Xahau.Client.XahauClient \
+          Xahau.Models.Transactions Xahau.Models.Transactions.Import Xahau.Models.Transactions.URITokenBuy \
+          Xahau.Models.Transactions.CheckCash Xahau.Models.Transactions.Remit Xahau.Models.Transactions.SetHook \
+          Xahau.Wallet.ChannelClaim Xahau.Wallet.XahauWallet Xahau.Hooks Xahau.Imports \
+          Xrpl.Core Xrpl.Core.LedgerKey Xrpl.Core.LedgerConnection Xrpl.Client.Exceptions.ForeignNetworkException; do
+          test -f "docs/reference/$page.html" || echo "::error::no page for $page"
+        done
