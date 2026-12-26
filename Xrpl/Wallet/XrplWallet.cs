@@ -125,6 +125,11 @@ namespace Xrpl.Wallet
         /// <summary>
         /// Creates a new Wallet.
         /// </summary>
+        /// <remarks>
+        /// The two keys are taken as given. If they do not belong together, the wallet shows the address of the public key and
+        /// signs with the other one: the node refuses its transactions, and nobody can move what is sent to that address without the
+        /// right private key. <see cref="LedgerKey.FromKeyPair"/> compares them.
+        /// </remarks>
         /// <param name="publicKey">The public key for the account.</param>
         /// <param name="privateKey">The private key used for signing transactions for the account.</param>
         /// <param name="masterAddress">Include if a Wallet uses a Regular Key Pair. It must be the master address of the account.</param>

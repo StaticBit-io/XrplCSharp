@@ -69,7 +69,13 @@ public static class SubmitSugar
     /// <param name="wallet">A wallet to sign a transaction. It must be provided when submitting an unsigned transaction.</param>
     /// <returns>A promise that contains TxResponse, that will return when the transaction has been validated.</returns>
     /// <remarks>
-    /// The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.
+    /// <para>The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.</para>
+    /// <para>
+    /// Two equal transactions that are filled in at the same time are <b>one</b>: they get the same <c>Sequence</c>, <c>Fee</c> and
+    /// <c>LastLedgerSequence</c>, and with them the same bytes. The ledger applies them once, and both calls report that success as
+    /// theirs. Submit for one account one after the other, or give each transaction a ticket or something of its own, such
+    /// as an <c>InvoiceID</c> or a memo; then the call that comes too late fails or expires.
+    /// </para>
     /// </remarks>
     public static Task<TransactionSummary> SubmitAndWait(
         this IXrplClient client,
@@ -91,7 +97,13 @@ public static class SubmitSugar
     /// <param name="wallet">A wallet to sign a transaction. It must be provided when submitting an unsigned transaction.</param>
     /// <returns>A promise that contains TxResponse, that will return when the transaction has been validated.</returns>
     /// <remarks>
-    /// The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.
+    /// <para>The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.</para>
+    /// <para>
+    /// Two equal transactions that are filled in at the same time are <b>one</b>: they get the same <c>Sequence</c>, <c>Fee</c> and
+    /// <c>LastLedgerSequence</c>, and with them the same bytes. The ledger applies them once, and both calls report that success as
+    /// theirs. Submit for one account one after the other, or give each transaction a ticket or something of its own, such
+    /// as an <c>InvoiceID</c> or a memo; then the call that comes too late fails or expires.
+    /// </para>
     /// </remarks>
     public static async Task<TransactionSummary> SubmitAndWait(
         this IXrplClient client,
@@ -135,6 +147,11 @@ public static class SubmitSugar
     /// Once the submit request is sent it is a <see cref="TransactionWaitCanceledException"/>, whose
     /// <c>Hash</c>, <c>LastLedgerSequence</c> and <c>MinLedger</c> resume the wait with
     /// <see cref="WaitForTransactionOutcome"/>.
+    /// <para>
+    /// With <paramref name="failHard"/> a refusal is reported at once and is about <b>this</b> submission only. If the same signed
+    /// transaction was submitted before without it, a copy can still be held by a node and be applied: find out with
+    /// <see cref="WaitForTransactionOutcome"/>, up to its <c>LastLedgerSequence</c>, before you send a replacement.
+    /// </para>
     /// </remarks>
     public static async Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
     {

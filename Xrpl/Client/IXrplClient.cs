@@ -761,9 +761,14 @@ namespace Xrpl.Client
         /// connecting, or connected, somewhere this call did not ask for. The old session is
         /// retired either way.
         /// </para>
+        /// <para>
+        /// Without <paramref name="options"/> the new server gets the credentials of the old one: <c>authorization</c> and
+        /// <c>headers</c> with the handshake, <c>AdminUser</c> and <c>AdminPassword</c> with every request. Give options of its own
+        /// for the server of somebody else.
+        /// </para>
         /// </remarks>
         /// <param name="server">The WebSocket URL of the server to move to.</param>
-        /// <param name="options">Options for the new connection; <c>null</c> keeps the current ones.</param>
+        /// <param name="options">Options for the new connection; <c>null</c> keeps the current ones, credentials included.</param>
         /// <param name="cancellationToken">Cancels the wait for the new connection.</param>
         Task ChangeServer(string server, ClientOptions? options = null, CancellationToken cancellationToken = default);
 

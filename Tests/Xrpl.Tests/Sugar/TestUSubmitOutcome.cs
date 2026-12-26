@@ -2,6 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,6 +13,8 @@ using Xrpl.Models.Methods;
 using Xrpl.Models.Subscriptions;
 using Xrpl.Models.Transactions;
 using Xrpl.Sugar;
+using Xrpl.Tests;
+using Xrpl.Wallet;
 
 using TimeoutException = Xrpl.Client.Exceptions.TimeoutException;
 
@@ -678,6 +681,72 @@ public class TestUSubmitOutcome
         {
             for (int i = 0; i < times; i++)
                 script.LookupThrows(new SubmitSugar.NodeChangedException());
+        }
+    }
+
+    /// <summary>
+    /// What the remarks of <c>SubmitAndWait</c> warn of, kept here so that a change is made on purpose: two equal payments
+    /// that are filled in at once are one transaction, and both calls report its success.
+    /// </summary>
+    [TestMethod]
+    public async Task TwoEqualPaymentsAtOnceAreOneTransaction()
+    {
+        TaskCompletionSource bothAsked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int asked = 0;
+        using ScriptedNode node = new ScriptedNode((session, request) =>
+        {
+            switch (request.Command)
+            {
+                case "account_info":
+                    return AnswerWhenBothHaveAskedAsync(session, request);
+                case "server_info":
+                    return session.AnswerAsync(
+                        request, "{\"info\":{\"load_factor\":1,\"validated_ledger\":{\"base_fee_xrp\":0.00001,\"reserve_base_xrp\":1,\"reserve_inc_xrp\":0.2,\"seq\":100}}}");
+                case "ledger":
+                    return session.AnswerAsync(request, "{\"ledger\":{\"closed\":true,\"ledger_index\":\"100\"},\"ledger_index\":100,\"validated\":true}");
+                case "submit":
+                    return session.AnswerAsync(request, "{\"engine_result\":\"tesSUCCESS\",\"engine_result_code\":0,\"engine_result_message\":\"applied\"}");
+                default:
+                    return session.AnswerAsync(request, "{\"validated\":true,\"ledger_index\":101,\"meta\":{\"TransactionResult\":\"tesSUCCESS\"}}");
+            }
+        });
+        XrplClient client = new XrplClient(node.Url);
+        await client.Connect();
+        XrplWallet wallet = XrplWallet.FromSeed("sEdVJXQmtqNy1pp8uMqsqgxMGL9QdzP");
+
+        TransactionSummary[] outcomes = await Task.WhenAll(PayAsync(), PayAsync()).WaitAsync(Observed<string>.Limit);
+
+        Assert.IsTrue(Array.TrueForAll(outcomes, outcome => outcome.Validated == true));
+        string[] blobs = (await node.SessionAsync(0)).Requests.Items
+            .Where(request => request.Command == "submit")
+            .Select(request => JsonDocument.Parse(request.Text).RootElement.GetProperty("tx_blob").GetString())
+            .ToArray();
+        Assert.HasCount(2, blobs);
+        Assert.AreEqual(blobs[0], blobs[1]);
+        await client.Disconnect();
+
+        Task<TransactionSummary> PayAsync() => client.SubmitAndWait(
+            new Dictionary<string, object>
+            {
+                ["TransactionType"] = "Payment",
+                ["Account"] = wallet.ClassicAddress,
+                ["Destination"] = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",
+                ["Amount"] = "1000000",
+            },
+            wallet);
+
+        async Task AnswerWhenBothHaveAskedAsync(NodeSession session, NodeRequest request)
+        {
+            // The node of the test reads on only when this returns, so the answer waits elsewhere.
+            if (Interlocked.Increment(ref asked) == 2)
+                bothAsked.SetResult();
+            _ = Task.Run(async () =>
+            {
+                await bothAsked.Task;
+                await session.AnswerAsync(
+                    request, "{\"account_data\":{\"Account\":\"rG1QQv2nh2gr7RCZ1P8YYcBUKCCN633jCn\",\"Balance\":\"1000000000\",\"Flags\":0,\"LedgerEntryType\":\"AccountRoot\",\"OwnerCount\":0,\"Sequence\":23},\"ledger_current_index\":101}");
+            });
+            await Task.CompletedTask;
         }
     }
 }
