@@ -4,8 +4,8 @@
 
 A pure C# implementation for interacting with the XRP Ledger, the `XrplCSharp` library simplifies the hardest parts of XRP Ledger interaction, like serialization and transaction signing, by providing native C# methods and models for [XRP Ledger transactions](https://xrpl.org/transaction-formats.html) and core server [API](https://xrpl.org/api-conventions.html) ([`rippled`](https://github.com/ripple/rippled)) objects.
 
-The repository holds a second client library, for the [Xahau](#xahau) network. If you use `Xrpl` with Xahau, read the
-[breaking changes](#breaking-changes) first.
+`Xrpl` neither signs nor submits for Xahau (network ids 21337 and 21338). For that there is a second client library in
+this repository, [`Xahau`](#xahau); what `Xrpl` does instead is under [breaking changes](#breaking-changes).
 
 ```csharp
 // create a network client

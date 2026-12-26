@@ -16,7 +16,9 @@ Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.
 * `SubmitAndWait` and `WaitForTransactionOutcome`: when the client reconnects to a node of Xahau while it waits, the outcome is a `TransactionOutcomeUnknownException` with the `ForeignNetworkException` inside. A "not found" of such a node used to count as proof that the transaction has expired. A "not found" counts only if the client was on one node before and after it
 * `Xrpl` depends on `Xrpl.Core`. The types that moved there keep their namespaces and are forwarded. Update an application through its package or its `.deps.json`: new DLLs beside an old manifest fail with `FileNotFoundException` for `Xrpl.Core`
 * The lowest `Xrpl` version that can stand next to `Xahau` or `Xrpl.Core` is 11.34.0. With an earlier one, code that uses a moved type does not compile (`CS0433`, or `CS0121` for an extension method)
-* `XrplWallet.Key`: the key as a `LedgerKey` of `Xrpl.Core`
+* `XrplWallet.Key` (new): the key of the wallet as a `LedgerKey`. `LedgerKey`, `KeyDerivation` and `DerivedKey` are new public types of `Xrpl.Core`. Reading `Key` makes a copy of the private key that lives until it is disposed, and throws `InvalidOperationException` on a wallet without one. A logger that enumerates properties reads it
+* `XrplSigningKey`: the remarks are corrected. For Ed25519, Chaos.NaCl leaves the SHA-512 of the seed and the nonce of a signature in arrays that it does not clear. The behaviour is not new
+* Reconnecting: the requests of a session that the attempt timer or the reconnect loop has retired are rejected at once; they used to wait for their timeout. `OnConnected` is not raised for a session that has ended, nor for a handshake that completes after the attempt timer has given it up. An `OnConnected` handler that returns after its session was lost no longer leads to the status `Connected`. A second `Connect()` or a request with `RequestFailurePolicy.ImmediateFail` between the handshake and the admission of a session counts it as not connected
 * A request is written only on the session it was prepared for. One that passed the connection check on one session and is registered after a server switch has rejected what was pending now fails with `DisconnectedException`. It used to be written to the new server
 * A close after which the client does not reconnect (codes 1002, 1003, 1007 and 1010) also ends a reconnect that is still running. The client used to announce `ClosedPermanently` and dial again. `Connect()` starts again
 * Callers of `AwaitConnection` are ended with an exception when the client stops for good (`ClosedPermanently`, `ReconnectExhausted`). They used to wait until the next `Connect()`, `ChangeServer` or `Disconnect()`
@@ -31,7 +33,7 @@ Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.
 ### `Xrpl.Core` 1.0.0
 
 * The transport, request matching, connection exceptions, keys and helpers that `Xrpl` and `Xahau` share. Targets .NET 10 and .NET 11. A dependency of both; an application does not install it on its own
-* For client libraries: `LedgerKey`, `KeyDerivation`, `TransportOptions`, `LedgerConnection` with session admission (`CoreAdmitSessionAsync`, `SessionAdmission`, `SessionRejectedException`), `LedgerRequestManager`
+* For client libraries: `LedgerKey`, `KeyDerivation`, `DerivedKey`, `TransportOptions`, `LedgerConnection` with session admission (`CoreAdmitSessionAsync`, `SessionAdmission`, `SessionRejectedException`), `LedgerRequestManager`
 
 ### `Xahau` 1.0.0
 
