@@ -23,6 +23,10 @@ dotnet run --project Examples/Xahau.Bot -- install Tests/Xahau.Tests/Fixtures/Ho
 dotnet run --project Examples/Xahau.Bot -- --hook rRegistry...
 ```
 
+`install` sets the hook with `HookMask.RunOnAllExcept(XahauTransactionType.SetHook)`: it runs on every transaction type, also
+on those the network gets later, but not on `SetHook`. The `state` hook refuses whatever has no parameter `K`, a new type
+included.
+
 To remove the hook, sign this with the key of the registry and submit it (a `SetHook`, which the hook does not run on):
 
 ```csharp

@@ -334,9 +334,8 @@ namespace Xahau.Tests
             Assert.AreEqual("SetHook", sent["TransactionType"]!.GetValue<string>());
             // It guards payments, can be removed, and takes no collect flag of whoever created the code before.
             JsonNode hook = sent["Hooks"]![0]!["Hook"]!;
-            HookMask runsOn = HookMask.Parse(hook["HookOn"]!.GetValue<string>());
-            Assert.IsTrue(runsOn.Triggers(XahauTransactionType.Payment));
-            Assert.IsFalse(runsOn.Triggers(XahauTransactionType.SetHook));
+            Assert.AreEqual(
+                HookMask.RunOnAllExcept(XahauTransactionType.SetHook), HookMask.Parse(hook["HookOn"]!.GetValue<string>()));
             Assert.AreEqual(0u, hook["Flags"]!.GetValue<uint>());
             Assert.IsFalse(output.Contains("stopped", StringComparison.Ordinal), output);
         }
