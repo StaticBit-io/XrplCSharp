@@ -1,0 +1,392 @@
+#nullable enable
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Xrpl.Client;
+using Xrpl.Client.Exceptions;
+using Xrpl.Core;
+
+using Timer = System.Timers.Timer;
+
+namespace Xrpl.Tests.ClientLib
+{
+    /// <summary>
+    /// Races of the published transport: something that belongs to a connection which is over acts on the
+    /// one that has taken its place.
+    /// </summary>
+    /// <remarks>The order is forced: a hook of the connection holds one side until the other has passed.</remarks>
+    [TestClass]
+    public class TestUTransportRaces
+    {
+        /// <summary>
+        /// The <c>OnConnected</c> handler has failed for the last time, and while the client is about to give up the
+        /// application moves it to another server. That connection used to be closed, and the client stayed down.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUGivingUpOnAHandler_LeavesTheNextServerAlone()
+        {
+            using ScriptedNode first = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            using ScriptedNode second = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = 1;
+            HookedConnection connection = new HookedConnection(first.Url, options);
+            TaskCompletionSource handler = NewGate();
+            int handled = 0;
+            connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? handler.Task : Task.CompletedTask;
+            Observed<string> statuses = Statuses(connection);
+            await Within(connection.Connect(CancellationToken.None));
+
+            Task? switching = null;
+            connection.OnNextUseOfRequestsIn("OnConnectHandlerFailedAsync", () =>
+            {
+                switching = Task.Run(() => connection.ChangeServer(second.Url));
+                Assert.IsTrue(switching.Wait(Observed<string>.Limit), "the switch has to come through");
+            });
+            NodeSession left = await first.SessionAsync(0);
+            handler.SetException(new InvalidOperationException("handler"));
+
+            // The socket of the failed handler goes last of all, or with the switch.
+            await Within(left.Left.Task);
+            await statuses.WaitAsync(entry => entry == "Connected");
+            await Within(connection.NewestSession.Opening);
+            Assert.IsNotNull(switching, "the hook did not run");
+            await Within(switching);
+            // What the first one still does is done by the time a request has gone there and back.
+            await Within(connection.Request(Command("a")));
+            await Task.Delay(100);
+            await Within(connection.Request(Command("b")));
+
+            Assert.AreEqual(second.Url, connection.GetUrl());
+            Assert.AreEqual("a,b", (await second.SessionAsync(0)).Commands);
+            Assert.AreEqual(XrpConnectionState.Connected, connection.CurrentConnectionState);
+            await connection.Disconnect();
+        }
+
+        /// <summary>
+        /// Nobody listens at the address, and the handler that is told so moves the client to another server and
+        /// waits for it. The failed attempt used to hold the lock of the connection attempts until the handler
+        /// returned, which waited for that lock: for ever, and no later attempt got through either.
+        /// </summary>
+        [TestMethod]
+        [DataRow(false, DisplayName = "the first attempt")]
+        [DataRow(true, DisplayName = "an attempt of the reconnect loop")]
+        public async Task TestUFailedHandshake_LetsTheHandlerChangeTheServer(bool afterALoss)
+        {
+            using ScriptedNode good = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            ScriptedNode bad = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            Connection connection = new Connection(bad.Url, Options());
+            if (!afterALoss)
+                bad.Dispose();
+
+            Observed<string> changed = new Observed<string>();
+            int failures = 0;
+            connection.OnDisconnect += async (code, _) =>
+            {
+                // The loss of the connection has a code; a handshake that failed has the one for "none".
+                if (code != 1011 || Interlocked.Increment(ref failures) != 1)
+                    return;
+                await connection.ChangeServer(good.Url);
+                changed.Add("changed");
+            };
+
+            Task connect = connection.Connect(CancellationToken.None);
+            if (afterALoss)
+            {
+                await Within(connect);
+                NodeSession session = await bad.SessionAsync(0);
+                bad.Dispose();
+                session.Drop();
+            }
+
+            await changed.WaitAsync(_ => true);
+            await Within(connect);
+            await Within(connection.Request(Command("a")));
+            Assert.AreEqual("a", (await good.SessionAsync(0)).Commands);
+            await Within(connection.Disconnect());
+        }
+
+        /// <summary>
+        /// A handler of a failed attempt that takes its time is still waited for before the client dials again: the
+        /// announcements of two attempts do not mix.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUFailedHandshake_NextAttemptWaitsForTheHandler()
+        {
+            using TcpListener refusing = new TcpListener(IPAddress.Loopback, 0);
+            refusing.Start();
+            string url = $"ws://127.0.0.1:{((IPEndPoint)refusing.LocalEndpoint).Port}/";
+            refusing.Stop();
+            Connection.ConnectionOptions options = Options();
+            options.ConnectionAcquisitionTimeout = TimeSpan.FromMilliseconds(200);
+            Connection connection = new Connection(url, options);
+            int inside = 0;
+            Observed<int> overlaps = new Observed<int>();
+            connection.OnDisconnect += async (_, _) =>
+            {
+                int now = Interlocked.Increment(ref inside);
+                await Task.Delay(50);
+                Interlocked.Decrement(ref inside);
+                overlaps.Add(now);
+            };
+
+            _ = connection.Connect(CancellationToken.None).ContinueWith(task => task.Exception, TaskScheduler.Default);
+            await overlaps.WaitAsync(_ => true, occurrence: 5);
+
+            Assert.IsTrue(overlaps.Items.All(count => count == 1), string.Join(",", overlaps.Items));
+            await Within(connection.Disconnect());
+        }
+
+        /// <summary>
+        /// The timer of an attempt expires at the moment the client moves to another server. It used to switch
+        /// off the timer of the new attempt, and a server that never answers the handshake then held the client
+        /// for ever.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUExpiredAttempt_LeavesTheTimerOfTheNextOne()
+        {
+            TaskCompletionSource never = NewGate();
+            using ScriptedNode first = new ScriptedNode { Handshake = _ => never.Task };
+            Observed<int> dialled = new Observed<int>();
+            using ScriptedNode second = new ScriptedNode((session, request) => session.AnswerAsync(request))
+            {
+                Handshake = number =>
+                {
+                    dialled.Add(number);
+                    return number == 0 ? never.Task : Task.CompletedTask;
+                },
+            };
+            Connection.ConnectionOptions options = Options();
+            options.ConnectionAttemptTimeout = TimeSpan.FromSeconds(1);
+            HookedConnection connection = new HookedConnection(first.Url, options);
+            using ManualResetEventSlim release = new ManualResetEventSlim();
+            TaskCompletionSource expired = NewGate();
+            connection.OnNextUseOfTheTimerIn("OnConnectionFailed", () =>
+            {
+                expired.SetResult();
+                release.Wait(Observed<string>.Limit);
+            });
+
+            _ = connection.Connect(CancellationToken.None).ContinueWith(task => task.Exception, TaskScheduler.Default);
+            await Within(expired.Task);
+            Task change = connection.ChangeServer(second.Url);
+            await dialled.WaitAsync(number => number == 0);
+            release.Set();
+
+            await dialled.WaitAsync(number => number == 1);
+            await Within(change);
+            await Within(connection.Request(Command("a")));
+            await Within(connection.Disconnect());
+        }
+
+        /// <summary>
+        /// The last attempt that is allowed succeeds, and the node closes the connection at once. That is a new loss
+        /// with a budget of its own, as it is when the close comes a moment later. The client used to announce
+        /// <c>ReconnectExhausted</c> when the close was faster than the end of the loop.
+        /// </summary>
+        [TestMethod]
+        public async Task TestULastAttemptThatIsClosedAtOnce_StartsANewSequence()
+        {
+            const int Closed = 12;
+            using ScriptedNode node = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = 1;
+            options.StopAfterMaxAttempts = true;
+            Connection connection = new Connection(node.Url, options);
+            Observed<string> statuses = Statuses(connection);
+            int connected = 0;
+            connection.OnConnected += () =>
+            {
+                int number = Interlocked.Increment(ref connected) - 1;
+                if (number is > 0 and <= Closed)
+                {
+                    // Nothing reads the socket before this returns, so the close is there when the reading begins, ahead
+                    // of everything the loop does after its attempt.
+                    NodeSession session = node.SessionAsync(number).GetAwaiter().GetResult();
+                    session.CloseAsync(1001).GetAwaiter().GetResult();
+                    Thread.Sleep(20);
+                }
+
+                return Task.CompletedTask;
+            };
+            await Within(connection.Connect(CancellationToken.None));
+
+            (await node.SessionAsync(0)).Drop();
+            await Task.WhenAny(
+                node.SessionAsync(Closed + 1),
+                statuses.WaitAsync(entry => entry == "Disconnected/ReconnectExhausted"));
+
+            Assert.IsFalse(statuses.Items.Any(entry => entry.StartsWith("Disconnected", StringComparison.Ordinal)), string.Join(" ", statuses.Items));
+            await Within(connection.WaitForConnectionAsync());
+            await Within(connection.Request(Command("a")));
+            await Within(connection.Disconnect());
+        }
+
+        /// <summary>A node that does not come back still ends the sequence after the attempts that are allowed.</summary>
+        [TestMethod]
+        [DataRow(1)]
+        [DataRow(3)]
+        public async Task TestUNodeThatStaysAway_ExhaustsTheBudget(int attempts)
+        {
+            ScriptedNode node = new ScriptedNode();
+            Connection.ConnectionOptions options = Options();
+            options.MaxReconnectAttempts = attempts;
+            options.StopAfterMaxAttempts = true;
+            Connection connection = new Connection(node.Url, options);
+            Observed<string> statuses = Statuses(connection);
+            int failed = 0;
+            connection.OnDisconnect += (code, _) =>
+            {
+                if (code == 1011)
+                    Interlocked.Increment(ref failed);
+                return Task.CompletedTask;
+            };
+            await Within(connection.Connect(CancellationToken.None));
+            NodeSession session = await node.SessionAsync(0);
+            node.Dispose();
+            session.Drop();
+
+            await statuses.WaitAsync(entry => entry == "Disconnected/ReconnectExhausted");
+            Assert.AreEqual(attempts, Volatile.Read(ref failed));
+            await Within(connection.Disconnect());
+        }
+
+        /// <summary>
+        /// The caller has cancelled a request that waits behind a long write. It used to be written all the same: a
+        /// payment that was called off in time could still go out.
+        /// </summary>
+        [TestMethod]
+        [DataRow("cancelled")]
+        [DataRow("timed out")]
+        public async Task TestURequestThatIsOver_IsNotWritten(string way)
+        {
+            TaskCompletionSource reading = NewGate();
+            using ScriptedNode node = new ScriptedNode((session, request) =>
+                request.Command == "fence" ? session.AnswerAsync(request) : Task.CompletedTask)
+            {
+                Reading = reading.Task,
+            };
+            Connection connection = new Connection(node.Url, Options());
+            await Within(connection.Connect(CancellationToken.None));
+
+            // More than the two ends of a connection buffer.
+            Dictionary<string, object> large = Command("large");
+            large["padding"] = new string('x', 990_000);
+            for (int i = 0; i < 60; i++)
+            {
+                large.Remove("id");
+                _ = connection.Request(large).ContinueWith(task => task.Exception, TaskScheduler.Default);
+            }
+
+            using CancellationTokenSource cancellation = new CancellationTokenSource();
+            Task submit = way == "cancelled"
+                ? connection.Request(Command("submit"), cancellationToken: cancellation.Token)
+                : connection.Request(Command("submit"), timeout: TimeSpan.FromMilliseconds(50));
+            Task fence = connection.Request(Command("fence"));
+            cancellation.Cancel();
+            Exception? failure = null;
+            try
+            {
+                await Within(submit);
+            }
+            catch (Exception error)
+            {
+                failure = error;
+            }
+
+            Assert.IsNotNull(failure);
+            reading.SetResult();
+            await Within(fence);
+            NodeSession session = await node.SessionAsync(0);
+            Assert.AreEqual(61, session.Requests.Items.Count, "the sixty long ones and the fence");
+            Assert.IsFalse(session.Requests.Items.Any(request => request.Command == "submit"), "written after its caller was told that it is over");
+            await Within(connection.Disconnect());
+        }
+
+        private static Connection.ConnectionOptions Options() => new Connection.ConnectionOptions
+        {
+            ReconnectBaseDelay = TimeSpan.FromMilliseconds(5),
+            ReconnectMaxDelay = TimeSpan.FromMilliseconds(20),
+            ConnectionAttemptTimeout = Observed<string>.Limit,
+            ConnectionAcquisitionTimeout = Observed<string>.Limit,
+            RequestTimeout = Observed<string>.Limit,
+            RequestPolicy = RequestFailurePolicy.WaitForConnection,
+            StopAfterMaxAttempts = true,
+            MaxReconnectAttempts = 100,
+            UseCustomPing = false,
+        };
+
+        private static Dictionary<string, object> Command(string name) => new Dictionary<string, object> { ["command"] = name };
+
+        private static TaskCompletionSource NewGate() =>
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private static Task Within(Task task) => task.WaitAsync(Observed<string>.Limit);
+
+        private static Observed<string> Statuses(Connection connection)
+        {
+            Observed<string> statuses = new Observed<string>();
+            connection.OnConnectionStatus += info => statuses.Add(
+                info.StopReason == ConnectionStopReason.None ? $"{info.ConnectionState}" : $"{info.ConnectionState}/{info.StopReason}");
+            return statuses;
+        }
+
+        /// <summary>A connection in which a test can step in where the base class asks for one of its fields.</summary>
+        private sealed class HookedConnection : Connection
+        {
+            private readonly object _transitionLock;
+            private (string Method, Action Action)? _onRequests;
+            private (string Method, Action Action)? _onTimer;
+
+            public HookedConnection(string server, ConnectionOptions options)
+                : base(server, options)
+            {
+                _transitionLock = typeof(LedgerConnection)
+                    .GetField("_transitionLock", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(this)!;
+            }
+
+            /// <summary>Runs <paramref name="action"/> when <paramref name="method"/> asks for the table next, outside the lock.</summary>
+            public void OnNextUseOfRequestsIn(string method, Action action) => _onRequests = (method, action);
+
+            /// <summary>The same for the timer of the attempt.</summary>
+            public void OnNextUseOfTheTimerIn(string method, Action action) => _onTimer = (method, action);
+
+            protected override LedgerRequestManager CoreRequests
+            {
+                get
+                {
+                    RunOnce(ref _onRequests);
+                    return base.CoreRequests;
+                }
+            }
+
+            protected override ref Timer CoreAttemptTimer
+            {
+                get
+                {
+                    RunOnce(ref _onTimer);
+                    return ref base.CoreAttemptTimer;
+                }
+            }
+
+            private void RunOnce(ref (string Method, Action Action)? armed)
+            {
+                // The base constructor asks as well, before there is a lock here.
+                if (armed is { } hook && !Monitor.IsEntered(_transitionLock) &&
+                    Environment.StackTrace.Contains(hook.Method, StringComparison.Ordinal))
+                {
+                    armed = null;
+                    hook.Action();
+                }
+            }
+        }
+    }
+}

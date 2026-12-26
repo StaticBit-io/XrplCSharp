@@ -260,6 +260,7 @@ public class TestUSubmitOutcome
     {
         Script script = new Script()
             .NotFound(searchedAll: false).Validated(LastLedger)
+            .NotFound(searchedAll: true).Validated(LastLedger)
             .NotFound(searchedAll: true);
 
         TransactionExpiredException error = await Assert.ThrowsExactlyAsync<TransactionExpiredException>(() => script.Run("tesSUCCESS"));
@@ -271,6 +272,38 @@ public class TestUSubmitOutcome
         Assert.AreEqual("tesSUCCESS", error.PreliminaryResult);
         Assert.IsNotInstanceOfType<ValidationException>(error, "An expiry is not a refusal before submission.");
         Assert.IsFalse(script.Calls.Exists(call => call.StartsWith("ledger", StringComparison.Ordinal)), "searched_all needs no ledger read.");
+    }
+
+    /// <summary>
+    /// The node looks for the transaction first and counts the ledgers after that (rippled <c>getTransaction</c> in
+    /// <c>Node.cpp</c>). A ledger that is saved in between makes the count complete, and the transaction in it is
+    /// missed. The payment used to be reported expired, and a caller who sent it again paid twice.
+    /// </summary>
+    [TestMethod]
+    [DataRow(LastLedger)]
+    [DataRow(LastLedger - 1)]
+    public async Task OneAnswerWithSearchedAllIsNoProof(uint validated)
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(validated)
+            .Found(validated: true);
+
+        TransactionSummary summary = await script.Run("tesSUCCESS");
+
+        Assert.IsTrue(summary.Validated);
+    }
+
+    /// <summary>The two answers have to follow each other: they can come from different nodes behind one address.</summary>
+    [TestMethod]
+    public async Task TwoAnswersWithSearchedAllAndAnotherBetweenAreNoProof()
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .NotFound(searchedAll: false).Validated(LastLedger)
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .Found(validated: true);
+
+        Assert.IsTrue((await script.Run("tesSUCCESS")).Validated);
     }
 
     /// <summary>
@@ -462,7 +495,7 @@ public class TestUSubmitOutcome
     [DataRow("tefALREADY")]
     public async Task AResultPointingAtAnEarlierCopyIsNotProvenExpired(string submissionResult)
     {
-        Script bySearchedAll = new Script().NotFound(searchedAll: true);
+        Script bySearchedAll = new Script().NotFound(searchedAll: true).Validated(LastLedger).NotFound(searchedAll: true);
         Script byLedgers = new Script().NotFound(searchedAll: false).Validated(LastLedger + 1);
 
         await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => bySearchedAll.Run(submissionResult));

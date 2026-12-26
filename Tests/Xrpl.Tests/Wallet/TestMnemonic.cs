@@ -96,6 +96,28 @@ public class TestUMnemonic
         Assert.AreEqual(seedHex, Convert.ToHexString(RFC1751.RFC1751MnemonicToKey(mnemonic)));
     }
 
+    /// <summary>
+    /// The checksum has two bits for six words, so one phrase in four with a word missing passed, and gave the wallet of
+    /// another account.
+    /// </summary>
+    [TestMethod]
+    [DataRow(7)]
+    [DataRow(9)]
+    [DataRow(11)]
+    public void TestRfc1751PhraseWithWordsMissing_IsRefused(int count)
+    {
+        string[] words = RFC1751.KeyToRFC1751Mnemonic("00000000000000009C6539382B0537E6").Split(' ');
+        string phrase = string.Join(' ', words.Take(count));
+        // What used to be taken for the missing words, and still gives the wallet to somebody who has used it.
+        string completed = phrase + string.Concat(Enumerable.Repeat(" A", 12 - count));
+        CollectionAssert.AreEqual(RFC1751.RFC1751MnemonicToKey(completed), RFC1751.RFC1751MnemonicToKey(phrase));
+        Assert.IsNotNull(XrplWallet.FromMnemonic(completed, encoding: "rfc1751"));
+
+        ArgumentException refused = Assert.ThrowsExactly<ArgumentException>(() => XrplWallet.FromMnemonic(phrase, encoding: "rfc1751"));
+
+        StringAssert.StartsWith(refused.Message, $"An RFC 1751 phrase has 12 words, not {count}.");
+    }
+
     [TestMethod]
     public void TestGenerateMnemonic_Default12Words()
     {
