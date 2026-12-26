@@ -25,14 +25,14 @@ jobs:
       uses: actions/cache/restore@v4
       with:
         path: network.jsonl
-        key: codec-compare-network-1
+        key: codec-compare-network-2
     - if: steps.network.outputs.cache-hit != 'true'
       run: python3 Tools/CodecCompare/corpus.py fetch network.jsonl
     - if: steps.network.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: network.jsonl
-        key: codec-compare-network-1
+        key: codec-compare-network-2
     - name: Build the corpus
       run: python3 Tools/CodecCompare/corpus.py build . network.jsonl out
     - name: Build the three programs
@@ -72,6 +72,5 @@ jobs:
         name: codec-compare
         path: |
           out/*.txt
-          out/dev-new.tsv
-          out/published-new.tsv
-          out/times-*.tsv
+          out/corpus.jsonl
+          out/*.tsv
