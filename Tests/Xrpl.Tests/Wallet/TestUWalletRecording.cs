@@ -16,7 +16,6 @@ namespace Xrpl.Tests.Wallet.Tests.Recording
     /// recorded before key derivation moved to Xrpl.Core. Funds depend on these values: a line that
     /// changes is a wallet somebody can no longer open. Never update a line to make the test pass.
     /// </summary>
-    /// <remarks>One line is not what 11.32.1 gives: a phrase of eleven words is refused, where it gave another wallet.</remarks>
     [TestClass]
     public class TestUWalletRecording
     {
@@ -111,7 +110,7 @@ namespace Xrpl.Tests.Wallet.Tests.Recording
             rfc1751 null => System.NullReferenceException: Object reference not set to an instance of an object.
             rfc1751 empty => System.ArgumentException: Word 1 is not an RFC1751 word.
             rfc1751 6 words => Xrpl.AddressCodec.EncodingFormatException: version has expected length of 16 bytes are 8
-            rfc1751 11 words => System.ArgumentException: An RFC 1751 phrase has 12 words, not 11. (Parameter 'mnemonic')
+            rfc1751 11 words => 02D663D56A8847C1A4D6FD36AACDCE787171A6BF6862CCB40E5B62F3DF86A3796B | 00F2724CB89E78FA5C029B68A1498ACB5BE118163D1AF135993A227A3F7F819593 | sp6Zxce2g6X26y4teYHME1qBGxzEP | rP1dpsFuJEwzm8kvEtiXMq66F6wFBNoGRM
             rfc1751 18 words => Xrpl.AddressCodec.EncodingFormatException: version has expected length of 16 bytes are 24
             rfc1751 parity => System.Exception: Parity error in words 1-6.
             rfc1751 unknown word => System.ArgumentException: Word 12 is not an RFC1751 word.

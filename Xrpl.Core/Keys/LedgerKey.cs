@@ -55,6 +55,7 @@ namespace Xrpl.Core
         private const int KeyLength = 33;
         private const int Ed25519SignatureLength = 64;
         private const byte Ed25519Prefix = 0xED;
+        private const int Rfc1751WordCount = 12;
 
         private readonly Lock _gate = new Lock();
 
@@ -385,13 +386,14 @@ namespace Xrpl.Core
             }
         }
 
-        // The decoder itself takes some phrases with a word missing and gives another key for them.
+        // The decoder itself takes some phrases with a word missing and gives another key for them. The
+        // published wallet has to keep that; here such a phrase is refused.
         private static byte[] DecodeRfc1751(string mnemonic)
         {
             string[] words = mnemonic.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (words.Length != KeyDerivation.Rfc1751WordCount)
+            if (words.Length != Rfc1751WordCount)
             {
-                throw new ArgumentException($"An RFC 1751 phrase has {KeyDerivation.Rfc1751WordCount} words, not {words.Length}.", nameof(mnemonic));
+                throw new ArgumentException($"An RFC 1751 phrase has {Rfc1751WordCount} words, not {words.Length}.", nameof(mnemonic));
             }
 
             try

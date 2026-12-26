@@ -269,6 +269,12 @@ namespace Xrpl.Wallet
             return FromDerived(KeyDerivation.FromEntropy(entropy, algorithm ?? XrplWallet.DEFAULT_ALGORITHM), masterAddress);
         }
 
+        /// <summary>Makes the wallet of a mnemonic: BIP-39, or RFC 1751 with the encoding <c>rfc1751</c>.</summary>
+        /// <remarks>
+        /// Count the words of an RFC 1751 phrase before you use the wallet: it has twelve. Of the phrases with 7 to 11 words about
+        /// one in four passes the check of the decoder and gives the wallet of <b>another</b> account.
+        /// <see cref="LedgerKey.FromMnemonic"/> refuses every other number of words.
+        /// </remarks>
         public static XrplWallet FromMnemonic(string mnemonic,
             string? masterAddress = null,
             string? derivationPath = null,
