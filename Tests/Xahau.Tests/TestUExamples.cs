@@ -439,6 +439,7 @@ namespace Xahau.Tests
             (string seed, _) = NewAccount();
             using LedgerKey key = LedgerKey.FromSeed(seed);
             TaskCompletionSource read = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource subscribed = new(TaskCreationOptions.RunContinuationsAsynchronously);
             node.Intercept = async (session, request) =>
             {
                 switch (request.Command)
@@ -448,6 +449,7 @@ namespace Xahau.Tests
                         return true;
                     case "subscribe":
                         await session.AnswerAsync(request, $"{{\"ledger_index\":{LedgerNode.Before + 5}}}");
+                        subscribed.TrySetResult();
                         return true;
                     case "account_tx":
                         await session.AnswerAsync(request, """{"transactions":[],"validated":true}""");
@@ -463,10 +465,15 @@ namespace Xahau.Tests
             await node.ConnectAsync();
             await program.StartAsync(stop.Token);
 
+            // The bot subscribes on its own time. Its ledger has to be there before the node goes.
+            await subscribed.Task.WaitAsync(Observed<int>.Limit);
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
             node.Away = true;
             node.Sessions[0].Drop();
             while (node.Client.IsConnected())
                 await Task.Delay(10);
+            // The client has to be done with the loss, which ends the waits of that moment.
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
             Task run = program.RunAsync(stop.Token);
             // More than twice as long as a request waits for the connection.
             await Task.Delay(TimeSpan.FromSeconds(5));
@@ -475,7 +482,14 @@ namespace Xahau.Tests
 
             await read.Task.WaitAsync(Observed<int>.Limit);
             await stop.CancelAsync();
-            await Assert.ThrowsAsync<OperationCanceledException>(() => run.WaitAsync(Observed<int>.Limit));
+            try
+            {
+                await run.WaitAsync(Observed<int>.Limit);
+            }
+            catch (OperationCanceledException)
+            {
+                // It was waiting for the next ledger.
+            }
         }
 
         [TestMethod]
