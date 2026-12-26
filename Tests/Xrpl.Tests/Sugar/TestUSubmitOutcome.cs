@@ -49,11 +49,9 @@ public class TestUSubmitOutcome
             return this;
         }
 
-        public Script NotFound(bool? searchedAll)
+        public Script NotFound(bool? searchedAll, long? session = null)
         {
-            _lookups.Enqueue(() => throw new RippledException(
-                "txnNotFound - Transaction not found.",
-                new ErrorResponse { Error = XrplErrorCodes.TxnNotFound, SearchedAll = searchedAll }));
+            _lookups.Enqueue(() => throw new SubmitSugar.TransactionNotFoundException(searchedAll, session));
             return this;
         }
 
@@ -314,6 +312,40 @@ public class TestUSubmitOutcome
 
         Assert.IsTrue(error.SearchedAll);
         CollectionAssert.AreEqual(new[] { "lookup", "validated", "lookup" }, script.Calls);
+    }
+
+    /// <summary>Of two sessions, each answer is a first one: the two nodes can have missed different ledgers.</summary>
+    [TestMethod]
+    [DataRow(LastLedger)]
+    [DataRow(LastLedger + 1)]
+    public async Task SearchedAllCountsTwiceOnOneSessionOnly(uint validated)
+    {
+        Script applied = new Script()
+            .NotFound(searchedAll: true, session: 1).Validated(validated)
+            .NotFound(searchedAll: true, session: 2).Validated(validated)
+            .Found(validated: true);
+        Script lost = new Script()
+            .NotFound(searchedAll: true, session: 1).Validated(validated)
+            .NotFound(searchedAll: true, session: 2).Validated(validated)
+            .NotFound(searchedAll: true, session: 2);
+
+        Assert.IsTrue((await applied.Run("tesSUCCESS")).Validated);
+        await Assert.ThrowsExactlyAsync<TransactionExpiredException>(() => lost.Run("tesSUCCESS"));
+        Assert.IsFalse(lost.Calls.Exists(call => call.StartsWith("ledger", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A client that is on a new connection at every poll gets no second answer: in the end the ledgers are read.</summary>
+    [TestMethod]
+    public async Task ASecondAnswerThatNeverComesDoesNotKeepTheWaitGoing()
+    {
+        Script script = new Script();
+        for (uint poll = 0; poll < SubmitSugar.ValidatedStallPollsBeforeUnknown; poll++)
+            script.NotFound(searchedAll: true, session: poll).Validated(LastLedger + 1 + poll);
+
+        TransactionExpiredException error = await Assert.ThrowsExactlyAsync<TransactionExpiredException>(() => script.Run("tesSUCCESS"));
+
+        Assert.IsFalse(error.SearchedAll);
+        Assert.AreEqual(1, script.LedgerReads(LastLedger));
     }
 
     /// <summary>The client was on another node between the two answers, so they are not two of the same.</summary>

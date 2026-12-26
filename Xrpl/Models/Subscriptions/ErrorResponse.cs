@@ -42,6 +42,19 @@ public class ErrorResponse : BaseResponse
     public bool? SearchedAll { get; set; }
 
     /// <summary>
+    /// What <c>validated</c> beside the error says about the ledger that the server has looked in; null when it is not there.
+    /// </summary>
+    internal bool? SaysValidated { get; private set; }
+
+    // Set-only, like the slices: read from the frame and never written.
+    [JsonPropertyName("validated")]
+    [JsonInclude]
+    internal bool? ValidatedMember
+    {
+        set => SaysValidated = value;
+    }
+
+    /// <summary>
     /// Where the <c>request</c> member sits inside the frame passed to
     /// <see cref="AttachFrame(byte[])"/>.
     /// </summary>

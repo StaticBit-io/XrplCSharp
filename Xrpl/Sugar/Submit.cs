@@ -321,11 +321,30 @@ public static class SubmitSugar
             {
                 return await client.TxV2(request, cancellationToken).Typed();
             }
-            catch (RippledException ex) when (ex.Response?.Error == XrplErrorCodes.TxnNotFound && !IsSameNode(client, asked))
+            catch (RippledException ex) when (ex.Response?.Error == XrplErrorCodes.TxnNotFound)
             {
-                throw new NodeChangedException();
+                throw IsSameNode(client, asked)
+                    ? new TransactionNotFoundException(ex.Response.SearchedAll, asked)
+                    : new NodeChangedException();
             }
         };
+
+    /// <summary>The answer <c>txnNotFound</c> of the node the client was on before and after it.</summary>
+    internal sealed class TransactionNotFoundException : Exception
+    {
+        /// <summary>The member <c>searched_all</c> of the answer.</summary>
+        public bool? SearchedAll { get; }
+
+        /// <summary>The session that was asked; null when the client does not tell.</summary>
+        public long? Session { get; }
+
+        public TransactionNotFoundException(bool? searchedAll, long? session)
+            : base("The node does not find the transaction.")
+        {
+            SearchedAll = searchedAll;
+            Session = session;
+        }
+    }
 
     /// <summary>
     /// A read whose negative answer does not count, see <see cref="IsSameNode"/>: the wait goes on and reads again.
@@ -383,8 +402,11 @@ public static class SubmitSugar
             return null;
         }
 
-        if (!response.Validated || response.LedgerEntity is not LedgerEntity ledger || ledger.Transactions == null)
+        if (!response.Validated || response.LedgerEntity is not LedgerEntity ledger || ledger.Transactions == null
+            || (ledger.LedgerHash ?? response.LedgerHash) is not { Length: > 0 } ledgerHash)
+        {
             return null;
+        }
 
         foreach (HashOrTransaction transaction in ledger.Transactions)
         {
@@ -394,15 +416,19 @@ public static class SubmitSugar
 
         // A list without it is no proof: when something is thrown while the node writes the list, it leaves out the rest and
         // says nothing about that (rippled fillJsonTx in LedgerToJson.cpp). This one looks the transaction up in the ledger.
+        // Asked by the hash of the ledger just read, which was validated: by the index, another node behind the same address could
+        // answer from a ledger that is not.
         try
         {
-            await client.TransactionEntry(
-                new TransactionEntryRequest { TxHash = txHash, LedgerIndex = new LedgerIndex(index) }, cancellationToken).Typed();
-            return true;
+            TransactionEntryResponse entry = await client.TransactionEntry(
+                new TransactionEntryRequest { TxHash = txHash, LedgerHash = ledgerHash }, cancellationToken).Typed();
+            return entry.Validated == true ? true : null;
         }
         catch (RippledException ex)
         {
-            return ex.Response?.Error == TransactionNotFoundInLedger ? false : null;
+            // rippled says beside the error whether the ledger is validated (TransactionEntry.cpp), Clio does not. Without a
+            // word about it the hash is enough.
+            return ex.Response?.Error == TransactionNotFoundInLedger && ex.Response.SaysValidated != false ? false : null;
         }
     }
 
@@ -712,10 +738,10 @@ public static class SubmitSugar
     /// <para>
     /// The lookup asks for the range <paramref name="minLedger"/> to
     /// <paramref name="lastLedgerSequence"/>. Two answers <c>txnNotFound</c> in a row with
-    /// <c>searched_all</c> true prove that the transaction is in none of those ledgers and that all of
+    /// <c>searched_all</c> true, on one connection, prove that the transaction is in none of those ledgers and that all of
     /// them are validated. One does not: the node looks for the transaction first and counts the ledgers
     /// after that (<c>getTransaction</c> in <c>Node.cpp</c>), so one that is saved in between is counted,
-    /// and what it holds is missed. rippled counts only the ledgers that hold a transaction, though, so a range with an empty
+    /// and what it holds is missed. The second answer is waited for before any ledger is read. rippled counts only the ledgers that hold a transaction, though, so a range with an empty
     /// ledger - common on a quiet network - never gets that answer. Once the validated ledger is
     /// past <paramref name="lastLedgerSequence"/>, the ledgers of the range are then read one by
     /// one: a validated ledger proves the same for itself, from whichever server answers, when neither its
@@ -784,6 +810,10 @@ public static class SubmitSugar
         // In a row, each: a node that changes with every answer must not keep the wait going for ever.
         int unusableLookups = 0;
         bool saidSearchedAll = false;
+        long? searchedOn = null;
+
+        // Altogether, for the same reason: how often the ledgers were left unread for a second answer.
+        int secondAnswersAwaited = 0;
         int unusableLedgerReads = 0;
         uint lastValidated = 0;
         int stalledPolls = 0;
@@ -798,19 +828,22 @@ public static class SubmitSugar
 
             TransactionSummary found = null;
             bool? searchedAll = null;
+            long? askedOn = null;
             try
             {
                 found = await lookup(LookupRequest(txHash, minLedger, lastLedgerSequence), cancellationToken);
             }
             catch (NodeChangedException) when (++unusableLookups < ValidatedStallPollsBeforeUnknown)
             {
+                saidSearchedAll = false;
                 if (notHeld)
                     await Task.Delay(pollInterval, cancellationToken);
                 continue;
             }
-            catch (RippledException ex) when (ex.Response?.Error == XrplErrorCodes.TxnNotFound)
+            catch (TransactionNotFoundException ex)
             {
-                searchedAll = ex.Response.SearchedAll;
+                searchedAll = ex.SearchedAll;
+                askedOn = ex.Session;
             }
             catch (Exception ex) when (!IsCallerCancellation(ex, cancellationToken))
             {
@@ -818,8 +851,11 @@ public static class SubmitSugar
             }
 
             unusableLookups = 0;
-            bool searchedAllAgain = saidSearchedAll && searchedAll == true;
+
+            // From one session: the node of another one can have missed another ledger.
+            bool searchedAllAgain = saidSearchedAll && searchedAll == true && askedOn == searchedOn;
             saidSearchedAll = searchedAll == true;
+            searchedOn = askedOn;
 
             if (found != null)
             {
@@ -869,6 +905,11 @@ public static class SubmitSugar
             }
 
             if (validated <= lastLedgerSequence)
+                continue;
+
+            // The next answer decides, for one request. The ledgers would take two each, which a public node answers with its
+            // limits or by dropping the connection.
+            if (searchedAll == true && ++secondAnswersAwaited < ValidatedStallPollsBeforeUnknown)
                 continue;
 
             // A transaction found unvalidated counts too: a held one stays in the node's cache
