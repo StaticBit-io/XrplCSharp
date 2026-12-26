@@ -1,7 +1,15 @@
 // Runs one build of the codec over a corpus and writes what came out, so that two builds can be compared as files.
 //   CodecCompare run <corpus.jsonl> <results.tsv> <messages.tsv>
 //   CodecCompare bench <corpus.jsonl> <times.tsv>
-// corpus.py makes the corpus and compares the files.
+// corpus.py makes the corpus and compares the files. It is not part of the solution. Each build under test is made
+// from its own copy of this folder outside the repository, so that the builds share no obj:
+//   python3 corpus.py fetch network.jsonl
+//   python3 corpus.py build <repository> network.jsonl out
+//   dotnet build <copy> -c Release -o bin/published -p:PublishedXrpl=<version on nuget.org>
+//   dotnet build <copy> -c Release -o bin/new -p:CodecRoot=<checkout>
+//   dotnet bin/<build>/CodecCompare.dll run out/corpus.jsonl <build>.tsv <build>.messages.tsv
+//   python3 corpus.py compare out/corpus.jsonl published.tsv new.tsv
+// Times: run "bench out/bench.jsonl <file>" of each build in turns, several times, and give corpus.py times the files.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
