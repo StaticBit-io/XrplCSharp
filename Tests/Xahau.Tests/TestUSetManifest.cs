@@ -486,6 +486,19 @@ namespace Xahau.Tests
             return node;
         }
 
+        [TestMethod]
+        public void TestUExplain_DoesNotSayThatTheNodeAppliesWhatFailHardDropped()
+        {
+            foreach (string result in new[] { "terNO_ACCOUNT", "terINSUF_FEE_B", "tecNO_PERMISSION" })
+            {
+                string dropped = ManifestRelay.Explain(result, failHard: true).Next!;
+                StringAssert.Contains(dropped, "has dropped what it was given", result);
+                Assert.IsFalse(dropped.Contains("may also still apply", StringComparison.Ordinal), result);
+                Assert.IsFalse(
+                    ManifestRelay.Explain(result, failHard: false).Next!.Contains("has dropped", StringComparison.Ordinal), result);
+            }
+        }
+
         private static Task<XahauTransactionOutcome> RelayAsync(
             LedgerNode node, TimeSpan? timeout = null, XahauSubmitOptions? options = null)
             => ManifestRelay.SubmitAndWaitAsync(
