@@ -375,8 +375,22 @@ public static class SubmitSugar
                 return true;
         }
 
-        return false;
+        // A list without it is no proof: when something is thrown while the node writes the list, it leaves out the rest and
+        // says nothing about that (rippled fillJsonTx in LedgerToJson.cpp). This one looks the transaction up in the ledger.
+        try
+        {
+            await client.TransactionEntry(
+                new TransactionEntryRequest { TxHash = txHash, LedgerIndex = new LedgerIndex(index) }, cancellationToken).Typed();
+            return true;
+        }
+        catch (RippledException ex)
+        {
+            return ex.Response?.Error == TransactionNotFoundInLedger ? false : null;
+        }
     }
+
+    /// <summary>What <c>transaction_entry</c> answers for a ledger that it has read and that does not hold the transaction.</summary>
+    private const string TransactionNotFoundInLedger = "transactionNotFound";
 
     /// <summary>
     /// Encodes and submits a signed transaction.
@@ -680,13 +694,15 @@ public static class SubmitSugar
     /// </para>
     /// <para>
     /// The lookup asks for the range <paramref name="minLedger"/> to
-    /// <paramref name="lastLedgerSequence"/>. A <c>txnNotFound</c> with <c>searched_all</c> true
-    /// proves that the transaction is in none of those ledgers and that all of them are validated.
-    /// rippled counts only the ledgers that hold a transaction, though, so a range with an empty
+    /// <paramref name="lastLedgerSequence"/>. Two answers <c>txnNotFound</c> in a row with
+    /// <c>searched_all</c> true prove that the transaction is in none of those ledgers and that all of
+    /// them are validated. One does not: the node looks for the transaction first and counts the ledgers
+    /// after that (<c>getTransaction</c> in <c>Node.cpp</c>), so one that is saved in between is counted,
+    /// and what it holds is missed. rippled counts only the ledgers that hold a transaction, though, so a range with an empty
     /// ledger - common on a quiet network - never gets that answer. Once the validated ledger is
     /// past <paramref name="lastLedgerSequence"/>, the ledgers of the range are then read one by
-    /// one: a validated ledger whose transactions do not include the hash proves the same for that
-    /// ledger, from whichever server answers.
+    /// one: a validated ledger proves the same for itself, from whichever server answers, when neither its
+    /// list of transactions has the hash nor <c>transaction_entry</c> finds it there.
     /// </para>
     /// <para>
     /// Without either proof the wait goes on, and gives up as unknown once the validated ledger is
@@ -750,6 +766,7 @@ public static class SubmitSugar
 
         // In a row, each: a node that changes with every answer must not keep the wait going for ever.
         int unusableLookups = 0;
+        bool saidSearchedAll = false;
         int unusableLedgerReads = 0;
         uint lastValidated = 0;
         int stalledPolls = 0;
@@ -784,6 +801,8 @@ public static class SubmitSugar
             }
 
             unusableLookups = 0;
+            bool searchedAllAgain = saidSearchedAll && searchedAll == true;
+            saidSearchedAll = searchedAll == true;
 
             if (found != null)
             {
@@ -806,7 +825,7 @@ public static class SubmitSugar
                     hash: txHash,
                     reachedLedger: false);
             }
-            else if (searchedAll == true)
+            else if (searchedAllAgain)
             {
                 throw NeverApplied($"it is in none of ledgers {minLedger} to {lastLedgerSequence}, all of them validated (searched_all)", searchedAllProof: true);
             }
