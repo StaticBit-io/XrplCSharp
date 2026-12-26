@@ -760,11 +760,11 @@ public static class SubmitSugar
     /// <c>searched_all</c> true, on one connection, prove that the transaction is in none of those ledgers and that all of
     /// them are validated. One does not: the node looks for the transaction first and counts the ledgers
     /// after that (<c>getTransaction</c> in <c>Node.cpp</c>), so one that is saved in between is counted,
-    /// and what it holds is missed. The second answer is waited for before any ledger is read. rippled counts only the ledgers that hold a transaction, though, so a range with an empty
-    /// ledger - common on a quiet network - never gets that answer. Once the validated ledger is
-    /// past <paramref name="lastLedgerSequence"/>, the ledgers of the range are then read one by
-    /// one: a validated ledger proves the same for itself, from whichever server answers, when neither its
-    /// list of transactions has the hash nor <c>transaction_entry</c> finds it there.
+    /// and what it holds is missed. The second answer is waited for before any ledger is read. rippled counts only the
+    /// ledgers that hold a transaction, though, so a range with an empty ledger - common on a quiet network - never gets that
+    /// answer. Once the validated ledger is past <paramref name="lastLedgerSequence"/>, the ledgers of the range are then
+    /// read one by one: a validated ledger proves the same for itself, from whichever server answers, when neither its list
+    /// of transactions has the hash nor <c>transaction_entry</c> finds it there.
     /// </para>
     /// <para>
     /// Without either proof the wait goes on, and gives up as unknown once the validated ledger is
