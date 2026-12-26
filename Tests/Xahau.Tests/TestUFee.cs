@@ -523,7 +523,7 @@ namespace Xahau.Tests
         [TestMethod]
         public void TestUOptions_DoNotPrintTheKeyThatWasGiven()
         {
-            string secret = XrplKeypairs.DeriveKeypair(XrplKeypairs.GenerateSeed(algorithm: "ed25519")).PrivateKey;
+            string secret = XrplKeypairs.DeriveKeypair(XrplKeypairs.GenerateSeed(algorithm: "ed25519")).Pk();
 
             string text = AutofillOptions.SignedBy(secret).ToString();
 
