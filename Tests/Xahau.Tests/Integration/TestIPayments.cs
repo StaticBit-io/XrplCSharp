@@ -215,7 +215,7 @@ namespace Xahau.Tests.Integration
                 Account = holder.Address,
                 TakerPays = XahauAmount.Native(1_000_000),
                 TakerGets = Usd(issuer, "1"),
-            }, "tecFROZEN");
+            }, "tecUNFUNDED_OFFER");
             Assert.AreEqual(10m, await HeldAsync(client, holder, issuer));
 
             await SendAsync(

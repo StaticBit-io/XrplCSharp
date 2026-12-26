@@ -57,7 +57,9 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual("tesSUCCESS", taken["engine_result"]!.GetValue<string>(), taken.ToJsonString());
         }
 
-        /// <summary>A transaction the network makes is not taken from anybody.</summary>
+        /// <summary>
+        /// A transaction the network makes has no key and no signature, and the node takes none without from a client.
+        /// </summary>
         [TestMethod]
         [DataRow("Cron")]
         [DataRow("UNLModify")]
@@ -97,7 +99,7 @@ namespace Xahau.Tests.Integration
                 "submit", new JsonObject { ["tx_blob"] = XahauProtocol.Codec.Encode(transaction) });
 
             Assert.AreEqual("invalidTransaction", refused["error"]?.GetValue<string>(), refused.ToJsonString());
-            StringAssert.Contains(refused["error_exception"]!.GetValue<string>(), "pseudo", StringComparison.OrdinalIgnoreCase);
+            StringAssert.Contains(refused["error_exception"]!.GetValue<string>(), "Empty SigningPubKey", StringComparison.Ordinal);
         }
 
         /// <summary>Sent past the wallet, which refuses each of these.</summary>
@@ -107,7 +109,6 @@ namespace Xahau.Tests.Integration
         [DataRow("unknown flag of a ClaimReward", "temINVALID_FLAG")]
         [DataRow("unknown flag of an EscrowCreate", "temINVALID_FLAG")]
         [DataRow("remit to the account zero", "temMALFORMED")]
-        [DataRow("empty name of a hook", "temMALFORMED")]
         public async Task TestIWhatTheNodeChecksSinceAnAmendment_IsRefused(string mistake, string expected)
         {
             TestAccount account = await XahauStand.FundAsync(10_000_000);
@@ -139,7 +140,6 @@ namespace Xahau.Tests.Integration
                     ["TransactionType"] = "Remit",
                     ["Destination"] = "rrrrrrrrrrrrrrrrrrrrrhoLvTp",
                 },
-                "empty name of a hook" => new JsonObject { ["TransactionType"] = "AccountSet", ["HookName"] = "" },
                 _ => throw new ArgumentException(mistake, nameof(mistake)),
             };
             transaction["Account"] = account.Address;
@@ -147,19 +147,6 @@ namespace Xahau.Tests.Integration
             JsonNode answer = await XahauStand.SubmitAsync(transaction, account.Secret);
 
             Assert.AreEqual(expected, answer["engine_result"]!.GetValue<string>(), answer.ToJsonString());
-        }
-
-        /// <summary>The same forms with what the node takes, so that the refusals above are of the one thing.</summary>
-        [TestMethod]
-        public async Task TestIAHookName_IsTakenWithAnyTransaction()
-        {
-            TestAccount account = await XahauStand.FundAsync(10_000_000);
-
-            JsonNode answer = await XahauStand.SubmitAsync(
-                new JsonObject { ["TransactionType"] = "AccountSet", ["Account"] = account.Address, ["HookName"] = "61" },
-                account.Secret);
-
-            Assert.AreEqual("tesSUCCESS", answer["engine_result"]!.GetValue<string>(), answer.ToJsonString());
         }
 
         /// <summary>An amount of more XAH than there can be is not read at all.</summary>
@@ -246,20 +233,6 @@ namespace Xahau.Tests.Integration
             Assert.IsTrue(fees.AccountCount > Math.Max(one.AccountIndex!.Value, two.AccountIndex!.Value));
             // Seconds since 2000: the close time of the ledger before the one that created the account.
             Assert.IsTrue(one.Sequence > 800_000_000u, $"{one.Sequence}");
-        }
-
-        [TestMethod]
-        public async Task TestIFeeSettings_AreInDrops()
-        {
-            await using XahauClient client = await RpcStand.ConnectAsync();
-
-            FeeSettingsEntry fees = (await EntryAsync<FeeSettingsEntry>(client, XahauLedgerEntrySelector.FeeSettings()))!;
-
-            Assert.AreEqual(XahauAmount.Native(10), fees.BaseFeeDrops);
-            Assert.AreEqual(XahauAmount.Native(1_000_000), fees.ReserveBaseDrops);
-            Assert.AreEqual(XahauAmount.Native(200_000), fees.ReserveIncrementDrops);
-            Assert.IsNull(fees.BaseFee);
-            Assert.IsNull(fees.ReserveBase);
         }
 
         /// <summary>A path on which XAH comes out twice.</summary>

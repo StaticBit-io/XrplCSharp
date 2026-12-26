@@ -243,14 +243,6 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
-    # TEMPORARY: builds the new hooks and prints them, so that the files can be committed.
-    - name: Build test hooks
-      run: |
-        docker run --rm -v "$PWD/Tests/Xahau.Tests/Fixtures/Hooks:/hooks" -w /hooks ubuntu:24.04 sh -ec '
-          apt-get update -qq >/dev/null && apt-get install -y -qq wabt >/dev/null
-          for hook in reject state emit foreign big sto divide dice silent nested20 nested33; do wat2wasm $hook.wat -o $hook.wasm; done
-          wat2wasm --version; sha256sum *.wasm; chmod a+r *.wasm'
-        for f in Tests/Xahau.Tests/Fixtures/Hooks/*.wasm; do echo "WASM $(basename $f) $(base64 -w0 $f)"; done
     # No layer cache: the image is little more than one download from GitHub, checked by SHA-256.
     - name: Start xahaud + ledger-acceptor
       run: docker compose -f .ci-config/docker-compose.xahau.yml up -d --build
@@ -297,6 +289,12 @@ jobs:
       if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
       run: python3 .ci-config/check-xahau-coverage.py TestResults/xahau/xahau.trx TestResults/xahau/xahau-unit.trx
 
+    # TEMPORARY: records the vectors of the stand and prints them, so that the file can be committed.
+    - name: Record stand vectors
+      if: ${{ !cancelled() }}
+      run: |
+        python3 Tools/XahauVectors/record_stand.py --output stand.json || true
+        echo "STANDVECTORS $(gzip -9 -c stand.json | base64 -w0)"
     - name: Show the node's log
       if: failure()
       run: |
