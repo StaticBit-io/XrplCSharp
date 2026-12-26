@@ -67,6 +67,9 @@ namespace Xrpl.Core
         /// </param>
         /// <param name="passphrase">The BIP-39 passphrase. Not used with RFC 1751.</param>
         /// <exception cref="ValidationException">The words are not a BIP-39 mnemonic.</exception>
+        /// <exception cref="ArgumentException">
+        /// With RFC 1751: a word is not in the list, or there are not twelve of them.
+        /// </exception>
         public static DerivedKey FromMnemonic(
             string mnemonic,
             string? derivationPath = null,
@@ -77,6 +80,14 @@ namespace Xrpl.Core
             if (IsRfc1751(encoding))
             {
                 byte[] entropy = RFC1751.RFC1751MnemonicToKey(mnemonic);
+                // After the decoder, whose errors say more. It takes missing words for the first one of the list, "A", and its two
+                // bits of parity for six words let one such phrase in four pass, with the key of another account.
+                int words = CountWords(mnemonic);
+                if (words != Rfc1751WordCount)
+                {
+                    throw new ArgumentException($"An RFC 1751 phrase has {Rfc1751WordCount} words, not {words}.", nameof(mnemonic));
+                }
+
                 string seed = XrplCodec.EncodeSeed(entropy, algorithm == Ed25519 ? Ed25519 : Secp256k1);
                 return FromSeed(seed, algorithm);
             }
@@ -111,6 +122,12 @@ namespace Xrpl.Core
         /// <exception cref="InvalidOperationException">The algorithm is unknown.</exception>
         public static DerivedKey FromNormalizedText(string text, string? salt, bool caseInsensitive, string algorithm, TextWalletKdf kdf) =>
             FromEntropy(EntropyFromText(text, salt, caseInsensitive, kdf), algorithm);
+
+        /// <summary>The words of an RFC 1751 phrase for 128 bits.</summary>
+        internal const int Rfc1751WordCount = 12;
+
+        private static int CountWords(string phrase) =>
+            phrase.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
 
         internal static bool IsRfc1751(string? encoding) => encoding == Rfc1751Encoding;
 
