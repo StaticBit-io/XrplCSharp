@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -197,7 +198,7 @@ namespace Xrpl.Wallet
             try
             {
                 return Baseline.Of(Convert.ToDouble(
-                    await client.GetXrpBalance(address, cancellationToken).ConfigureAwait(false)));
+                    await client.GetXrpBalance(address, cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture));
             }
             catch (Exception err) when (!IsCallerCancellation(err, cancellationToken))
             {
@@ -454,7 +455,7 @@ namespace Xrpl.Wallet
             {
                 try
                 {
-                    return Convert.ToDouble(await client.GetXrpBalance(address, cancellationToken).ConfigureAwait(false));
+                    return Convert.ToDouble(await client.GetXrpBalance(address, cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
                 }
                 catch (Exception err) when (IsRetryableReadFailure(err, cancellationToken))
                 {
@@ -620,7 +621,7 @@ namespace Xrpl.Wallet
                 double newBalance;
                 try
                 {
-                    newBalance = Convert.ToDouble(await client.GetXrpBalance(address, cancellationToken).ConfigureAwait(false));
+                    newBalance = Convert.ToDouble(await client.GetXrpBalance(address, cancellationToken).ConfigureAwait(false), CultureInfo.InvariantCulture);
                 }
                 catch (Exception err) when (IsRetryableReadFailure(err, cancellationToken))
                 {
