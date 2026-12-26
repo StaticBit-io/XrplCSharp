@@ -186,7 +186,12 @@ namespace Xrpl.Client
         /// </remarks>
         event OnSessionEnded OnSessionEnded;
 
-        /// <summary>Keep-alive round trip completed.</summary>
+        /// <summary>
+        /// Keep-alive round trip completed. An exception from a handler does not touch the connection; it is reported
+        /// through <see cref="OnError"/> as <c>pingHandlerError</c>, except for <see cref="OperationCanceledException"/>,
+        /// <see cref="ObjectDisposedException"/> and <see cref="NotConnectedException"/>, which are dropped. The next check
+        /// of the connection waits until the handler has returned.
+        /// </summary>
         event OnPing OnPing;
 
         /// <summary><c>ledgerClosed</c> stream event.</summary>

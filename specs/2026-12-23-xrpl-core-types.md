@@ -486,7 +486,7 @@ Found in the review of 3.2 and accepted. None comes from what a node sends.
 | `OnConnected` | handled: `OnError`, then a reconnect with growing delay; after `MaxReconnectAttempts` failures in a row the client stops with `ConnectHandlerFailed` |
 | `OnConnectionStatus`, `OnSessionEnded` | contained and dropped |
 | `OnError` | contained, or lost with its task; the connection goes on |
-| `OnPing` | contained while the connection is active. In the ping that waits for an answer it counts as a failed ping and reconnects, except for `OperationCanceledException`, `ObjectDisposedException` and `NotConnectedException`, which are dropped |
+| `OnPing` | contained: `OnError` with `pingHandlerError`, except for `OperationCanceledException`, `ObjectDisposedException` and `NotConnectedException`, which are dropped. Up to 11.33.0 an exception in the ping that waits for an answer counted as a failed ping and the client reconnected; one of the three from the handler of `Ping` kept the ping from being sent |
 | `OnDisconnect` | contained since 11.33.0 (#394), at all three calls: `OnSessionEnded` and the reconnect, or the announcement of a close for good, follow. The exception goes to `OnError` with `disconnectHandlerError`; nobody waits for that handler, so one that waits for the connection does not hold up the reconnect. Up to 11.32.1 it was not handled: after a close the client stayed without a socket in the state `Connected`, and a failed first attempt was not retried. A handler that does not return holds up the later announcements of that close, and the reconnect only when no loop is running yet (section 8) |
 
 ### Which close ends the client

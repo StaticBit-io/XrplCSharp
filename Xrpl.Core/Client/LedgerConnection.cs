@@ -1267,6 +1267,35 @@ public abstract partial class LedgerConnection
     }
 
     /// <summary>
+    /// Raises <see cref="OnPing"/> and contains an exception from the consumer's handler, reporting it through
+    /// <see cref="OnError"/> as <c>pingHandlerError</c>. It says nothing about the connection, so it must not count as a
+    /// failed ping. The three exceptions that a client in the middle of a change throws at the handler are dropped.
+    /// </summary>
+    private async Task NotifyPingAsync(string text)
+    {
+        OnPing handler = OnPing;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await handler.Invoke(text);
+        }
+        catch (Exception handlerError) when (handlerError is OperationCanceledException or ObjectDisposedException or NotConnectedException)
+        {
+            Debug.WriteLine($"{DateTime.Now}OnPing handler gave up: {handlerError.Message}");
+        }
+        catch (Exception handlerError)
+        {
+            Debug.WriteLine($"{DateTime.Now}OnPing handler threw: {handlerError.Message}");
+            // Not awaited, as for OnDisconnect: the health check must not wait for an OnError handler that waits for the client.
+            _ = NotifyHandlerFailureAsync("pingHandlerError", handlerError);
+        }
+    }
+
+    /// <summary>
     /// Reports an exception thrown by a consumer's connection handler through <see cref="OnError"/>.
     /// An exception from the <see cref="OnError"/> handler itself is contained.
     /// </summary>
@@ -4400,10 +4429,7 @@ public abstract partial class LedgerConnection
                     // (only commands requiring Role::ADMIN get "forbidden / Bad credentials."). Anything
                     // needing admin must go through Request/GRequest instead of being added here.
                     currentSocket?.SendMessage("{\"command\":\"ping\",\"id\":\"00000000-0000-0000-0000-000000000000\"}");
-                    if (OnPing != null)
-                    {
-                        await OnPing.Invoke("Ping/Pong");
-                    }
+                    await NotifyPingAsync("Ping/Pong");
                 }
                 catch (Exception ex)
                 {
@@ -4415,10 +4441,7 @@ public abstract partial class LedgerConnection
             try
             {
                 Debug.WriteLine($"{DateTime.Now}[PING-CHECK] Sending actual server ping...");
-                if (OnPing != null)
-                {
-                    await OnPing.Invoke("Ping");
-                }
+                await NotifyPingAsync("Ping");
 
                 if (cts.IsCancellationRequested)
                 {
@@ -4446,9 +4469,9 @@ public abstract partial class LedgerConnection
                     target);
 
                 Debug.WriteLine($"{DateTime.Now}[PING-CHECK] Server pong received");
-                if (OnPing != null && !cts.IsCancellationRequested)
+                if (!cts.IsCancellationRequested)
                 {
-                    await OnPing.Invoke("Pong");
+                    await NotifyPingAsync("Pong");
                 }
             }
             catch (OperationCanceledException)
