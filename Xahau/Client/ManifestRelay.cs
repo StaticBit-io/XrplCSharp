@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -118,7 +119,7 @@ public static partial class ManifestRelay
     /// <exception cref="FeeLimitExceededException">The fee is above the limit. Nothing was sent.</exception>
     /// <exception cref="XahauNodeException">The node refused a request before it processed it. This call submitted nothing.</exception>
     /// <exception cref="UnreadableResultException">An answer before the submission lacks something. Nothing was submitted.</exception>
-    /// <exception cref="TimeoutException">The time was over before anything was submitted.</exception>
+    /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">The time was over before anything was submitted.</exception>
     /// <exception cref="XahauTransactionFailedException">It is in a validated ledger with a <c>tec</c> result.</exception>
     /// <exception cref="XahauOutcomeUnknownException">
     /// The time was over, the caller cancelled, or reading failed. It may have been applied or can still be, and that is no failure.
@@ -173,9 +174,11 @@ public static partial class ManifestRelay
                 error.PreliminaryResult,
                 error.InnerException);
         }
-        catch (OperationCanceledException error) when (!cancellationToken.IsCancellationRequested && limited.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && limited.IsCancellationRequested)
         {
-            throw new TimeoutException("The time was over before the manifest was submitted. Nothing was sent.", error);
+            // The one of the library, not that of System: with it a caller catches all that the network does.
+            throw new Xrpl.Client.Exceptions.TimeoutException(
+                "The time was over before the manifest was submitted. Nothing was sent.");
         }
     }
 
@@ -297,9 +300,6 @@ public static partial class ManifestRelay
     /// <summary>The fields of a manifest, checked with <see cref="Verify"/>.</summary>
     private static JsonObject Read(string manifestBase64)
     {
-        // The errors say nothing of the text: somebody may pass a secret by mistake.
-        XahauTransactionException NoManifest(string problem) => XahauTransactionException.Value("Manifest", problem);
-
         if (manifestBase64.Length > MaxTextLength)
             throw NoManifest("The text is too long for a manifest.");
         byte[] bytes;
@@ -314,10 +314,24 @@ public static partial class ManifestRelay
         return Read(bytes);
     }
 
+    /// <summary>The same for the bytes. They are cleared: when it is refused, what was passed can be the secret of a validator.</summary>
     internal static JsonObject Read(byte[] bytes)
     {
-        XahauTransactionException NoManifest(string problem) => XahauTransactionException.Value("Manifest", problem);
+        try
+        {
+            return ReadBytes(bytes);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
 
+    /// <summary>The errors say nothing of the text: somebody may pass a secret by mistake.</summary>
+    private static XahauTransactionException NoManifest(string problem) => XahauTransactionException.Value("Manifest", problem);
+
+    private static JsonObject ReadBytes(byte[] bytes)
+    {
         if (bytes.Length > 0 && bytes[0] == (byte)'{')
         {
             throw NoManifest(

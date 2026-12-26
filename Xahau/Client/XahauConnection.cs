@@ -88,6 +88,14 @@ internal sealed class XahauConnection : LedgerConnection
     /// <summary>The application closes the client: handlers that have not begun are not called any more.</summary>
     internal void MarkClosed() => Interlocked.Increment(ref _closes);
 
+    /// <summary>
+    /// Whether the options have something that is meant for one server: the admin credentials, or a header, which a proxy or a
+    /// provider asks for and which can be a key under any name.
+    /// </summary>
+    internal bool HasCredentials => CoreOptions is TransportOptions options
+        && (!string.IsNullOrEmpty(options.AdminUser) || !string.IsNullOrEmpty(options.AdminPassword)
+            || !string.IsNullOrEmpty(options.authorization) || options.headers is { Count: > 0 });
+
     internal Task ChangeServerAsync(string server, TransportOptions? options, CancellationToken cancellationToken) =>
         CoreChangeServerAsync(server, options, cancellationToken);
 

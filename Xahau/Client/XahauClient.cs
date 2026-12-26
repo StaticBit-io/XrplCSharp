@@ -28,7 +28,8 @@ namespace Xahau.Client;
 /// <b>Credentials.</b> <see cref="TransportOptions.AdminUser"/> and <see cref="TransportOptions.AdminPassword"/> go only
 /// to an admitted node. <see cref="TransportOptions.authorization"/> and <see cref="TransportOptions.headers"/>, which a
 /// proxy may need, are part of the handshake: they reach the server before anything is known about it, so make sure of
-/// its address. The address itself is written into messages and logs; keep keys out of it.
+/// its address. They belong to one server: <see cref="ChangeServer(string, CancellationToken)"/> does not take them to another.
+/// The address itself is written into messages and logs; keep keys out of it.
 /// </para>
 /// <para>All members can be used from several threads.</para>
 /// </remarks>
@@ -239,6 +240,16 @@ public class XahauClient : IXahauClient
     public async Task ChangeServer(string server, CancellationToken cancellationToken = default)
     {
         CheckServer(server);
+        // Scheme, host and port: ws in the place of wss would show the credentials to everybody on the way.
+        bool isSameServer = Uri.Compare(
+            new Uri(server), new Uri(Url()), UriComponents.SchemeAndServer, UriFormat.SafeUnescaped,
+            StringComparison.OrdinalIgnoreCase) == 0;
+        if (!isSameServer && _connection.HasCredentials)
+        {
+            throw new InvalidOperationException(
+                "The options have credentials or headers, which belong to the server in use, and this is another one. Call "
+                + $"{nameof(ChangeServer)} with the options for the new server.");
+        }
         await OpenAsync(() => _connection.ChangeServerAsync(server, options: null, cancellationToken)).ConfigureAwait(false);
     }
 
@@ -318,12 +329,11 @@ public class XahauClient : IXahauClient
         OnError? handler = OnError;
         return handler is null
             ? Task.CompletedTask
-            : handler(error, errorMessage, MaskQuoted(message), data is string text ? Secrets.Mask(text) : data);
+            // The text of an exception can quote a message of the node.
+            : handler(
+                error, errorMessage, message is null ? message! : Secrets.MaskQuoted(message),
+                data is string text ? Secrets.Mask(text) : data);
     }
-
-    // The text of an exception can quote a message of the node. A plain sentence stays, whatever words it has.
-    private static string MaskQuoted(string message) =>
-        message is not null && message.Contains('{', StringComparison.Ordinal) ? Secrets.Mask(message) : message!;
 
     private static void CheckServer(string server)
     {

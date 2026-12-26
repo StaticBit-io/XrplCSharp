@@ -51,7 +51,7 @@ public sealed class XahauResponse<T>
     }
 }
 
-/// <summary>One entry of the member <c>warnings</c> of an answer.</summary>
+/// <summary>One entry of the member <c>warnings</c> of an answer. The client masks secrets in it.</summary>
 /// <param name="Id">Its number; null when the node gave none.</param>
 /// <param name="Message">Its text.</param>
 public sealed record XahauWarning(long? Id, string? Message)

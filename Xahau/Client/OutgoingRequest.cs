@@ -78,7 +78,7 @@ internal static partial class OutgoingRequest
     private static ArgumentException Refuse(string message) => new(message, "request");
 
     /// <summary>
-    /// Refuses a member that holds a secret, and a family seed wherever it stands, at any depth. No command that is sent takes one.
+    /// Refuses a member that holds a secret, and a family seed or an address with a login wherever it stands, at any depth. No command that is sent takes one.
     /// The admin credentials are added after this, by the transport.
     /// </summary>
     private static void CheckSecrets(JsonElement element)
@@ -95,18 +95,20 @@ internal static partial class OutgoingRequest
                     // Neither the value nor, for a seed, the name: the message ends up in logs.
                     if (Secrets.IsName(member.Name))
                         throw Refuse($"'{member.Name}' must not be sent: a secret never goes to a node.");
-                    RefuseSeed(member.Name);
+                    RefuseSecretText(member.Name);
                     CheckSecrets(member.Value);
                 }
                 break;
             case JsonValueKind.String:
-                RefuseSeed(element.GetString()!);
+                RefuseSecretText(element.GetString()!);
                 break;
         }
     }
 
-    private static void RefuseSeed(string text)
+    private static void RefuseSecretText(string text)
     {
+        if (Secrets.HasLogin(text))
+            throw Refuse("There is an address with a user or a password in the request. It was not sent: a secret never goes to a node.");
         if (Secrets.IsSeed(text))
             throw Refuse("There is the seed of a key in the request. It was not sent: a secret never goes to a node.");
     }

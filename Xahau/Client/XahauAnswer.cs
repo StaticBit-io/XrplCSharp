@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 using Xahau.Json;
@@ -49,7 +50,10 @@ internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
         };
     }
 
-    /// <summary>Reads <c>warning</c> and <c>warnings</c> of a frame. What has another shape is left out.</summary>
+    /// <summary>
+    /// Reads <c>warning</c> and <c>warnings</c> of a frame, with their secrets masked: an application writes them into its log.
+    /// What has another shape is left out.
+    /// </summary>
     internal static (string? Warning, IReadOnlyList<XahauWarning> Warnings) ReadWarnings(byte[] frame)
     {
         string? warning = null;
@@ -90,10 +94,10 @@ internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
         string? message = entry.TryGetProperty("message", out JsonElement text) && text.ValueKind == JsonValueKind.String
             ? text.GetString()
             : null;
-        return new XahauWarning(id, message)
+        return new XahauWarning(id, message is null ? null : Secrets.MaskQuoted(message))
         {
             Details = entry.TryGetProperty("details", out JsonElement details)
-                ? details.Deserialize<XahauRawJson>(XahauJsonOptions.Default)
+                ? XahauRawJson.Own(Secrets.Mask(JsonMarshal.GetRawUtf8Value(details)))
                 : default,
         };
     }

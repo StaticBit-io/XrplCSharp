@@ -59,7 +59,10 @@ internal static class Secrets
     private static string Plain(string text)
         => string.Concat(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant));
 
-    /// <summary>Copies a JSON value with every secret in it, at any depth, replaced.</summary>
+    /// <summary>
+    /// Copies a JSON value with every secret in it, at any depth, replaced: the members with the name of one, and in every text a
+    /// seed, the login of an address, and what a quoted piece of JSON has of them.
+    /// </summary>
     /// <exception cref="JsonException">It is not one JSON value.</exception>
     internal static byte[] Mask(ReadOnlySpan<byte> json)
     {
@@ -68,13 +71,15 @@ internal static class Secrets
         int copied = 0;
         while (reader.Read())
         {
-            if (reader.TokenType != JsonTokenType.PropertyName)
-                continue;
-
-            bool isSecret = IsSecret(ref reader);
-            bool isUrl = !isSecret && reader.ValueTextEquals("url"u8);
-            reader.Read();
-            byte[]? replacement = isSecret ? Masked : isUrl ? MaskUrl(ref reader) : null;
+            bool isSecret = false;
+            bool isUrl = false;
+            if (reader.TokenType == JsonTokenType.PropertyName)
+            {
+                isSecret = IsSecret(ref reader);
+                isUrl = !isSecret && reader.ValueTextEquals("url"u8);
+                reader.Read();
+            }
+            byte[]? replacement = isSecret ? Masked : MaskText(ref reader, isUrl);
             if (replacement is null)
                 continue;
 
@@ -107,9 +112,15 @@ internal static class Secrets
     }
 
     /// <summary>
-    /// What to write instead of an address with a login, such as the <c>url</c> of a <c>subscribe</c>; null to keep it.
+    /// The same for a sentence that may quote a message. One that quotes none stays, whatever words it has.
     /// </summary>
-    private static byte[]? MaskUrl(ref Utf8JsonReader value)
+    internal static string MaskQuoted(string text)
+        => text.Contains('{', StringComparison.Ordinal) || HasLogin(text) ? Mask(text) : text;
+
+    /// <summary>What to write instead of a text with a secret in it; null to keep it, and for what is no text.</summary>
+    /// <param name="value">The reader at the value.</param>
+    /// <param name="isUrl">Whether it is an address, such as the <c>url</c> of a <c>subscribe</c>.</param>
+    private static byte[]? MaskText(ref Utf8JsonReader value, bool isUrl)
     {
         if (value.TokenType != JsonTokenType.String)
             return null;
@@ -121,7 +132,15 @@ internal static class Secrets
         }
         catch (InvalidOperationException)
         {
+            // Half of a surrogate pair, so it cannot be looked at.
+            return isUrl || value.ValueSpan.Contains((byte)'{') ? Masked : null;
+        }
+        if (IsSeed(url))
             return Masked;
+        if (!isUrl && url.Contains('{', StringComparison.Ordinal))
+        {
+            string quoted = Mask(url);
+            return quoted == url ? null : JsonSerializer.SerializeToUtf8Bytes(quoted, Readable);
         }
         if (!HasLogin(url))
             return null;
@@ -132,7 +151,11 @@ internal static class Secrets
         return JsonSerializer.SerializeToUtf8Bytes(masked, Readable);
     }
 
-    private static bool HasLogin(string text) =>
+    /// <summary>
+    /// Whether a text has an address with a login. Everything between "://" and a later "@" counts, because a password that is not
+    /// escaped can hold every other separator.
+    /// </summary>
+    internal static bool HasLogin(string text) =>
         text.IndexOf("://", StringComparison.Ordinal) is >= 0 and int start && text.IndexOf('@', start) >= 0;
 
     private static bool IsSecret(ref Utf8JsonReader name)

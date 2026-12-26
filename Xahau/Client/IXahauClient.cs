@@ -234,12 +234,16 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     Task DisconnectAndWaitAsync(TimeSpan timeout, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Moves to another server of the same network, with the options in use. Admin credentials and headers therefore go
-    /// to the new server too; to change them, use the overload with options.
+    /// Moves to another server of the same network, with the options in use. <b>Credentials do not move</b>: when the options have
+    /// admin credentials, an authorization or headers, and the new address has another scheme, host or port, this is refused. Give
+    /// the options for the new server with the other overload then.
     /// </summary>
     /// <param name="server">Its address, <c>ws://</c> or <c>wss://</c>.</param>
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
     /// <exception cref="ArgumentException"><paramref name="server"/> is not such an address.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The options have credentials or headers, and the address is another server. The connection stays as it is.
+    /// </exception>
     /// <exception cref="NetworkMismatchException">The node serves another network. The client does not go back.</exception>
     /// <exception cref="NotConnectedException">The client gave up, or was disconnected meanwhile.</exception>
     Task ChangeServer(string server, CancellationToken cancellationToken = default);
@@ -278,7 +282,9 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <b>No secret goes to a node.</b> The commands that take or make one are refused: <c>sign</c>, <c>sign_for</c>,
     /// <c>channel_authorize</c>, <c>wallet_propose</c> and <c>validation_create</c>, the last two although an administrator can have a
     /// use for them. So is every request with a member such as <c>secret</c>, <c>seed</c> or <c>password</c>, at any depth, and one with a
-    /// family seed in any text. The logins of <c>subscribe</c> with a <c>url</c> are among them. The admin credentials of the options are
+    /// family seed as a text of its own. So is an address with a user or a password in it, such as <c>https://user:password@host</c>:
+    /// anything between <c>://</c> and a later <c>@</c> counts, so write an <c>@</c> of a path as <c>%40</c>. The logins of
+    /// <c>subscribe</c> with a <c>url</c> are among all these. The admin credentials of the options are
     /// not affected: the client adds them itself. The name of a command has small letters, digits and underscores only, and a
     /// transaction that a request is about, as with <c>fee</c> and <c>simulate</c>, has to be readable and must not be for another network; a signed one has to name
     /// its network.

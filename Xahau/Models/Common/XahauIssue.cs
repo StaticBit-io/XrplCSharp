@@ -70,7 +70,7 @@ public sealed class XahauIssue : IEquatable<XahauIssue>
             return Token(currency, bytes, issuer);
 
         if (!LedgerText.IsNativeCurrency(bytes))
-            throw new ArgumentException($"The token '{currency}' needs an issuer; only XAH has none.", nameof(issuer));
+            throw new ArgumentException("A token needs an issuer; only XAH has none.", nameof(issuer));
         // The text is kept when it is another spelling of XAH, such as the 40 zeros.
         return currency == LedgerText.NativeCode ? Native : new XahauIssue(currency, bytes, null);
     }
