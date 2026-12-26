@@ -1,3 +1,6 @@
+using System;
+using System.Text.Json.Serialization;
+
 using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
@@ -52,6 +55,7 @@ public sealed record PaymentChannelCreate : XahauTransaction
     /// <summary>
     /// The seconds the destination has to hand in its claims after the sender asked to close the channel. With 0 it has none:
     /// the next transaction that touches the channel closes it. At most 2147483647, which the wallet checks.
+    /// <b>Do not accept a channel whose delay is longer than the wallet itself would create.</b>
     /// </summary>
     public required uint SettleDelay { get; init; }
 
@@ -66,6 +70,18 @@ public sealed record PaymentChannelCreate : XahauTransaction
     /// paid. The node takes a time that has passed: the channel is then closed by the first transaction that touches it.
     /// </summary>
     public uint? CancelAfter { get; init; }
+
+    /// <summary>
+    /// <see cref="CancelAfter"/> as a time, which is the same value: of the two, the one that is set last counts, and only the
+    /// number is written. A time with any offset is taken; parts of a second are cut off, and it is read back in UTC.
+    /// </summary>
+    /// <exception cref="ArgumentException">The time is before 2000 or after 2136-02-07T06:28:15Z.</exception>
+    [JsonIgnore]
+    public DateTimeOffset? CancelAfterDate
+    {
+        get => LedgerTime.Read(CancelAfter);
+        init => CancelAfter = LedgerTime.From(value, nameof(CancelAfterDate));
+    }
 
     /// <summary>A number that tells the receiver whom the channel is for. Some accounts refuse a channel without one.</summary>
     public uint? DestinationTag { get; init; }

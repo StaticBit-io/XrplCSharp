@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -71,4 +72,8 @@ public sealed class AccountOffer : XahauListEntry
     /// <summary>When the offer ends, in seconds since 2000-01-01T00:00:00Z; <c>null</c> when it does not.</summary>
     [JsonPropertyName("expiration")]
     public uint? Expiration { get; init; }
+
+    /// <summary><see cref="Expiration"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate => LedgerTime.Read(Expiration);
 }

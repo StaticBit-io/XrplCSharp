@@ -1,3 +1,6 @@
+using System;
+using System.Text.Json.Serialization;
+
 using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
@@ -19,6 +22,10 @@ public sealed class PaymentChannelCreateResponse : XahauTransactionResponse
 
     /// <summary>The time at which the channel closes for good, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? CancelAfter { get; init; }
+
+    /// <summary><see cref="CancelAfter"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? CancelAfterDate => LedgerTime.Read(CancelAfter);
 
     /// <summary>A number that tells the receiver whom the channel is for.</summary>
     public uint? DestinationTag { get; init; }

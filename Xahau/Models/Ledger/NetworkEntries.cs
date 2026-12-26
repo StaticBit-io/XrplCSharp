@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
@@ -170,6 +171,10 @@ public sealed class CronEntry : XahauThreadedEntry
 
     /// <summary>The next run, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? StartTime { get; init; }
+
+    /// <summary><see cref="StartTime"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? StartTimeDate => LedgerTime.Read(StartTime);
 
     /// <summary>The seconds between runs.</summary>
     public uint? DelaySeconds { get; init; }

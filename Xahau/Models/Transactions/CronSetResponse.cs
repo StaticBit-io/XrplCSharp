@@ -1,6 +1,8 @@
 using System;
 using System.Text.Json.Serialization;
 
+using Xahau.Models.Common;
+
 namespace Xahau.Models.Transactions;
 
 /// <summary>Schedules runs of the hooks of the sender at later times, or removes the schedule.</summary>
@@ -17,6 +19,10 @@ public sealed class CronSetResponse : XahauTransactionResponse
     /// A schedule needs it.
     /// </summary>
     public uint? StartTime { get; init; }
+
+    /// <summary><see cref="StartTime"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? StartTimeDate => LedgerTime.Read(StartTime);
 
     /// <summary><see cref="XahauTransactionResponse.Flags"/> as the flags of this type; bits without a name are kept.</summary>
     [JsonIgnore]

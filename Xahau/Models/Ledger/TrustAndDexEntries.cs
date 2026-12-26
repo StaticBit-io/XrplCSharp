@@ -146,6 +146,10 @@ public sealed class OfferEntry : XahauThreadedEntry
 
     /// <summary>When the offer expires, in seconds since 2000-01-01T00:00:00Z.</summary>
     public uint? Expiration { get; init; }
+
+    /// <summary><see cref="Expiration"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate => LedgerTime.Read(Expiration);
 }
 
 /// <summary>The flags of a directory page.</summary>

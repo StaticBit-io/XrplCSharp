@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
@@ -114,6 +115,10 @@ public sealed class BookOffer : XahauListEntry
 
     /// <summary>When the offer expires, in seconds since 2000-01-01T00:00:00Z. The node does not leave expired ones out.</summary>
     public uint? Expiration { get; init; }
+
+    /// <summary><see cref="Expiration"/> as a time in UTC.</summary>
+    [JsonIgnore]
+    public DateTimeOffset? ExpirationDate => LedgerTime.Read(Expiration);
 
     /// <summary>The hash of the last transaction that changed the offer.</summary>
     [JsonPropertyName("PreviousTxnID")]

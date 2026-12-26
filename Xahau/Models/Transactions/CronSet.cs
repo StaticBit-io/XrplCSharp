@@ -1,4 +1,7 @@
+using System;
 using System.Text.Json.Serialization;
+
+using Xahau.Models.Common;
 
 namespace Xahau.Models.Transactions;
 
@@ -40,7 +43,8 @@ namespace Xahau.Models.Transactions;
 /// run called any hook; the <c>HookExecutions</c> of the <c>Cron</c> transaction say that.
 /// </para>
 /// <para>
-/// <b>Times</b> are whole seconds since 2000-01-01T00:00:00Z, not since 1970. <see cref="StartTime"/> is 0 for the next ledger, or
+/// <b>Times</b> are whole seconds since 2000-01-01T00:00:00Z, not since 1970; <see cref="StartTimeDate"/> takes a
+/// <see cref="DateTimeOffset"/>. <see cref="StartTime"/> is 0 for the next ledger, or
 /// a time that is not before the last ledger and at most 365 days after it (<c>tecEXPIRED</c>). A run can come later than
 /// planned: a ledger takes one run of an account and a limited number in all. The following runs are counted from the planned
 /// time, but none is set in the past.
@@ -55,6 +59,19 @@ public sealed record CronSet : XahauTransaction
     /// <see cref="CronSetFlags.tfCronUnset"/>.
     /// </summary>
     public uint? StartTime { get; init; }
+
+    /// <summary>
+    /// <see cref="StartTime"/> as a time, which is the same value: of the two, the one that is set last counts, and only the
+    /// number is written. A time with any offset is taken; parts of a second are cut off, and it is read back in UTC.
+    /// 2000-01-01T00:00:00Z is the number 0, which is as soon as possible.
+    /// </summary>
+    /// <exception cref="ArgumentException">The time is before 2000 or after 2136-02-07T06:28:15Z.</exception>
+    [JsonIgnore]
+    public DateTimeOffset? StartTimeDate
+    {
+        get => LedgerTime.Read(StartTime);
+        init => StartTime = LedgerTime.From(value, nameof(StartTimeDate));
+    }
 
     /// <summary>
     /// The seconds between two runs, at most 31,536,000, which is 365 days; 0 runs in every ledger while repeats are left. It
