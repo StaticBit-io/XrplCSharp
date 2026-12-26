@@ -2111,6 +2111,8 @@ public abstract partial class LedgerConnection
                 }
             }
 
+            // Before the timer, see StopAttemptTimer.
+            Volatile.Write(ref _timedSession, capturedSession);
             timer = new Timer(CoreOptions.ConnectionAttemptTimeout.TotalMilliseconds);
             timer.Elapsed += async (sender, e) =>
             {
@@ -3096,15 +3098,27 @@ public abstract partial class LedgerConnection
     /// </remarks>
     private void StopAttemptTimer(ConnectionSession? session)
     {
-        if (session?.AttemptTimer is not Timer own)
+        if (session is null)
         {
             return;
         }
 
-        own.Stop();
-        own.Dispose();
-        Interlocked.CompareExchange(ref CoreAttemptTimer, null, own);
+        // An application can have put a timer of its own into the public field; that one has always been stopped as well. The
+        // field is read first: a later attempt says that it owns the field before it writes its timer there.
+        Timer? current = timer;
+        if (current is not null && ReferenceEquals(Volatile.Read(ref _timedSession), session))
+        {
+            current.Stop();
+            current.Dispose();
+            Interlocked.CompareExchange(ref CoreAttemptTimer, null, current);
+        }
+
+        session.AttemptTimer?.Stop();
+        session.AttemptTimer?.Dispose();
     }
+
+    /// <summary>The session of the last attempt that has a timer.</summary>
+    private ConnectionSession? _timedSession;
 
     /// <summary>
     /// Sends a message through the WebSocket connection, fire-and-forget.
