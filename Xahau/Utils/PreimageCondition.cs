@@ -71,6 +71,28 @@ public sealed class PreimageCondition
     public override string ToString() => Condition;
 
     /// <summary>
+    /// A pair that fits together like the given one and has its form and its lengths, for bytes that everybody knows: zeros.
+    /// </summary>
+    /// <exception cref="ArgumentException">One of the two is nothing that the node can read.</exception>
+    internal static (string Condition, string Fulfillment) StandIn(ReadOnlySpan<byte> condition, ReadOnlySpan<byte> fulfillment)
+    {
+        if (!TryReadCondition(condition, out _, out ReadOnlySpan<byte> fingerprint)
+            || !TryReadFulfillment(fulfillment, out ReadOnlySpan<byte> preimage))
+        {
+            throw new ArgumentException("It is no condition with its fulfillment.");
+        }
+
+        // What stands around the two is kept: the node takes a length that is written longer than needed.
+        condition.Overlaps(fingerprint, out int hashAt);
+        byte[] open = condition.ToArray();
+        byte[] known = fulfillment.ToArray();
+        Span<byte> zeros = known.AsSpan(known.Length - preimage.Length);
+        zeros.Clear();
+        SHA256.HashData(zeros, open.AsSpan(hashAt, HashBytes));
+        return (Convert.ToHexString(open), Convert.ToHexString(known));
+    }
+
+    /// <summary>
     /// Reads a condition as <c>Condition::deserialize</c> does (<c>Condition.cpp</c>): what it refuses, the node refuses.
     /// </summary>
     internal static bool TryReadCondition(ReadOnlySpan<byte> data, out int cost, out ReadOnlySpan<byte> fingerprint)

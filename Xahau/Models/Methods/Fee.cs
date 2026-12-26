@@ -19,7 +19,8 @@ public sealed class FeeRequest : XahauApiRequest
     /// <summary>
     /// The bytes of a transaction in hex. It needs no signature; the node computes what the transactors and hooks it would
     /// set off cost. The client refuses one that is no whole transaction, is for another network, or is signed
-    /// and names none.
+    /// and names none. <b>The node learns everything in it</b>: the fulfillment of an escrow does not belong here before you submit
+    /// it. <see cref="Client.XahauAutofill"/> asks with one of the same length in its place.
     /// </summary>
     [JsonPropertyName("tx_blob")]
     public string? TxBlob { get; set; }

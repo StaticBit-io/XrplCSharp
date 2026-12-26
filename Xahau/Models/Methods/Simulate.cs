@@ -21,6 +21,10 @@ namespace Xahau.Models.Methods;
 /// be submitted by anyone who sees it.
 /// </para>
 /// <para>
+/// <b>The node learns everything in it.</b> Do not simulate an <c>EscrowFinish</c> with its real fulfillment: who sees that can
+/// finish the escrow himself.
+/// </para>
+/// <para>
 /// In <see cref="TxJson"/> the node fills in what is missing: <c>Fee</c> (what the transaction and its hooks cost now),
 /// <c>Sequence</c>, <c>NetworkID</c> and an empty <c>SigningPubKey</c>. Accounts are classic addresses. Bytes already
 /// hold these, and the node takes them as they are.

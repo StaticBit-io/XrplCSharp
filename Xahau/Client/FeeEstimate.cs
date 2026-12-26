@@ -18,6 +18,11 @@ namespace Xahau.Client;
 /// The node runs the same function for <c>fee</c> with a <c>tx_blob</c> (<c>Fee1.cpp:52</c>) as for a transaction that comes in
 /// (<c>applySteps.cpp:165</c>): hooks, parameters, memos, signers and what single types add. <c>TxQ.cpp:2190-2208</c> then
 /// raises it to what the open ledger asks. Nothing of that is calculated here.
+/// <para>
+/// <b>What is still a secret is not asked about.</b> The caller has not decided to send anything yet, and whoever sees the
+/// fulfillment of an escrow can finish it. The fee depends on how long such a field is and never on what is in it, so the node
+/// gets a stand-in of the same length, see <see cref="Withhold"/>.
+/// </para>
 /// </remarks>
 internal static class FeeEstimate
 {
@@ -62,6 +67,7 @@ internal static class FeeEstimate
     internal static string Blob(JsonObject transaction, AutofillOptions options)
     {
         JsonObject complete = transaction.DeepClone().AsObject();
+        Withhold(complete);
         if (options.Signers == 0)
         {
             complete["TxnSignature"] = Signature(CanonicalSignature.MaxLength(options.PublicKey));
@@ -94,6 +100,39 @@ internal static class FeeEstimate
         string blob = SigningRules.Encode(() => XahauBinary.Encode(complete));
         SigningRules.RequireSize(blob);
         return blob;
+    }
+
+    /// <summary>
+    /// Puts something of the same length in the place of what nobody may learn before the transaction is submitted. That is the
+    /// fulfillment of an escrow, of which the node charges the length (<c>Escrow.cpp:473</c>) and looks at nothing else for the fee;
+    /// and what only a hook or a reader understands, which can be such a secret too: the values of the parameters and the data
+    /// of the memos (<c>Transactor.cpp:506-543</c>) and the <c>Blob</c> of an <c>Invoke</c> or a <c>Remit</c> (<c>Invoke.cpp:81</c>,
+    /// <c>Remit.cpp:633</c>). Which hooks run does not depend on them. The proof of an <c>Import</c> is of a public ledger, and a
+    /// channel claim pays only the destination of the channel, whoever knows it.
+    /// </summary>
+    private static void Withhold(JsonObject transaction)
+    {
+        TransactionFields fields = new(transaction, string.Empty);
+        if (fields.Has("Fulfillment"))
+        {
+            (string condition, string fulfillment) =
+                PreimageCondition.StandIn(fields.Bytes("Condition"), fields.Bytes("Fulfillment"));
+            transaction["Condition"] = condition;
+            transaction["Fulfillment"] = fulfillment;
+        }
+
+        foreach (TransactionFields parameter in fields.List("HookParameters", "HookParameter"))
+            Blank(parameter, "HookParameterValue");
+        foreach (TransactionFields memo in fields.List("Memos", "Memo"))
+            Blank(memo, "MemoData");
+        if (fields.Text("TransactionType") is "Invoke" or "Remit")
+            Blank(fields, "Blob");
+
+        static void Blank(TransactionFields holder, string name)
+        {
+            if (holder.Has(name))
+                holder.Json[name] = new string('0', holder.Text(name).Length);
+        }
     }
 
     internal static ulong Limit(JsonObject transaction, AutofillOptions options)
