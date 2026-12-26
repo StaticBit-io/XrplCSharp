@@ -336,13 +336,9 @@ public sealed class XahauClient : IXahauClient
     }
 
     // The transport ends a wait for the connection with the TimeoutException of System, and every other wait with that of the
-    // library: a caller gets one type. Its constructor takes no inner exception, so the original goes with the data.
+    // library: a caller gets one type.
     private static Xrpl.Client.Exceptions.TimeoutException OfTheLibrary(System.TimeoutException error)
-    {
-        Xrpl.Client.Exceptions.TimeoutException timeout = new(error.Message);
-        timeout.Data[nameof(System.TimeoutException)] = error;
-        return timeout;
-    }
+        => new(error.Message, error);
 
     private Task RaiseErrorAsync(string error, string errorMessage, string message, object data)
     {

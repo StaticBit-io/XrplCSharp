@@ -405,6 +405,72 @@ namespace Xahau.Tests
             await node.AssertNothingArrivedAsync();
         }
 
+        // A node that is away longer than a request waits for the connection
+
+        [TestMethod]
+        public async Task TestUNoConnectionBeforeTheSubmission_IsATimeoutAndNothingWasSent()
+        {
+            await using LedgerNode node = await Impatient().ConnectAsync();
+            await TakeAwayAsync(node);
+
+            Xrpl.Client.Exceptions.TimeoutException thrown =
+                await Assert.ThrowsExactlyAsync<Xrpl.Client.Exceptions.TimeoutException>(
+                    () => SendAsync(node.Client, "wait json", XahauSubmitOptions.WithoutRecord).WaitAsync(Observed<int>.Limit));
+
+            Assert.IsInstanceOfType<System.TimeoutException>(thrown.InnerException);
+            Assert.AreEqual(0, node.Count("submit"));
+        }
+
+        /// <summary>
+        /// The same timeout once the submission has begun says nothing about the transaction: the request that submits can be the
+        /// one that waits, and so can every read after it.
+        /// </summary>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestUNoConnectionAfterTheSubmissionHasBegun_LeavesTheOutcomeUnknown(bool isSent)
+        {
+            await using LedgerNode node = await Impatient().ConnectAsync();
+            XahauSubmitOptions options = XahauSubmitOptions.WithoutRecord;
+            if (isSent)
+            {
+                node.OnSubmit = async (session, request) =>
+                {
+                    await node.AnswerSubmitAsync(session, request);
+                    await Task.Delay(TimeSpan.FromMilliseconds(200));
+                    node.Away = true;
+                    session.Drop();
+                };
+            }
+            else
+            {
+                options = XahauSubmitOptions.RecordWith((_, _) => TakeAwayAsync(node));
+            }
+
+            XahauOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(
+                () => SendAsync(node.Client, "wait json", options).WaitAsync(Observed<int>.Limit));
+
+            Assert.IsInstanceOfType<Xrpl.Client.Exceptions.TimeoutException>(unknown.InnerException);
+            Assert.AreEqual(isSent ? 1 : 0, node.Count("submit"));
+        }
+
+        private static LedgerNode Impatient() => new(XahauNetwork.Mainnet, new TransportOptions
+        {
+            StopAfterMaxAttempts = false,
+            ConnectionAttemptTimeout = TimeSpan.FromSeconds(1.5),
+            ConnectionAcquisitionTimeout = TimeSpan.FromSeconds(1.5),
+        });
+
+        private static async Task TakeAwayAsync(LedgerNode node)
+        {
+            node.Away = true;
+            node.Sessions[^1].Drop();
+            while (node.Client.IsConnected())
+                await Task.Delay(10);
+            // The client has to be done with the loss, which ends the waits of that moment.
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+        }
+
         // What a caller catches
 
         /// <summary>One class for all that may have reached the network, and nobody can add a fourth kind.</summary>

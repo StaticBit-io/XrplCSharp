@@ -64,8 +64,10 @@ namespace Xahau.Tests
 
             await Assert.ThrowsExactlyAsync<Xrpl.Client.Exceptions.TimeoutException>(
                 () => node.Client.Connect().WaitAsync(Observed<int>.Limit));
-            await Assert.ThrowsExactlyAsync<Xrpl.Client.Exceptions.TimeoutException>(
-                () => node.Client.Request<JsonElement>("ping").WaitAsync(Observed<int>.Limit));
+            Xrpl.Client.Exceptions.TimeoutException request =
+                await Assert.ThrowsExactlyAsync<Xrpl.Client.Exceptions.TimeoutException>(
+                    () => node.Client.Request<JsonElement>("ping").WaitAsync(Observed<int>.Limit));
+            Assert.IsInstanceOfType<System.TimeoutException>(request.InnerException);
             await Assert.ThrowsExactlyAsync<Xrpl.Client.Exceptions.TimeoutException>(
                 () => node.Client.ChangeServer(node.Url).WaitAsync(Observed<int>.Limit));
             Assert.AreEqual(
