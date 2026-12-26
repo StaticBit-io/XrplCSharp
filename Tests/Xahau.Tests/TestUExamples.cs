@@ -19,7 +19,9 @@ using Xahau.Models.Transactions;
 using Xahau.Tests.Integration;
 using Xahau.Utils;
 
+using Xrpl.Core;
 using Xrpl.Keypairs;
+using Xrpl.Tests;
 
 namespace Xahau.Tests
 {
