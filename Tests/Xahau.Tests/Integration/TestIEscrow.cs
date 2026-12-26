@@ -70,6 +70,8 @@ namespace Xahau.Tests.Integration
             string id = LedgerIds.Escrow(owner.Address, created.Sequence!.Value);
             Assert.AreEqual(id, CreatedId(created, "Escrow"));
             Assert.AreEqual(XahauAmount.Native(Locked), (await EscrowAsync(client, id))!.Amount);
+            // The directory of the destination lists the escrow too.
+            Assert.IsNotNull((await EscrowAsync(client, id))!.DestinationNode);
             Assert.IsNotNull(await EntryAsync<EscrowEntry>(
                 client, XahauLedgerEntrySelector.Escrow(owner.Address, created.Sequence!.Value)));
             long before = await DropsAsync(client, owner);

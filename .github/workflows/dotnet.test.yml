@@ -278,6 +278,16 @@ jobs:
     - name: Compare with the expected tests
       if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
       run: python3 .ci-config/check-xahau-tests.py TestResults/xahau/xahau.trx
+    # coverage.json names unit tests too, so their results are needed beside those of the stand.
+    - name: Test Unit (Xahau)
+      if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+      run: >-
+        dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build
+        --settings test.runsettings --filter "FullyQualifiedName~.TestU"
+        --logger "trx;LogFileName=xahau-unit.trx" --results-directory TestResults/xahau
+    - name: Check that every test of the coverage table passed
+      if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+      run: python3 .ci-config/check-xahau-coverage.py TestResults/xahau/xahau.trx TestResults/xahau/xahau-unit.trx
 
     - name: Show the node's log
       if: failure()

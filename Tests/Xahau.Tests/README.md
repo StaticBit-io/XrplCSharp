@@ -29,3 +29,12 @@ The classes in `Xahau/Models/Transactions` without `Response` in their name are 
 - The classes check nothing. A rule belongs in `Xahau/Wallet/TypeRules.cs`, where it also holds for JSON and dictionaries, with the place in the sources of `xahaud`.
 - Look for requests that the node silently ignores: it answers `tesSUCCESS`, takes the fee and does nothing. Read `doApply` of the transactor for flags and fields without effect, and for combinations that cancel each other. If that depends on the transaction alone, the wallet refuses it. If it depends on the ledger, the documentation has to warn. `TestIWhatTheNodeIgnores_TheWalletRefuses` has examples.
 - Document what cannot be undone, and what can cost the user the account or the tokens.
+
+## The coverage table
+
+`coverage.json` answers for each enabled or retired amendment of `source.json` what it means for the library. A new amendment needs an answer.
+
+- `"applies": false` has a `reason` that says what the amendment does, and no operations.
+- `"applies": true` has operations, each with a test that succeeds, a test that is refused and the effect. Where nothing can be refused, `refused` is `none: <reason>`. What is not proven is in `partial`.
+
+`TestUCoverage` checks the table. In CI `.ci-config/check-xahau-coverage.py` fails when a named test, unit or stand, did not pass. A test that only runs by hand is listed with the link to its run in `.ci-config/xahau-coverage-by-hand.txt`.

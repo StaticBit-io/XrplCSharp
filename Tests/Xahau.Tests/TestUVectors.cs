@@ -198,13 +198,13 @@ namespace Xahau.Tests
             CollectionAssert.AreEquivalent(transactions.ToList(), metadata.ToList(), "Transactions and metadata differ.");
             covered.UnionWith(transactions);
 
-            // A line: kind, type, the task of the plan that supplies the vector, and why there is none yet.
+            // A line: kind, type, and why there is no vector.
             List<string[]> missing = File.ReadAllLines(PathOf("missing.txt"))
                 .Where(line => line.Length > 0 && line[0] != '#')
-                .Select(line => line.Split(' ', 4))
+                .Select(line => line.Split(' ', 3))
                 .ToList();
             foreach (string[] line in missing)
-                Assert.IsTrue(line.Length == 4 && line[2].StartsWith("task-", StringComparison.Ordinal), string.Join(' ', line));
+                Assert.IsTrue(line.Length == 3 && line[2].Trim().Length > 0, string.Join(' ', line));
 
             CollectionAssert.AreEquivalent(
                 types.Except(covered).Order(StringComparer.Ordinal).ToList(),
