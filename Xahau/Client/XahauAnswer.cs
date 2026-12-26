@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 using Xahau.Json;
@@ -49,7 +50,10 @@ internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
         };
     }
 
-    /// <summary>Reads <c>warning</c> and <c>warnings</c> of a frame. What has another shape is left out.</summary>
+    /// <summary>
+    /// Reads <c>warning</c> and <c>warnings</c> of a frame, with their secrets masked: an application writes them into its log.
+    /// What has another shape is left out.
+    /// </summary>
     internal static (string? Warning, IReadOnlyList<XahauWarning> Warnings) ReadWarnings(byte[] frame)
     {
         string? warning = null;
@@ -59,12 +63,12 @@ internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
         reader.Read();
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
-            if (reader.ValueTextEquals("warning"u8))
+            if (MemberReader.Is(ref reader, "warning"u8))
             {
                 reader.Read();
-                warning = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+                warning = reader.TokenType == JsonTokenType.String ? Secrets.MaskText(reader.GetString()) : null;
             }
-            else if (reader.ValueTextEquals("warnings"u8))
+            else if (MemberReader.Is(ref reader, "warnings"u8))
             {
                 reader.Read();
                 JsonElement list = JsonElement.ParseValue(ref reader);
@@ -90,12 +94,33 @@ internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
         string? message = entry.TryGetProperty("message", out JsonElement text) && text.ValueKind == JsonValueKind.String
             ? text.GetString()
             : null;
-        return new XahauWarning(id, message)
+        return new XahauWarning(id, Secrets.MaskText(message))
         {
             Details = entry.TryGetProperty("details", out JsonElement details)
-                ? details.Deserialize<XahauRawJson>(XahauJsonOptions.Default)
+                ? XahauRawJson.Own(Secrets.Mask(JsonMarshal.GetRawUtf8Value(details)))
                 : default,
         };
+    }
+
+    /// <summary>
+    /// The last validated ledger that the node names in the answer to <c>submit</c> (<c>Submit.cpp:406</c>); <c>null</c> when the
+    /// answer has none, as those to <c>submit_multisigned</c> and <c>inject</c>. It never throws: the transaction has been submitted.
+    /// </summary>
+    internal uint? ValidatedLedger()
+    {
+        Utf8JsonReader reader = new(Frame.AsSpan(Envelope.ResultOffset, Envelope.ResultLength));
+        // The frame has been read as JSON before; only the result can be missing.
+        if (Envelope.ResultLength == 0 || !reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            return null;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            bool isIt = MemberReader.Is(ref reader, "validated_ledger_index"u8);
+            reader.Read();
+            if (isIt)
+                return reader.TokenType == JsonTokenType.Number && reader.TryGetUInt32(out uint index) ? index : null;
+            reader.Skip();
+        }
+        return null;
     }
 
     private static (bool? Validated, uint? LedgerIndex) ReadLedger(ReadOnlySpan<byte> result)
@@ -110,8 +135,8 @@ internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
 
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
-            bool isValidated = reader.ValueTextEquals("validated"u8);
-            bool isIndex = reader.ValueTextEquals("ledger_index"u8);
+            bool isValidated = MemberReader.Is(ref reader, "validated"u8);
+            bool isIndex = MemberReader.Is(ref reader, "ledger_index"u8);
             reader.Read();
             if (isValidated && reader.TokenType is JsonTokenType.True or JsonTokenType.False)
                 validated = reader.TokenType == JsonTokenType.True;

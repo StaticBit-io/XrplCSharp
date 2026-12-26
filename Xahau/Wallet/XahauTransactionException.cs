@@ -1,4 +1,4 @@
-using System;
+using Xrpl.Client.Exceptions;
 
 namespace Xahau.Wallet;
 
@@ -46,7 +46,7 @@ public enum XahauRefusalReason
 /// Neither the message nor <see cref="Path"/> holds a value of the transaction, because somebody may have put a secret into
 /// the wrong place. The name of a member that is no field is cut.
 /// </remarks>
-public sealed class XahauTransactionException : Exception
+public sealed class XahauTransactionException : XrplException
 {
     /// <summary>Creates the exception.</summary>
     /// <param name="reason">The kind of the problem.</param>

@@ -108,6 +108,35 @@ namespace Xrpl.Tests.ClientLib
             await Assert.ThrowsExactlyAsync<ClientDisconnectedException>(() => Within(connection.Request(Command("d"))));
         }
 
+        /// <summary>The library cannot read the reason of a close. The close is handled all the same, without the reason.</summary>
+        [TestMethod]
+        public async Task TestUCloseReasonThatCannotBeDescribed_IsLeftOut()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) => request.Command == "server_info"
+                ? session.AnswerAsync(request, RightNetwork)
+                : session.AnswerAsync(request));
+            AdmittingConnection connection = new AdmittingConnection(node.Url, Ask)
+            {
+                DescribesCloseReason = _ => throw new InvalidOperationException("cannot read"),
+            };
+            Observed<string> closes = new Observed<string>();
+            connection.OnDisconnect += (code, description) =>
+            {
+                closes.Add($"{code}|{description}");
+                return Task.CompletedTask;
+            };
+            await Within(connection.Connect(CancellationToken.None));
+
+            await (await node.SessionAsync(0)).CloseAsync(1001, "the words of the server");
+
+            string close = await closes.WaitAsync(_ => true);
+            StringAssert.StartsWith(close, "1001|");
+            Assert.IsFalse(close.Contains("the words of the server", StringComparison.Ordinal), close);
+            await node.SessionAsync(1);
+            await Within(connection.Request(Command("a")));
+            await Within(connection.Disconnect());
+        }
+
         [TestMethod]
         public async Task TestUWaitingRequest_IsSentAfterAdmission()
         {
@@ -2435,6 +2464,11 @@ namespace Xrpl.Tests.ClientLib
                 Dispatched.Add($"warning:{Encoding.UTF8.GetString(frame)}");
                 return base.CoreDispatchWarningsAsync(envelope, frame);
             }
+
+            public Func<string?, string?>? DescribesCloseReason { get; init; }
+
+            protected override string? CoreDescribeCloseReason(string? reason)
+                => DescribesCloseReason is { } describe ? describe(reason) : base.CoreDescribeCloseReason(reason);
 
             // The connection for the XRP Ledger has no step and says no.
             protected override bool CoreIgnoresFramesBeforeAdmission => true;

@@ -46,7 +46,8 @@ public static partial class SubmitOutcomes
 
     /// <summary>
     /// The outcome of a transaction that was read from a node, by its hash or in a list; <c>null</c> when the answer does not say
-    /// both that the ledger is validated and which one it is, and when the result is missing or is one that this library does not
+    /// both that the ledger is validated and which one it is, when that one is 0 or after the <c>LastLedgerSequence</c> of the
+    /// transaction, which cannot be, and when the result is missing or is one that this library does not
     /// know. <c>null</c> is neither a success nor a failure. It is what <c>SubmitAndWait</c> decides by, too.
     /// </summary>
     /// <remarks>
@@ -62,7 +63,8 @@ public static partial class SubmitOutcomes
 
     /// <summary>Whether an answer is good enough for an outcome that nothing changes any more.</summary>
     internal static bool IsFromValidatedLedger(this XahauTransactionResponse transaction)
-        => transaction.Validated == true && transaction.LedgerIndex is not null;
+        => transaction.Validated == true && transaction.LedgerIndex > 0
+            && !(transaction.LedgerIndex > transaction.LastLedgerSequence);
 
     private static SubmitOutcome? Of(string? result) => result switch
     {

@@ -68,7 +68,10 @@ internal static class SigningRules
         return result;
     }
 
-    /// <summary>Checks a transaction that was decoded from its bytes, for the network it names itself.</summary>
+    /// <summary>
+    /// Checks a transaction that was decoded from its bytes, for the network it names itself. The rules are those of
+    /// <see cref="Check"/>; only what is about how somebody writes a value, and not about the value, does not apply.
+    /// </summary>
     /// <exception cref="XahauTransactionException">The transaction is refused.</exception>
     internal static JsonObject CheckDecoded(JsonObject transaction)
     {
@@ -228,6 +231,7 @@ internal static class SigningRules
         TransactionFields fields = new(transaction, string.Empty);
         CheckFlags(fields, type);
         CheckCommon(fields);
+        CheckOrder(fields, type);
         TypeRules.Check(type.Name, fields);
     }
 
@@ -252,6 +256,68 @@ internal static class SigningRules
         return all;
     }
 
+    /// <summary>What gives a transaction its place. Signing, pricing and sending all ask here.</summary>
+    internal static TransactionOrder OrderOf(JsonObject transaction)
+        => OrderOf(transaction, transaction["Sequence"]!.GetValue<long>());
+
+    /// <summary>The same with another <c>Sequence</c> than the one the transaction has.</summary>
+    internal static TransactionOrder OrderOf(JsonObject transaction, long sequence)
+    {
+        string type = transaction["TransactionType"]!.GetValue<string>();
+        if (type == "SetManifest")
+            return TransactionOrder.Manifest;
+        if (transaction.ContainsKey("TicketSequence"))
+            return TransactionOrder.Ticket;
+        if (sequence != 0)
+            return TransactionOrder.Sequence;
+        if (transaction.ContainsKey("Time"))
+            return TransactionOrder.Time;
+        return type == "Import" && !transaction.ContainsKey("Issuer") ? TransactionOrder.FirstImport : TransactionOrder.Sequence;
+    }
+
+    /// <summary>Whether the fields fit what gives the transaction its place.</summary>
+    private static void CheckOrder(TransactionFields fields, XahauTransactionFormat type)
+    {
+        TransactionOrder order = OrderOf(fields.Json);
+        if (order == TransactionOrder.Ticket)
+        {
+            // Transactor.cpp:767-774.
+            if (fields.Number("Sequence") != 0)
+                throw fields.Refuse("Sequence", "With a TicketSequence the Sequence has to be 0.");
+            // Stricter than the node on purpose, which answers tefNO_TICKET: a ticket has the number of a Sequence, and none is 0.
+            if (fields.Number("TicketSequence") == 0)
+                throw fields.Refuse("TicketSequence", "No ticket has the number 0.");
+            // Transactor.cpp:280.
+            if (fields.Has("AccountTxnID"))
+                throw fields.Refuse("AccountTxnID", "The node takes no AccountTxnID together with a TicketSequence.");
+            return;
+        }
+        if (order == TransactionOrder.Time)
+        {
+            // Stricter than the node on purpose, which takes it where JsonTx is enabled (Transactor.cpp:764): two of these are both
+            // applied, so nothing that is said here about replacing a transaction, or about its number, would hold for it. Beside a
+            // Sequence or a ticket the Time only limits how long the transaction is good.
+            throw fields.Refuse(
+                "Time",
+                "Without a Sequence or a ticket the transaction is ordered by its Time. This library neither signs nor sends one, because "
+                + "it cannot be replaced safely. Give it the next Sequence of the account, or a ticket.");
+        }
+        if (order == TransactionOrder.FirstImport)
+        {
+            // Import.cpp:1010-1012, temBAD_FEE.
+            if (fields.Amount("Fee").Sign != 0)
+                throw fields.Refuse("Fee", "It has to be 0 in a first import, which has the Sequence 0.");
+        }
+        // Transactor.cpp:717-767: no account has this number.
+        else if (fields.Number("Sequence") == 0)
+        {
+            throw fields.Refuse(
+                "Sequence",
+                $"{type.Name} needs the next number of the account, or 0 with a TicketSequence. Only the first import of an account "
+                + "that does not exist, without an Issuer, has 0 alone.");
+        }
+    }
+
     private static void CheckCommon(TransactionFields fields)
     {
         // Transactor.cpp:214.
@@ -265,16 +331,6 @@ internal static class SigningRules
         // Transactor.cpp:111 and 271; empty with several signers.
         if (fields.Size("SigningPubKey") > 0)
             RequirePublicKey(fields, "SigningPubKey");
-
-        if (fields.Has("TicketSequence"))
-        {
-            // Transactor.cpp:767-774.
-            if (fields.Number("Sequence") != 0)
-                throw fields.Refuse("Sequence", "With a TicketSequence the Sequence has to be 0.");
-            // Transactor.cpp:280.
-            if (fields.Has("AccountTxnID"))
-                throw fields.Refuse("AccountTxnID", "The node takes no AccountTxnID together with a TicketSequence.");
-        }
 
         // Transactor.cpp:257-269: an empty one is refused here (fix20260929), and is allowed in a hook.
         if (fields.Has("HookName"))
@@ -318,6 +374,28 @@ internal static class SigningRules
             }
         }
     }
+}
+
+/// <summary>What gives a transaction its place among those of its account.</summary>
+internal enum TransactionOrder
+{
+    /// <summary>The next number of the account.</summary>
+    Sequence,
+
+    /// <summary>A number that was put aside. The <c>Sequence</c> is 0.</summary>
+    Ticket,
+
+    /// <summary>The time alone (<c>STTx::isTimeSequenced</c>, <c>STTx.cpp:202</c>). The <c>Sequence</c> is 0.</summary>
+    Time,
+
+    /// <summary>
+    /// Nothing: the import that makes its account, the only transaction of one that does not exist (<c>Transactor.cpp:722</c>).
+    /// The <c>Sequence</c> and the fee are 0.
+    /// </summary>
+    FirstImport,
+
+    /// <summary>Nothing: a <c>SetManifest</c>, which depends on no number (<c>Transactor.cpp:739</c>). The <c>Sequence</c> is 0.</summary>
+    Manifest,
 }
 
 /// <summary>The fields of a transaction, or of an object in it, in the spelling of <see cref="TransactionShape"/>.</summary>

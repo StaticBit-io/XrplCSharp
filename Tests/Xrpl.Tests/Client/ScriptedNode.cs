@@ -144,13 +144,14 @@ namespace Xrpl.Tests
             }
         }
 
-        /// <summary>Sends a close frame with <paramref name="code"/>.</summary>
-        public async Task CloseAsync(int code)
+        /// <summary>Sends a close frame with <paramref name="code"/> and a <paramref name="reason"/> of at most 123 bytes.</summary>
+        public async Task CloseAsync(int code, string reason = "")
         {
+            byte[] text = Encoding.UTF8.GetBytes(reason);
             await _writing.WaitAsync().ConfigureAwait(false);
             try
             {
-                await _stream.WriteAsync(new byte[] { 0x88, 2, (byte)(code >> 8), (byte)code }).ConfigureAwait(false);
+                await _stream.WriteAsync((byte[])[0x88, (byte)(2 + text.Length), (byte)(code >> 8), (byte)code, .. text]).ConfigureAwait(false);
                 await _stream.FlushAsync().ConfigureAwait(false);
             }
             finally

@@ -789,8 +789,7 @@ internal static class TypeRules
         if (ImportAnalysis.ProofProblems(proof, tx.Text("Account"), tx.Number("NetworkID")).FirstOrDefault() is string problem)
             throw tx.Refuse("Blob", problem);
         // Stricter than the node on purpose: it takes this first import, and the account is lost.
-        if (tx.Has("Sequence") && tx.Number("Sequence") == 0 && !tx.Has("Issuer") && !tx.Has("TicketSequence")
-            && ImportAnalysis.LocksTheNewAccount(proof))
+        if (SigningRules.OrderOf(tx.Json) == TransactionOrder.FirstImport && ImportAnalysis.LocksTheNewAccount(proof))
         {
             throw tx.Refuse("Blob", ImportAnalysis.Lock);
         }

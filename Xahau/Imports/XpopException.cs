@@ -1,9 +1,11 @@
 using System;
 
+using Xrpl.Client.Exceptions;
+
 namespace Xahau.Imports;
 
 /// <summary>A text is no proof (XPOP) that can be read, and where in it the problem is.</summary>
-public sealed class XpopException : FormatException
+public sealed class XpopException : XrplException
 {
     internal XpopException(string place, string problem, Exception? cause = null)
         : base(place.Length == 0 ? problem : $"{place}: {problem}", cause) => Place = place;

@@ -44,6 +44,13 @@ namespace Xahau.Models.Transactions;
 /// those of any transaction; the base fee of an <c>Import</c> is ten times the usual one.
 /// </para>
 /// <para>
+/// <b>How large a proof can be.</b> The node takes 512 KiB, but a request of a million bytes at most, in which the proof stands as
+/// hex. So what gets through is a little less than 500,000 bytes, with several signers less still. The client refuses a larger
+/// request with a <see cref="Xrpl.Client.Exceptions.RequestTooLargeException"/>, and nothing was submitted then. That is the first
+/// request with the transaction in it: the one for the fee in autofill, or the submission when no fee is asked for, as with a first
+/// import or a <c>Fee</c> of your own. Its limit is <see cref="Xrpl.Core.TransportOptions.MaxRequestBytes"/>; raise it only for a node that takes more.
+/// </para>
+/// <para>
 /// <b>Several signers.</b> When the transaction in the proof is signed by several, <b>every one of them has to sign the
 /// <c>Import</c></b>, with the same keys, also where fewer would reach the quorum (<c>temMALFORMED</c>).
 /// </para>
@@ -63,7 +70,10 @@ public sealed record Import : XahauTransaction
 {
     internal override XahauTransactionType Type => XahauTransactionType.Import;
 
-    /// <summary>The proof (XPOP): JSON as bytes in hex, up to 512 KiB. See <see cref="Imports.Xpop.Blob"/>.</summary>
+    /// <summary>
+    /// The proof (XPOP): JSON as bytes in hex. In a request there is room for a little less than 500,000 bytes, see the remarks. See
+    /// <see cref="Imports.Xpop.Blob"/>.
+    /// </summary>
     public required string Blob { get; init; }
 
     /// <summary>

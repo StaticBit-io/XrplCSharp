@@ -60,6 +60,22 @@ internal static class MemberReader
     /// </summary>
     internal static bool IsContent(Exception error) => error is not (OutOfMemoryException or OperationCanceledException);
 
+    /// <summary>
+    /// Whether the name or the text at the reader is this one. The reader throws for one with half of a surrogate pair in it, which
+    /// is none that is looked for.
+    /// </summary>
+    internal static bool Is(ref Utf8JsonReader reader, ReadOnlySpan<byte> text)
+    {
+        try
+        {
+            return reader.ValueTextEquals(text);
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>An object of its own with these members.</summary>
     internal static JsonElement Object(IEnumerable<JsonProperty> members)
         => Object(writer =>

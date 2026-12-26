@@ -30,7 +30,12 @@ namespace Xahau.Models.Transactions;
 /// </para>
 /// <para>
 /// <b>Fee.</b> A <see cref="Fulfillment"/> makes the transaction cost more, the more the longer it is.
-/// <see cref="Client.XahauAutofill"/> asks the node for the fee with the fulfillment in it.
+/// <see cref="Client.XahauAutofill"/> asks the node for the fee with another fulfillment of the same length: yours leaves this
+/// library only with <c>submit</c>.
+/// </para>
+/// <para>
+/// <b>Do not give it to a node before you are ready to submit.</b> Who sees the fulfillment can finish the escrow, and use it
+/// wherever else the same condition stands. A <c>simulate</c> or <c>fee</c> that you send yourself shows it to the node.
 /// </para>
 /// </remarks>
 public sealed record EscrowFinish : XahauTransaction

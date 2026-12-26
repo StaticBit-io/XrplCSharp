@@ -33,8 +33,15 @@ internal static partial class OutgoingRequest
     /// <returns>Its command.</returns>
     /// <exception cref="ArgumentException">It must not be sent to <paramref name="network"/>.</exception>
     /// <exception cref="Wallet.XahauTransactionException">The transaction in it must not be sent.</exception>
-    internal static string Check(JsonObject request, XahauNetwork network)
+    internal static string Check(JsonObject request, XahauNetwork network) => Check(request, network, out _);
+
+    /// <inheritdoc cref="Check(JsonObject, XahauNetwork)" />
+    /// <param name="request">The request.</param>
+    /// <param name="network">The network of the client.</param>
+    /// <param name="submitted">The transaction that the request sends; <c>null</c> when it sends none.</param>
+    internal static string Check(JsonObject request, XahauNetwork network, out OutgoingTransaction? submitted)
     {
+        submitted = null;
         // The text and not the nodes: a value in a request written by hand can wrap any object, which its nodes do not show, and
         // which can write something else the next time.
         using JsonDocument sent = JsonDocument.Parse(request.ToJsonString());
@@ -66,7 +73,7 @@ internal static partial class OutgoingRequest
         }
         CheckAddresses(request, network);
         if (OutgoingCheck.Concerns(command))
-            OutgoingCheck.CheckRequest(command, request, network);
+            submitted = OutgoingCheck.CheckRequest(command, request, network);
         else
             CheckMentioned(root, network, isSimulate: command == "simulate");
         return command;
@@ -78,7 +85,7 @@ internal static partial class OutgoingRequest
     private static ArgumentException Refuse(string message) => new(message, "request");
 
     /// <summary>
-    /// Refuses a member that holds a secret, and a family seed wherever it stands, at any depth. No command that is sent takes one.
+    /// Refuses a member that holds a secret, and a family seed or an address with a login wherever it stands, at any depth. No command that is sent takes one.
     /// The admin credentials are added after this, by the transport.
     /// </summary>
     private static void CheckSecrets(JsonElement element)
@@ -95,18 +102,20 @@ internal static partial class OutgoingRequest
                     // Neither the value nor, for a seed, the name: the message ends up in logs.
                     if (Secrets.IsName(member.Name))
                         throw Refuse($"'{member.Name}' must not be sent: a secret never goes to a node.");
-                    RefuseSeed(member.Name);
+                    RefuseSecretText(member.Name);
                     CheckSecrets(member.Value);
                 }
                 break;
             case JsonValueKind.String:
-                RefuseSeed(element.GetString()!);
+                RefuseSecretText(element.GetString()!);
                 break;
         }
     }
 
-    private static void RefuseSeed(string text)
+    private static void RefuseSecretText(string text)
     {
+        if (Secrets.HasLogin(text))
+            throw Refuse("There is an address with a user or a password in the request. It was not sent: a secret never goes to a node.");
         if (Secrets.IsSeed(text))
             throw Refuse("There is the seed of a key in the request. It was not sent: a secret never goes to a node.");
     }

@@ -257,7 +257,7 @@ namespace Xahau.Tests
 
             XahauTransactionUnknown unknown = Unknown(NetworkVectors.Transaction(json));
 
-            StringAssert.Contains(unknown.DecodeError, "a lot");
+            StringAssert.Contains(unknown.DecodeError, "not a number");
             Assert.AreEqual(XahauTransactionType.TrustSet, unknown.TransactionType);
             Assert.AreEqual(Sender, unknown.Account);
             Assert.AreEqual(5u, unknown.Sequence);

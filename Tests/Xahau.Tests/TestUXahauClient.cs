@@ -37,6 +37,9 @@ namespace Xahau.Tests
         private const string Account = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
         private const string User = "the-admin";
         private const string Password = "a-password-nobody-may-see";
+
+        // The publicly known one of "masterpassphrase".
+        private const string Seed = "snoPBrXtMeMyMHUVTgbuqAfg1SUTb";
         private const string MainnetInfo = "{\"info\":{\"network_id\":21337},\"native_currency_code\":\"XAH\"}";
         private const string RecordedMainnetInfo =
             "{\"info\":{\"build_version\":\"2026.12.7-release+4453\",\"complete_ledgers\":\"1-28050287\",\"server_state\":\"full\","
@@ -411,6 +414,96 @@ namespace Xahau.Tests
             await Within(client.Request<JsonElement>("fee"));
         }
 
+        /// <summary>
+        /// A bot whose own node is gone moves to a public one. The password of the first is nothing for the second, and neither is a
+        /// header, which reaches a server before anything is known about it.
+        /// </summary>
+        [TestMethod]
+        [DataRow("admin")]
+        [DataRow("authorization")]
+        [DataRow("headers")]
+        [DataRow("nothing")]
+        public async Task TestUChangeServer_DoesNotTakeCredentialsToAnotherServer(string kind)
+        {
+            using ScriptedNode first = Node(TestnetInfo);
+            using ScriptedNode second = Node(TestnetInfo);
+            TransportOptions options = kind == "admin" ? Admin() : Quick();
+            if (kind == "authorization")
+                options.authorization = $"{User}:{Password}";
+            if (kind == "headers")
+                options.headers = new Dictionary<string, string> { ["X-Api-Key"] = Password };
+            using XahauClient client = new(first.Url, XahauNetwork.Testnet, options);
+            await Within(client.Connect());
+
+            if (kind == "nothing")
+            {
+                await Within(client.ChangeServer(second.Url));
+                Assert.AreEqual(second.Url, client.Url());
+                return;
+            }
+            InvalidOperationException refused = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+                () => Within(client.ChangeServer(second.Url)));
+
+            Assert.IsFalse(refused.Message.Contains(Password, StringComparison.Ordinal));
+            Assert.AreEqual(first.Url, client.Url());
+            await Within(client.Request<JsonElement>("fee"));
+            Assert.AreEqual(0, second.Sessions.Items.Count);
+            // The same server is no other one, and who gives options says what goes there.
+            await Within(client.ChangeServer(first.Url));
+            await Within(client.ChangeServer(second.Url, Quick()));
+        }
+
+        /// <summary>
+        /// Two calls at once, and one brings credentials for its own server. The other must not take those along, in whatever order
+        /// the two are carried out. Many rounds, because nothing can hold a call between the look and the change.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUChangeServer_DoesNotTakeTheCredentialsOfACallBesideIt()
+        {
+            using ScriptedNode first = Node(TestnetInfo);
+            using ScriptedNode open = Node(TestnetInfo);
+            using ScriptedNode trusted = Node(TestnetInfo);
+            for (int round = 0; round < 40; round++)
+            {
+                using XahauClient client = new(first.Url, XahauNetwork.Testnet, Quick());
+                await Within(client.Connect());
+                using Barrier start = new(2);
+
+                Task<Exception?> Move(Func<Task> change) => Task.Run(async () =>
+                {
+                    start.SignalAndWait();
+                    try
+                    {
+                        await change();
+                        return null;
+                    }
+                    catch (Exception error)
+                    {
+                        // One is overtaken by the other, or refused.
+                        return error;
+                    }
+                });
+                await Within(Task.WhenAll(
+                    Move(() => client.ChangeServer(open.Url)), Move(() => client.ChangeServer(trusted.Url, Admin()))));
+                await Within(client.Request<JsonElement>("fee"));
+            }
+
+            Assert.IsFalse(open.Sessions.Items.SelectMany(session => session.Texts.Items)
+                .Any(text => text.Contains(Password, StringComparison.Ordinal)));
+        }
+
+        /// <summary>Whether the call would be refused for the credentials does not matter any more.</summary>
+        [TestMethod]
+        public async Task TestUChangeServer_OfADisposedClient_SaysThatItIsDisposed()
+        {
+            XahauClient client = new("ws://localhost:1", XahauNetwork.Testnet, Admin());
+            client.Dispose();
+
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.ChangeServer("ws://localhost:2")));
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.ChangeServer("no address")));
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => Within(client.ChangeServer("no address", Admin())));
+        }
+
         [TestMethod]
         public async Task TestUChangeServer_KeepsTheCredentialsUntilTheNextNodeIsAdmitted()
         {
@@ -420,7 +513,7 @@ namespace Xahau.Tests
             using XahauClient client = new(first.Url, XahauNetwork.Testnet, Admin());
             await Within(client.Connect());
 
-            Task changing = client.ChangeServer(second.Url);
+            Task changing = client.ChangeServer(second.Url, Admin());
             Task waiting = client.Request<JsonElement>("fee");
             NodeSession session = await second.SessionAsync(0);
             NodeRequest question = await session.ReceivedAsync("server_info");
@@ -725,6 +818,40 @@ namespace Xahau.Tests
             StringAssert.Contains(error.Request.ToString(), "\"secret\":\"<masked>\"");
         }
 
+        /// <summary>A sentence of the node or of a gateway can quote the request, and it becomes the message of an exception.</summary>
+        [TestMethod]
+        public async Task TestUQuotedRequest_IsMaskedInErrorsAndWarnings()
+        {
+            string quoted = JsonSerializer.Serialize("cannot read {\"admin_password\":\"hidden\"}");
+            using ScriptedNode node = Node(TestnetInfo, (session, request) => session.SendAsync(request.Command == "fee"
+                ? $"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"error\":\"bad\",\"error_message\":{quoted},\"error_exception\":{quoted}}}"
+                : $"{{\"id\":\"{request.Id}\",\"status\":\"success\",\"type\":\"response\",\"result\":{{}},"
+                    + $"\"warnings\":[{{\"id\":1,\"message\":{quoted},\"details\":{{\"a\":[{{\"password\":\"hidden\"}}],\"b\":{quoted}}}}}]}}"));
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            Observed<XahauWarning> warnings = new();
+            client.OnServerWarning += (list, _) =>
+            {
+                warnings.Add(list.Single());
+                return Task.CompletedTask;
+            };
+            await Within(client.Connect());
+
+            XahauNodeException error = await Assert.ThrowsExactlyAsync<XahauNodeException>(
+                () => Within(client.Request<JsonElement>("fee")));
+            XahauResponse<JsonElement> answer = await Within(client.Request<JsonElement>("random"));
+            XahauWarning raised = await warnings.WaitAsync(_ => true);
+
+            foreach (string? text in new[]
+                {
+                    error.ToString(), error.ErrorMessage, error.ErrorException, error.Answer.ToString(),
+                    answer.Warnings.Single().ToString(), answer.Warnings.Single().Details.ToString(), raised.ToString(), raised.Details.ToString(),
+                })
+            {
+                Assert.IsFalse(text!.Contains("hidden", StringComparison.Ordinal), text);
+            }
+            StringAssert.Contains(raised.Details.ToString(), "<masked>");
+        }
+
         [TestMethod]
         [DataRow("{\"error\":{\"a\":1},\"error_code\":\"x\",\"request\":[1]}", "The node reported an error: {\"a\":1}")]
         [DataRow("{\"error\":\"invalidTransaction\",\"error_exception\":\"bad field\"}", "The node reported an error: invalidTransaction - bad field")]
@@ -862,6 +989,80 @@ namespace Xahau.Tests
             }
         }
 
+        /// <summary>
+        /// Words of a node that are a secret as a whole, or an address with a login: in warnings, errors and the reason of a close.
+        /// </summary>
+        [TestMethod]
+        [DataRow(Seed)]
+        [DataRow("http://user:hidden@host")]
+        [DataRow("cannot reach http://user:hidden@host")]
+        [DataRow("[\\\"" + Seed + "\\\"]")]
+        [DataRow("{\\\"url\\\":\\\"{\\\\\\\"password\\\\\\\":\\\\\\\"hidden\\\\\\\"}\\\"}")]
+        [DataRow("{\\\"\\\\ud800\\\":\\\"hidden\\\"}")]
+        public async Task TestUWordsOfTheNode_ShowNoSecret(string words)
+        {
+            // As they stand in JSON; the reason of a close is no JSON.
+            string reason = JsonSerializer.Deserialize<string>($"\"{words}\"")!;
+            using ScriptedNode node = Node(TestnetInfo, (session, request) => request.Command == "fee"
+                ? session.CloseAsync(1002, reason)
+                : session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":\"success\",\"type\":\"response\",\"result\":{{}},"
+                    + $"\"warning\":\"{words}\",\"warnings\":[{{\"id\":1,\"message\":\"{words}\"}}]}}"));
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            Observed<string> seen = new();
+            Task Add(string entry)
+            {
+                seen.Add(entry);
+                return Task.CompletedTask;
+            }
+            client.OnError += (error, code, message, data) => Add($"error|{error}|{code}|{message}|{data}");
+            client.OnWarning += (warning, message) => Add($"warning|{warning}|{message}");
+            client.OnServerWarning += (list, _) => Add($"warnings|{list.Single()}");
+            client.OnDisconnect += (_, description) => Add($"close|{description}");
+            client.OnSessionEnded += (_, description) => Add($"end|{description}");
+            client.OnConnectionStatus += status => seen.Add($"status|{status.Message}");
+            await Within(client.Connect());
+
+            XahauResponse<JsonElement> answer = await Within(client.Request<JsonElement>("random"));
+            seen.Add($"answer|{answer.Warning}|{answer.Warnings.Single()}");
+            await (await node.SessionAsync(0)).SendAsync($"{{\"error\":\"{words}\",\"error_message\":\"{words}\"}}");
+            await seen.WaitAsync(entry => entry.StartsWith("error|", StringComparison.Ordinal));
+            Exception closed = await Assert.ThrowsAsync<Exception>(() => Within(client.Request<JsonElement>("fee")));
+            seen.Add($"exception|{closed}");
+
+            foreach (string kind in new[] { "warning|", "warnings|", "close|", "end|" })
+                await seen.WaitAsync(entry => entry.StartsWith(kind, StringComparison.Ordinal));
+            await seen.WaitAsync(entry => entry.StartsWith("status|", StringComparison.Ordinal)
+                && entry.Contains("1002", StringComparison.Ordinal));
+            foreach (string entry in seen.Items)
+            {
+                Assert.IsFalse(
+                    entry.Contains(Seed, StringComparison.Ordinal) || entry.Contains("hidden", StringComparison.Ordinal), entry);
+            }
+        }
+
+        /// <summary>Whatever a node writes there, a close is a close: the client tells it and connects again.</summary>
+        [TestMethod]
+        [DataRow("{\"\\ud800\":1}")]
+        [DataRow("[\"\\ud800\"]")]
+        public async Task TestUCloseWithAnyReason_IsReportedAndTheClientReconnects(string reason)
+        {
+            using ScriptedNode node = Node(TestnetInfo);
+            using XahauClient client = new(node.Url, XahauNetwork.Testnet, Quick());
+            Observed<string> closes = new();
+            client.OnDisconnect += (code, _) =>
+            {
+                closes.Add($"{code}");
+                return Task.CompletedTask;
+            };
+            await Within(client.Connect());
+
+            await (await node.SessionAsync(0)).CloseAsync(1001, reason);
+
+            Assert.AreEqual("1001", await closes.WaitAsync(_ => true));
+            await node.SessionAsync(1);
+            await Within(client.Request<JsonElement>("fee"));
+        }
+
         [TestMethod]
         [DataRow("not json at all", "not json at all")]
         [DataRow("{\"secret\":\"hidden\"", Secrets.Withheld)]
@@ -870,8 +1071,20 @@ namespace Xahau.Tests
         [DataRow("{\"url\":\"http://a:b/c@d@host:1/x\"}", "{\"url\":\"http://<masked>@host:1/x\"}")]
         [DataRow("{\"url\":\"http://host/x\",\"b\":{\"url\":7}}", "{\"url\":\"http://host/x\",\"b\":{\"url\":7}}")]
         [DataRow("cut http://a:b@host", Secrets.Withheld)]
+        [DataRow(Seed, Secrets.Withheld)]
+        [DataRow("[\"" + Seed + "\"]", "[\"<masked>\"]")]
+        [DataRow("{\"m\":\"[\\\"" + Seed + "\\\"]\"}", "{\"m\":\"[\\\"<masked>\\\"]\"}")]
+        [DataRow("{\"url\":\"{\\\"password\\\":\\\"hidden\\\"}\"}", "{\"url\":\"{\\\"password\\\":\\\"<masked>\\\"}\"}")]
+        [DataRow("{\"url\":\" [\\\"" + Seed + "\\\"]\"}", "{\"url\":\" [\\\"<masked>\\\"]\"}")]
+        [DataRow("{\"url\":\"http://a:b@[::1]:5/{x}\"}", "{\"url\":\"http://<masked>@[::1]:5/{x}\"}")]
+        [DataRow("{\"\\ud800\":\"hidden\",\"b\":1}", "{\"\\ud800\":\"<masked>\",\"b\":1}")]
         [DataRow("{\"privateKey\":\"a\",\"private_key_hex\":\"a\"}", "{\"privateKey\":\"<masked>\",\"private_key_hex\":\"<masked>\"}")]
         [DataRow("{\"value\":\"{}\",\"a\":{\"value\":\"5\"}}", "{\"value\":\"<masked>\",\"a\":{\"value\":\"5\"}}")]
+        [DataRow("{\"m\":\"bad: {\\\"secret\\\":\\\"hidden\\\"}\"}", "{\"m\":\"" + Secrets.Withheld + "\"}")]
+        [DataRow("{\"m\":[\"{\\\"secret\\\":\\\"hidden\\\",\\\"b\\\":1}\"]}", "{\"m\":[\"{\\\"secret\\\":\\\"<masked>\\\",\\\"b\\\":1}\"]}")]
+        [DataRow("{\"m\":[\"snoPBrXtMeMyMHUVTgbuqAfg1SUTb\"]}", "{\"m\":[\"<masked>\"]}")]
+        [DataRow("{\"m\":\"cannot reach http://a:b@host\"}", "{\"m\":\"cannot reach http://<masked>@host\"}")]
+        [DataRow("{\"m\":\"{x} is no secret\",\"n\":\"{x}\"}", "{\"m\":\"" + Secrets.Withheld + "\",\"n\":\"{x}\"}")]
         [DataRow("{\"seed\":{\"b\":[1,{}]},\"c\":\"\\ud800\"} ", "{\"seed\":\"<masked>\",\"c\":\"\\ud800\"} ")]
         public void TestUMask_ChangesSecretsOnly(string text, string expected) =>
             Assert.AreEqual(expected, Secrets.Mask(text));

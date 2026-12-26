@@ -72,6 +72,13 @@ namespace Xahau.Client;
 /// longer, because the client waits that long for the handler to return.
 /// </para>
 /// <para>
+/// <b>A client of your own that hands requests on to another one</b> has to keep two promises that <see cref="XahauSubmit"/> gives.
+/// It lets the exceptions of a submission through unchanged, and it does nothing after one that can throw: "refused before it was
+/// processed" is read from the exception, and one from another request would say it about the submission. And what is submitted is
+/// known for the client that was called: use the same one for everything, because a request that is sent through the inner client
+/// is not known to the outer one, and the other way round.
+/// </para>
+/// <para>
 /// Every type a member needs can be created in a test. A later version can add members to this interface, and an
 /// implementation of your own, such as a fake in a test, then has to add them too.
 /// </para>
@@ -88,7 +95,8 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <para>
     /// <see cref="Connect"/> or <see cref="ChangeServer(string, CancellationToken)"/> brings it back, after a
     /// <see cref="NetworkMismatchException"/> only <see cref="ChangeServer(string, CancellationToken)"/>, and after
-    /// <c>Dispose</c> nothing.
+    /// <c>Dispose</c> nothing. When the options have credentials or headers, another server needs
+    /// <see cref="ChangeServer(string, TransportOptions, CancellationToken)"/>: without options for it the change is refused.
     /// </para>
     /// <para>
     /// Ask only after <see cref="Connect"/> or <see cref="ChangeServer(string, CancellationToken)"/> has returned, about what
@@ -268,12 +276,16 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     Task DisconnectAndWaitAsync(TimeSpan timeout, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Moves to another server of the same network, with the options in use. Admin credentials and headers therefore go
-    /// to the new server too; to change them, use the overload with options.
+    /// Moves to another server of the same network, with the options in use. <b>Credentials do not move</b>: when the options have
+    /// admin credentials, an authorization or headers, and the new address has another scheme, host or port, this is refused. Give
+    /// the options for the new server with the other overload then.
     /// </summary>
     /// <param name="server">Its address, <c>ws://</c> or <c>wss://</c>.</param>
     /// <param name="cancellationToken">Cancels the wait for the connection.</param>
     /// <exception cref="ArgumentException"><paramref name="server"/> is not such an address.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The options have credentials or headers, and the address is another server. The connection stays as it is.
+    /// </exception>
     /// <exception cref="Xrpl.Client.Exceptions.TimeoutException">
     /// No connection within <see cref="TransportOptions.ConnectionAcquisitionTimeout"/>.
     /// </exception>
@@ -318,7 +330,9 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <b>No secret goes to a node.</b> The commands that take or make one are refused: <c>sign</c>, <c>sign_for</c>,
     /// <c>channel_authorize</c>, <c>wallet_propose</c> and <c>validation_create</c>, the last two although an administrator can have a
     /// use for them. So is every request with a member such as <c>secret</c>, <c>seed</c> or <c>password</c>, at any depth, and one with a
-    /// family seed in any text. The logins of <c>subscribe</c> with a <c>url</c> are among them. The admin credentials of the options are
+    /// family seed as a text of its own. So is an address with a user or a password in it, such as <c>https://user:password@host</c>:
+    /// anything between <c>://</c> and a later <c>@</c> counts, so write an <c>@</c> of a path as <c>%40</c>. The logins of
+    /// <c>subscribe</c> with a <c>url</c> are among all these. The admin credentials of the options are
     /// not affected: the client adds them itself. The name of a command has small letters, digits and underscores only, and a
     /// transaction that a request is about, as with <c>fee</c> and <c>simulate</c>, has to be readable and must not be for another network; a signed one has to name
     /// its network.

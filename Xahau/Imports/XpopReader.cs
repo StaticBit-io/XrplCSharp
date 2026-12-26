@@ -29,7 +29,10 @@ namespace Xahau.Imports;
 /// </remarks>
 public static class XpopReader
 {
-    /// <summary>The largest proof the node takes, in bytes of the <c>Blob</c> (<c>Import.cpp:167</c>).</summary>
+    /// <summary>
+    /// The largest proof the node takes, in bytes of the <c>Blob</c> (<c>Import.cpp:167</c>). A request holds less, see
+    /// <see cref="Models.Transactions.Import"/>.
+    /// </summary>
     public const int MaxBytes = 512 * 1024;
 
     /// <summary><c>Json::Reader::nest_limit</c> is 25 below the outermost value (<c>json_reader.h:90</c>).</summary>

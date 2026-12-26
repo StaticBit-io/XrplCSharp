@@ -28,7 +28,8 @@ namespace Xahau.Client;
 /// <b>Credentials.</b> <see cref="TransportOptions.AdminUser"/> and <see cref="TransportOptions.AdminPassword"/> go only
 /// to an admitted node. <see cref="TransportOptions.authorization"/> and <see cref="TransportOptions.headers"/>, which a
 /// proxy may need, are part of the handshake: they reach the server before anything is known about it, so make sure of
-/// its address. The address itself is written into messages and logs; keep keys out of it.
+/// its address. They belong to one server: <see cref="ChangeServer(string, CancellationToken)"/> does not take them to another.
+/// The address itself is written into messages and logs; keep keys out of it.
 /// </para>
 /// <para>
 /// <b>It can stop for good.</b> By default it gives up after five failed attempts to connect in a row
@@ -244,13 +245,15 @@ public sealed class XahauClient : IXahauClient
     /// <inheritdoc/>
     public async Task ChangeServer(string server, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         CheckServer(server);
-        await OpenAsync(() => _connection.ChangeServerAsync(server, options: null, cancellationToken)).ConfigureAwait(false);
+        await OpenAsync(() => _connection.ChangeServerAsync(server, cancellationToken)).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
     public async Task ChangeServer(string server, TransportOptions options, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         CheckServer(server);
         ArgumentNullException.ThrowIfNull(options);
         await OpenAsync(() => _connection.ChangeServerAsync(server, options, cancellationToken)).ConfigureAwait(false);
@@ -326,7 +329,8 @@ public sealed class XahauClient : IXahauClient
         XahauAnswer answer;
         try
         {
-            (command, answer) = await _connection.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            (command, answer) = await _connection.SendAsync(
+                request, SubmittedTransactions.Of(this), cancellationToken).ConfigureAwait(false);
         }
         catch (System.TimeoutException error)
         {
@@ -345,12 +349,11 @@ public sealed class XahauClient : IXahauClient
         OnError? handler = OnError;
         return handler is null
             ? Task.CompletedTask
-            : handler(error, errorMessage, MaskQuoted(message), data is string text ? Secrets.Mask(text) : data);
+            // The code and the message can come from the node, and the text of an exception can quote it.
+            : handler(
+                Secrets.MaskText(error), Secrets.MaskText(errorMessage), Secrets.MaskText(message),
+                data is string text ? Secrets.Mask(text) : data);
     }
-
-    // The text of an exception can quote a message of the node. A plain sentence stays, whatever words it has.
-    private static string MaskQuoted(string message) =>
-        message is not null && message.Contains('{', StringComparison.Ordinal) ? Secrets.Mask(message) : message!;
 
     private static void CheckServer(string server)
     {

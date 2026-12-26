@@ -18,6 +18,11 @@ namespace Xahau.Client;
 /// The node runs the same function for <c>fee</c> with a <c>tx_blob</c> (<c>Fee1.cpp:52</c>) as for a transaction that comes in
 /// (<c>applySteps.cpp:165</c>): hooks, parameters, memos, signers and what single types add. <c>TxQ.cpp:2190-2208</c> then
 /// raises it to what the open ledger asks. Nothing of that is calculated here.
+/// <para>
+/// <b>What is still a secret is not asked about.</b> The caller has not decided to send anything yet, and whoever sees the
+/// fulfillment of an escrow can finish it. The fee depends on how long such a field is and never on what is in it, so the node
+/// gets a stand-in of the same length, see <see cref="Withhold"/>.
+/// </para>
 /// </remarks>
 internal static class FeeEstimate
 {
@@ -26,6 +31,9 @@ internal static class FeeEstimate
 
     /// <summary><c>computeCreationFee</c>, <c>applyHook.cpp:686</c>.</summary>
     internal const ulong DropsPerByteOfCode = 500;
+
+    // "Signature" is that of a channel claim. The signatures of the transaction have another name and are made up in any case.
+    private static readonly string[] Withheld = ["HookParameterValue", "MemoData", "Signature"];
 
     /// <param name="client">The client.</param>
     /// <param name="transaction">The complete transaction with a <c>Fee</c> of 0, checked and in the spelling that is signed.</param>
@@ -62,6 +70,7 @@ internal static class FeeEstimate
     internal static string Blob(JsonObject transaction, AutofillOptions options)
     {
         JsonObject complete = transaction.DeepClone().AsObject();
+        Withhold(complete);
         if (options.Signers == 0)
         {
             complete["TxnSignature"] = Signature(CanonicalSignature.MaxLength(options.PublicKey));
@@ -94,6 +103,64 @@ internal static class FeeEstimate
         string blob = SigningRules.Encode(() => XahauBinary.Encode(complete));
         SigningRules.RequireSize(blob);
         return blob;
+    }
+
+    /// <summary>
+    /// Puts something of the same length in the place of what nobody may learn before the transaction is submitted:
+    /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>the fulfillment of an escrow, of which the node charges the length (<c>Escrow.cpp:473</c>) and looks at nothing else for
+    /// the fee;</item>
+    /// <item>the signature of a channel claim: whoever has it can give it to the destination, which then can take the money. A claim
+    /// costs what any transaction costs, and <c>fee</c> does not look at the signature, which is checked in <c>preflight</c> only
+    /// (<c>PayChan.cpp:671</c>);</item>
+    /// <item>what only a hook or a reader understands, which can be a secret too: the values of parameters, of the transaction
+    /// (<c>Transactor.cpp:506</c>) and of the hooks in a <c>SetHook</c> (<c>SetHook.cpp:700</c>), the data of the memos, and the
+    /// <c>Blob</c> of an <c>Invoke</c> or a <c>Remit</c> (<c>Invoke.cpp:81</c>, <c>Remit.cpp:633</c>). The node counts their bytes, and
+    /// which hooks run does not depend on them.</item>
+    /// </list>
+    /// The rest is no secret: the proof of an <c>Import</c> is of a public ledger, and the code of a hook, its name and the names of
+    /// its parameters are what is asked about.
+    /// </remarks>
+    private static void Withhold(JsonObject transaction)
+    {
+        TransactionFields fields = new(transaction, string.Empty);
+        if (fields.Has("Fulfillment"))
+        {
+            (string condition, string fulfillment) =
+                PreimageCondition.StandIn(fields.Bytes("Condition"), fields.Bytes("Fulfillment"));
+            transaction["Condition"] = condition;
+            transaction["Fulfillment"] = fulfillment;
+        }
+
+        if (fields.Text("TransactionType") is "Invoke" or "Remit")
+            Blank(transaction, "Blob");
+        BlankAll(transaction);
+    }
+
+    /// <summary>Blanks the fields that are withheld wherever they stand: a parameter can be in a hook that is in a transaction.</summary>
+    private static void BlankAll(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject members:
+                foreach (string name in Withheld)
+                    Blank(members, name);
+                foreach ((string _, JsonNode? member) in members)
+                    BlankAll(member);
+                break;
+            case JsonArray items:
+                foreach (JsonNode? item in items)
+                    BlankAll(item);
+                break;
+        }
+    }
+
+    private static void Blank(JsonObject holder, string name)
+    {
+        if (holder[name] is JsonNode value)
+            holder[name] = new string('0', value.GetValue<string>().Length);
     }
 
     internal static ulong Limit(JsonObject transaction, AutofillOptions options)

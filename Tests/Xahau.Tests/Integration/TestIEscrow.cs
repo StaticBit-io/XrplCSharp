@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
@@ -12,6 +13,7 @@ using Xahau.Models.Ledger;
 using Xahau.Models.Methods;
 using Xahau.Models.Transactions;
 using Xahau.Utils;
+using Xahau.Wallet;
 
 using static Xahau.Tests.Integration.RequestStand;
 
@@ -131,6 +133,56 @@ namespace Xahau.Tests.Integration
             Assert.IsTrue(finished.Fee!.TryGetDrops(out long fee));
             Assert.IsTrue(fee >= 410, $"The fee is {fee} drops.");
             Assert.AreEqual(received + Locked - fee, await DropsAsync(client, receiver));
+        }
+
+        /// <summary>
+        /// Autofill does not show the node the real fulfillment, nor what only a hook understands. The node charges the same for the
+        /// real one: it counts the bytes and looks at nothing else.
+        /// </summary>
+        [TestMethod]
+        public async Task TestIFee_IsThatOfTheRealSecret()
+        {
+            using Party party = (await PartiesAsync(1))[0];
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            string Random(int bytes) => Convert.ToHexString(RandomNumberGenerator.GetBytes(bytes));
+            List<(string Type, string Secret, string Fields)> cases = new();
+            foreach (int bytes in new[] { 1, 11, 12, 32, 127, 128 })
+            {
+                PreimageCondition pair = PreimageCondition.FromPreimage(RandomNumberGenerator.GetBytes(bytes));
+                cases.Add(("EscrowFinish", pair.Fulfillment,
+                    $"\"Owner\":\"{Nobody}\",\"OfferSequence\":5,\"Condition\":\"{pair.Condition}\",\"Fulfillment\":\"{pair.Fulfillment}\""));
+            }
+            string secret = Random(100);
+            cases.Add(("Invoke", secret, $"\"Blob\":\"{secret}\""));
+            cases.Add(("Remit", secret, $"\"Destination\":\"{Nobody}\",\"Blob\":\"{secret}\""));
+            cases.Add(("Payment", secret, $"\"Destination\":\"{Nobody}\",\"Amount\":\"5\",\"Memos\":[{{\"Memo\":{{\"MemoData\":\"{secret}\"}}}}],"
+                + $"\"HookParameters\":[{{\"HookParameter\":{{\"HookParameterName\":\"61\",\"HookParameterValue\":\"{secret}\"}}}}]"));
+            // In the hook that is installed, and in the transaction that does it.
+            string parameters = $"\"HookParameters\":[{{\"HookParameter\":{{\"HookParameterName\":\"61\",\"HookParameterValue\":\"{secret}\"}}}}]";
+            cases.Add(("SetHook", secret, $"\"Hooks\":[{{\"Hook\":{{\"HookHash\":\"{WalletTransactions.Hash}\",{parameters}}}}}],{parameters}"));
+            string claim = WalletTransactions.Fields["PaymentChannelClaim"];
+            cases.Add(("PaymentChannelClaim", JsonNode.Parse($"{{{claim}}}")!["Signature"]!.GetValue<string>(), claim));
+
+            AutofillOptions options = AutofillOptions.SignedBy(party.Key);
+            foreach ((string type, string hidden, string fields) in cases)
+            {
+                JsonObject transaction = XahauWallet.Prepare(
+                    WalletTransactions.Make(type, party.Address, $"\"Fee\":\"0\",{fields}"), options.PublicKey, client.Network);
+                string real = XahauBinary.Encode(transaction);
+                string asked = FeeEstimate.Blob(transaction, options);
+                StringAssert.Contains(real, hidden);
+                Assert.IsFalse(asked.Contains(hidden, StringComparison.Ordinal), $"{type}: autofill shows {fields}");
+
+                // Not what the open ledger asks, which the tests beside this one can raise.
+                XahauAmount fee = await CostAsync(real);
+
+                Assert.IsTrue(fee.TryGetDrops(out long drops));
+                Assert.IsTrue(drops >= (type == "PaymentChannelClaim" ? 10 : 110), $"{type}: the bytes cost nothing");
+                Assert.AreEqual(fee, await CostAsync(asked), $"{type} {fields}");
+            }
+
+            async Task<XahauAmount> CostAsync(string blob) => (await client.Request<FeeResponse>(
+                new FeeRequest { TxBlob = blob }).WaitAsync(RpcStand.Limit)).Result.HookFeeDrops!;
         }
 
         [TestMethod]

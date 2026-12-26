@@ -103,6 +103,31 @@ public abstract partial class LedgerConnection
     protected abstract string CoreDescribeError(Exception error);
 
     /// <summary>
+    /// The address of the server and the options in effect, which belong together: read in one critical section, the one in
+    /// which <see cref="CoreChangeServerAsync"/> replaces both. The address and <see cref="CoreOptions"/> read one after the other
+    /// can be those of two servers.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected (string Server, TransportOptions Options) CoreServerInUse
+    {
+        get
+        {
+            lock (_transitionLock)
+            {
+                return (url, CoreOptions);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The reason that the server gave when it closed the connection, as it is put into events and exceptions. By default as
+    /// it came. When it throws, the reason is left out and the close is handled all the same.
+    /// </summary>
+    /// <param name="reason">The reason in the close frame; null when there is none.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected virtual string? CoreDescribeCloseReason(string? reason) => reason;
+
+    /// <summary>
     /// Moves the client to another server. With no <paramref name="options"/> the current ones stay.
     /// </summary>
     /// <param name="server">The address of the server.</param>
@@ -173,6 +198,19 @@ public abstract partial class LedgerConnection
     {
         OnWarning? handler = OnWarning;
         return handler is null ? Task.CompletedTask : handler.Invoke(warning, message);
+    }
+
+    // The words are those of the server, and nothing about them may keep the client from handling the close.
+    private string? DescribeCloseReasonSafely(string? reason)
+    {
+        try
+        {
+            return CoreDescribeCloseReason(reason);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // The report of a bad frame must not be lost to a second failure inside the library's reader.
