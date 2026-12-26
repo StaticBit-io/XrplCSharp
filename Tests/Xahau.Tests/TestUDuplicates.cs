@@ -355,11 +355,12 @@ namespace Xahau.Tests
         }
 
         /// <summary>
-        /// A process can run for weeks. What no ledger can take any more is forgotten, and there is a limit for those who choose a
-        /// last ledger that is far away.
+        /// A process can run for weeks. What is over is forgotten with the next submission, or by a wait that sees the ledgers pass.
         /// </summary>
         [TestMethod]
-        public async Task TestUMemory_DoesNotGrow()
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestUMemory_DoesNotGrow(bool byWaiting)
         {
             await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
             for (int amount = 1; amount <= 5; amount++)
@@ -367,39 +368,92 @@ namespace Xahau.Tests
                 node.Hash = null;
                 await SubmitAsync(node, Payment(amount.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             }
-            Assert.AreEqual(5, SubmittedTransactions.Of(node.Client).Count);
-            await PassAsync(node, LedgerNode.Before + 25);
-            node.Hash = null;
-            await SubmitAsync(node, Payment("6"));
-            Assert.AreEqual(1, SubmittedTransactions.Of(node.Client).Count);
+            SubmittedTransactions known = SubmittedTransactions.Of(node.Client);
+            Assert.AreEqual(5, known.Count);
 
-            SubmittedTransactions known = new();
-            for (uint i = 0; i < SubmittedTransactions.Limit + 10; i++)
+            await PassAsync(node, Last + 10 + SubmittedTransactions.KeptLedgers);
+            if (byWaiting)
             {
-                // The later ones have an earlier end, so they are the first to go.
-                Assert.IsTrue(known.TryBegin($"{i}", uint.MaxValue - i, mustBeNew: true));
-                known.End($"{i}", mayBeSubmitted: true);
+                node.AppliedIn = node.Validated + 3;
+                node.Hash = new string('C', 64);
+                await XahauSubmit.WaitForOutcomeAsync(
+                    node.Client,
+                    new XahauPendingTransaction(
+                        node.Hash, XahauNetwork.Mainnet.Id, node.Validated + 5, node.Validated, LedgerNode.LedgerHash(node.Validated)),
+                    TimeSpan.Zero, default).WaitAsync(Observed<int>.Limit);
+                Assert.AreEqual(0, known.Count);
             }
-            Assert.AreEqual(SubmittedTransactions.Limit, known.Count);
-            Assert.IsFalse(known.TryBegin("0", uint.MaxValue, mustBeNew: true));
+            else
+            {
+                node.Hash = null;
+                await SubmitAsync(node, Payment("6"));
+                Assert.AreEqual(1, known.Count);
+            }
+        }
+
+        /// <summary>However many there are: forgetting one that can still be applied would let an equal call through.</summary>
+        [TestMethod]
+        public void TestUMemory_KeepsAllThatAreNotOver()
+        {
+            SubmittedTransactions known = new();
+            for (int i = 0; i < 30_000; i++)
+            {
+                using SubmittedTransactions.Attempt attempt = known.Begin($"{i}", 200, mustBeNew: true)!;
+                attempt.MayBeSubmitted = true;
+            }
+            known.Validated(200 + SubmittedTransactions.KeptLedgers);
+            Assert.AreEqual(30_000, known.Count);
+            Assert.IsNull(known.Begin("0", 200, mustBeNew: true));
+
+            known.Validated(201 + SubmittedTransactions.KeptLedgers);
+            Assert.AreEqual(0, known.Count);
         }
 
         [TestMethod]
-        public void TestUMemory_KeepsWhatIsRunning()
+        public void TestUMemory_KeepsWhatIsRunningAndForgetsItAtItsEnd()
         {
             SubmittedTransactions known = new();
-            Assert.IsTrue(known.TryBegin("a", 10, mustBeNew: true));
-            Assert.IsTrue(known.TryBegin("a", 10, mustBeNew: false));
+            SubmittedTransactions.Attempt first = known.Begin("a", 10, mustBeNew: true)!;
+            SubmittedTransactions.Attempt second = known.Begin("a", 10, mustBeNew: false)!;
+            first.MayBeSubmitted = true;
 
-            known.Forget(20);
-            Assert.IsFalse(known.TryBegin("a", 10, mustBeNew: true), "it has not ended");
-            known.End("a", mayBeSubmitted: true);
-            // The second call submitted nothing, which does not undo the first.
-            known.End("a", mayBeSubmitted: false);
-            Assert.IsFalse(known.TryBegin("a", 10, mustBeNew: true));
-
-            known.Forget(21);
+            known.Validated(500);
+            Assert.IsNull(known.Begin("a", 10, mustBeNew: true), "it has not ended");
+            second.Dispose();
+            Assert.AreEqual(1, known.Count, "the first still runs");
+            // No newer ledger comes, and it is over all the same. A second end is none.
+            first.Dispose();
+            first.Dispose();
             Assert.AreEqual(0, known.Count);
+        }
+
+        [TestMethod]
+        public void TestUMemory_OfACallThatSubmittedNothing_DoesNotUndoAnother()
+        {
+            SubmittedTransactions known = new();
+            SubmittedTransactions.Attempt first = known.Begin("a", 10, mustBeNew: true)!;
+            using (SubmittedTransactions.Attempt second = known.Begin("a", 10, mustBeNew: false)!)
+                first.MayBeSubmitted = true;
+            first.Dispose();
+            known.Begin("a", 10, mustBeNew: false)!.Dispose();
+
+            Assert.IsNull(known.Begin("a", 10, mustBeNew: true));
+        }
+
+        /// <summary>
+        /// One wrong answer must not make everything look over from then on, nor a test network that begins anew keep what comes
+        /// after it.
+        /// </summary>
+        [TestMethod]
+        public void TestUMemory_FollowsTheLedgersBack()
+        {
+            SubmittedTransactions known = new();
+            known.Validated(uint.MaxValue);
+            known.Validated(5);
+            using (SubmittedTransactions.Attempt attempt = known.Begin("a", 10, mustBeNew: true)!)
+                attempt.MayBeSubmitted = true;
+
+            Assert.IsNull(known.Begin("a", 10, mustBeNew: true));
         }
 
         private static async Task AssertRefusedAsync(LedgerNode node, JsonObject payment, string hash)

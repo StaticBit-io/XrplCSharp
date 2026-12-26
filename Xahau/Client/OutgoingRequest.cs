@@ -33,8 +33,15 @@ internal static partial class OutgoingRequest
     /// <returns>Its command.</returns>
     /// <exception cref="ArgumentException">It must not be sent to <paramref name="network"/>.</exception>
     /// <exception cref="Wallet.XahauTransactionException">The transaction in it must not be sent.</exception>
-    internal static string Check(JsonObject request, XahauNetwork network)
+    internal static string Check(JsonObject request, XahauNetwork network) => Check(request, network, out _);
+
+    /// <inheritdoc cref="Check(JsonObject, XahauNetwork)" />
+    /// <param name="request">The request.</param>
+    /// <param name="network">The network of the client.</param>
+    /// <param name="submitted">The transaction that the request sends; <c>null</c> when it sends none.</param>
+    internal static string Check(JsonObject request, XahauNetwork network, out OutgoingTransaction? submitted)
     {
+        submitted = null;
         // The text and not the nodes: a value in a request written by hand can wrap any object, which its nodes do not show, and
         // which can write something else the next time.
         using JsonDocument sent = JsonDocument.Parse(request.ToJsonString());
@@ -66,7 +73,7 @@ internal static partial class OutgoingRequest
         }
         CheckAddresses(request, network);
         if (OutgoingCheck.Concerns(command))
-            OutgoingCheck.CheckRequest(command, request, network);
+            submitted = OutgoingCheck.CheckRequest(command, request, network);
         else
             CheckMentioned(root, network, isSimulate: command == "simulate");
         return command;

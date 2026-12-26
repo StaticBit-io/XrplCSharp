@@ -253,6 +253,7 @@ internal sealed class OutcomeWait
     {
         (uint validated, _) = await ValidatedLedgerAsync(_client, _cancellationToken).ConfigureAwait(false);
         _newest = Math.Max(_newest, validated);
+        SubmittedTransactions.Of(_client).Validated(validated);
         while (!_wasSeen && _next <= _end && _next <= validated)
         {
             XahauLedgerHeader? ledger = await LedgerAsync((uint)_next).ConfigureAwait(false);
@@ -361,7 +362,7 @@ internal sealed class OutcomeWait
                 ?? throw FeeEstimate.Missing(info, "account_info", "account_data.Sequence");
             return (ValidatedLedger(info, "account_info").Index, next > _pending.Sequence);
         }
-        catch (XahauNodeException error) when (AccountAnswer.SaysMissing(error, account, mayBeUnnamed: false)
+        catch (XahauNodeException error) when (AccountAnswer.SaysMissing(error, account)
             && ValidatedLedger(error) is not null)
         {
             // An account that is not there has used no number.
@@ -483,8 +484,10 @@ internal sealed class OutcomeWait
         : $"it is in none of the ledgers from {_pending.LedgerBefore} to {_pending.LastLedgerSequence}, the last one that could take it";
 
     private XahauOutcomeUnknownException Unprovable() => Unknown(
-        $"As far as the node shows, {Searched}. But it may have been submitted before and be in an earlier ledger, and nothing rules "
-        + "that out.");
+        $"As far as the node shows, {Searched}. But "
+        + (_pending.MayHaveBeenAppliedBefore is null
+            ? "the record does not say whether it was submitted before, so it may be in an earlier ledger, and nothing rules that out."
+            : "it may have been submitted before and be in an earlier ledger, and nothing rules that out."));
 
     private XahauTransactionExpiredException Expired(uint? ledger, bool isUsed)
     {

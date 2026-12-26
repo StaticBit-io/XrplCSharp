@@ -256,22 +256,30 @@ internal static class SigningRules
         return all;
     }
 
-    /// <summary>
-    /// Whether a checked transaction is the first import, which makes its account: the only one of an account that does not exist,
-    /// and the only one with neither a <c>Sequence</c> nor a fee.
-    /// </summary>
-    internal static bool IsFirstImport(JsonObject transaction)
-        => transaction["TransactionType"]!.GetValue<string>() == "Import"
-            && !transaction.ContainsKey("Issuer")
-            && !transaction.ContainsKey("TicketSequence")
-            && transaction["Sequence"]!.GetValue<long>() == 0;
+    /// <summary>What gives a transaction its place. Signing, pricing and sending all ask here.</summary>
+    internal static TransactionOrder OrderOf(JsonObject transaction)
+        => OrderOf(transaction, transaction["Sequence"]!.GetValue<long>());
 
-    /// <summary>
-    /// What gives the transaction its place among those of the account: a <c>Sequence</c>, a ticket, or neither.
-    /// </summary>
+    /// <summary>The same with another <c>Sequence</c> than the one the transaction has.</summary>
+    internal static TransactionOrder OrderOf(JsonObject transaction, long sequence)
+    {
+        string type = transaction["TransactionType"]!.GetValue<string>();
+        if (type == "SetManifest")
+            return TransactionOrder.Manifest;
+        if (transaction.ContainsKey("TicketSequence"))
+            return TransactionOrder.Ticket;
+        if (sequence != 0)
+            return TransactionOrder.Sequence;
+        if (transaction.ContainsKey("Time"))
+            return TransactionOrder.Time;
+        return type == "Import" && !transaction.ContainsKey("Issuer") ? TransactionOrder.FirstImport : TransactionOrder.Sequence;
+    }
+
+    /// <summary>Whether the fields fit what gives the transaction its place.</summary>
     private static void CheckOrder(TransactionFields fields, XahauTransactionFormat type)
     {
-        if (fields.Has("TicketSequence"))
+        TransactionOrder order = OrderOf(fields.Json);
+        if (order == TransactionOrder.Ticket)
         {
             // Transactor.cpp:767-774.
             if (fields.Number("Sequence") != 0)
@@ -284,18 +292,24 @@ internal static class SigningRules
                 throw fields.Refuse("AccountTxnID", "The node takes no AccountTxnID together with a TicketSequence.");
             return;
         }
-        if (fields.Number("Sequence") != 0)
-            return;
-
-        if (IsFirstImport(fields.Json))
+        if (order == TransactionOrder.Time)
+        {
+            // Stricter than the node on purpose, which takes it where JsonTx is enabled (Transactor.cpp:764): two of these are both
+            // applied, so nothing that is said here about replacing a transaction, or about its number, would hold for it. Beside a
+            // Sequence or a ticket the Time only limits how long the transaction is good.
+            throw fields.Refuse(
+                "Time",
+                "Without a Sequence or a ticket the transaction is ordered by its Time. This library neither signs nor sends one, because "
+                + "it cannot be replaced safely. Give it the next Sequence of the account, or a ticket.");
+        }
+        if (order == TransactionOrder.FirstImport)
         {
             // Import.cpp:1010-1012, temBAD_FEE.
             if (fields.Amount("Fee").Sign != 0)
                 throw fields.Refuse("Fee", "It has to be 0 in a first import, which has the Sequence 0.");
         }
-        // Transactor.cpp:717-767: no account has this number. With a Time it stands for the order by time (STTx.cpp:202), and the
-        // amendment for that was looked at with the field.
-        else if (!fields.Has("Time"))
+        // Transactor.cpp:717-767: no account has this number.
+        else if (fields.Number("Sequence") == 0)
         {
             throw fields.Refuse(
                 "Sequence",
@@ -360,6 +374,28 @@ internal static class SigningRules
             }
         }
     }
+}
+
+/// <summary>What gives a transaction its place among those of its account.</summary>
+internal enum TransactionOrder
+{
+    /// <summary>The next number of the account.</summary>
+    Sequence,
+
+    /// <summary>A number that was put aside. The <c>Sequence</c> is 0.</summary>
+    Ticket,
+
+    /// <summary>The time alone (<c>STTx::isTimeSequenced</c>, <c>STTx.cpp:202</c>). The <c>Sequence</c> is 0.</summary>
+    Time,
+
+    /// <summary>
+    /// Nothing: the import that makes its account, the only transaction of one that does not exist (<c>Transactor.cpp:722</c>).
+    /// The <c>Sequence</c> and the fee are 0.
+    /// </summary>
+    FirstImport,
+
+    /// <summary>Nothing: a <c>SetManifest</c>, which depends on no number (<c>Transactor.cpp:739</c>). The <c>Sequence</c> is 0.</summary>
+    Manifest,
 }
 
 /// <summary>The fields of a transaction, or of an object in it, in the spelling of <see cref="TransactionShape"/>.</summary>

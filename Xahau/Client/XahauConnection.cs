@@ -88,37 +88,75 @@ internal sealed class XahauConnection : LedgerConnection
     /// <summary>The application closes the client: handlers that have not begun are not called any more.</summary>
     internal void MarkClosed() => Interlocked.Increment(ref _closes);
 
+    /// <summary>Moves to another server with the options in use, unless they have something that belongs to the present one.</summary>
+    /// <exception cref="InvalidOperationException">They have, and the server is another one.</exception>
+    internal Task ChangeServerAsync(string server, CancellationToken cancellationToken)
+    {
+        // Read together, and what was looked at is what is passed on: another call can change the server and its options at any
+        // moment, and "the options in use" would be those of that one.
+        (string present, TransportOptions options) = CoreServerInUse;
+        // Scheme, host and port: ws in the place of wss would show the credentials to everybody on the way.
+        bool isSameServer = Uri.Compare(
+            new Uri(server), new Uri(present), UriComponents.SchemeAndServer, UriFormat.SafeUnescaped,
+            StringComparison.OrdinalIgnoreCase) == 0;
+        if (!isSameServer && HasCredentials(options))
+        {
+            throw new InvalidOperationException(
+                "The options have credentials or headers, which belong to the server in use, and this is another one. Call "
+                + $"{nameof(XahauClient.ChangeServer)} with the options for the new server.");
+        }
+        return CoreChangeServerAsync(server, options, cancellationToken);
+    }
+
     /// <summary>
-    /// Whether the options have something that is meant for one server: the admin credentials, or a header, which a proxy or a
+    /// Whether options have something that is meant for one server: the admin credentials, or a header, which a proxy or a
     /// provider asks for and which can be a key under any name.
     /// </summary>
-    internal bool HasCredentials => CoreOptions is TransportOptions options
-        && (!string.IsNullOrEmpty(options.AdminUser) || !string.IsNullOrEmpty(options.AdminPassword)
-            || !string.IsNullOrEmpty(options.authorization) || options.headers is { Count: > 0 });
+    private static bool HasCredentials(TransportOptions options)
+        => !string.IsNullOrEmpty(options.AdminUser) || !string.IsNullOrEmpty(options.AdminPassword)
+            || !string.IsNullOrEmpty(options.authorization) || options.headers is { Count: > 0 };
 
-    internal Task ChangeServerAsync(string server, TransportOptions? options, CancellationToken cancellationToken) =>
+    internal Task ChangeServerAsync(string server, TransportOptions options, CancellationToken cancellationToken) =>
         CoreChangeServerAsync(server, options, cancellationToken);
 
     /// <summary>
     /// Checks a request and sends it. The only way by which one leaves this library, except the <c>server_info</c> of the
-    /// admission and the pings of the transport: a check that belongs before every request belongs here.
+    /// admission and the pings of the transport: a check that belongs before every request belongs here. So does the note of
+    /// what is submitted, with whatever command.
     /// </summary>
     /// <param name="request">The request with its command. It is changed, so nobody else may hold it.</param>
+    /// <param name="known">Where it is noted that a transaction is submitted. It is never refused here: the caller has the signature.</param>
     /// <param name="cancellationToken">Gives the request up.</param>
-    internal async Task<(string Command, XahauAnswer Answer)> SendAsync(JsonObject request, CancellationToken cancellationToken)
+    internal async Task<(string Command, XahauAnswer Answer)> SendAsync(
+        JsonObject request, SubmittedTransactions known, CancellationToken cancellationToken)
     {
-        string command = OutgoingRequest.Check(request, _network);
-        object answer = await CoreSendAsync(
-            options =>
-            {
-                // Registering with a cancelled token fails the request and still writes it.
-                cancellationToken.ThrowIfCancellationRequested();
-                return _requests.Register(
-                    command, request, options.RequestTimeout, CoreGetAdminCredentials(options), cancellationToken);
-            },
-            policyOverride: null,
-            cancellationToken).ConfigureAwait(false);
-        return (command, (XahauAnswer)answer);
+        string command = OutgoingRequest.Check(request, _network, out OutgoingTransaction? submitted);
+        // One without a last ledger equals none that this library makes.
+        using SubmittedTransactions.Attempt? attempt =
+            submitted?.LastLedger is uint last ? known.Begin(submitted.Hash, last, mustBeNew: false) : null;
+        try
+        {
+            object answer = await CoreSendAsync(
+                options =>
+                {
+                    // Registering with a cancelled token fails the request and still writes it.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    PendingRequest pending = _requests.Register(
+                        command, request, options.RequestTimeout, CoreGetAdminCredentials(options), cancellationToken);
+                    // It is written next.
+                    if (attempt is not null)
+                        attempt.MayBeSubmitted = true;
+                    return pending;
+                },
+                policyOverride: null,
+                cancellationToken).ConfigureAwait(false);
+            return (command, (XahauAnswer)answer);
+        }
+        catch (Exception error) when (attempt is not null && XahauSubmit.WasNotSubmitted(error))
+        {
+            attempt.MayBeSubmitted = false;
+            throw;
+        }
     }
 
     /// <inheritdoc/>
@@ -149,14 +187,17 @@ internal sealed class XahauConnection : LedgerConnection
         if (id != _network.Id || !currencyFits)
         {
             return SessionAdmission.Rejected(new NetworkMismatchException(
-                _network.Id, id, currency, currencyIsNotText: namesCurrency && currency is null));
+                _network.Id, id, Secrets.MaskText(currency), currencyIsNotText: namesCurrency && currency is null));
         }
 
         return SessionAdmission.Accepted;
     }
 
     /// <inheritdoc/>
-    protected override string CoreDescribeError(Exception error) => error.Message;
+    protected override string CoreDescribeError(Exception error) => Secrets.MaskText(error.Message);
+
+    /// <inheritdoc/>
+    protected override string? CoreDescribeCloseReason(string? reason) => Secrets.MaskText(reason);
 
     /// <inheritdoc/>
     protected override Task CoreDispatchWarningsAsync(ResponseEnvelope envelope, byte[] frame) =>

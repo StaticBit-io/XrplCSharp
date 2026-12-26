@@ -46,8 +46,9 @@ namespace Xahau.Models.Transactions;
 /// <para>
 /// <b>How large a proof can be.</b> The node takes 512 KiB, but a request of a million bytes at most, in which the proof stands as
 /// hex. So what gets through is a little less than 500,000 bytes, with several signers less still. The client refuses a larger
-/// request with a <see cref="Xrpl.Client.Exceptions.RequestTooLargeException"/>, in autofill already, and nothing was submitted
-/// then. Its limit is <see cref="Xrpl.Core.TransportOptions.MaxRequestBytes"/>; raise it only for a node that takes more.
+/// request with a <see cref="Xrpl.Client.Exceptions.RequestTooLargeException"/>, and nothing was submitted then. That is the first
+/// request with the transaction in it: the one for the fee in autofill, or the submission when no fee is asked for, as with a first
+/// import or a <c>Fee</c> of your own. Its limit is <see cref="Xrpl.Core.TransportOptions.MaxRequestBytes"/>; raise it only for a node that takes more.
 /// </para>
 /// <para>
 /// <b>Several signers.</b> When the transaction in the proof is signed by several, <b>every one of them has to sign the

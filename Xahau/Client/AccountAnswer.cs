@@ -22,18 +22,20 @@ internal static class AccountAnswer
             : throw FeeEstimate.Missing(response, "account_info", "account_data.Account");
 
     /// <summary>
-    /// Whether an error says that there is no such account. The node names the account beside it (<c>AccountInfo.cpp:473</c>).
+    /// Whether an error says that there is no such account. The node always names the account beside it (<c>AccountInfo.cpp:473</c>),
+    /// so an error that names none, or another one, says nothing about this account.
     /// </summary>
     /// <param name="error">The error.</param>
     /// <param name="account">The classic address that was asked for.</param>
-    /// <param name="mayBeUnnamed">Whether an error that names no account is enough. It is no proof.</param>
-    internal static bool SaysMissing(XahauNodeException error, string account, bool mayBeUnnamed)
+    internal static bool SaysMissing(XahauNodeException error, string account)
+        => error.Error == "actNotFound" && Named(error) is { ValueKind: JsonValueKind.String } named && named.ValueEquals(account);
+
+    /// <summary>Whether an error says that some account is missing and leaves open which.</summary>
+    internal static bool SaysSomeoneIsMissing(XahauNodeException error) => error.Error == "actNotFound" && Named(error) is null;
+
+    private static JsonElement? Named(XahauNodeException error)
     {
-        if (error.Error != "actNotFound")
-            return false;
         JsonElement answer = error.Answer.ToJsonElement();
-        return answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("account", out JsonElement named)
-            ? named.ValueKind == JsonValueKind.String && named.ValueEquals(account)
-            : mayBeUnnamed;
+        return answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("account", out JsonElement named) ? named : null;
     }
 }

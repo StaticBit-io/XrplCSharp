@@ -7,23 +7,33 @@ using System.Threading;
 namespace Xahau.Client;
 
 /// <summary>
-/// The transactions that a client submits or has submitted, as long as a ledger can still take them. It is how two calls that made
-/// the same bytes are told apart from one that sends them again on purpose.
+/// The transactions that a client submits or has submitted. It is how a call that has made the same bytes as another one is told
+/// from one that sends them again on purpose.
 /// </summary>
-/// <remarks>All members can be used from several threads.</remarks>
+/// <remarks>
+/// <para>
+/// A hash is here from the moment a call takes it (<see cref="Begin"/>) until the last call that has it is over, its wait for the
+/// outcome included. If none of them has submitted it, it is free again then. Otherwise it stays until
+/// <see cref="KeptLedgers"/> ledgers after its last one. From that last ledger on <see cref="XahauSubmit"/> refuses to make such a
+/// transaction at all, so what was submitted once is never taken for a new one.
+/// </para>
+/// <para>All members can be used from several threads.</para>
+/// </remarks>
 internal sealed class SubmittedTransactions
 {
     /// <summary>
-    /// More than one client submits in the ledgers for which a transaction is remembered. Only somebody who chooses a last
-    /// ledger that is far away can reach it, and it keeps the memory of a process that runs for weeks small.
+    /// How long a transaction is kept after its last ledger. Several nodes can answer behind one address, and one of them may
+    /// not have the ledger yet with which another has shown that the transaction is over.
     /// </summary>
-    internal const int Limit = 20_000;
+    internal const uint KeptLedgers = 100;
 
     // Beside the client and not in it: XahauSubmit takes any IXahauClient. An entry goes with its client.
     private static readonly ConditionalWeakTable<IXahauClient, SubmittedTransactions> Clients = new();
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+
+    // The last one that was told and not the highest: a single wrong answer, or a test network that begins anew, must not stay.
     private uint _validated;
 
     private sealed class Entry
@@ -48,66 +58,68 @@ internal sealed class SubmittedTransactions
         }
     }
 
-    /// <summary>A call begins to submit a transaction. When it is let through, <see cref="End"/> has to follow.</summary>
+    /// <summary>A call begins with a transaction.</summary>
     /// <param name="hash">Its hash.</param>
     /// <param name="lastLedger">Its last ledger.</param>
     /// <param name="mustBeNew">Whether no other call may have it, because this one has just made it.</param>
-    /// <returns>Whether the call may go on.</returns>
-    internal bool TryBegin(string hash, uint lastLedger, bool mustBeNew)
+    /// <returns>What the call holds until it is over; <c>null</c> when another one has the transaction, and it must be new.</returns>
+    internal Attempt? Begin(string hash, uint lastLedger, bool mustBeNew)
     {
         lock (_lock)
         {
-            if (_entries.TryGetValue(hash, out Entry? entry))
-            {
-                if (mustBeNew)
-                    return false;
-                entry.Running++;
-                return true;
-            }
-
-            if (_entries.Count >= Limit)
-            {
-                // The one that is forgotten soonest anyway. Those that run are few.
-                string? oldest = _entries.Where(known => known.Value.Running == 0)
-                    .OrderBy(known => known.Value.LastLedger).Select(known => known.Key).FirstOrDefault();
-                if (oldest is not null)
-                    _entries.Remove(oldest);
-            }
-            _entries.Add(hash, new Entry { LastLedger = lastLedger, Running = 1 });
-            return true;
+            if (!_entries.TryGetValue(hash, out Entry? entry))
+                _entries.Add(hash, entry = new Entry { LastLedger = lastLedger });
+            else if (mustBeNew)
+                return null;
+            entry.Running++;
+            return new Attempt(this, hash);
         }
     }
 
-    /// <summary>The call is over. A transaction that none has submitted is free again.</summary>
-    /// <param name="hash">Its hash.</param>
-    /// <param name="mayBeSubmitted">Whether this call may have submitted it.</param>
-    internal void End(string hash, bool mayBeSubmitted)
+    /// <summary>The network has validated a ledger. What is over is forgotten.</summary>
+    /// <param name="validated">Its index.</param>
+    internal void Validated(uint validated)
+    {
+        lock (_lock)
+        {
+            if (validated == _validated)
+                return;
+            _validated = validated;
+            foreach (string hash in _entries.Where(known => IsOver(known.Value)).Select(known => known.Key).ToArray())
+                _entries.Remove(hash);
+        }
+    }
+
+    private void End(string hash, bool wasSubmitted)
     {
         lock (_lock)
         {
             Entry entry = _entries[hash];
             entry.Running--;
-            entry.WasSubmitted |= mayBeSubmitted;
-            if (entry.Running == 0 && !entry.WasSubmitted)
+            entry.WasSubmitted |= wasSubmitted;
+            if (IsOver(entry))
                 _entries.Remove(hash);
         }
     }
 
-    /// <summary>Forgets what no ledger can take any more.</summary>
-    /// <param name="validated">The index of a validated ledger.</param>
-    internal void Forget(uint validated)
+    private bool IsOver(Entry entry)
+        => entry.Running == 0 && (!entry.WasSubmitted || (ulong)entry.LastLedger + KeptLedgers < _validated);
+
+    /// <summary>One call that has a transaction. The transaction is not free before it is disposed.</summary>
+    internal sealed class Attempt(SubmittedTransactions known, string hash) : IDisposable
     {
-        lock (_lock)
+        private int _isOver;
+
+        /// <summary>
+        /// Whether this call may have submitted the transaction. It is set where the request leaves the hands of the caller of the
+        /// transport, and taken back only with a proof that nothing was submitted.
+        /// </summary>
+        internal bool MayBeSubmitted { get; set; }
+
+        public void Dispose()
         {
-            // Most calls bring no newer ledger, so this is done once for each.
-            if (validated <= _validated)
-                return;
-            _validated = validated;
-            foreach (string hash in _entries.Where(known => known.Value.Running == 0 && known.Value.LastLedger < validated)
-                .Select(known => known.Key).ToArray())
-            {
-                _entries.Remove(hash);
-            }
+            if (Interlocked.Exchange(ref _isOver, 1) == 0)
+                known.End(hash, MayBeSubmitted);
         }
     }
 }

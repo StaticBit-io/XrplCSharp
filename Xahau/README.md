@@ -16,6 +16,8 @@ A first payment, the table of what is supported and what is not are in the
 
 - A node's first answer is preliminary. Use `SubmitAndWait`, and store the record that `XahauSubmitOptions.RecordWith`
   gives you. After an unknown outcome do not send again: find out with `WaitForOutcome`.
+- Two equal payments that are filled in at the same moment are one transaction. The second call gets a
+  `XahauDuplicateTransactionException` and submits nothing, while the first may be paying.
 - XRP burned on the XRP Ledger is **not** credited as XAH.
 - A payment channel claim names no network. Use different keys for channels on different networks.
 - A purchase of a URI token pays the whole `Amount`. A check is cashed once. `Remit` ignores trust line limits. Hooks can

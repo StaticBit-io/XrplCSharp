@@ -32,6 +32,9 @@ internal static class FeeEstimate
     /// <summary><c>computeCreationFee</c>, <c>applyHook.cpp:686</c>.</summary>
     internal const ulong DropsPerByteOfCode = 500;
 
+    // "Signature" is that of a channel claim. The signatures of the transaction have another name and are made up in any case.
+    private static readonly string[] Withheld = ["HookParameterValue", "MemoData", "Signature"];
+
     /// <param name="client">The client.</param>
     /// <param name="transaction">The complete transaction with a <c>Fee</c> of 0, checked and in the spelling that is signed.</param>
     /// <param name="options">How it will be signed, and the limit.</param>
@@ -103,13 +106,23 @@ internal static class FeeEstimate
     }
 
     /// <summary>
-    /// Puts something of the same length in the place of what nobody may learn before the transaction is submitted. That is the
-    /// fulfillment of an escrow, of which the node charges the length (<c>Escrow.cpp:473</c>) and looks at nothing else for the fee;
-    /// and what only a hook or a reader understands, which can be such a secret too: the values of the parameters and the data
-    /// of the memos (<c>Transactor.cpp:506-543</c>) and the <c>Blob</c> of an <c>Invoke</c> or a <c>Remit</c> (<c>Invoke.cpp:81</c>,
-    /// <c>Remit.cpp:633</c>). Which hooks run does not depend on them. The proof of an <c>Import</c> is of a public ledger, and a
-    /// channel claim pays only the destination of the channel, whoever knows it.
+    /// Puts something of the same length in the place of what nobody may learn before the transaction is submitted:
     /// </summary>
+    /// <remarks>
+    /// <list type="bullet">
+    /// <item>the fulfillment of an escrow, of which the node charges the length (<c>Escrow.cpp:473</c>) and looks at nothing else for
+    /// the fee;</item>
+    /// <item>the signature of a channel claim: whoever has it can give it to the destination, which then can take the money. A claim
+    /// costs what any transaction costs, and <c>fee</c> does not look at the signature, which is checked in <c>preflight</c> only
+    /// (<c>PayChan.cpp:671</c>);</item>
+    /// <item>what only a hook or a reader understands, which can be a secret too: the values of parameters, of the transaction
+    /// (<c>Transactor.cpp:506</c>) and of the hooks in a <c>SetHook</c> (<c>SetHook.cpp:700</c>), the data of the memos, and the
+    /// <c>Blob</c> of an <c>Invoke</c> or a <c>Remit</c> (<c>Invoke.cpp:81</c>, <c>Remit.cpp:633</c>). The node counts their bytes, and
+    /// which hooks run does not depend on them.</item>
+    /// </list>
+    /// The rest is no secret: the proof of an <c>Import</c> is of a public ledger, and the code of a hook, its name and the names of
+    /// its parameters are what is asked about.
+    /// </remarks>
     private static void Withhold(JsonObject transaction)
     {
         TransactionFields fields = new(transaction, string.Empty);
@@ -121,18 +134,33 @@ internal static class FeeEstimate
             transaction["Fulfillment"] = fulfillment;
         }
 
-        foreach (TransactionFields parameter in fields.List("HookParameters", "HookParameter"))
-            Blank(parameter, "HookParameterValue");
-        foreach (TransactionFields memo in fields.List("Memos", "Memo"))
-            Blank(memo, "MemoData");
         if (fields.Text("TransactionType") is "Invoke" or "Remit")
-            Blank(fields, "Blob");
+            Blank(transaction, "Blob");
+        BlankAll(transaction);
+    }
 
-        static void Blank(TransactionFields holder, string name)
+    /// <summary>Blanks the fields that are withheld wherever they stand: a parameter can be in a hook that is in a transaction.</summary>
+    private static void BlankAll(JsonNode? node)
+    {
+        switch (node)
         {
-            if (holder.Has(name))
-                holder.Json[name] = new string('0', holder.Text(name).Length);
+            case JsonObject members:
+                foreach (string name in Withheld)
+                    Blank(members, name);
+                foreach ((string _, JsonNode? member) in members)
+                    BlankAll(member);
+                break;
+            case JsonArray items:
+                foreach (JsonNode? item in items)
+                    BlankAll(item);
+                break;
         }
+    }
+
+    private static void Blank(JsonObject holder, string name)
+    {
+        if (holder[name] is JsonNode value)
+            holder[name] = new string('0', value.GetValue<string>().Length);
     }
 
     internal static ulong Limit(JsonObject transaction, AutofillOptions options)

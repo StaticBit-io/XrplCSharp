@@ -66,7 +66,7 @@ internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
             if (reader.ValueTextEquals("warning"u8))
             {
                 reader.Read();
-                warning = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+                warning = reader.TokenType == JsonTokenType.String ? Secrets.MaskText(reader.GetString()) : null;
             }
             else if (reader.ValueTextEquals("warnings"u8))
             {
@@ -94,7 +94,7 @@ internal sealed record XahauAnswer(ResponseEnvelope Envelope, byte[] Frame)
         string? message = entry.TryGetProperty("message", out JsonElement text) && text.ValueKind == JsonValueKind.String
             ? text.GetString()
             : null;
-        return new XahauWarning(id, message is null ? null : Secrets.MaskQuoted(message))
+        return new XahauWarning(id, Secrets.MaskText(message))
         {
             Details = entry.TryGetProperty("details", out JsonElement details)
                 ? XahauRawJson.Own(Secrets.Mask(JsonMarshal.GetRawUtf8Value(details)))

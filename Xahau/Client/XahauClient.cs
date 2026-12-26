@@ -240,17 +240,7 @@ public class XahauClient : IXahauClient
     public async Task ChangeServer(string server, CancellationToken cancellationToken = default)
     {
         CheckServer(server);
-        // Scheme, host and port: ws in the place of wss would show the credentials to everybody on the way.
-        bool isSameServer = Uri.Compare(
-            new Uri(server), new Uri(Url()), UriComponents.SchemeAndServer, UriFormat.SafeUnescaped,
-            StringComparison.OrdinalIgnoreCase) == 0;
-        if (!isSameServer && _connection.HasCredentials)
-        {
-            throw new InvalidOperationException(
-                "The options have credentials or headers, which belong to the server in use, and this is another one. Call "
-                + $"{nameof(ChangeServer)} with the options for the new server.");
-        }
-        await OpenAsync(() => _connection.ChangeServerAsync(server, options: null, cancellationToken)).ConfigureAwait(false);
+        await OpenAsync(() => _connection.ChangeServerAsync(server, cancellationToken)).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -320,7 +310,8 @@ public class XahauClient : IXahauClient
     private async Task<XahauResponse<T>> SendAsync<T>(JsonObject request, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(IsDisposed, this);
-        (string command, XahauAnswer answer) = await _connection.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        (string command, XahauAnswer answer) = await _connection.SendAsync(
+            request, SubmittedTransactions.Of(this), cancellationToken).ConfigureAwait(false);
         return answer.Read<T>(command);
     }
 
@@ -329,9 +320,9 @@ public class XahauClient : IXahauClient
         OnError? handler = OnError;
         return handler is null
             ? Task.CompletedTask
-            // The text of an exception can quote a message of the node.
+            // The code and the message can come from the node, and the text of an exception can quote it.
             : handler(
-                error, errorMessage, message is null ? message! : Secrets.MaskQuoted(message),
+                Secrets.MaskText(error), Secrets.MaskText(errorMessage), Secrets.MaskText(message),
                 data is string text ? Secrets.Mask(text) : data);
     }
 

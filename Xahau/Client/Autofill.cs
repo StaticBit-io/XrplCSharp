@@ -78,8 +78,9 @@ public static class XahauAutofill
     /// The transaction costs more than the limit, or brings a <c>Fee</c> above an <see cref="AutofillOptions.MaxFeeDrops"/> that is set.
     /// </exception>
     /// <exception cref="Xrpl.Client.Exceptions.RequestTooLargeException">
-    /// The request with the transaction is larger than <see cref="Xrpl.Core.TransportOptions.MaxRequestBytes"/>, as with a large
-    /// <c>Import</c>. It was not sent.
+    /// The request for the fee has the transaction in it and is larger than
+    /// <see cref="Xrpl.Core.TransportOptions.MaxRequestBytes"/>, as with a large <c>Import</c>. It was not sent. When no fee is asked for,
+    /// because the transaction brings one or is a first import, the submission is the first request that can be too large.
     /// </exception>
     /// <exception cref="XahauNodeException">
     /// The node refused a request: <c>actNotFound</c> when the account does not exist, <c>invalidTransaction</c>, with the
@@ -178,9 +179,9 @@ public static class XahauAutofill
         {
             throw new FeeLimitExceededException((ulong)given, most);
         }
-        bool usesTicket = transaction.ContainsKey("TicketSequence");
-        bool canBeFirstImport = transaction["TransactionType"]!.GetValue<string>() == "Import"
-            && !transaction.ContainsKey("Issuer") && !usesTicket;
+        bool usesTicket = SigningRules.OrderOf(transaction) == TransactionOrder.Ticket;
+        // What it would be with the number of an account that does not exist.
+        bool canBeFirstImport = SigningRules.OrderOf(transaction, sequence: 0) == TransactionOrder.FirstImport;
 
         uint? openLedger = null;
         if (needsSequence && !usesTicket)
@@ -199,7 +200,7 @@ public static class XahauAutofill
         transaction = Checked(client, json, options);
         // The fee has to be 0 then. The estimate is not while the open ledger asks for more than usual (TxQ.cpp:2190-2194), so it
         // is not made.
-        if (needsFee && !SigningRules.IsFirstImport(transaction))
+        if (needsFee && SigningRules.OrderOf(transaction) != TransactionOrder.FirstImport)
         {
             ulong fee = await FeeEstimate.AskAsync(client, transaction, options, cancellationToken).ConfigureAwait(false);
             json["Fee"] = fee.ToString(CultureInfo.InvariantCulture);
@@ -229,7 +230,7 @@ public static class XahauAutofill
         {
             response = await client.Request<AccountInfoResponse>(request, cancellationToken).ConfigureAwait(false);
         }
-        catch (XahauNodeException e) when (mayBeMissing && AccountAnswer.SaysMissing(e, account, mayBeUnnamed: true))
+        catch (XahauNodeException e) when (mayBeMissing && AccountAnswer.SaysMissing(e, account))
         {
             return (0, null);
         }

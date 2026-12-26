@@ -174,7 +174,7 @@ public static class XahauFaucet
                 ? drops
                 : throw FeeEstimate.Missing(response, "account_info", "account_data.Balance");
         }
-        catch (XahauNodeException error) when (AccountAnswer.SaysMissing(error, address, mayBeUnnamed: true))
+        catch (XahauNodeException error) when (AccountAnswer.SaysMissing(error, address))
         {
             return 0;
         }

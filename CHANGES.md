@@ -43,6 +43,7 @@ The first version of the client library of the Xahau network, for .NET 10 and .N
 * `XahauWallet`: signing with the rules of the node, several signers, regular keys, payment channel claims in XAH and tokens (`SignClaim`, `VerifyClaim`)
 * `XahauAutofill`, with the fee of the very transaction, hooks included, and a limit for it
 * `Submit`, `SubmitAndWait`, `SubmitMultisigned` and `WaitForOutcome`. `XahauSubmitOptions.RecordWith` gives the caller the `XahauPendingTransaction` of the signed transaction before anything is sent. `XahauSubmittedException` is the base of the three endings after which something may have reached the network; every other exception says that the call submitted nothing
+* `XahauDuplicateTransactionException`: the methods that sign refuse to submit a transaction that the same client is submitting or has submitted, with whatever method. Two equal payments that are filled in at once are one transaction. The refused call submitted nothing; the other one may be paying
 * Transaction classes for the 33 types that the wallet signs, among them `Remit`, `Invoke`, `URIToken*`, `SetHook`, `ClaimReward`, `CronSet`, `SetRemarks` and `Import`, and `ManifestRelay` for `SetManifest`
 * Hooks: `HookOperation`, `HookMask`, `HookTriggers`, `HookNamespace`, `HookHashes`, `HookValidation`
 * `Import`: `XpopReader` and `ImportAnalysis`. XRP burned on the XRP Ledger is not credited

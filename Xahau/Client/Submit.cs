@@ -83,12 +83,17 @@ public sealed record XahauSubmitResult(XahauPendingTransaction Pending, string E
 /// <b>One submission at a time for each account.</b> Transactions that are filled in at the same moment get the same
 /// <c>Sequence</c>, and the ledger takes one of them. When they are equal in everything else too, such as two payments of the same
 /// amount to the same account, they are one transaction with one hash, and both calls would report the outcome of the same
-/// payment. So the methods that sign refuse to submit what this client is submitting or has submitted already, with a
-/// <see cref="XahauDuplicateTransactionException"/>. For several at once give each a ticket, or fill in the numbers yourself.
-/// Something that differs, such as a memo or an <c>InvoiceID</c>, makes them two transactions with one <c>Sequence</c>: one is
-/// applied, and the other call ends without success. The client remembers what it has submitted until the last ledger of the
-/// transaction has passed. <b>It does not know what another client has submitted</b>, in this process or elsewhere: use one for each account.
-/// Bytes that you have signed already can be submitted as often as you like.
+/// payment. So the methods that sign refuse to submit what this client is submitting or has submitted already, in whatever way, with a
+/// <see cref="XahauDuplicateTransactionException"/>. <b>It says that this call submitted nothing, and nothing about the other one</b>,
+/// which may be paying at that moment: do not tell a user "nothing was paid". For several at once give each a ticket, or fill in the
+/// numbers yourself. Something that differs, such as a memo or an <c>InvoiceID</c>, makes them two transactions with one
+/// <c>Sequence</c>: one is applied, and the other call ends without success.
+/// </para>
+/// <para>
+/// The client remembers what it has submitted until the last ledger of the transaction has passed. After that the methods that sign
+/// do not make the same transaction either: a <c>LastLedgerSequence</c> that you give and that is over is a
+/// <see cref="XahauTransactionException"/>. <b>A client does not know what another one has submitted</b>, in this process or
+/// elsewhere: use one for each account. Bytes that you have signed already can be submitted as often as you like.
 /// </para>
 /// <para>
 /// <b>Cancelling</b> does not take back a request that is waiting to be written: it can still leave after the call has ended. The
@@ -176,12 +181,14 @@ public static class XahauSubmit
     /// <param name="cancellationToken">Gives up. If it was sent by then, it can still be applied.</param>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="XahauTransactionException">
-    /// The transaction must not be signed or sent, or the wallet is for another network. Nothing was submitted.
+    /// The transaction must not be signed or sent, or the wallet is for another network, or the <c>LastLedgerSequence</c> that the
+    /// transaction brings has passed. This call submitted nothing.
     /// </exception>
     /// <exception cref="ArgumentException">A limit of <paramref name="options"/> is about a field that the transaction has already.</exception>
     /// <exception cref="FeeLimitExceededException">The transaction costs more than the limit. Nothing was submitted.</exception>
     /// <exception cref="XahauDuplicateTransactionException">
-    /// This client is submitting or has submitted the very same transaction. This call submitted nothing.
+    /// This client is submitting or has submitted the very same transaction. This call submitted nothing, but <b>the other one may be
+    /// paying</b>: do not tell a user that nothing was paid.
     /// </exception>
     /// <exception cref="Xrpl.Client.Exceptions.RequestTooLargeException">
     /// The transaction is too large for a request, as with a large <c>Import</c>. This call submitted nothing.
@@ -290,12 +297,14 @@ public static class XahauSubmit
     /// <param name="cancellationToken">Gives up. If it was sent by then, it can still be applied.</param>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="XahauTransactionException">
-    /// The transaction must not be signed or sent, or the wallet is for another network. Nothing was submitted.
+    /// The transaction must not be signed or sent, or the wallet is for another network, or the <c>LastLedgerSequence</c> that the
+    /// transaction brings has passed. This call submitted nothing.
     /// </exception>
     /// <exception cref="ArgumentException">A limit of <paramref name="options"/> is about a field that the transaction has already.</exception>
     /// <exception cref="FeeLimitExceededException">The transaction costs more than the limit. Nothing was submitted.</exception>
     /// <exception cref="XahauDuplicateTransactionException">
-    /// This client is submitting or has submitted the very same transaction. This call submitted nothing.
+    /// This client is submitting or has submitted the very same transaction. This call submitted nothing, but <b>the other one may be
+    /// paying</b>: do not tell a user that nothing was paid.
     /// </exception>
     /// <exception cref="Xrpl.Client.Exceptions.RequestTooLargeException">
     /// The transaction is too large for a request, as with a large <c>Import</c>. This call submitted nothing.
@@ -456,7 +465,7 @@ public static class XahauSubmit
     private static async Task<XahauSubmitResult> SubmitSignedAsync(
         IXahauClient client, string blob, XahauSubmitOptions options, bool isSignedHere, CancellationToken cancellationToken)
     {
-        Sent sent = await SendAsync(client, blob, options, needsEnd: false, isSignedHere, cancellationToken).ConfigureAwait(false);
+        using Sent sent = await SendAsync(client, blob, options, needsEnd: false, isSignedHere, cancellationToken).ConfigureAwait(false);
         return sent.Result ?? throw new XahauOutcomeUnknownException(
             $"There is no usable answer to the submission of transaction {sent.Pending.Hash}, and it may have been submitted: "
             + sent.Failure!.Message,
@@ -468,7 +477,8 @@ public static class XahauSubmit
         IXahauClient client, string blob, XahauSubmitOptions options, TimeSpan interval, CancellationToken cancellationToken,
         bool isSignedHere = false)
     {
-        Sent sent = await SendAsync(client, blob, options, needsEnd: true, isSignedHere, cancellationToken).ConfigureAwait(false);
+        // Until the end of the wait: an equal call that was let through meanwhile would find this transaction and call it its own.
+        using Sent sent = await SendAsync(client, blob, options, needsEnd: true, isSignedHere, cancellationToken).ConfigureAwait(false);
         string? answer = sent.Result?.EngineResult;
         // An earlier copy of the same bytes would have met the same rule, and one look with tx makes sure.
         XahauTransactionFailedException? refusal = sent.IsStaticTem && sent.Pending.MayHaveBeenAppliedBefore == false
@@ -486,7 +496,7 @@ public static class XahauSubmit
     internal static async Task<XahauTransactionOutcome> SubmitAndWaitWithoutEndAsync(
         IXahauClient client, string blob, XahauSubmitOptions options, TimeSpan interval, CancellationToken cancellationToken)
     {
-        Sent sent = await SendAsync(client, blob, options, needsEnd: false, isSignedHere: false, cancellationToken).ConfigureAwait(false);
+        using Sent sent = await SendAsync(client, blob, options, needsEnd: false, isSignedHere: false, cancellationToken).ConfigureAwait(false);
         return await new OutcomeWait(
             client, sent.Pending, sent.Result?.EngineResult, sent.Cause, sent.Next, refusal: null, interval, TimeProvider.System,
             cancellationToken).RunAsync().ConfigureAwait(false);
@@ -518,8 +528,11 @@ public static class XahauSubmit
             && !transaction.ContainsKey("SendMax")
             && !transaction.ContainsKey("Paths");
 
-    /// <summary>What came of sending a transaction: the answer, or why there is none that can be used.</summary>
-    private sealed record Sent(XahauPendingTransaction Pending)
+    /// <summary>
+    /// What came of sending a transaction: the answer, or why there is none that can be used. The call holds the transaction until
+    /// this is disposed.
+    /// </summary>
+    private sealed record Sent(XahauPendingTransaction Pending, SubmittedTransactions.Attempt? Attempt) : IDisposable
     {
         internal bool IsStaticTem { get; init; }
 
@@ -530,6 +543,8 @@ public static class XahauSubmit
         internal string? Next { get; init; }
 
         internal Exception? Failure { get; init; }
+
+        public void Dispose() => Attempt?.Dispose();
     }
 
     /// <summary>Checks a transaction and submits it.</summary>
@@ -560,37 +575,35 @@ public static class XahauSubmit
                 "The field is missing. Without it there is no moment at which it is certain that the transaction was not applied.");
         }
 
-        // STTx.cpp:202. Two of these with the Sequence 0 are both applied, so no advice about replacing one would hold.
-        if (transaction.ContainsKey("Time") && transaction["Sequence"]!.GetValue<long>() == 0 && !transaction.ContainsKey("TicketSequence"))
+        LedgerBefore before =
+            await LedgerBeforeAsync(client, transaction["Account"]!.GetValue<string>(), cancellationToken).ConfigureAwait(false);
+        SubmittedTransactions known = SubmittedTransactions.Of(client);
+        known.Validated(before.Index);
+        // This call could not have it applied any more, only find an equal one that was, and that one is not its own.
+        if (isSignedHere && before.Index > last)
         {
             throw XahauTransactionException.Rule(
-                "Time", "A transaction that is ordered by its Time and not by a Sequence cannot be submitted with this library.");
+                "LastLedgerSequence",
+                $"Ledger {before.Index} is validated already, so no ledger can take the transaction any more. This call submitted nothing. "
+                + $"If you have submitted the same one before, find out what became of it: its hash is {hash}.");
         }
 
         // Filling in gives every transaction a last ledger, so one without it equals none that is made here.
-        if (last is not uint end)
-            return await SubmitCheckedAsync(client, blob, options, transaction, hash, null, cancellationToken).ConfigureAwait(false);
-
-        // Before the caller is given the record: that of the first one must not be written over.
-        SubmittedTransactions known = SubmittedTransactions.Of(client);
-        if (!known.TryBegin(hash, end, mustBeNew: isSignedHere))
-            throw new XahauDuplicateTransactionException(hash);
-        bool mayBeSubmitted = false;
+        SubmittedTransactions.Attempt? attempt = null;
+        if (last is uint end)
+        {
+            // Before the caller is given the record: that of the first one must not be written over.
+            attempt = known.Begin(hash, end, mustBeNew: isSignedHere) ?? throw new XahauDuplicateTransactionException(hash);
+        }
         try
         {
-            Sent sent = await SubmitCheckedAsync(client, blob, options, transaction, hash, end, cancellationToken).ConfigureAwait(false);
-            mayBeSubmitted = true;
-            known.Forget(sent.Pending.LedgerBefore);
-            return sent;
+            return await SubmitCheckedAsync(client, blob, options, transaction, hash, last, before, attempt, cancellationToken)
+                .ConfigureAwait(false);
         }
-        catch (XahauSubmittedException)
+        catch
         {
-            mayBeSubmitted = true;
+            attempt?.Dispose();
             throw;
-        }
-        finally
-        {
-            known.End(hash, mayBeSubmitted);
         }
     }
 
@@ -600,10 +613,8 @@ public static class XahauSubmit
     /// </summary>
     private static async Task<Sent> SubmitCheckedAsync(
         IXahauClient client, string blob, XahauSubmitOptions options, JsonObject transaction, string hash, uint? last,
-        CancellationToken cancellationToken)
+        LedgerBefore before, SubmittedTransactions.Attempt? attempt, CancellationToken cancellationToken)
     {
-        LedgerBefore before =
-            await LedgerBeforeAsync(client, transaction["Account"]!.GetValue<string>(), cancellationToken).ConfigureAwait(false);
         XahauPendingTransaction pending = new(hash, client.Network.Id, last, before.Index, before.Hash)
         {
             Blob = blob,
@@ -612,14 +623,29 @@ public static class XahauSubmit
             TicketSequence = transaction["TicketSequence"] is JsonNode ticket ? (uint)ticket.GetValue<long>() : null,
             MayHaveBeenAppliedBefore = MayHaveBeenApplied(transaction, before),
         };
-        Sent sent = new(pending);
+        Sent sent = new(pending, attempt);
         if (options.Store is { } store)
-            await store(pending, cancellationToken).ConfigureAwait(false);
+        {
+            try
+            {
+                await store(pending, cancellationToken).ConfigureAwait(false);
+            }
+            catch (XahauSubmittedException error)
+            {
+                // It is about something that the step has submitted. As it is, it would say that about this transaction.
+                throw new XrplException(
+                    $"The step that stores the record of transaction {hash} failed, so this transaction was not submitted. The step had "
+                    + $"submitted another one: {error.Message}",
+                    error);
+            }
+        }
         // The last moment at which it is certain that nothing has been sent. What the step takes in time changes nothing about the
         // record: the search begins at a ledger from before it.
         cancellationToken.ThrowIfCancellationRequested();
 
         XahauResponse<SubmitResponse> response;
+        if (attempt is not null)
+            attempt.MayBeSubmitted = true;
         try
         {
             response = await client.Request<SubmitResponse>(
@@ -629,7 +655,13 @@ public static class XahauSubmit
         {
             throw XahauOutcomeUnknownException.Canceled(pending, preliminaryResult: null, error);
         }
-        catch (Exception error) when (!WasNotSubmitted(error))
+        catch (Exception error) when (WasNotSubmitted(error))
+        {
+            if (attempt is not null)
+                attempt.MayBeSubmitted = false;
+            throw;
+        }
+        catch (Exception error)
         {
             return sent with { Failure = error };
         }
@@ -693,12 +725,11 @@ public static class XahauSubmit
                 new AccountInfoRequest { Account = account, Ledger = XahauLedgerSpecifier.Validated }, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (XahauNodeException error) when (AccountAnswer.SaysMissing(error, account, mayBeUnnamed: true))
+        catch (XahauNodeException error) when (AccountAnswer.SaysMissing(error, account) || AccountAnswer.SaysSomeoneIsMissing(error))
         {
             // The node sends the ledger beside the error (AccountInfo.cpp:258, 474). Another request can answer from a later one, in
-            // which an earlier copy has made the account meanwhile.
-            if (OutcomeWait.ValidatedLedger(error) is (uint index, string hash)
-                && AccountAnswer.SaysMissing(error, account, mayBeUnnamed: false))
+            // which an earlier copy has made the account meanwhile. Without the name nothing is concluded about the account.
+            if (OutcomeWait.ValidatedLedger(error) is (uint index, string hash) && AccountAnswer.SaysMissing(error, account))
                 return new LedgerBefore(index, hash, null, IsOfAccount: true);
             (index, hash) = await OutcomeWait.ValidatedLedgerAsync(client, cancellationToken).ConfigureAwait(false);
             return new LedgerBefore(index, hash, null, IsOfAccount: false);
@@ -714,7 +745,7 @@ public static class XahauSubmit
     {
         // Whether a ticket is there is not asked: that would be one more request for each transaction with one, and the wait looks
         // at the end.
-        if (!before.IsOfAccount || transaction.ContainsKey("TicketSequence"))
+        if (!before.IsOfAccount || SigningRules.OrderOf(transaction) == TransactionOrder.Ticket)
             return true;
         // A number that the account has not reached in that ledger has not been used in it, and an account that is not there
         // has used none. A Sequence of 0 is that of a first import, after which there is an account, or of a SetManifest.
@@ -725,7 +756,7 @@ public static class XahauSubmit
     /// Whether an error shows for sure that nothing was submitted. The transport uses the same exceptions for a request it
     /// has written and for one it has not, so all of those leave it open.
     /// </summary>
-    private static bool WasNotSubmitted(Exception error) => error switch
+    internal static bool WasNotSubmitted(Exception error) => error switch
     {
         XahauNodeException refused => refused.Error is not null && NotProcessed.Contains(refused.Error),
         XahauTransactionException or RequestTooLargeException => true,
@@ -747,7 +778,7 @@ public static class XahauSubmit
         if (result == "tesSUCCESS")
             return (null, null);
         // Its fee cannot be raised and it has no number of its own, so the advice below does not fit.
-        if (transaction["TransactionType"]!.GetValue<string>() == "SetManifest")
+        if (SigningRules.OrderOf(transaction) == TransactionOrder.Manifest)
             return ManifestRelay.Explain(result, failHard);
         if (result == "tesPARTIAL")
         {

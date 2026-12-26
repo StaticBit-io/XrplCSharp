@@ -71,7 +71,8 @@ public sealed class PreimageCondition
     public override string ToString() => Condition;
 
     /// <summary>
-    /// A pair that fits together like the given one and has its form and its lengths, for bytes that everybody knows: zeros.
+    /// A pair that fits together like the given one and has its form and its lengths, for other bytes: random ones, so that nothing
+    /// about the given ones can be told from them.
     /// </summary>
     /// <exception cref="ArgumentException">One of the two is nothing that the node can read.</exception>
     internal static (string Condition, string Fulfillment) StandIn(ReadOnlySpan<byte> condition, ReadOnlySpan<byte> fulfillment)
@@ -85,11 +86,13 @@ public sealed class PreimageCondition
         // What stands around the two is kept: the node takes a length that is written longer than needed.
         condition.Overlaps(fingerprint, out int hashAt);
         byte[] open = condition.ToArray();
-        byte[] known = fulfillment.ToArray();
-        Span<byte> zeros = known.AsSpan(known.Length - preimage.Length);
-        zeros.Clear();
-        SHA256.HashData(zeros, open.AsSpan(hashAt, HashBytes));
-        return (Convert.ToHexString(open), Convert.ToHexString(known));
+        byte[] other = fulfillment.ToArray();
+        Span<byte> bytes = other.AsSpan(other.Length - preimage.Length);
+        // There is no other empty one, and no secret in it. Of a single byte the same can come more than once.
+        while (preimage.Length > 0 && bytes.SequenceEqual(preimage))
+            RandomNumberGenerator.Fill(bytes);
+        SHA256.HashData(bytes, open.AsSpan(hashAt, HashBytes));
+        return (Convert.ToHexString(open), Convert.ToHexString(other));
     }
 
     /// <summary>

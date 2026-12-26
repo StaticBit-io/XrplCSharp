@@ -11,6 +11,11 @@ using Xrpl.Keypairs;
 
 namespace Xahau.Client;
 
+/// <summary>A transaction in a request that sends it.</summary>
+/// <param name="Hash">Its hash, calculated here.</param>
+/// <param name="LastLedger">Its last ledger, if it has one.</param>
+internal sealed record OutgoingTransaction(string Hash, uint? LastLedger);
+
 /// <summary>
 /// The last look at a transaction before it leaves, whoever signed it: it has to be readable, for this network, and one that
 /// the wallet of this library would sign. <see cref="OutgoingRequest.Check"/> calls it for every request that sends one.
@@ -34,9 +39,10 @@ internal static class OutgoingCheck
     /// <param name="command">Its command.</param>
     /// <param name="request">The request. It is written anew, from its own text.</param>
     /// <param name="network">The network of the client.</param>
+    /// <returns>The hash and the last ledger of the transaction.</returns>
     /// <exception cref="ArgumentException">The request has another form than the one that is allowed here.</exception>
     /// <exception cref="XahauTransactionException">The transaction must not be sent.</exception>
-    internal static void CheckRequest(string command, JsonObject request, XahauNetwork network)
+    internal static OutgoingTransaction CheckRequest(string command, JsonObject request, XahauNetwork network)
     {
         // Other members are ways to have the node sign (secret, seed, tx_json of submit), to have it make the transaction for
         // the network it is on itself (manifest), or to send one as text (tx with sig). None of them can be checked here.
@@ -66,21 +72,29 @@ internal static class OutgoingCheck
             throw Refuse("'fail_hard' has to be true or false.");
         }
 
+        JsonObject fields;
         JsonNode checkedTransaction;
+        string bytes;
         if (holder == "tx_json")
         {
-            checkedTransaction = transaction.ValueKind == JsonValueKind.Object
+            fields = transaction.ValueKind == JsonValueKind.Object
                 ? VerifyJson(JsonObject.Create(transaction)!, network)
                 : throw Refuse("'tx_json' has to be an object.");
+            checkedTransaction = fields;
+            // The node makes the same ones of it, and the id is calculated from them.
+            bytes = SigningRules.Encode(() => XahauBinary.Encode(fields));
         }
         else
         {
             string blob = transaction.ValueKind == JsonValueKind.String
                 ? transaction.GetString()!
                 : throw Refuse("'tx_blob' has to be a text.");
-            VerifyBlob(blob, network);
+            fields = VerifyBlob(blob, network);
             checkedTransaction = JsonValue.Create(blob)!;
+            bytes = blob;
         }
+        OutgoingTransaction outgoing = new(
+            XahauBinary.TransactionHash(bytes)!, fields["LastLedgerSequence"] is JsonNode last ? (uint)last.GetValue<long>() : null);
 
         List<KeyValuePair<string, JsonNode?>> written = new() { new("command", command), new(holder, checkedTransaction) };
         foreach (string name in new[] { "fail_hard", "api_version" })
@@ -92,6 +106,7 @@ internal static class OutgoingCheck
         request.Clear();
         foreach ((string name, JsonNode? value) in written)
             request[name] = value;
+        return outgoing;
     }
 
     /// <summary>Checks a transaction as bytes in hex, or as the JSON of <c>submit_multisigned</c>.</summary>

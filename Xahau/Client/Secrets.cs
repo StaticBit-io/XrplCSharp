@@ -1,6 +1,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -30,6 +31,8 @@ internal static class Secrets
         "masterkey", "masterseed", "masterseedhex",
         "validationkey", "validationprivatekey", "validationseed",
     };
+
+    private const string Hidden = "<masked>";
 
     private static readonly byte[] Masked = "\"<masked>\""u8.ToArray();
 
@@ -79,7 +82,7 @@ internal static class Secrets
                 isUrl = !isSecret && reader.ValueTextEquals("url"u8);
                 reader.Read();
             }
-            byte[]? replacement = isSecret ? Masked : MaskText(ref reader, isUrl);
+            byte[]? replacement = isSecret ? Masked : MaskValue(ref reader, isUrl);
             if (replacement is null)
                 continue;
 
@@ -104,7 +107,7 @@ internal static class Secrets
         }
         catch (JsonException)
         {
-            return HasLogin(text) || text.Contains("\\u", StringComparison.Ordinal)
+            return IsSeed(text) || HasLogin(text) || text.Contains("\\u", StringComparison.Ordinal)
                 || Plain(text) is string plain && Names.Any(name => plain.Contains(name, StringComparison.Ordinal))
                 ? Withheld
                 : text;
@@ -112,43 +115,49 @@ internal static class Secrets
     }
 
     /// <summary>
-    /// The same for a sentence that may quote a message. One that quotes none stays, whatever words it has.
+    /// The same for a word or a sentence that comes from a node, wherever it goes: a text that is a seed, the login of an address in
+    /// it, and what a piece of JSON that it quotes has of them. A sentence without these stays, whatever words it has.
     /// </summary>
-    internal static string MaskQuoted(string text)
-        => text.Contains('{', StringComparison.Ordinal) || HasLogin(text) ? Mask(text) : text;
+    [return: NotNullIfNotNull(nameof(text))]
+    internal static string? MaskText(string? text)
+    {
+        if (text is null)
+            return null;
+        if (IsSeed(text))
+            return Hidden;
+        return text.Contains('{', StringComparison.Ordinal) ? Mask(text) : MaskLogin(text);
+    }
+
+    private static string MaskLogin(string text)
+    {
+        // Up to the last @: a password that is not escaped can hold every other separator. An @ behind the host costs
+        // the host in the text, and no secret is shown.
+        return HasLogin(text)
+            ? $"{text[..(text.IndexOf("://", StringComparison.Ordinal) + 3)]}{Hidden}{text[text.LastIndexOf('@')..]}"
+            : text;
+    }
 
     /// <summary>What to write instead of a text with a secret in it; null to keep it, and for what is no text.</summary>
     /// <param name="value">The reader at the value.</param>
     /// <param name="isUrl">Whether it is an address, such as the <c>url</c> of a <c>subscribe</c>.</param>
-    private static byte[]? MaskText(ref Utf8JsonReader value, bool isUrl)
+    private static byte[]? MaskValue(ref Utf8JsonReader value, bool isUrl)
     {
         if (value.TokenType != JsonTokenType.String)
             return null;
 
-        string url;
+        string text;
         try
         {
-            url = value.GetString()!;
+            text = value.GetString()!;
         }
         catch (InvalidOperationException)
         {
             // Half of a surrogate pair, so it cannot be looked at.
             return isUrl || value.ValueSpan.Contains((byte)'{') ? Masked : null;
         }
-        if (IsSeed(url))
-            return Masked;
-        if (!isUrl && url.Contains('{', StringComparison.Ordinal))
-        {
-            string quoted = Mask(url);
-            return quoted == url ? null : JsonSerializer.SerializeToUtf8Bytes(quoted, Readable);
-        }
-        if (!HasLogin(url))
-            return null;
-
-        // Up to the last @: a password that is not escaped can hold every other separator. An @ behind the host costs
-        // the host in the text, and no secret is shown.
-        string masked = $"{url[..(url.IndexOf("://", StringComparison.Ordinal) + 3)]}<masked>{url[url.LastIndexOf('@')..]}";
-        return JsonSerializer.SerializeToUtf8Bytes(masked, Readable);
+        // An address can have a brace in it and quotes nothing.
+        string masked = isUrl && !IsSeed(text) ? MaskLogin(text) : MaskText(text);
+        return masked == text ? null : JsonSerializer.SerializeToUtf8Bytes(masked, Readable);
     }
 
     /// <summary>
