@@ -738,12 +738,19 @@ namespace Xrpl.Amounts
         public IReadOnlyList<MpTokenChange> MpTokens { get; }
 
         /// <summary>
-        /// Whether the engine saw past what the snapshot read of a book it holds only in part
-        /// (<see cref="DexSnapshot.PartialBooks"/>) - the end of the offers read, or an offer standing
-        /// behind the unread ones: the node may cross offers the snapshot does not have, so the
-        /// result is exact only once the snapshot is read deeper. It stays true for every later
-        /// result evaluated against this one's <see cref="SnapshotAfter"/>.
+        /// Whether the node may cross offers the snapshot does not have, so the result is not to be
+        /// relied on. The engine saw past what was read of a book held in part
+        /// (<see cref="DexSnapshot.PartialBooks"/>), or turned to a book that a snapshot read from
+        /// a node never read, as when a chain sells back what it bought. It stays true for every
+        /// later result evaluated against this one's <see cref="SnapshotAfter"/>.
         /// </summary>
+        /// <remarks>
+        /// On the first result of a freshly read snapshot, read it again, deeper
+        /// (<see cref="DexSnapshotOptions.BookDepth"/>). Later in a chain, deepening the snapshot of
+        /// the first transaction does not help: that load never reads a book only a later transaction
+        /// turns to. Read a snapshot for this transaction from the present ledger, once the earlier
+        /// ones are in it, and read deeper if the flag is still set.
+        /// </remarks>
         public bool NeedsDeeperBooks { get; }
 
         /// <summary>
