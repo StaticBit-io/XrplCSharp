@@ -112,16 +112,17 @@ namespace Xrpl.Tests.ClientLib
 
         /// <summary>
         /// The node closes the connection while the client announces that it gives up because of the handler. The client has said
-        /// that it stops, so it stops; it used to dial again.
+        /// that it stops, so it stops; it used to dial again, after a dropped connection at once.
         /// </summary>
         [TestMethod]
-        public async Task TestUGivingUpOnAHandler_HoldsWhenTheNodeClosesMeanwhile()
+        [DataRow("closed")]
+        [DataRow("dropped")]
+        public async Task TestUGivingUpOnAHandler_HoldsWhenTheNodeClosesMeanwhile(string way)
         {
             using ScriptedNode node = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            using ScriptedNode other = new ScriptedNode((session, request) => session.AnswerAsync(request));
             Connection.ConnectionOptions options = Options();
             options.MaxReconnectAttempts = 1;
-            // Long enough that the client has given up before the first attempt of a reconnect.
-            options.ReconnectBaseDelay = options.ReconnectMaxDelay = TimeSpan.FromSeconds(1);
             Connection connection = new Connection(node.Url, options);
             TaskCompletionSource handler = NewGate();
             int handled = 0;
@@ -133,8 +134,13 @@ namespace Xrpl.Tests.ClientLib
             {
                 if (info.StopReason != ConnectionStopReason.ConnectHandlerFailed || closed is not null)
                     return;
-                session.CloseAsync(1001).GetAwaiter().GetResult();
+                if (way == "closed")
+                    session.CloseAsync(1001).GetAwaiter().GetResult();
+                else
+                    session.Drop();
                 closed = SpinWait.SpinUntil(() => connection.State() == System.Net.WebSockets.WebSocketState.Closed, Observed<string>.Limit);
+                // Time for a reconnect to get through before the client goes on with giving up.
+                Task.WhenAny(node.SessionAsync(1), Task.Delay(TimeSpan.FromSeconds(1))).GetAwaiter().GetResult();
             };
             Observed<string> statuses = Statuses(connection);
             ConnectionSession failed = connection.NewestSession!;
@@ -142,17 +148,24 @@ namespace Xrpl.Tests.ClientLib
             handler.SetException(new InvalidOperationException("handler"));
             await Within(failed.Opening);
             Assert.AreEqual(true, closed, "the close has to come before the client goes on");
-            await Task.WhenAny(node.SessionAsync(1), Task.Delay(TimeSpan.FromSeconds(3)));
+            await Task.Delay(200);
 
             Assert.AreEqual(1, node.Sessions.Items.Count, string.Join(" ", statuses.Items));
-            // The state and not the last event: events are raised outside the lock, so the "restoring" of the close can arrive after
-            // the end that has overruled it.
-            Assert.AreEqual(XrpConnectionState.Disconnected, connection.CurrentConnectionState, string.Join(" ", statuses.Items));
+            Assert.AreEqual("Disconnected/ConnectHandlerFailed", string.Join(" ", statuses.Items), "nothing after the end");
+            Assert.AreEqual(XrpConnectionState.Disconnected, connection.CurrentConnectionState);
             Assert.AreEqual(ConnectionWaitOutcome.ConnectHandlerFailed, await connection.WaitForConnectionOutcomeAsync());
             await Assert.ThrowsExactlyAsync<ConnectHandlerFailedException>(() => Within(connection.Request(Command("a"))));
 
             await Within(connection.Connect(CancellationToken.None));
             await Within(connection.Request(Command("b")));
+            await Within(connection.ChangeServer(other.Url));
+            await Within(connection.Request(Command("c")));
+            Assert.AreEqual("c", (await other.SessionAsync(0)).Commands);
+
+            // An automatic reconnect works again too.
+            (await other.SessionAsync(0)).Drop();
+            await other.SessionAsync(1);
+            await Within(connection.WaitForConnectionAsync());
             await connection.Disconnect();
         }
 
