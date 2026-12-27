@@ -69,6 +69,7 @@ namespace Xrpl.Amounts
                 ReadBooks = before.ReadBooks,
                 ReachedPartialBook = world.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
+                Locks = before.Locks,
             };
 
             DexIndex.Register(after, new DexIndex(world.Index, after, delta));
@@ -119,6 +120,7 @@ namespace Xrpl.Amounts
                 ReadBooks = before.ReadBooks,
                 ReachedPartialBook = before.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
+                Locks = before.Locks,
             };
 
             DexIndex.Register(after, new DexIndex(index, after, delta));

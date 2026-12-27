@@ -261,6 +261,8 @@ namespace Xrpl.Amounts
             XrplAmount got = flow?.Succeeded == true ? flow.Out : XrplAmount.Zero(takerPays.Asset);
             if (result != "tesSUCCESS")
                 return FeeOnly(world, rules, result, order);
+            if (ledger.EndsAgainstLedgerChecks())
+                return FeeOnly(world, rules, "tecINTERNAL", order);
 
             bool crossed = placeOffer != takerAmount;
             if (placeOffer.In.IsZero || placeOffer.Out.IsZero)

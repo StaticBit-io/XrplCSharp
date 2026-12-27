@@ -22,7 +22,8 @@ namespace Xahau.Engine.Tests;
 public class TestUSnapshotCopies
 {
     private const string Gateway = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
-    private const string Maker = "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe";
+    // Before the gateway in the order of the addresses: a line that changed is described from its first account.
+    private const string Maker = "rBKPS4oLSaV2KVVuHH8EpQqMGgGefGFQs7";
     private const string Taker = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
     private const string Bystander = "rDsbeomae4FXwgQTJp9Rs64Qg9vDiTCdBv";
 
@@ -48,6 +49,7 @@ public class TestUSnapshotCopies
 
         OfferCrossingResult result = OfferCreateCrossing.Run(before, Order(), Rules);
         Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.IsNull(result.PlacedTakerPays);
         DexSnapshot after = result.SnapshotAfter;
 
         Carried(before, after, ChangedOfSnapshot);
@@ -99,19 +101,12 @@ public class TestUSnapshotCopies
         foreach (PropertyInfo property in Properties(typeof(T)))
         {
             if (!changed.Contains(property.Name))
-                Assert.IsTrue(Same(property.GetValue(before), property.GetValue(after)), $"{typeof(T).Name}.{property.Name} was not carried over: {Text(property.GetValue(before))} became {Text(property.GetValue(after))}.");
+                Assert.IsTrue(Same(property.GetValue(before), property.GetValue(after)), $"{typeof(T).Name}.{property.Name} was not carried over.");
         }
     }
 
     private static IEnumerable<PropertyInfo> Properties(Type type) =>
         type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-    private static string Text(object value) =>
-        value is IEnumerable list && value is not string
-            ? "[" + string.Join(", ", list.Cast<object>().Select(Text)) + "]"
-            : value is DexBook book
-                ? $"{book.TakerPays.Currency}/{book.TakerGets.Currency} {book.DomainId} {book.WorstReadQuality}"
-                : value?.ToString() ?? "null";
 
     private static bool Same(object a, object b) =>
         Equals(a, b) || (a is IEnumerable first && b is IEnumerable second && a is not string && first.Cast<object>().SequenceEqual(second.Cast<object>()));
@@ -215,7 +210,8 @@ public class TestUSnapshotCopies
             Pools = new[] { new DexAmmPool { Account = "rAMMpooLAccount11111111111111111", Balance = XrplAmount.Parse(Native, "1000000"), Balance2 = XrplAmount.Parse(Other, "1") } },
             MptIssuances = new[] { new DexMptIssuance { MptIssuanceId = "00000001B5F762798A53D543A014CAF8B297CFF8F2F937E8", Issuer = Bystander } },
             MptHoldings = new[] { new DexMptHolding { MptIssuanceId = "00000001B5F762798A53D543A014CAF8B297CFF8F2F937E8", Account = Maker, Amount = 1 } },
-            Domains = new[] { new DexDomain { DomainId = new string('E', 64), Owner = Bystander } },
+            // The maker owns the domain of its hybrid offer, or the offer is not one that can be taken.
+            Domains = new[] { new DexDomain { DomainId = new string('D', 64), Owner = Maker } },
             // Xahau has no credentials and cannot index one; an entry without a subject is skipped and still has to be carried.
             Credentials = new[] { new DexCredential { Issuer = Gateway, CredentialType = "AA" } },
             PartialBooks = new[] { unrelated },
