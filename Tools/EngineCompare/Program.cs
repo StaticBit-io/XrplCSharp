@@ -737,7 +737,10 @@ internal static class Program
 
             // A call that takes a large book whole runs for seconds. Its allocation does not vary
             // from call to call, so it is not repeated 301 times.
-            (int warm, int measured) = first.Elapsed.TotalMilliseconds > 20 ? (1, 3) : (200, 101);
+            // Above a second the call just made is warm-up enough.
+            (int warm, int measured) = first.Elapsed.TotalMilliseconds > 1000 ? (0, 3)
+                : first.Elapsed.TotalMilliseconds > 20 ? (1, 3)
+                : (200, 101);
             for (int i = 0; i < warm; i++)
                 Round(cell, static () => GC.GetAllocatedBytesForCurrentThread());
 
