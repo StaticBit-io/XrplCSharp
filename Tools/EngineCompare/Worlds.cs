@@ -20,7 +20,28 @@ namespace EngineCompare;
 internal sealed record PlainOffer(string Account, XrplAmount TakerPays, XrplAmount TakerGets, ulong Fee, OfferCreateFlags Flags);
 
 /// <summary>One case: a ledger, two transactions, the second against what the first leaves, and the rules.</summary>
-internal sealed record World(string Id, DexSnapshot Snapshot, object First, object Second, string Rules);
+internal sealed record World(string Id, DexSnapshot Snapshot, object First, object Second, string Rules)
+{
+    /// <summary>What the inputs have that a correction of the engine may turn on, to explain a difference by.</summary>
+    internal string Tags()
+    {
+        object[] both = { First, Second };
+        List<string> tags = new List<string>();
+        if (both.Any(t => t is OfferCreate { TicketSequence: not null } or Payment { TicketSequence: not null }))
+            tags.Add("ticket");
+        if (both.Any(t => t is OfferCreate { OfferSequence: not null }))
+            tags.Add("cancel");
+        if (both.Any(t => t is OfferCreate offer && (offer.Delegate != null || offer.Sponsor != null)))
+            tags.Add("offer-fee-payer");
+        if (both.Any(t => t is Payment payment && (payment.Delegate != null || payment.Sponsor != null)))
+            tags.Add("payment-fee-payer");
+        if (Snapshot.Credentials.Any(c => c.Expiration <= Snapshot.ParentCloseTime))
+            tags.Add("expired-credential");
+        if (Snapshot.PartialBooks.Count > 0)
+            tags.Add("partial-book");
+        return string.Join(",", tags);
+    }
+}
 
 /// <summary>
 /// Inputs made from a seed alone. Nothing here asks the engine for anything: prices and book
@@ -32,6 +53,7 @@ internal static class Worlds
     private const ulong ReserveBase = 1_000_000;
     private const ulong ReserveIncrement = 200_000;
     private const string CredentialType = "4B5943";
+    private const string SecondCredentialType = "414D4C";
     private static readonly string Domain = new string('A', 64);
 
     internal static readonly string[] RuleSets = { "none", "newest", "mainnet", "off" };
@@ -212,7 +234,8 @@ internal static class Worlds
 
         /// <summary>The objects the account owns, as far as the world is made.</summary>
         internal uint Owned(string address) =>
-            (uint)(_lines.Count(l => l.Holder == address) + Offers.Count(o => o.Owner == address) + Holdings.Count(h => h.Account == address)) +
+            (uint)(_lines.Count(l => l.Holder == address) + Offers.Count(o => o.Owner == address) + Holdings.Count(h => h.Account == address) +
+                Credentials.Count(c => (c.Accepted ? c.Subject : c.Issuer) == address)) +
             Of(address).ExtraOwners;
 
         /// <summary>The holder's line in the asset, made on first use.</summary>
@@ -332,12 +355,12 @@ internal static class Worlds
                 DepositPreauthorizedCredentials = a.PreauthorizedCredentials,
             }).ToList();
 
-            // A book said to be read only in part: a result that walks past its last offer says so.
+            // Books said to be read only in part: a result that walks past what was read says so.
             List<DexBook> partial = new List<DexBook>();
-            if (mayBePartial && Offers.Count > 0 && Chance(10))
+            foreach (Offering first in Offers.GroupBy(o => (o.PaysAsset, o.GetsAsset, o.DomainId)).Select(book => book.First()).ToList())
             {
-                Offering deepest = Offers[0];
-                partial.Add(new DexBook { TakerPays = deepest.PaysAsset.Currency, TakerGets = deepest.GetsAsset.Currency, DomainId = deepest.DomainId });
+                if (mayBePartial && Chance(9))
+                    partial.Add(new DexBook { TakerPays = first.PaysAsset.Currency, TakerGets = first.GetsAsset.Currency, DomainId = first.DomainId });
             }
 
             return new DexSnapshot
@@ -577,6 +600,8 @@ internal static class Worlds
             taker.ExtraOwners++;
         }
 
+        OfferFeePayer(world, offer, 8);
+
         if (world.Chance(3))
         {
             if (!sells.IsXrp && !sells.IsMpt)
@@ -607,6 +632,25 @@ internal static class Worlds
             Line line = world.Trust(Taker, buys);
             line.DeepFrozen = line.Frozen = true;
         }
+    }
+
+    /// <summary>A delegate or a fee sponsor, who pays the offer's fee.</summary>
+    private static void OfferFeePayer(Builder world, OfferCreate offer, int percent)
+    {
+        if (!world.Chance(percent))
+            return;
+
+        if (world.Chance(50))
+        {
+            offer.Delegate = Sponsor;
+        }
+        else
+        {
+            offer.Sponsor = Sponsor;
+            offer.SponsorFlags = SponsorCoverage.spfSponsorFee;
+        }
+
+        world.Of(Sponsor).Balance = world.Chance(10) ? ReserveBase + 5 : 50_000_000;
     }
 
     private static (Asset, Asset) Pair(Builder world, bool tokensOnly = false)
@@ -1159,7 +1203,11 @@ internal static class Worlds
         {
             DomainId = Domain,
             Owner = Address("gw1"),
-            AcceptedCredentials = new[] { new DexCredentialType { Issuer = CredentialIssuer, CredentialType = CredentialType } },
+            AcceptedCredentials = new[]
+            {
+                new DexCredentialType { Issuer = CredentialIssuer, CredentialType = CredentialType },
+                new DexCredentialType { Issuer = CredentialIssuer, CredentialType = SecondCredentialType },
+            },
         });
         Market market = Book(world, sells, buys, world.Random.Next(1, 20), Domain);
         foreach (Offering offer in market.Book.Where(_ => world.Chance(20)))
@@ -1185,6 +1233,27 @@ internal static class Worlds
                 Accepted = !world.Chance(3),
                 Expiration = world.Chance(isTaker ? 8 : 3) ? CloseTime - 10 : null,
             });
+
+            // A second one that has expired, still counted in the reserve until a transaction removes it.
+            if (world.Chance(isTaker ? 45 : member == Dest ? 30 : 5))
+            {
+                world.Credentials.Add(new DexCredential
+                {
+                    Subject = member,
+                    Issuer = CredentialIssuer,
+                    CredentialType = SecondCredentialType,
+                    Accepted = !world.Chance(8),
+                    Expiration = CloseTime - 10,
+                });
+            }
+        }
+
+        if (sells.IsXrp && world.Chance(50))
+        {
+            // Within three reserve steps of what it owns.
+            long balance = (long)(ReserveBase + ReserveIncrement * world.Owned(Taker)) +
+                world.Random.Next(-(int)ReserveIncrement, 3 * (int)ReserveIncrement);
+            world.Of(Taker).Balance = (ulong)Math.Max(0, balance);
         }
 
         decimal want = Wanted(world, market);
@@ -1212,6 +1281,14 @@ internal static class Worlds
             }
 
             payment.CredentialIDs = new List<string> { Hashes.HashCredential(Taker, CredentialIssuer, CredentialType) };
+        }
+
+        if (world.Chance(25))
+        {
+            // Presented whether the destination asks for them or not; an expired one refuses the payment.
+            payment.CredentialIDs = new List<string> { Hashes.HashCredential(Taker, CredentialIssuer, SecondCredentialType) };
+            if (world.Chance(30))
+                payment.CredentialIDs.Add(Hashes.HashCredential(Taker, CredentialIssuer, CredentialType));
         }
 
         Payment again = PayTx(world, Taker, Dest, buys.Of(want), sendMax, PaymentFlags.tfPartialPayment, 101);
@@ -1262,6 +1339,7 @@ internal static class Worlds
                     (offer.Sequence, offer.TicketSequence) = (0, 50);
                 if (world.Chance(30))
                     offer.TakerGets = Xrp.Of(Math.Max(0.000001m, Math.Round(want * token.Value * 0.5m, 6))).ToCurrency();
+                OfferFeePayer(world, offer, 12);
                 first = offer;
                 break;
             }
@@ -1363,6 +1441,9 @@ internal static class Worlds
                 Add("expiration", offer.Expiration?.Ticks);
                 Add("flags", (uint?)offer.Flags);
                 Add("domain", offer.DomainID);
+                Add("sponsor", offer.Sponsor);
+                Add("delegate", offer.Delegate);
+                Add("sponsorflags", (uint?)offer.SponsorFlags);
                 break;
             case Payment payment:
                 Add("account", payment.Account);

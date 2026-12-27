@@ -106,8 +106,15 @@ internal static class Program
         }
     }
 
-    private static string Line(string id, string input, List<string> fields) =>
-        id + "\t" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))) + "\t" + string.Join(Separator, fields);
+    private static string Line(string id, string input, List<string> fields, string tags = "") =>
+        id + "\t" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))) + "\t" + string.Join(Separator, fields) + "\t" + tags;
+
+    /// <summary>
+    /// Whether a field says only how much of the ledger the result rests on, not what happens:
+    /// <c>NeedsDeeperBooks</c>, and the books a snapshot holds in part.
+    /// </summary>
+    private static bool IsFlag(string path) =>
+        path.EndsWith(".NeedsDeeperBooks", StringComparison.Ordinal) || path.Contains(".PartialBooks", StringComparison.Ordinal);
 
     private static LedgerRules Rules(string name) => name switch
     {
@@ -155,7 +162,7 @@ internal static class Program
         if (!ReferenceEquals(next, world.Snapshot) && Alone(next, world.Second, rules) != Alone(world.Snapshot, world.Second, rules))
             fields.Insert(before, "2.#differs=true");
 
-        return Line(world.Id, input, fields);
+        return Line(world.Id, input, fields, world.Tags());
     }
 
     private static DexSnapshot Transaction(string name, DexSnapshot snapshot, object transaction, LedgerRules rules, List<string> fields)
@@ -194,7 +201,7 @@ internal static class Program
         {
             List<string> fields = new List<string>();
             ResultText.Write("2", Evaluate(snapshot, transaction, rules), null, fields);
-            return string.Join(Separator, fields);
+            return string.Join(Separator, fields.Where(f => !IsFlag(f[..f.IndexOf('=', StringComparison.Ordinal)])));
         }
         catch (Exception error)
         {
@@ -450,12 +457,12 @@ internal static class Program
 
     // ---- counts ----
 
-    private static IEnumerable<(string Id, string Hash, string Fields)> Read(string path)
+    private static IEnumerable<(string Id, string Hash, string Fields, string Tags)> Read(string path)
     {
         foreach (string line in File.ReadLines(path))
         {
             string[] parts = line.Split('\t');
-            yield return (parts[0], parts[1], parts[2]);
+            yield return (parts[0], parts[1], parts[2], parts[3]);
         }
     }
 
@@ -486,8 +493,9 @@ internal static class Program
         SortedDictionary<string, int> reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
         SortedDictionary<string, int> other = new SortedDictionary<string, int>(StringComparer.Ordinal);
         static void Add(SortedDictionary<string, int> counts, string key) => counts[key] = counts.GetValueOrDefault(key) + 1;
-        int several = 0, differs = 0;
-        foreach ((string id, _, string text) in Read(results))
+        SortedDictionary<string, int> features = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        int several = 0, differs = 0, deeper = 0;
+        foreach ((string id, _, string text, string tags) in Read(results))
         {
             string kind = id[..id.IndexOf('-', StringComparison.Ordinal)];
             Add(classes, kind);
@@ -507,6 +515,10 @@ internal static class Program
                 Add(reasons, reason);
             }
 
+            foreach (string tag in tags.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                Add(features, tag);
+            if (fields.ContainsKey("1.NeedsDeeperBooks") || fields.ContainsKey("2.NeedsDeeperBooks"))
+                deeper++;
             if (fields.TryGetValue("1.#taken", out string taken) && int.Parse(taken, CultureInfo.InvariantCulture) >= 2)
                 several++;
             if (fields.ContainsKey("2.#differs"))
@@ -524,7 +536,9 @@ internal static class Program
         Print("Cases by the code of the first transaction", first);
         Print("Cases by the code of the second transaction", second);
         Print("Cases by removal reason", reasons);
+        Print("Cases by what their inputs have", features);
         Print("Other", other);
+        Console.WriteLine($"NeedsDeeperBooks in one of the two results: {deeper}");
         Console.WriteLine($"Two or more offers taken by the first transaction: {several}");
         Console.WriteLine($"Second transaction differs from itself on the first snapshot: {differs}");
 
@@ -541,6 +555,14 @@ internal static class Program
                 missed.Add($"{reason}: {reasons.GetValueOrDefault(reason)} of 50");
         }
 
+        foreach (string tag in new[] { "ticket", "cancel", "offer-fee-payer", "payment-fee-payer", "expired-credential", "partial-book" })
+        {
+            if (features.GetValueOrDefault(tag) < 50)
+                missed.Add($"cases with {tag}: {features.GetValueOrDefault(tag)} of 50");
+        }
+
+        if (deeper < 50)
+            missed.Add($"NeedsDeeperBooks: {deeper} of 50");
         if (several < 4000)
             missed.Add($"two or more offers in one crossing: {several} of 4000");
         if (differs < 2000)
@@ -553,7 +575,7 @@ internal static class Program
 
     // ---- compare ----
 
-    private sealed record Expected(string Reason, SortedDictionary<string, string[]> Fields);
+    private sealed record Expected(string Reason, SortedDictionary<string, string[]> Fields, SortedDictionary<string, string[]> Flags);
 
     private static SortedDictionary<string, string[]> Differences(string before, string after)
     {
@@ -569,6 +591,23 @@ internal static class Program
         return differences;
     }
 
+    private static SortedDictionary<string, string[]> Part(SortedDictionary<string, string[]> differences, bool flags) =>
+        new SortedDictionary<string, string[]>(differences.Where(d => IsFlag(d.Key) == flags).ToDictionary(d => d.Key, d => d.Value), StringComparer.Ordinal);
+
+    /// <summary>What an entry of the list and the difference found do not say alike.</summary>
+    private static void Match(SortedDictionary<string, string[]> found, SortedDictionary<string, string[]> listed, List<string> wrong)
+    {
+        foreach (string path in found.Keys.Union(listed.Keys))
+        {
+            if (!listed.TryGetValue(path, out string[] listedValues))
+                wrong.Add($"      {path}: not in the entry, {Show(found[path])}");
+            else if (!found.TryGetValue(path, out string[] values))
+                wrong.Add($"      {path}: in the entry, but does not differ");
+            else if (!values.SequenceEqual(listedValues))
+                wrong.Add($"      {path}: {Show(values)}, the entry has {Show(listedValues)}");
+        }
+    }
+
     private static string Show(string[] values) => (values[0] ?? "absent") + " -> " + (values[1] ?? "absent");
 
     private static int Compare(string reference, string current, string list, string actual)
@@ -580,20 +619,25 @@ internal static class Program
             using JsonDocument entry = JsonDocument.Parse(line);
             string id = entry.RootElement.GetProperty("id").GetString();
             string reason = entry.RootElement.GetProperty("reason").GetString();
-            SortedDictionary<string, string[]> fields = new SortedDictionary<string, string[]>(StringComparer.Ordinal);
-            foreach (JsonProperty field in entry.RootElement.GetProperty("fields").EnumerateObject())
-                fields.Add(field.Name, field.Value.EnumerateArray().Select(v => v.GetString()).ToArray());
+            SortedDictionary<string, string[]> Listed(string name)
+            {
+                SortedDictionary<string, string[]> listed = new SortedDictionary<string, string[]>(StringComparer.Ordinal);
+                foreach (JsonProperty field in entry.RootElement.GetProperty(name).EnumerateObject())
+                    listed.Add(field.Name, field.Value.EnumerateArray().Select(v => v.GetString()).ToArray());
+                return listed;
+            }
+
             if (string.IsNullOrWhiteSpace(reason) || reason == "TODO")
                 errors.Add($"{id}: the entry in the list has no reason");
-            if (!expected.TryAdd(id, new Expected(reason, fields)))
+            if (!expected.TryAdd(id, new Expected(reason, Listed("fields"), Listed("flags"))))
                 errors.Add($"{id}: in the list twice");
         }
 
         using StreamWriter writer = actual == null ? null : new StreamWriter(actual) { NewLine = "\n" };
-        int cases = 0, differing = 0;
+        int cases = 0, differing = 0, flagOnly = 0;
         HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
-        using IEnumerator<(string Id, string Hash, string Fields)> left = Read(reference).GetEnumerator();
-        using IEnumerator<(string Id, string Hash, string Fields)> right = Read(current).GetEnumerator();
+        using IEnumerator<(string Id, string Hash, string Fields, string Tags)> left = Read(reference).GetEnumerator();
+        using IEnumerator<(string Id, string Hash, string Fields, string Tags)> right = Read(current).GetEnumerator();
         while (true)
         {
             bool more = left.MoveNext();
@@ -625,30 +669,28 @@ internal static class Program
 
             differing++;
             SortedDictionary<string, string[]> found = Differences(left.Current.Fields, right.Current.Fields);
-            writer?.WriteLine(JsonSerializer.Serialize(new { id, reason = entry?.Reason ?? "TODO", fields = found }));
+            SortedDictionary<string, string[]> flags = Part(found, true);
+            found = Part(found, false);
+            if (found.Count == 0)
+                flagOnly++;
+            writer?.WriteLine(JsonSerializer.Serialize(new { id, reason = entry?.Reason ?? "TODO", tags = right.Current.Tags, fields = found, flags }));
             if (!listed)
             {
-                errors.Add($"{id}: differs and is not in the list, {found.Count} fields\n" +
-                    string.Join("\n", found.Take(5).Select(f => $"      {f.Key}: {Show(f.Value)}")));
+                errors.Add($"{id}: differs and is not in the list, {found.Count} fields, {flags.Count} flags, inputs with {right.Current.Tags}\n" +
+                    string.Join("\n", found.Concat(flags).Take(5).Select(f => $"      {f.Key}: {Show(f.Value)}")));
                 continue;
             }
 
             List<string> wrong = new List<string>();
-            foreach (string path in found.Keys.Union(entry.Fields.Keys))
-            {
-                if (!entry.Fields.TryGetValue(path, out string[] listedValues))
-                    wrong.Add($"      {path}: not in the entry, {Show(found[path])}");
-                else if (!found.TryGetValue(path, out string[] values))
-                    wrong.Add($"      {path}: in the entry, but does not differ");
-                else if (!values.SequenceEqual(listedValues))
-                    wrong.Add($"      {path}: {Show(values)}, the entry has {Show(listedValues)}");
-            }
+            Match(found, entry.Fields, wrong);
+            Match(flags, entry.Flags, wrong);
 
             if (wrong.Count != 0)
                 errors.Add($"{id}: in the list, but differs otherwise, {wrong.Count} fields\n" + string.Join("\n", wrong.Take(5)));
         }
 
         errors.AddRange(expected.Keys.Where(id => !seen.Contains(id)).Select(id => $"{id}: in the list, but there is no such case"));
+        Console.WriteLine($"Of the cases that differ, {differing - flagOnly} differ in what happens and {flagOnly} only in NeedsDeeperBooks and partly read books");
         Console.WriteLine($"{cases} cases, {differing} differ, {expected.Count} in the list of expected differences, {errors.Count} errors");
         foreach (string error in errors.Take(25))
             Console.WriteLine("ERROR " + error);
