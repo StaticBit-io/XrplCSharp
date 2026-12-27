@@ -168,3 +168,9 @@ src/xrpld/ledger/PaymentSandbox.h
 src/xrpld/ledger/detail/ApplyStateTable.h
 include/xrpl/protocol/IOUAmount.h
 include/xrpl/protocol/Rules.h
+
+# Where Xahau/Engine/AmendmentClasses.cs and EngineRules.cs name the places of the amendments.
+src/libxrpl/protocol/AMMCore.cpp
+src/libxrpl/protocol/STLedgerEntry.cpp
+src/xrpld/app/ledger/Ledger.cpp
+src/xrpld/app/tx/detail/InvariantCheck.cpp

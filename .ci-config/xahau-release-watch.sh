@@ -12,7 +12,7 @@
 # newer (the new one is ahead) to $GITHUB_OUTPUT, or to stdout without it.
 #
 # bump rewrites Dockerfile.xahaud, the files of Xahau/Protocol that `update` writes (definitions,
-# source.json, the table of transaction fields and the sources it is made from) and
+# source.json, the tables, the list of amendments and the sources they are made from) and
 # xahau-genesis.json, which have to move together: TestUStandImage compares the first with
 # source.json. The order follows from `update` refusing a node of another release: the new
 # binary first runs from the current genesis file, `update` reads its protocol, the genesis
@@ -152,6 +152,41 @@ for entry in tree["tree"]:
         print(entry["path"], entry["sha"])' "$1" <<< "$answer" | tr -d '\r'
 }
 
+# The amendments of which the new list says something else than the committed one of the old release.
+amendment_changes() {
+  local list=Xahau/Protocol/amendments.json committed
+  committed=$(git show "HEAD:$SOURCE" 2>/dev/null | python3 -c 'import json, sys; print(json.load(sys.stdin)["release"])' 2>/dev/null | tr -d '\r') || committed=""
+  if [ "$committed" != "$1" ] || ! git cat-file -e "HEAD:$list" 2>/dev/null; then
+    printf 'The committed `%s` is not that of %s, so compare the two lists by hand.\n\n' "$list" "$1"
+    return
+  fi
+  python3 -c '
+import json, sys
+def read(text):
+    return {a["name"]: a for a in json.loads(text)["amendments"]}
+old = read(sys.stdin.buffer.read().decode("utf-8"))
+new = read(open(sys.argv[1], encoding="utf-8").read())
+lines = []
+for name in sorted(old.keys() | new.keys()):
+    before, after = old.get(name), new.get(name)
+    if before is None:
+        lines.append(f"- `{name}`: new")
+    elif after is None:
+        lines.append(f"- `{name}`: gone")
+    else:
+        parts = [f"{key} {before[key]} -> {after[key]}".lower() for key in ("supported", "retired") if before[key] != after[key]]
+        added = sorted(set(after["askedIn"]) - set(before["askedIn"]))
+        dropped = sorted(set(before["askedIn"]) - set(after["askedIn"]))
+        parts += [f"now asked in `{path}`" for path in added] + [f"no longer asked in `{path}`" for path in dropped]
+        if parts:
+            lines.append(f"- `{name}`: " + "; ".join(parts))
+if lines:
+    print("Read the classes of these again:\n\n" + "\n".join(lines) + "\n")
+else:
+    print("No amendment is new or gone, or has another state or other places that ask for it.\n")
+' "$list" < <(git show "HEAD:$list")
+}
+
 changes() {
   require_release "$1"
   require_release "$2"
@@ -180,6 +215,9 @@ changes() {
     before[$0] != after[$0] { print "changed", $0 }
   ' <(echo "$old_tree") <(echo "$new_tree") <(echo "$watched"))
 
+  printf '## Amendments\n\n'
+  printf '`Xahau/Protocol/amendments.json` is rewritten with the release. `TestUAmendmentClasses` is red until every new amendment has a class in `Xahau/Engine/AmendmentClasses.cs`, and `Tests/Xahau.Engine.Tests/ReviewedAskedIn.txt` holds the places that were read.\n\n'
+  amendment_changes "$1"
   printf '## Sources of the rules\n\n'
   printf 'All changes between the two releases: https://github.com/%s/compare/%s...%s\n\n' "$UPSTREAM" "$old" "$new"
   if [ -n "$differ" ]; then
