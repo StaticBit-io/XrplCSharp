@@ -310,5 +310,36 @@ public class TestUPartialBookBoundary
 
         Assert.AreEqual(loaded, Buy(after, "1", 2_000_000).NeedsDeeperBooks);
     }
-}
 
+    // ---- a book the loader never read ----
+
+    /// <summary>The market as a loader read it for one direction: the book that asks XRP, whole.</summary>
+    private static DexSnapshot Loaded()
+    {
+        DexSnapshot market = Market();
+        return new DexSnapshot
+        {
+            ParentCloseTime = market.ParentCloseTime,
+            ReserveBase = market.ReserveBase,
+            ReserveIncrement = market.ReserveIncrement,
+            Accounts = market.Accounts,
+            TrustLines = market.TrustLines,
+            Offers = market.Offers,
+            ReadBooks = new[] { new DexBook { TakerPays = Xrp, TakerGets = Usd } },
+        };
+    }
+
+    [TestMethod]
+    public void SellingBackIntoABookTheLoaderNeverReadAsksForDeeperBooks()
+    {
+        OfferCrossingResult bought = OfferCreateCrossing.Cross(Loaded(), Create(Alice, Dollars("1"), Drops(1_000_000)));
+        OfferCreate sell = Create(Alice, Drops(1_000_000), Dollars("1"));
+        sell.Sequence = 11;
+
+        OfferCrossingResult sold = OfferCreateCrossing.Cross(bought.SnapshotAfter, sell);
+
+        Assert.IsFalse(bought.NeedsDeeperBooks);
+        Assert.AreEqual("tesSUCCESS", sold.EngineResult);
+        Assert.IsTrue(sold.NeedsDeeperBooks);
+    }
+}

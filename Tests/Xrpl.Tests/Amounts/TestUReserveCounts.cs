@@ -265,4 +265,44 @@ public class TestUReserveCounts
         Assert.AreEqual(Increment / 2 + Fee, Held(result.Paid));
         Assert.AreEqual((ulong)(1_000_000_000 - Fee), result.SnapshotAfter.Accounts.Single(a => a.Address == Bob).Balance);
     }
+
+    // ---- expired credentials a payment presents ----
+
+    private const string Other = "03";
+
+    private static Payment Presenting(string type, string domain = null) =>
+        new Payment
+        {
+            Account = Alice,
+            Destination = Bob,
+            Amount = Drops(Increment / 2).ToCurrency(),
+            Fee = new Currency { Value = "10" },
+            CredentialIDs = new List<string> { Hashes.HashCredential(Alice, Carol, type) },
+            DomainID = domain,
+        };
+
+    [TestMethod]
+    public void TecExpiredDeletesTheCredentialAPaymentPresents()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(3), 2), null, null, Credential(Alice, Other, Now - 1));
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, Presenting(Other));
+
+        Assert.AreEqual("tecEXPIRED", result.EngineResult);
+        Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter));
+        Assert.AreEqual(0, result.SnapshotAfter.Credentials.Count);
+    }
+
+    [TestMethod]
+    public void TecExpiredDeletesTheDomainsCredentialsAndThePresentedOne()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(4), 4), null, DomainId,
+            Credential(Alice, Old, Now - 1), Credential(Alice, Valid), Credential(Alice, Other, Now - 1), Credential(Bob, Valid));
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, Presenting(Other, DomainId));
+
+        Assert.AreEqual("tecEXPIRED", result.EngineResult);
+        Assert.AreEqual(2u, OwnerCount(result.SnapshotAfter));
+        Assert.AreEqual(2, result.SnapshotAfter.Credentials.Count);
+    }
 }
