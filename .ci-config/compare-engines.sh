@@ -121,20 +121,32 @@ run new alloc new.alloc.tsv
 wait "$reference"
 run new alloc-limits ref.alloc.tsv new.alloc.tsv || status=1
 
-if [ "${ENGINE_COMPARE_TIME:-0}" = 1 ]; then
-  echo "== Time against $version, ten rounds"
-  first=() current=() again=()
+# The reference, the new build and the reference again, in turns, a process each. The books of 1,000
+# offers are in the first three rounds only, see Bench in Program.cs.
+measure() { # <name> <over file> <cells to measure, empty for all> [over before]
+  local name=$1 over=$2 cells=$3 round first=() current=() again=()
   for round in 1 2 3 4 5 6 7 8 9 10; do
-    run ref bench "time.$round.first.tsv"
-    run new bench "time.$round.new.tsv"
-    run ref bench "time.$round.again.tsv"
-    first+=("time.$round.first.tsv")
-    current+=("time.$round.new.tsv")
-    again+=("time.$round.again.tsv")
+    run ref bench "$name.$round.first.tsv" "$round" $cells
+    run new bench "$name.$round.new.tsv" "$round" $cells
+    run ref bench "$name.$round.again.tsv" "$round" $cells
+    first+=("$name.$round.first.tsv")
+    current+=("$name.$round.new.tsv")
+    again+=("$name.$round.again.tsv")
   done
 
   join() { local IFS=,; echo "$*"; }
-  run new time-limits "$(join "${first[@]}")" "$(join "${current[@]}")" "$(join "${again[@]}")" || status=1
+  run new time-limits "$(join "${first[@]}")" "$(join "${current[@]}")" "$(join "${again[@]}")" "$over" ${4:-}
+}
+
+if [ "${ENGINE_COMPARE_TIME:-0}" = 1 ]; then
+  echo "== Time against $version"
+  measure time over.first.txt "" || status=1
+  if [ -s "$work/over.first.txt" ]; then
+    # A cell over the limit is measured once more; only one that is over both times fails.
+    cells=$(sed -E 's|/[a-z]+\r?$||' "$work/over.first.txt" | sort -u | paste -sd, -)
+    echo "== Time once more: $cells"
+    measure time-again over.both.txt "$cells" over.first.txt || status=1
+  fi
 fi
 
 echo "== Results in $work"

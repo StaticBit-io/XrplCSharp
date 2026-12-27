@@ -24,6 +24,9 @@ internal static partial class Worlds
         ("fields", 50), ("parties", 75), ("chains", 40), ("pools", 100), ("mptx", 50), ("rules", 200),
     };
 
+    /// <summary>Classes added once more: their seeds are drawn after all others.</summary>
+    internal static readonly (string Name, int PerThousand)[] LaterClasses = { ("mptown", 20), ("deep", 10) };
+
     /// <summary>One case of an added class. Its rules are drawn from its own seed.</summary>
     internal static World More(string name, int number, int seed)
     {
@@ -34,7 +37,7 @@ internal static partial class Worlds
         string rules = world.Chance(50) ? RuleSets[random.Next(RuleSets.Length)] : DrawRules(random);
         if (name == "rules")
             rules = DrawRules(random);
-        if (name == "mptx" && world.Chance(70))
+        if (name is "mptx" or "mptown" && world.Chance(70))
             rules = DrawRules(random, "MPTokensV2");
 
         (object first, object second) = name switch
@@ -44,6 +47,8 @@ internal static partial class Worlds
             "chains" => Chains(world),
             "pools" => Pooled(world),
             "mptx" => MptMore(world),
+            "mptown" => MptOwned(world),
+            "deep" => Deep(world),
             _ => Varied(world, rules),
         };
 
@@ -83,9 +88,9 @@ internal static partial class Worlds
     /// Each flag on its own: <c>r:</c> and the flags that are on, for rules built by hand, or <c>f:</c>
     /// and the amendments of a <c>feature</c> answer, for rules built from one.
     /// </summary>
-    internal static string DrawRules(Random random, string on = null)
+    internal static string DrawRules(Random random, string on = null, bool? features = null)
     {
-        if (random.Next(3) != 0)
+        if (features == null && random.Next(3) != 0)
             return "r:" + string.Join(",", RuleFlags.Where(flag => random.Next(2) == 0 || flag == on));
 
         string[] amendments =
@@ -799,6 +804,118 @@ internal static partial class Worlds
         first.Paths = second.Paths = paths;
         first.DomainID = second.DomainID = domainId;
         return (first, second);
+    }
+
+    // ---- mptown: offers of an MPT's own issuer ----
+
+    /// <summary>
+    /// An MPT world in which the issuer has offers that give its MPT: it gives what it may still issue,
+    /// which the maximum sometimes leaves little of.
+    /// </summary>
+    private static (object, object) MptOwned(Builder world)
+    {
+        (object, object) transactions = MptMore(world);
+        List<(Asset Pays, Asset Gets, string Domain)> books = world.Offers
+            .Where(o => o.GetsAsset.IsMpt)
+            .Select(o => (o.PaysAsset, o.GetsAsset, o.DomainId))
+            .Distinct()
+            .ToList();
+        foreach ((Asset pays, Asset gets, string domain) in books)
+        {
+            string issuer = Address(gets == Mpt1 ? "gw1" : "gw2");
+            if (!pays.IsXrp && !pays.IsMpt && pays.Issuer != issuer)
+                world.Trust(issuer, pays).PeerAuthorized = true;
+            for (int i = world.Random.Next(1, 4); i > 0; i--)
+            {
+                decimal amount = world.Random.Next(100, 10_000);
+                decimal price = amount * gets.Value / pays.Value * world.Between(0.9, 1.02);
+                world.Offer(issuer, pays, gets, pays.Of(Math.Max(1, price)), gets.Of(amount), domain);
+            }
+
+            int at = world.Issuances.FindIndex(i => i.MptIssuanceId == gets.Currency.MptIssuanceId);
+            if (at >= 0 && world.Chance(45))
+            {
+                DexMptIssuance old = world.Issuances[at];
+                world.Issuances[at] = new DexMptIssuance
+                {
+                    MptIssuanceId = old.MptIssuanceId,
+                    Issuer = old.Issuer,
+                    OutstandingAmount = old.OutstandingAmount,
+                    MaximumAmount = old.OutstandingAmount + (ulong)world.Random.Next(0, 15_000),
+                    TransferFee = old.TransferFee,
+                    CanTrade = old.CanTrade,
+                    CanTransfer = old.CanTransfer,
+                    Locked = old.Locked,
+                    RequireAuth = old.RequireAuth,
+                    DomainId = old.DomainId,
+                };
+            }
+        }
+
+        return transactions;
+    }
+
+    // ---- deep: one pool beside a long book ----
+
+    /// <summary>
+    /// A pool beside a book of many prices, taken far: on one strand the pool fills up to each price in
+    /// turn, until the limit of pool offers a transaction may take.
+    /// </summary>
+    private static (object, object) Deep(Builder world)
+    {
+        (Asset sells, Asset buys) = Pair(world);
+        world.Of(Taker);
+        world.Of(Dest);
+        Issuers(world, sells, buys);
+        foreach (Asset asset in new[] { sells, buys }.Where(a => !a.IsXrp))
+            world.Of(asset.Issuer).DefaultRipple = true;
+
+        AddPool(world, sells, buys, world.Between(20_000, 200_000, 2));
+        decimal ratio = buys.Value / sells.Value;
+        decimal step = world.Between(0.0005, 0.003);
+        decimal total = 0;
+        int count = world.Random.Next(32, 70);
+        for (int i = 0; i < count; i++)
+        {
+            string owner = Address("owner" + (i % 8).ToString(CultureInfo.InvariantCulture));
+            decimal amount = world.Between(1, 10);
+            Endow(world, owner, sells, buys, 1_000_000);
+            world.Offer(owner, sells, buys, sells.Of(amount * ratio * (1 + step * i)), buys.Of(amount));
+            total += amount;
+        }
+
+        FundTaker(world, Taker, sells, buys, 100_000_000);
+        if (!buys.IsXrp)
+            world.Trust(Dest, buys).PeerAuthorized = true;
+        decimal want = Math.Round(total * world.Between(5, 50, 2), 6);
+        decimal pay = Math.Round(want * ratio * world.Between(1, 1.5), 6);
+        if (world.Chance(30))
+        {
+            OfferCreate offer = OfferTx(Taker, buys, sells, want, pay, 100, world.Chance(50) ? OfferCreateFlags.tfSell : 0);
+            return (offer, Bid(world, Taker, buys, sells, want, 101, 0));
+        }
+
+        Payment first = PayTx(world, Taker, Dest, buys.Of(want), sells.Of(pay), PaymentFlags.tfPartialPayment, 100);
+        return (first, PayTx(world, Taker, Dest, buys.Of(want), sells.Of(pay), PaymentFlags.tfPartialPayment, 101));
+    }
+
+    /// <summary>
+    /// A payment of an added class for a path search outside a transaction, under rules drawn for it:
+    /// at least every other one built from a <c>feature</c> answer.
+    /// </summary>
+    internal static World ToSearch(int number, int seed)
+    {
+        string name = (number % 4) switch { 0 => "rules", 1 => "mptx", _ => "pools" };
+        Random random = new Random(seed);
+        World world;
+        do
+        {
+            world = More(name, number, random.Next());
+        }
+        while (world.First is not Payment);
+
+        string on = name == "mptx" ? "MPTokensV2" : null;
+        return world with { Rules = DrawRules(random, on, features: number % 2 == 0 ? true : null) };
     }
 
     // ---- rules: the first classes under flags drawn one by one ----

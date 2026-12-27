@@ -341,8 +341,8 @@ jobs:
     # be a commit that no pull request run has compared.
     if: github.event_name != 'push' || github.ref == 'refs/heads/feat/xahau-quoting'
     runs-on: ubuntu-latest
-    # Twelve minutes without time; ten rounds of it need more.
-    timeout-minutes: 90
+    # Twelve minutes without time, about thirty with it.
+    timeout-minutes: 60
 
     steps:
     # With the history: the files the change touches decide whether time is measured.
@@ -372,7 +372,7 @@ jobs:
           time=1
         elif [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
           changed=$(git diff --name-only "$BASE"...HEAD -- Xrpl/Amounts Xrpl/Sugar/LedgerRules.cs Xrpl/Sugar/AmmFormulas.cs \
-            Xrpl/Sugar/AssetRounding.cs Base/Xrpl.BinaryCodec/Numbers Xrpl/Xrpl.csproj Xrpl/Xrpl.Engine.Shared.props \
+            Xrpl/Sugar/AssetRounding.cs Base/Xrpl.BinaryCodec/Numbers Xrpl/Xrpl.csproj Xrpl/Xrpl.Engine.Shared.props Xrpl.Engine.Shared.props \
             Tools/EngineCompare)
           if [ -n "$changed" ]; then
             printf 'Files of the engine that change:\n%s\n' "$changed"

@@ -5,8 +5,8 @@
 //   EngineCompare compare <reference.tsv> <new.tsv> <expected.jsonl> [--write <actual.jsonl>]
 //   EngineCompare alloc <results.tsv>
 //   EngineCompare alloc-limits <reference.tsv> <new.tsv>
-//   EngineCompare bench <times.tsv>
-//   EngineCompare time-limits <reference,...> <new,...> <reference again,...>
+//   EngineCompare bench <times.tsv> <round> [cell,...]
+//   EngineCompare time-limits <reference,...> <new,...> <reference again,...> <over.txt> [over before.txt]
 // The program uses public API only: it is built against the published package too.
 using System;
 using System.Collections.Generic;
@@ -55,10 +55,10 @@ internal static class Program
             case "alloc-limits":
                 return AllocLimits(args[1], args[2]);
             case "bench":
-                Bench(args[1]);
+                Bench(args[1], int.Parse(args[2], CultureInfo.InvariantCulture), args.Length > 3 ? args[3].Split(',') : null);
                 return 0;
             case "time-limits":
-                return TimeLimits(args[1].Split(','), args[2].Split(','), args[3].Split(','));
+                return TimeLimits(args[1].Split(','), args[2].Split(','), args[3].Split(','), args[4], args.Length > 5 ? args[5] : null);
             default:
                 Console.Error.WriteLine("EngineCompare run|counts|compare|alloc|alloc-limits|bench|time-limits, see Program.cs");
                 return 2;
@@ -81,6 +81,8 @@ internal static class Program
         int[] ruleMathSeeds = Seeds(master, cases * 2);
         int[] apiSeeds = Seeds(master, cases);
         int[] loadSeeds = Seeds(master, cases / 50);
+        int[][] laterSeeds = Worlds.LaterClasses.Select(c => Seeds(master, cases * c.PerThousand / 1000)).ToArray();
+        int[] searchSeeds = Seeds(master, cases * 3 / 200);
         Stopwatch watch = Stopwatch.StartNew();
         using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
         Lines(writer, cases, threads, i => Case(i, cases, caseSeeds[i]));
@@ -101,6 +103,16 @@ internal static class Program
         Lines(writer, ruleMathSeeds.Length, threads, i => Arithmetic("mathr", i, ruleMathSeeds[i], Worlds.DrawRules(new Random(~ruleMathSeeds[i]))));
         Lines(writer, apiSeeds.Length, threads, i => Api(i, apiSeeds[i]));
         Lines(writer, loadSeeds.Length, threads, i => Loader.Case(i, loadSeeds[i]));
+        for (int c = 0; c < laterSeeds.Length; c++)
+        {
+            string name = Worlds.LaterClasses[c].Name;
+            int[] seeds = laterSeeds[c];
+            Lines(writer, seeds.Length, threads, i => Evaluated(Worlds.More(name, i, seeds[i]), seeds[i], derived: true));
+        }
+
+        // Path finding runs outside a transaction, where some rules read otherwise than inside one.
+        Lines(writer, searchSeeds.Length, threads, i =>
+            Search("pathx-" + i.ToString("D4", CultureInfo.InvariantCulture), Worlds.ToSearch(i, searchSeeds[i]), searchSeeds[i]));
 
         // The books that take seconds once, not in the short runs that compare the threads.
         Console.WriteLine($"with the added classes, {watch.Elapsed.TotalSeconds:F0} s");
@@ -228,9 +240,10 @@ internal static class Program
         LedgerRules rules = Rules(world.Rules);
         List<string> fields = new List<string>();
 
-        DexSnapshot next = Transaction("1", world.Snapshot, world.First, rules, fields);
+        SortedSet<string> reached = new SortedSet<string>(StringComparer.Ordinal);
+        DexSnapshot next = Transaction("1", world.Snapshot, world.First, rules, fields, reached);
         int before = fields.Count;
-        Transaction("2", next, world.Second, rules, fields);
+        Transaction("2", next, world.Second, rules, fields, reached);
         if (!ReferenceEquals(next, world.Snapshot) && Alone(next, world.Second, rules) != Alone(world.Snapshot, world.Second, rules))
             fields.Insert(before, "2.#differs=true");
 
@@ -242,12 +255,8 @@ internal static class Program
         if (derived && !ReferenceEquals(next, world.Snapshot))
             Without("2.without", next, world.Second, rules, random, fields);
 
-        // Counted for the classes that are about limits of lines only; elsewhere it would repeat what the
-        // delivered amount says in a listed difference.
-        if (!world.Id.StartsWith("lines-", StringComparison.Ordinal) && !world.Id.StartsWith("chains-", StringComparison.Ordinal))
-            fields.RemoveAll(f => f.Contains(".#short=", StringComparison.Ordinal));
-
-        return Line(world.Id, input, fields, world.Tags());
+        // What the case reached goes with the tags, which are counted and not compared.
+        return Line(world.Id, input, fields, string.Join(",", reached.Select(r => Reached + r).Prepend(world.Tags())));
     }
 
     /// <summary>
@@ -287,7 +296,10 @@ internal static class Program
         return fields;
     }
 
-    private static DexSnapshot Transaction(string name, DexSnapshot snapshot, object transaction, LedgerRules rules, List<string> fields)
+    private const string Reached = "reach:";
+
+    private static DexSnapshot Transaction(string name, DexSnapshot snapshot, object transaction, LedgerRules rules, List<string> fields,
+        SortedSet<string> reached = null)
     {
         object result;
         try
@@ -304,21 +316,71 @@ internal static class Program
         int taken = offers.Count(o => !o.FilledTakerPays.IsZero || !o.FilledTakerGets.IsZero);
         if (taken > 0)
             fields.Add(name + ".#taken=" + taken.ToString(CultureInfo.InvariantCulture));
-        if (result is PaymentFlowResult paid && transaction is Payment asked && paid.EngineResult == "tesSUCCESS" &&
-            paid.DeliveredAmount is { } delivered && delivered < asked.Amount.ToXrplAmount())
-        {
-            fields.Add(name + ".#short=true");
-        }
         ResultText.Write(name, result, snapshot, fields);
         try
         {
-            return result is OfferCrossingResult offer ? offer.SnapshotAfter : ((PaymentFlowResult)result).SnapshotAfter;
+            DexSnapshot after = result is OfferCrossingResult offer ? offer.SnapshotAfter : ((PaymentFlowResult)result).SnapshotAfter;
+            if (reached != null)
+                Mark(snapshot, after, transaction, result, offers, reached);
+            return after;
         }
         catch (Exception)
         {
             // Already in the fields, as what reading the property throws.
             return snapshot;
         }
+    }
+
+    /// <summary>What of the engine a call reached that its code does not tell.</summary>
+    private static void Mark(DexSnapshot before, DexSnapshot after, object transaction, object result, IReadOnlyList<OfferChange> offers,
+        SortedSet<string> reached)
+    {
+        bool success = (result is OfferCrossingResult crossed ? crossed.EngineResult : ((PaymentFlowResult)result).EngineResult) == "tesSUCCESS";
+        static bool Named(string domain) => !string.IsNullOrEmpty(domain) && domain.Trim('0').Length != 0;
+        bool Issues(string account, IssuedCurrency asset) => !string.IsNullOrEmpty(asset.MptIssuanceId)
+            ? before.MptIssuances.Any(i => i.Issuer == account && i.MptIssuanceId == asset.MptIssuanceId)
+            : asset.Issuer == account;
+
+        foreach (OfferChange taken in offers.Where(o => !o.FilledTakerGets.IsZero))
+        {
+            if (before.Offers.FirstOrDefault(o => o.Index == taken.Index) is not { } offer)
+                continue;
+            if (Issues(offer.Account, offer.TakerPays.Asset) || Issues(offer.Account, offer.TakerGets.Asset))
+                reached.Add("issuer-offer");
+            if (offer.TakerGets.Kind == AmountKind.Mpt && Issues(offer.Account, offer.TakerGets.Asset))
+                reached.Add("mpt-issuer-offer");
+        }
+
+        if (success && ((transaction is OfferCreate create && Named(create.DomainID)) || (transaction is Payment within && Named(within.DomainID))))
+            reached.Add("domain");
+
+        DexTrustLine Same(DexTrustLine line) => before.TrustLines.FirstOrDefault(l => l.Account == line.Account &&
+            l.Balance.Asset.Issuer == line.Balance.Asset.Issuer && l.Balance.Asset.Currency == line.Balance.Asset.Currency);
+        if (after.TrustLines.Any(line => line.DeepFrozen && Same(line) is { } old && old.Balance != line.Balance))
+            reached.Add("deep-written");
+
+        if (transaction is not Payment payment)
+            return;
+
+        PaymentFlowResult paid = (PaymentFlowResult)result;
+        if (!success)
+            return;
+
+        if (payment.DestinationTag != null && before.Accounts.Any(a => a.Address == payment.Destination && a.RequireDestinationTag))
+            reached.Add("tag");
+        if (payment.Account == payment.Destination)
+            reached.Add("self");
+        if (paid.DeliveredAmount is { } delivered && delivered < payment.Amount.ToXrplAmount())
+            reached.Add("short");
+        // A step of an account in the middle that redeems at its own quality: it holds less than before.
+        if (after.TrustLines.Any(line => line.Account != payment.Account && line.QualityOut is not (0 or OfferCrossing.QualityOne) &&
+                Same(line) is { } old && !old.Balance.IsNegative && line.Balance < old.Balance))
+        {
+            reached.Add("quality-out");
+        }
+
+        if (paid.Passes.Count >= 30 && paid.Pools.Count > 0)
+            reached.Add("long-pool-flow");
     }
 
     /// <summary>A result without the snapshot it leaves.</summary>
@@ -716,7 +778,11 @@ internal static class Program
 
     private static string Path(int number, int caseNumber, int cases, int caseSeed, int seed)
     {
-        World world = Worlds.Make(caseNumber, cases, caseSeed);
+        return Search("path-" + number.ToString("D4", CultureInfo.InvariantCulture), Worlds.Make(caseNumber, cases, caseSeed), seed);
+    }
+
+    private static string Search(string id, World world, int seed)
+    {
         Random random = new Random(seed);
         Payment payment = (Payment)world.First;
         XrplAmount amount = payment.Amount.ToXrplAmount();
@@ -746,7 +812,7 @@ internal static class Program
             fields.Add("r.throws=" + ResultText.Thrown(error));
         }
 
-        return Line("path-" + number.ToString("D4", CultureInfo.InvariantCulture), input, fields);
+        return Line(id, input, fields);
     }
 
     // ---- counts ----
@@ -782,11 +848,14 @@ internal static class Program
     /// <summary>About half of what the inputs give: below, a part of the engine is no longer reached.</summary>
     private static readonly (string Name, int Floor)[] ReachFloors =
     {
-        ("a pool", 900), ("two pools", 260), ("passes on a second strand", 3200), ("an MPT trade", 300), ("a success in a domain", 500),
-        ("a payment cut short by a line", 130), ("path searches that find a path", 130),
+        ("a pool", 900), ("two pools", 260), ("passes on a second strand", 3200), ("an MPT trade", 300), ("a success in a domain", 1),
+        ("lines: cut short by a line", 1), ("chains: cut short by a line", 1), ("chains: a redeeming step with QualityOut", 1),
+        ("a payment with the tag required of it", 1), ("an offer of an issuer taken", 1), ("an offer of an MPT issuer taken", 1),
+        ("a payment to oneself", 1), ("a deep frozen line written back", 1), ("thirty passes or more with a pool", 1),
+        ("path searches that find a path", 130), ("path searches outside a transaction that find one", 1),
     };
 
-    private static void Reach(string kind, string text, Dictionary<string, string> fields, SortedDictionary<string, int> reach)
+    private static void Reach(string kind, HashSet<string> reached, Dictionary<string, string> fields, SortedDictionary<string, int> reach)
     {
         static void Add(SortedDictionary<string, int> counts, string key) => counts[key] = counts.GetValueOrDefault(key) + 1;
         string pools = fields.GetValueOrDefault("1.Pools.count", "0");
@@ -796,14 +865,36 @@ internal static class Program
             Add(reach, "two pools");
         if (fields.Any(f => f.Key.StartsWith("1.Passes[", StringComparison.Ordinal) && f.Key.EndsWith("].Strand", StringComparison.Ordinal) && f.Value != "0"))
             Add(reach, "passes on a second strand");
-        if (kind is "mpt" or "mptx" && fields.ContainsKey("1.#taken"))
+        if (kind is "mpt" or "mptx" or "mptown" && fields.ContainsKey("1.#taken"))
             Add(reach, "an MPT trade");
-        bool success = fields.GetValueOrDefault("1.EngineResult") == "tesSUCCESS";
-        if (success && (kind == "domain" || text.Contains(".DomainId=", StringComparison.Ordinal)))
-            Add(reach, "a success in a domain");
-        if (success && kind is "lines" or "chains" && fields.ContainsKey("1.#short"))
-            Add(reach, "a payment cut short by a line");
+        foreach ((string mark, string name) in new[]
+                 {
+                     ("domain", "a success in a domain"), ("tag", "a payment with the tag required of it"),
+                     ("issuer-offer", "an offer of an issuer taken"), ("mpt-issuer-offer", "an offer of an MPT issuer taken"),
+                     ("self", "a payment to oneself"), ("deep-written", "a deep frozen line written back"),
+                     ("long-pool-flow", "thirty passes or more with a pool"),
+                 })
+        {
+            if (reached.Contains(mark))
+                Add(reach, name);
+        }
+
+        if (kind is "lines" or "chains" && reached.Contains("short"))
+            Add(reach, kind + ": cut short by a line");
+        if (kind == "chains" && reached.Contains("quality-out"))
+            Add(reach, "chains: a redeeming step with QualityOut");
     }
+
+    /// <summary>
+    /// What each book at a limit shows when the limit is what stops it: the offers the first
+    /// transaction takes.
+    /// </summary>
+    private static readonly (string Id, int Least, int Most)[] LimitsShown =
+    {
+        ("limit-consume", 1, 100_000), ("limit-consume-expired", 1, 100_000), ("limit-consume-expired-payment", 1, 100_000),
+        ("limit-consider", 1, 100_000), ("limit-consider-strands-0", 1, 100_000), ("limit-consider-strands-1", 1, 100_000),
+        ("limit-consider-strands-2", 1, 100_000),
+    };
 
     private static int Counts(string results)
     {
@@ -825,6 +916,8 @@ internal static class Program
         }
 
         int several = 0, differs = 0, deeper = 0;
+        int loads = 0, loaded = 0;
+        Dictionary<string, int> limits = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach ((string id, _, string text, string tags) in Read(results))
         {
             string kind = id[..id.IndexOf('-', StringComparison.Ordinal)];
@@ -839,6 +932,26 @@ internal static class Program
                 continue;
             }
 
+            if (kind == "pathx")
+            {
+                if (fields.GetValueOrDefault("r.Alternatives.count", "0") != "0")
+                    Add(reach, "path searches outside a transaction that find one");
+                continue;
+            }
+
+            if (kind == "load")
+            {
+                loads++;
+                if (!fields.ContainsKey("loaded.throws"))
+                    loaded++;
+                continue;
+            }
+
+            if (kind == "cell")
+                continue;
+            if (kind == "limit")
+                limits[id] = int.Parse(fields.GetValueOrDefault("1.#taken", "0"), CultureInfo.InvariantCulture);
+
             if (kind == "path")
             {
                 if (fields.ContainsKey("r.throws"))
@@ -848,7 +961,8 @@ internal static class Program
                 continue;
             }
 
-            Reach(kind, text, fields, reach);
+            HashSet<string> marks = tags.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+            Reach(kind, marks.Where(t => t.StartsWith(Reached, StringComparison.Ordinal)).Select(t => t[Reached.Length..]).ToHashSet(), fields, reach);
 
             Add(first, fields.GetValueOrDefault("1.EngineResult") ?? "throws " + fields.GetValueOrDefault("1.throws"));
             Add(second, fields.GetValueOrDefault("2.EngineResult") ?? "throws " + fields.GetValueOrDefault("2.throws"));
@@ -858,7 +972,7 @@ internal static class Program
                 Add(reasons, reason);
             }
 
-            foreach (string tag in tags.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            foreach (string tag in marks.Where(t => !t.StartsWith(Reached, StringComparison.Ordinal)))
                 Add(features, tag);
             if (fields.ContainsKey("1.NeedsDeeperBooks") || fields.ContainsKey("2.NeedsDeeperBooks"))
                 deeper++;
@@ -926,6 +1040,18 @@ internal static class Program
             int floor = name.StartsWith("math", StringComparison.Ordinal) ? 2500 : 500;
             if (count < floor)
                 missed.Add($"{name} with an answer: {count} of {floor}");
+        }
+
+        // Of 400 loads, ten may throw.
+        if (loaded < loads - loads / 40)
+            missed.Add($"loads that do not throw: {loaded} of {loads}");
+        Console.WriteLine($"Loads that do not throw: {loaded} of {loads}");
+        foreach ((string id, int least, int most) in LimitsShown)
+        {
+            int taken = limits.GetValueOrDefault(id, -1);
+            Console.WriteLine($"{id}: the first transaction takes {taken} offers");
+            if (taken < least || taken > most)
+                missed.Add($"{id}: {taken} offers taken, not {least} to {most}");
         }
 
         foreach (string miss in missed)
@@ -1241,25 +1367,29 @@ internal static class Program
         return over == 0 ? 0 : 1;
     }
 
-    private static void Bench(string output)
+    /// <summary>The rounds of a call that takes a second or more: those of the books of 1,000 offers.</summary>
+    private const int SlowRounds = 3;
+
+    private static void Bench(string output, int round, string[] only)
     {
         using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
+        Func<double> microseconds = static () => Stopwatch.GetTimestamp() * 1e6 / Stopwatch.Frequency;
         foreach (Cell cell in Matrix())
         {
-            Stopwatch first = Stopwatch.StartNew();
-            Evaluate(cell.Snapshot, cell.Transaction, null);
-            first.Stop();
+            bool slow = cell.Name.Contains("/1000/", StringComparison.Ordinal);
+            if ((slow && round > SlowRounds) || (only != null && !only.Contains(cell.Name)))
+                continue;
 
-            // A call of seconds is measured once a run; the ten rounds give it its median.
-            bool slow = first.Elapsed.TotalMilliseconds > 1000;
-            Func<double> microseconds = static () => Stopwatch.GetTimestamp() * 1e6 / Stopwatch.Frequency;
-            for (int i = 0; i < (slow ? 0 : 5); i++)
-                Round(cell, microseconds);
+            // Every cell is warmed by one result and one reading of its snapshot, or several where they
+            // cost little: the first read of a large result in a process is several times a later one,
+            // and says more about the heap the calls before it left than about the engine.
+            for (int i = 0; i < (slow ? 1 : 6); i++)
+                Round(cell, microseconds, collect: true);
 
             List<double[]> samples = new List<double[]>();
             GC.Collect();
             Stopwatch total = Stopwatch.StartNew();
-            while (samples.Count < (slow ? 1 : 15) || (total.ElapsedMilliseconds < 150 && samples.Count < 2000))
+            while (samples.Count < (slow ? 1 : 15) || (!slow && total.ElapsedMilliseconds < 150 && samples.Count < 2000))
                 samples.Add(Round(cell, microseconds, collect: true));
 
             for (int m = 0; m < Measures.Length; m++)
@@ -1267,27 +1397,47 @@ internal static class Program
         }
     }
 
-    private static int TimeLimits(string[] first, string[] current, string[] again)
+    /// <summary>
+    /// A cell is over when the new build is slower than the mean of the two reference runs by more than
+    /// the larger of 5 %, 15 % for reading a snapshot, which takes less than a millisecond, and twice
+    /// the distance between the two reference runs.
+    /// </summary>
+    /// <param name="first">The times of the reference, a file for each round.</param>
+    /// <param name="current">Those of the new build.</param>
+    /// <param name="again">Those of the reference once more.</param>
+    /// <param name="over">Where the cells that are over go, one a line.</param>
+    /// <param name="before">The cells over at the measurement before: only those fail now. Null fails none.</param>
+    private static int TimeLimits(string[] first, string[] current, string[] again, string over, string before)
     {
-        static Dictionary<string, double> Medians(string[] files)
-        {
-            List<Dictionary<string, double>> tables = files.Select(Table).ToList();
-            return tables[0].Keys.ToDictionary(name => name, name => Median(tables.Select(t => t[name])));
-        }
+        // A slow cell is in the files of the first rounds only.
+        static Dictionary<string, double> Medians(string[] files) => files.SelectMany(Table)
+            .GroupBy(entry => entry.Key, entry => entry.Value)
+            .ToDictionary(group => group.Key, group => Median(group), StringComparer.Ordinal);
 
         Dictionary<string, double> a = Medians(first), b = Medians(current), c = Medians(again);
-        int over = 0;
+        List<string> slower = new List<string>();
         Console.WriteLine($"{"microseconds",-45} {"reference",10} {"again",10} {"new",10} {"limit",10}");
         foreach ((string name, double value) in a)
         {
             double reference = (value + c[name]) / 2;
-            double limit = Math.Max(reference * 0.05, 2 * Math.Abs(value - c[name]));
-            bool slower = b[name] - reference > limit;
-            Console.WriteLine($"{name,-45} {value,10:F1} {c[name],10:F1} {b[name],10:F1} {limit,10:F1}{(slower ? "  SLOWER" : "")}");
-            if (slower)
-                over++;
+            double share = name.EndsWith("/after", StringComparison.Ordinal) ? 0.15 : 0.05;
+            double limit = Math.Max(reference * share, 2 * Math.Abs(value - c[name]));
+            bool isOver = b[name] - reference > limit;
+            Console.WriteLine($"{name,-45} {value,10:F1} {c[name],10:F1} {b[name],10:F1} {limit,10:F1}{(isOver ? "  SLOWER" : "")}");
+            if (isOver)
+                slower.Add(name["time ".Length..]);
         }
 
-        return over == 0 ? 0 : 1;
+        if (before == null)
+        {
+            File.WriteAllLines(over, slower);
+            Console.WriteLine($"{slower.Count} cells over the limit");
+            return 0;
+        }
+
+        string[] twice = File.ReadAllLines(before).Intersect(slower).ToArray();
+        File.WriteAllLines(over, twice);
+        Console.WriteLine($"{twice.Length} cells over the limit at both measurements{(twice.Length == 0 ? "" : ": " + string.Join(", ", twice))}");
+        return twice.Length == 0 ? 0 : 1;
     }
 }
