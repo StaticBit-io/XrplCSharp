@@ -18,8 +18,9 @@ namespace EngineCompare;
 
 /// <summary>
 /// A result as named fields. Every public property of it is written, the whole of
-/// <c>SnapshotAfter</c> included. A field is left out when it holds what an absent one means: null,
-/// false, a zero number, an empty text or list. Elements of a list are named by what identifies them,
+/// <c>SnapshotAfter</c> included. A field is left out when it holds what an absent one means: null, and
+/// false or a zero number of a property that cannot be null. An empty text, an empty list (its count)
+/// and a nullable zero are written, so that they are told apart from null. Elements of a list are named by what identifies them,
 /// so that one entry more or less does not rename all that follow; the order is a field of its own.
 /// </summary>
 internal static class ResultText
@@ -38,8 +39,7 @@ internal static class ResultText
                     Add(fields, path, "true");
                 return;
             case string text:
-                if (text.Length != 0)
-                    Add(fields, path, text);
+                Add(fields, path, text);
                 return;
             case XrplAmount amount:
                 Add(fields, path, Amount(amount));
@@ -76,8 +76,24 @@ internal static class ResultText
             }
             catch (TargetInvocationException error)
             {
-                Add(fields, name, "throws " + error.InnerException!.GetType().FullName);
+                Add(fields, name, "throws " + Thrown(error.InnerException!));
                 continue;
+            }
+
+            // A nullable false or zero is not the absence of a value.
+            if (item != null && Nullable.GetUnderlyingType(property.PropertyType) != null)
+            {
+                if (item is bool present)
+                {
+                    Add(fields, name, present ? "true" : "false");
+                    continue;
+                }
+
+                if (item is IFormattable number && number.ToString(null, CultureInfo.InvariantCulture) == "0")
+                {
+                    Add(fields, name, "0");
+                    continue;
+                }
             }
 
             if (item is DexSnapshot after)
@@ -95,6 +111,10 @@ internal static class ResultText
             Write(name, item, evaluated, fields);
         }
     }
+
+    /// <summary>An exception as its type, with the parameter an <see cref="ArgumentException"/> names.</summary>
+    internal static string Thrown(Exception error) =>
+        error is ArgumentException { ParamName: { } parameter } ? error.GetType().FullName + " (" + parameter + ")" : error.GetType().FullName;
 
     /// <summary>Sign, mantissa and exponent, with the asset.</summary>
     internal static string Amount(XrplAmount amount) =>
@@ -141,9 +161,6 @@ internal static class ResultText
             Write(path + "[" + key + "]", item, evaluated, fields);
             index++;
         }
-
-        if (keys.Count == 0)
-            return;
 
         Add(fields, path + ".count", keys.Count.ToString(CultureInfo.InvariantCulture));
         if (named && keys.Count > 1)

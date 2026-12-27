@@ -13,6 +13,11 @@ on:
     branches: [ dev, release, feat/xahau-quoting ]
   merge_group:
   workflow_dispatch:
+    inputs:
+      engine_time:
+        description: 'Measure time in engine-compare'
+        type: boolean
+        default: false
 
 # New pushes to a PR cancel its in-flight run; push/merge-queue runs are never cancelled
 concurrency:
@@ -332,7 +337,9 @@ jobs:
     # The engine of Xrpl.Amounts built here against that of the published package of
     # .ci-config/engine-reference.txt: the same generated inputs, every result field, allocation
     # and, when the engine's files change, time. See .ci-config/compare-engines.sh.
-    if: github.event_name != 'push'
+    # Of the pushes, only that to feat/xahau-quoting: nothing protects the branch, so its head may
+    # be a commit that no pull request run has compared.
+    if: github.event_name != 'push' || github.ref == 'refs/heads/feat/xahau-quoting'
     runs-on: ubuntu-latest
     # Twelve minutes without time; ten rounds of it need more.
     timeout-minutes: 90
@@ -355,13 +362,18 @@ jobs:
     - name: Does the change touch the engine
       id: engine
       env:
-        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        ASKED: ${{ inputs.engine_time }}
       run: |
         set -euo pipefail
         time=0
-        if [ -n "$BASE" ]; then
+        if [ "$ASKED" = "true" ]; then
+          echo "Time is asked for."
+          time=1
+        elif [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
           changed=$(git diff --name-only "$BASE"...HEAD -- Xrpl/Amounts Xrpl/Sugar/LedgerRules.cs Xrpl/Sugar/AmmFormulas.cs \
-            Xrpl/Sugar/AssetRounding.cs Base/Xrpl.BinaryCodec/Numbers)
+            Xrpl/Sugar/AssetRounding.cs Base/Xrpl.BinaryCodec/Numbers Xrpl/Xrpl.csproj Xrpl/Xrpl.Engine.Shared.props \
+            Tools/EngineCompare)
           if [ -n "$changed" ]; then
             printf 'Files of the engine that change:\n%s\n' "$changed"
             time=1
@@ -398,7 +410,7 @@ jobs:
         echo "integration-xahau: ${{ needs.integration-xahau.result }}"
         test "${{ needs.integration-shard.result }}" = "success"
         test "${{ needs.integration-xahau.result }}" = "success"
-        # Skipped on a push, where the pull request or the merge queue has compared already.
+        # Skipped on a push to dev or release, where the pull request or the merge queue has compared already.
         echo "engine-compare: ${{ needs.engine-compare.result }}"
         test "${{ needs.engine-compare.result }}" = "success" || test "${{ needs.engine-compare.result }}" = "skipped"
         echo "release-dry-run: ${{ needs.release-dry-run.result }}"

@@ -44,10 +44,11 @@ internal sealed record World(string Id, DexSnapshot Snapshot, object First, obje
 }
 
 /// <summary>
-/// Inputs made from a seed alone. Nothing here asks the engine for anything: prices and book
-/// qualities are computed here, so the inputs of two builds are the same whatever their engines do.
+/// Inputs made from a seed alone. Prices and book qualities are computed here and no crossing or
+/// flow is run; amounts are read by <c>XrplAmount.Parse</c> and ids by <c>Hashes</c> of the build,
+/// so the hash of what was generated is compared first: two builds that parse differently fail there.
 /// </summary>
-internal static class Worlds
+internal static partial class Worlds
 {
     internal const uint CloseTime = 800_000_000;
     private const ulong ReserveBase = 1_000_000;
@@ -207,6 +208,11 @@ internal static class Worlds
         internal readonly List<DexDomain> Domains = new List<DexDomain>();
         internal readonly List<DexCredential> Credentials = new List<DexCredential>();
 
+        /// <summary>
+        /// Set for the classes added after the first ones: the snapshot also has what those never set.
+        /// </summary>
+        internal bool Extras;
+
         internal Builder(Random random, uint ledger)
         {
             Random = random;
@@ -355,6 +361,21 @@ internal static class Worlds
                 DepositPreauthorizedCredentials = a.PreauthorizedCredentials,
             }).ToList();
 
+            List<string> approximated = new List<string>();
+            if (Extras)
+            {
+                // The other side of a line's limit, and owners said to be approximated: what the
+                // engine only carries along, so that a copy that loses it is seen.
+                foreach (Line line in _lines.Where(_ => Chance(30)))
+                {
+                    DexTrustLine made = lines[_lines.IndexOf(line)];
+                    lines[_lines.IndexOf(line)] = WithPeerLimit(made, line.Asset.Of(Chance(20) ? 0 : Between(1, 1_000_000, 2)));
+                }
+
+                if (Chance(30))
+                    approximated = Offers.Select(o => o.Owner).Distinct().Where(_ => Chance(50)).ToList();
+            }
+
             // Books said to be read only in part: a result that walks past what was read says so.
             List<DexBook> partial = new List<DexBook>();
             foreach (Offering first in Offers.GroupBy(o => (o.PaysAsset, o.GetsAsset, o.DomainId)).Select(book => book.First()).ToList())
@@ -366,6 +387,7 @@ internal static class Worlds
             return new DexSnapshot
             {
                 PartialBooks = partial,
+                ApproximatedOwners = approximated,
                 ParentCloseTime = CloseTime,
                 LedgerSequence = _ledger,
                 ReserveBase = ReserveBase,
@@ -1448,6 +1470,7 @@ internal static class Worlds
             case Payment payment:
                 Add("account", payment.Account);
                 Add("destination", payment.Destination);
+                Add("tag", payment.DestinationTag);
                 Add("amount", Money(payment.Amount));
                 Add("sendmax", Money(payment.SendMax));
                 Add("delivermin", Money(payment.DeliverMin));

@@ -68,6 +68,22 @@ NUGET_PACKAGES=$(native "$work/packages") dotnet build "$(native "$work/ref/Engi
 dotnet build "$(native "$work/new/EngineCompare.csproj")" -c Release -o "$(native "$work/new/bin/out")" \
   -p:EngineRoot="$(native "$repo")" -maxcpucount:4 -nodeReuse:false -v:quiet
 
+# Both builds would agree on everything if both took the same engine, which after a release is easy:
+# the reference has to restore the package, and the other side the project.
+taken() { # <side> <package|project>
+  local assets="$work/$1/obj/project.assets.json" entry kind
+  entry=$(grep -A1 -E '^      "Xrpl/[^"]+": \{' "$assets" | head -2) || entry=''
+  kind=$(printf '%s\n' "$entry" | sed -nE 's/.*"type": "([a-z]+)".*/\1/p')
+  echo "$1: $(printf '%s\n' "$entry" | sed -nE 's/.*"(Xrpl\/[^"]+)".*/\1/p'), a $kind"
+  if [ "$kind" != "$2" ]; then
+    echo "error: the $1 side has Xrpl as a '$kind', not as a $2: the two sides may be one engine" >&2
+    exit 1
+  fi
+}
+taken ref package
+grep -q "\"Xrpl/$version\"" "$work/ref/obj/project.assets.json" || { echo "error: the reference did not restore Xrpl $version" >&2; exit 1; }
+taken new project
+
 run() { # <side> <arguments of the program>
   local side=$1
   shift

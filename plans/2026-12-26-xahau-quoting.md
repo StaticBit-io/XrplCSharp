@@ -354,7 +354,7 @@ EngineCompare bench <times.tsv>
 
 | What | Measured | Limit against the reference |
 | --- | --- | --- |
-| allocation | median of 101 calls after 200, `GC.GetAllocatedBytesForCurrentThread` | 1,024 bytes more in each cell |
+| allocation | median of 101 calls after 200, `GC.GetAllocatedBytesForCurrentThread` | 1,024 bytes and 16 for each offer of the cell more: one new field in an object made for each offer taken costs about 12 bytes an offer, the fault to catch cost 132 |
 | retained | managed heap after 100 times `SnapshotAfter` of the last, all kept | 25,600 bytes more |
 | time | reference, new, reference again, in turns, ten rounds, medians | the larger of 5 % and twice the difference of the two reference runs |
 

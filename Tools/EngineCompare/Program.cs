@@ -22,6 +22,8 @@ using System.Threading.Tasks;
 
 using Xrpl.Amounts;
 using Xrpl.BinaryCodec.Numbers;
+using Xrpl.Models.Ledger;
+using Xrpl.Models.Methods;
 using Xrpl.Models.Transactions;
 using Xrpl.Sugar;
 
@@ -74,15 +76,51 @@ internal static class Program
         int[] caseSeeds = Seeds(master, cases);
         int[] mathSeeds = Seeds(master, cases * 5);
         int[] pathSeeds = Seeds(master, cases / 40);
+        // The classes added later draw their seeds after these, so that these do not move.
+        int[][] moreSeeds = Worlds.MoreClasses.Select(c => Seeds(master, cases * c.PerThousand / 1000)).ToArray();
+        int[] ruleMathSeeds = Seeds(master, cases * 2);
+        int[] apiSeeds = Seeds(master, cases);
+        int[] loadSeeds = Seeds(master, cases / 50);
         Stopwatch watch = Stopwatch.StartNew();
         using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
         Lines(writer, cases, threads, i => Case(i, cases, caseSeeds[i]));
-        Lines(writer, mathSeeds.Length, threads, i => Arithmetic(i, mathSeeds[i]));
+        Lines(writer, mathSeeds.Length, threads, i => Arithmetic("math", i, mathSeeds[i], Worlds.RuleSets[i % Worlds.RuleSets.Length]));
 
         // Path finding runs on the ledgers of the payment class, which starts after 45 % of the cases.
         int firstPay = Enumerable.Range(0, cases).FirstOrDefault(i => Worlds.ClassOf(i, cases) == "pay");
         Lines(writer, pathSeeds.Length, threads, i => Path(i, firstPay + i * 10, cases, caseSeeds[firstPay + i * 10], pathSeeds[i]));
         Console.WriteLine($"{cases} cases, {mathSeeds.Length} calls of the arithmetic, {pathSeeds.Length} path searches in {watch.Elapsed.TotalSeconds:F0} s");
+
+        for (int c = 0; c < moreSeeds.Length; c++)
+        {
+            string name = Worlds.MoreClasses[c].Name;
+            int[] seeds = moreSeeds[c];
+            Lines(writer, seeds.Length, threads, i => Evaluated(Worlds.More(name, i, seeds[i]), seeds[i], derived: true));
+        }
+
+        Lines(writer, ruleMathSeeds.Length, threads, i => Arithmetic("mathr", i, ruleMathSeeds[i], Worlds.DrawRules(new Random(~ruleMathSeeds[i]))));
+        Lines(writer, apiSeeds.Length, threads, i => Api(i, apiSeeds[i]));
+        Lines(writer, loadSeeds.Length, threads, i => Loader.Case(i, loadSeeds[i]));
+
+        // The books that take seconds once, not in the short runs that compare the threads.
+        Console.WriteLine($"with the added classes, {watch.Elapsed.TotalSeconds:F0} s");
+        if (cases >= 20_000)
+        {
+            World[] limits = Worlds.Limits().ToArray();
+            Cell[] cells = Matrix().ToArray();
+
+            // Few at a time: a large book takes gigabytes while it is evaluated.
+            Lines(writer, limits.Length + cells.Length, Math.Min(threads, 4), i =>
+            {
+                if (i < limits.Length)
+                    return Evaluated(limits[i], 1, derived: true);
+                Cell cell = cells[i - limits.Length];
+                string name = "cell-" + cell.Name;
+                return Line(name, name, AloneFields(Fresh(cell.Snapshot), cell.Transaction, null));
+            });
+        }
+
+        Console.WriteLine($"with the large books, {watch.Elapsed.TotalSeconds:F0} s");
     }
 
     private static int[] Seeds(Random master, int count)
@@ -106,7 +144,7 @@ internal static class Program
         }
     }
 
-    private static string Line(string id, string input, List<string> fields, string tags = "") =>
+    internal static string Line(string id, string input, List<string> fields, string tags = "") =>
         id + "\t" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))) + "\t" + string.Join(Separator, fields) + "\t" + tags;
 
     /// <summary>
@@ -116,10 +154,12 @@ internal static class Program
     private static bool IsFlag(string path) =>
         path.EndsWith(".NeedsDeeperBooks", StringComparison.Ordinal) || path.Contains(".PartialBooks", StringComparison.Ordinal);
 
-    private static LedgerRules Rules(string name) => name switch
+    internal static LedgerRules Rules(string name) => name switch
     {
         "none" => null,
         "newest" => new LedgerRules { MPTokensV2 = true },
+        _ when name.StartsWith("r:", StringComparison.Ordinal) => Flags(name[2..].Split(',')),
+        _ when name.StartsWith("f:", StringComparison.Ordinal) => LedgerRules.FromFeatures(Features(name[2..])),
 
         // XRPL mainnet on 2026-12-26.
         "mainnet" => new LedgerRules { FixCleanup3_5_0 = false, LargeNumbers = false, LendingProtocolV1_1 = false },
@@ -141,6 +181,33 @@ internal static class Program
         },
     };
 
+    private static LedgerRules Flags(string[] on)
+    {
+        bool On(string flag) => Array.IndexOf(on, flag) >= 0;
+        return new LedgerRules
+        {
+            FixCleanup3_1_3 = On(nameof(LedgerRules.FixCleanup3_1_3)),
+            FixCleanup3_2_0 = On(nameof(LedgerRules.FixCleanup3_2_0)),
+            FixCleanup3_3_0 = On(nameof(LedgerRules.FixCleanup3_3_0)),
+            FixCleanup3_4_0 = On(nameof(LedgerRules.FixCleanup3_4_0)),
+            FixCleanup3_5_0 = On(nameof(LedgerRules.FixCleanup3_5_0)),
+            LargeNumbers = On(nameof(LedgerRules.LargeNumbers)),
+            FixAMMv1_1 = On(nameof(LedgerRules.FixAMMv1_1)),
+            FixAMMv1_2 = On(nameof(LedgerRules.FixAMMv1_2)),
+            FixAMMv1_3 = On(nameof(LedgerRules.FixAMMv1_3)),
+            MPTokensV2 = On(nameof(LedgerRules.MPTokensV2)),
+            FixReducedOffersV2 = On(nameof(LedgerRules.FixReducedOffersV2)),
+            FixFillOrKill = On(nameof(LedgerRules.FixFillOrKill)),
+            LendingProtocolV1_1 = On(nameof(LedgerRules.LendingProtocolV1_1)),
+        };
+    }
+
+    private static ServerFeatures Features(string named) => new ServerFeatures
+    {
+        Features = named.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(pair => pair.Split('=')).ToDictionary(
+            pair => pair[0], pair => new FeatureInfo { Name = pair[0], Enabled = pair[1] == "1" }),
+    };
+
     private static object Evaluate(DexSnapshot snapshot, object transaction, LedgerRules rules) => transaction switch
     {
         PlainOffer plain => OfferCreateCrossing.Cross(snapshot, plain.Account, plain.TakerPays, plain.TakerGets, plain.Fee, plain.Flags, rules),
@@ -149,9 +216,14 @@ internal static class Program
         _ => throw new InvalidOperationException("Not a transaction: " + transaction),
     };
 
-    private static string Case(int number, int cases, int seed)
+    private static string Case(int number, int cases, int seed) => Evaluated(Worlds.Make(number, cases, seed), seed, derived: false);
+
+    /// <summary>The line of a case: both transactions, and the snapshot without one of its offers.</summary>
+    /// <param name="world">The case.</param>
+    /// <param name="seed">Draws the offer that is left out.</param>
+    /// <param name="derived">Whether an offer is also left out of the snapshot the first transaction leaves.</param>
+    private static string Evaluated(World world, int seed, bool derived)
     {
-        World world = Worlds.Make(number, cases, seed);
         string input = Worlds.Describe(world);
         LedgerRules rules = Rules(world.Rules);
         List<string> fields = new List<string>();
@@ -162,7 +234,52 @@ internal static class Program
         if (!ReferenceEquals(next, world.Snapshot) && Alone(next, world.Second, rules) != Alone(world.Snapshot, world.Second, rules))
             fields.Insert(before, "2.#differs=true");
 
+        Random random = new Random(seed ^ 0x57A7E);
+
+        // In the first classes without a transaction on it: its result would differ wherever a listed
+        // correction changes it, and say nothing more than the fields of the first transaction do.
+        Without("0.without", world.Snapshot, derived ? world.First : null, rules, random, fields);
+        if (derived && !ReferenceEquals(next, world.Snapshot))
+            Without("2.without", next, world.Second, rules, random, fields);
+
         return Line(world.Id, input, fields, world.Tags());
+    }
+
+    /// <summary>
+    /// The snapshot without one of its offers, and a transaction on it when one is given, as one hash:
+    /// what <c>WithoutOffer</c> copies, and the index it derives. How much of a book was read is left
+    /// out, as in the flags of a result.
+    /// </summary>
+    private static void Without(string name, DexSnapshot snapshot, object transaction, LedgerRules rules, Random random, List<string> fields)
+    {
+        if (snapshot.Offers.Count == 0)
+            return;
+
+        string index = snapshot.Offers[random.Next(snapshot.Offers.Count)].Index;
+        bool release = random.Next(2) == 0;
+        List<string> text = new List<string>();
+        try
+        {
+            DexSnapshot without = snapshot.WithoutOffer(index, release);
+            ResultText.Write("s", without, null, text);
+            text.RemoveAll(f => IsFlag(f[..f.IndexOf('=', StringComparison.Ordinal)]));
+            if (transaction != null)
+                text.Add(Alone(without, transaction, rules));
+        }
+        catch (Exception error)
+        {
+            text.Add(ResultText.Thrown(error));
+        }
+
+        fields.Add(name + "=" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join(Separator, text))), 0, 16));
+    }
+
+    /// <summary>Everything of one call, the snapshot it leaves included.</summary>
+    internal static List<string> AloneFields(DexSnapshot snapshot, object transaction, LedgerRules rules)
+    {
+        List<string> fields = new List<string>();
+        Transaction("1", snapshot, transaction, rules, fields);
+        return fields;
     }
 
     private static DexSnapshot Transaction(string name, DexSnapshot snapshot, object transaction, LedgerRules rules, List<string> fields)
@@ -174,7 +291,7 @@ internal static class Program
         }
         catch (Exception error)
         {
-            fields.Add(name + ".throws=" + error.GetType().FullName);
+            fields.Add(name + ".throws=" + ResultText.Thrown(error));
             return snapshot;
         }
 
@@ -182,6 +299,11 @@ internal static class Program
         int taken = offers.Count(o => !o.FilledTakerPays.IsZero || !o.FilledTakerGets.IsZero);
         if (taken > 0)
             fields.Add(name + ".#taken=" + taken.ToString(CultureInfo.InvariantCulture));
+        if (result is PaymentFlowResult paid && transaction is Payment asked && paid.EngineResult == "tesSUCCESS" &&
+            paid.DeliveredAmount is { } delivered && delivered < asked.Amount.ToXrplAmount())
+        {
+            fields.Add(name + ".#short=true");
+        }
         ResultText.Write(name, result, snapshot, fields);
         try
         {
@@ -205,7 +327,7 @@ internal static class Program
         }
         catch (Exception error)
         {
-            return error.GetType().FullName;
+            return ResultText.Thrown(error);
         }
     }
 
@@ -244,12 +366,11 @@ internal static class Program
         return XrplAmount.Parse(asset, text);
     }
 
-    private static string Arithmetic(int number, int seed)
+    private static string Arithmetic(string name, int number, int seed, string ruleSet)
     {
         Random random = new Random(seed);
         List<string> input = new List<string>();
         List<string> fields = new List<string>();
-        string ruleSet = Worlds.RuleSets[number % Worlds.RuleSets.Length];
         LedgerRules rules = Rules(ruleSet);
 
         // MulRatio and the step functions built on it have no rule to vary, and weigh most in the engine.
@@ -261,10 +382,11 @@ internal static class Program
         }
         catch (Exception error)
         {
-            fields.Add("r.throws=" + error.GetType().FullName);
+            fields.Add("r.throws=" + ResultText.Thrown(error));
         }
 
-        return Line("math-" + number.ToString("D6", CultureInfo.InvariantCulture), string.Join("\n", input), fields);
+        return Line(name + "-" + number.ToString("D6", CultureInfo.InvariantCulture), string.Join("\n", input), fields,
+            "kind-" + kind.ToString("D2", CultureInfo.InvariantCulture));
     }
 
     private static void Call(Random random, int kind, LedgerRules rules, List<string> input, List<string> fields)
@@ -418,6 +540,173 @@ internal static class Program
 
     private static XrplAmount Positive(XrplAmount amount) => amount.IsNegative ? -amount : amount;
 
+    // ---- the other public calls ----
+
+    private static string Api(int number, int seed)
+    {
+        Random random = new Random(seed);
+        List<string> input = new List<string>();
+        List<string> fields = new List<string>();
+        string ruleSet = random.Next(2) == 0 ? Worlds.RuleSets[random.Next(Worlds.RuleSets.Length)] : Worlds.DrawRules(random);
+        int kind = random.Next(12);
+        input.Add(ruleSet + " " + kind.ToString(CultureInfo.InvariantCulture));
+        try
+        {
+            ApiCall(random, kind, ruleSet, input, fields);
+        }
+        catch (Exception error)
+        {
+            fields.Add("r.throws=" + ResultText.Thrown(error));
+        }
+
+        return Line("api-" + number.ToString("D5", CultureInfo.InvariantCulture), string.Join("\n", input), fields,
+            "call-" + kind.ToString("D2", CultureInfo.InvariantCulture));
+    }
+
+    private static void ApiCall(Random random, int kind, string ruleSet, List<string> input, List<string> fields)
+    {
+        LedgerRules rules = Rules(ruleSet);
+        IssuedCurrency asset = Assets[random.Next(Assets.Length)];
+        IssuedCurrency other = Assets[random.Next(Assets.Length)];
+        void Write(string name, object value) => ResultText.Write(name, value, null, fields);
+        XrplAmount A() => Positive(Number(random, asset, input));
+        XrplAmount B() => Positive(Number(random, other, input));
+        bool Flag()
+        {
+            bool flag = random.Next(2) == 0;
+            input.Add(flag ? "up" : "down");
+            return flag;
+        }
+
+        // A pool of ordinary size, so that most calls have an answer.
+        XrplAmount Pooled(IssuedCurrency currency)
+        {
+            long units = random.NextInt64(1_000, 1_000_000_000_000);
+            input.Add(units.ToString(CultureInfo.InvariantCulture));
+            return XrplAmount.Parse(currency, units.ToString(CultureInfo.InvariantCulture));
+        }
+
+        ushort Fee()
+        {
+            ushort fee = (ushort)random.Next(0, 1002);
+            input.Add(fee.ToString(CultureInfo.InvariantCulture));
+            return fee;
+        }
+
+        uint Ratio()
+        {
+            uint ratio = random.Next(3) == 0 ? OfferCrossing.QualityOne : (uint)random.Next(1, 2_100_000_000);
+            input.Add(ratio.ToString(CultureInfo.InvariantCulture));
+            return ratio;
+        }
+
+        switch (kind)
+        {
+            case 0:
+                Write("r", AmmOfferMath.SwapIn(Pooled(asset), Pooled(other), Pooled(asset), Fee(), rules));
+                break;
+            case 1:
+                Write("r", AmmOfferMath.SwapOut(Pooled(asset), Pooled(other), Pooled(other), Fee(), rules));
+                break;
+            case 2:
+            {
+                XrplAmount @in = Pooled(asset), @out = Pooled(other);
+                XrplQuality price = XrplQuality.FromAmounts(Pooled(asset), Pooled(other), rules);
+                Write("r", AmmOfferMath.ChangeSpotPriceQuality(@in, @out, price, Fee(), rules));
+                break;
+            }
+
+            case 3:
+            {
+                XrplAmount @in = Pooled(asset), @out = Pooled(other);
+                XrplQuality? price = random.Next(3) == 0 ? null : XrplQuality.FromAmounts(Pooled(asset), Pooled(other), rules);
+                Write("r", AmmOfferMath.PoolOffer(@in, @out, Fee(), price, rules));
+                break;
+            }
+
+            case 4:
+            case 5:
+            {
+                XrplAmount @in = A(), @out = B();
+                XrplQuality price = XrplQuality.FromAmounts(@in, @out, rules);
+                (XrplAmount In, XrplAmount Out) cut = kind == 4
+                    ? OfferCrossing.LimitIn(price, @in, @out, A(), Flag(), rules)
+                    : OfferCrossing.LimitOut(price, @in, @out, B(), Flag(), rules);
+                Write("r.In", cut.In);
+                Write("r.Out", cut.Out);
+                break;
+            }
+
+            case 6:
+            {
+                XrplAmount @in = A(), @out = B();
+                XrplQuality price = XrplQuality.FromAmounts(@in, @out, rules);
+                OfferStep funded = OfferCrossing.Fund(price, @in, @out, B(), Ratio(), Ratio(), rules);
+                OfferStep reverse = OfferCrossing.LimitStepOut(funded, B(), rules);
+                XrplAmount reaches = random.Next(2) == 0 ? reverse.StepIn : A();
+                Write("r", OfferCrossing.ForwardPass(funded, reaches, reverse, rules));
+                break;
+            }
+
+            case 7:
+            {
+                int tick = random.Next(0, 18);
+                input.Add(tick.ToString(CultureInfo.InvariantCulture));
+                (XrplAmount TakerPays, XrplAmount TakerGets)? rounded = OfferCreateCrossing.RoundToTickSize(A(), B(), tick, Flag(), rules);
+                Write("r.TakerPays", rounded?.TakerPays);
+                Write("r.TakerGets", rounded?.TakerGets);
+                break;
+            }
+
+            case 8:
+            {
+                string directory = new string('A', 48) + random.NextInt64().ToString("X16", CultureInfo.InvariantCulture);
+                if (random.Next(10) == 0)
+                    directory = directory[..random.Next(0, 64)];
+                input.Add(directory);
+                Write("r", XrplQuality.FromBookDirectory(directory));
+                break;
+            }
+
+            case 9:
+                // The rules themselves: what FromFeatures and the initializer give.
+                Write("r", rules ?? new LedgerRules());
+                break;
+            case 10:
+            {
+                // Reads FixAMMv1_3 and FixCleanup3_3_0.
+                long balance = random.NextInt64(1_000, 1_000_000_000_000), balance2 = random.NextInt64(1_000, 1_000_000_000_000);
+                long amount = random.NextInt64(1, 1_000_000_000);
+                ushort fee = (ushort)random.Next(0, 1001);
+                input.Add($"{balance} {balance2} {amount} {fee}");
+                AmmPool pool = new AmmPool
+                {
+                    Asset = Assets[0],
+                    Asset2 = Assets[1],
+                    Balance = new XrplNumber(balance, 0),
+                    Balance2 = new XrplNumber(balance2, -6),
+                    LpTokenBalance = new XrplNumber(1_000_000_000, -3),
+                    TradingFee = fee,
+                };
+                Write("r", random.Next(2) == 0
+                    ? AmmLiquidity.DepositSingle(pool, Assets[0], new XrplNumber(amount, 0), rules: rules)
+                    : AmmLiquidity.DepositBoth(pool, new XrplNumber(amount, 0), new XrplNumber(amount, -6), rules: rules));
+                break;
+            }
+
+            default:
+            {
+                // Reads FixCleanup3_1_3: a loan that does not take overpayments is refused by another code.
+                bool overpayment = Flag();
+                uint remaining = (uint)random.Next(0, 3);
+                input.Add(remaining.ToString(CultureInfo.InvariantCulture));
+                LOLoan loan = new LOLoan { PaymentRemaining = remaining };
+                Write("r", LoanPayments.PaymentForAmount(loan, Assets[1], 0, new XrplNumber(1, 0), DateTime.UnixEpoch, overpayment, rules));
+                break;
+            }
+        }
+    }
+
     // ---- paths ----
 
     private static string Path(int number, int caseNumber, int cases, int caseSeed, int seed)
@@ -449,7 +738,7 @@ internal static class Program
         }
         catch (Exception error)
         {
-            fields.Add("r.throws=" + error.GetType().FullName);
+            fields.Add("r.throws=" + ResultText.Thrown(error));
         }
 
         return Line("path-" + number.ToString("D4", CultureInfo.InvariantCulture), input, fields);
@@ -485,6 +774,32 @@ internal static class Program
         ("tecNO_PERMISSION", 50), ("tecNO_DST_INSUF_XRP", 50),
     };
 
+    /// <summary>About half of what the inputs give: below, a part of the engine is no longer reached.</summary>
+    private static readonly (string Name, int Floor)[] ReachFloors =
+    {
+        ("a pool", 900), ("two pools", 260), ("passes on a second strand", 3200), ("an MPT trade", 300), ("a success in a domain", 500),
+        ("a payment cut short by a line", 130), ("path searches that find a path", 130),
+    };
+
+    private static void Reach(string kind, string text, Dictionary<string, string> fields, SortedDictionary<string, int> reach)
+    {
+        static void Add(SortedDictionary<string, int> counts, string key) => counts[key] = counts.GetValueOrDefault(key) + 1;
+        string pools = fields.GetValueOrDefault("1.Pools.count", "0");
+        if (pools != "0")
+            Add(reach, "a pool");
+        if (pools != "0" && pools != "1")
+            Add(reach, "two pools");
+        if (fields.Any(f => f.Key.StartsWith("1.Passes[", StringComparison.Ordinal) && f.Key.EndsWith("].Strand", StringComparison.Ordinal) && f.Value != "0"))
+            Add(reach, "passes on a second strand");
+        if (kind is "mpt" or "mptx" && fields.ContainsKey("1.#taken"))
+            Add(reach, "an MPT trade");
+        bool success = fields.GetValueOrDefault("1.EngineResult") == "tesSUCCESS";
+        if (success && (kind == "domain" || text.Contains(".DomainId=", StringComparison.Ordinal)))
+            Add(reach, "a success in a domain");
+        if (success && kind is "lines" or "chains" && fields.ContainsKey("1.#short"))
+            Add(reach, "a payment cut short by a line");
+    }
+
     private static int Counts(string results)
     {
         SortedDictionary<string, int> classes = new SortedDictionary<string, int>(StringComparer.Ordinal);
@@ -494,18 +809,41 @@ internal static class Program
         SortedDictionary<string, int> other = new SortedDictionary<string, int>(StringComparer.Ordinal);
         static void Add(SortedDictionary<string, int> counts, string key) => counts[key] = counts.GetValueOrDefault(key) + 1;
         SortedDictionary<string, int> features = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        SortedDictionary<string, int> calls = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        SortedDictionary<string, int> reach = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        foreach (string name in ReachFloors.Select(f => f.Name))
+            reach[name] = 0;
+        foreach (string name in Enumerable.Range(0, 24).Select(k => "math kind-" + k.ToString("D2", CultureInfo.InvariantCulture))
+                     .Concat(Enumerable.Range(0, 12).Select(k => "api call-" + k.ToString("D2", CultureInfo.InvariantCulture))))
+        {
+            calls[name] = 0;
+        }
+
         int several = 0, differs = 0, deeper = 0;
         foreach ((string id, _, string text, string tags) in Read(results))
         {
             string kind = id[..id.IndexOf('-', StringComparison.Ordinal)];
             Add(classes, kind);
             Dictionary<string, string> fields = Fields(text);
-            if (kind is "math" or "path")
+            if (kind is "math" or "mathr" or "api")
             {
                 if (fields.ContainsKey("r.throws"))
                     Add(other, kind + " that throw");
+                else
+                    Add(calls, (kind == "api" ? "api " : "math ") + tags);
                 continue;
             }
+
+            if (kind == "path")
+            {
+                if (fields.ContainsKey("r.throws"))
+                    Add(other, "path that throw");
+                if (fields.GetValueOrDefault("r.Alternatives.count", "0") != "0")
+                    Add(reach, "path searches that find a path");
+                continue;
+            }
+
+            Reach(kind, text, fields, reach);
 
             Add(first, fields.GetValueOrDefault("1.EngineResult") ?? "throws " + fields.GetValueOrDefault("1.throws"));
             Add(second, fields.GetValueOrDefault("2.EngineResult") ?? "throws " + fields.GetValueOrDefault("2.throws"));
@@ -532,6 +870,8 @@ internal static class Program
                 Console.WriteLine($"  {pair.Key,-40} {pair.Value,8}");
         }
 
+        Print("Calls with an answer, by kind", calls);
+        Print("Cases that reach", reach);
         Print("Cases by class", classes);
         Print("Cases by the code of the first transaction", first);
         Print("Cases by the code of the second transaction", second);
@@ -551,8 +891,10 @@ internal static class Program
 
         foreach (string reason in Enum.GetNames<OfferRemovalReason>())
         {
-            if (reasons.GetValueOrDefault(reason) < 50)
-                missed.Add($"{reason}: {reasons.GetValueOrDefault(reason)} of 50");
+            // Taking an offer is what every class does: far more of it than of the faults.
+            int floor = reason == nameof(OfferRemovalReason.Consumed) ? 8000 : 50;
+            if (reasons.GetValueOrDefault(reason) < floor)
+                missed.Add($"{reason}: {reasons.GetValueOrDefault(reason)} of {floor}");
         }
 
         foreach (string tag in new[] { "ticket", "cancel", "offer-fee-payer", "payment-fee-payer", "expired-credential", "partial-book" })
@@ -567,6 +909,19 @@ internal static class Program
             missed.Add($"two or more offers in one crossing: {several} of 4000");
         if (differs < 2000)
             missed.Add($"a second transaction that differs: {differs} of 2000");
+
+        foreach ((string name, int floor) in ReachFloors)
+        {
+            if (reach[name] < floor)
+                missed.Add($"cases that reach {name}: {reach[name]} of {floor}");
+        }
+
+        foreach ((string name, int count) in calls)
+        {
+            int floor = name.StartsWith("math", StringComparison.Ordinal) ? 2500 : 500;
+            if (count < floor)
+                missed.Add($"{name} with an answer: {count} of {floor}");
+        }
 
         foreach (string miss in missed)
             Console.WriteLine("BELOW THE FLOOR " + miss);
@@ -675,17 +1030,21 @@ internal static class Program
             found = Part(found, false);
             if (found.Count == 0)
                 flagOnly++;
-            writer?.WriteLine(JsonSerializer.Serialize(new { id, reason = entry?.Reason ?? "TODO", tags = right.Current.Tags, fields = found, flags }));
+            List<string> wrong = new List<string>();
+            if (listed)
+            {
+                Match(found, entry.Fields, wrong);
+                Match(flags, entry.Flags, wrong);
+            }
+
+            string kept = listed && wrong.Count == 0 ? entry.Reason : "TODO";
+            writer?.WriteLine(JsonSerializer.Serialize(new { id, reason = kept, tags = right.Current.Tags, fields = found, flags }));
             if (!listed)
             {
                 errors.Add($"{id}: differs and is not in the list, {found.Count} fields, {flags.Count} flags, inputs with {right.Current.Tags}\n" +
                     string.Join("\n", found.Concat(flags).Take(5).Select(f => $"      {f.Key}: {Show(f.Value)}")));
                 continue;
             }
-
-            List<string> wrong = new List<string>();
-            Match(found, entry.Fields, wrong);
-            Match(flags, entry.Flags, wrong);
 
             if (wrong.Count != 0)
                 errors.Add($"{id}: in the list, but differs otherwise, {wrong.Count} fields\n" + string.Join("\n", wrong.Take(5)));
@@ -742,21 +1101,25 @@ internal static class Program
 
     /// <summary>
     /// One round over a cell: the three measures, each as <paramref name="counter"/> before and after.
-    /// The snapshot is made outside the measurement.
+    /// The snapshot is made outside the measurement. With <paramref name="collect"/> the heap is collected
+    /// before the snapshot is read: a collection inside that short step would be most of its time.
     /// </summary>
-    private static double[] Round(Cell cell, Func<double> counter)
+    private static double[] Round(Cell cell, Func<double> counter, bool collect = false)
     {
         DexSnapshot snapshot = Fresh(cell.Snapshot);
         double a = counter();
         object result = Evaluate(snapshot, cell.Transaction, null);
         double b = counter();
         object again = Evaluate(snapshot, cell.Transaction, null);
+        double warm = counter() - b;
+        if (collect)
+            GC.Collect();
         double c = counter();
         DexSnapshot after = After(result);
         double d = counter();
         GC.KeepAlive(again);
         GC.KeepAlive(after);
-        return new[] { b - a, c - b, d - c };
+        return new[] { b - a, warm, d - c };
     }
 
     private static double Median(IEnumerable<double> values)
@@ -859,7 +1222,11 @@ internal static class Program
         Console.WriteLine($"{"bytes",-45} {"reference",12} {"new",12} {"more",10}");
         foreach ((string name, double value) in old)
         {
-            double limit = name.StartsWith("retained", StringComparison.Ordinal) ? 25_600 : 1_024;
+            // "allocated offer/1000/own-price/fresh": 1 KiB, and 16 bytes for each offer of the cell, which
+            // is what one new field in an object made for each offer taken may cost.
+            double limit = name.StartsWith("retained", StringComparison.Ordinal)
+                ? 25_600
+                : 1_024 + 16 * int.Parse(name.Split('/')[1], CultureInfo.InvariantCulture);
             double more = now[name] - value;
             Console.WriteLine($"{name,-45} {value,12:F0} {now[name],12:F0} {more,10:F0}{(more > limit ? "  OVER THE LIMIT" : "")}");
             if (more > limit)
@@ -887,8 +1254,8 @@ internal static class Program
             List<double[]> samples = new List<double[]>();
             GC.Collect();
             Stopwatch total = Stopwatch.StartNew();
-            while (samples.Count < (slow ? 1 : 7) || (total.ElapsedMilliseconds < 150 && samples.Count < 2000))
-                samples.Add(Round(cell, microseconds));
+            while (samples.Count < (slow ? 1 : 15) || (total.ElapsedMilliseconds < 150 && samples.Count < 2000))
+                samples.Add(Round(cell, microseconds, collect: true));
 
             for (int m = 0; m < Measures.Length; m++)
                 writer.WriteLine($"time\t{cell.Name}/{Measures[m]}\t{Median(samples.Select(s => s[m])).ToString("F3", CultureInfo.InvariantCulture)}");
