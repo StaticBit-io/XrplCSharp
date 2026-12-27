@@ -22,6 +22,10 @@ namespace Xahau.Models.Common;
 /// JSON. Equality compares what the ledger would store: the number (<c>"1"</c> equals <c>"1.0"</c> and <c>"-0"</c>
 /// equals <c>"0"</c>), the 20 bytes of the currency (three characters equal their hex form) and the issuer.
 /// </para>
+/// <para>
+/// Amounts of one asset have the operators of an order. There is no <see cref="IComparable{T}"/>: amounts of different
+/// assets have no order, and a sort of a mixed list would fail only when it happens to compare two of them.
+/// </para>
 /// </remarks>
 [JsonConverter(typeof(XahauAmountConverter))]
 public sealed class XahauAmount : IEquatable<XahauAmount>
@@ -151,6 +155,16 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
     /// <summary>Whether both count the same: XAH, or the same currency of the same issuer, however it is written.</summary>
     internal bool IsSameAsset(XahauAmount other)
         => IsNative == other.IsNative && Issuer == other.Issuer && _currencyBytes == other._currencyBytes;
+
+    /// <summary>
+    /// A balance of a trust line as its other side sees it: the sign turned round and <paramref name="issuer"/>, the
+    /// account that saw it so far, as issuer.
+    /// </summary>
+    internal XahauAmount Negated(string issuer)
+    {
+        string value = _number.Mantissa == 0 ? Value : Value[0] == '-' ? Value[1..] : "-" + Value.TrimStart('+');
+        return ReadToken(Currency, issuer, value);
+    }
 
     internal bool IsNegative => _number.Negative && _number.Mantissa != 0;
 

@@ -1,5 +1,7 @@
 using Xahau.Models.Common;
 
+using Xrpl.AddressCodec;
+
 namespace Xahau.Quotes;
 
 /// <summary>
@@ -20,19 +22,42 @@ public sealed record XahauAccepted
     internal string Account { get; }
 
     /// <summary>Its hook can refuse the transaction, which costs the fee.</summary>
-    /// <param name="account">The account of the hook.</param>
-    /// <exception cref="System.ArgumentException">It is not a classic address.</exception>
+    /// <param name="account">The account of the hook: a classic address, or an X-address, whose tag does not count.</param>
+    /// <exception cref="System.ArgumentNullException">It is null.</exception>
+    /// <exception cref="System.ArgumentException">It is not the address of an account.</exception>
     public static XahauAccepted RefusalBy(string account) => For(XahauReservationKind.HookCanRefuse, account);
 
     /// <summary>Its hook can change its reserve, so that amounts and result can differ.</summary>
-    /// <param name="account">The account of the hook.</param>
-    /// <exception cref="System.ArgumentException">It is not a classic address.</exception>
+    /// <param name="account">The account of the hook: a classic address, or an X-address, whose tag does not count.</param>
+    /// <exception cref="System.ArgumentNullException">It is null.</exception>
+    /// <exception cref="System.ArgumentException">It is not the address of an account.</exception>
     public static XahauAccepted ReserveChangeBy(string account)
         => For(XahauReservationKind.HookCanChangeReserve, account);
 
+    /// <summary>What is accepted, and for whom.</summary>
+    public override string ToString()
+        => $"{(Kind == XahauReservationKind.HookCanRefuse ? "refusal" : "reserve change")} by the hook of {Account}";
+
     private static XahauAccepted For(XahauReservationKind kind, string account)
     {
-        LedgerText.CheckAccount(account, nameof(account));
-        return new XahauAccepted(kind, account);
+        string classic = Classic(account);
+        LedgerText.CheckAccount(classic, nameof(account));
+        return new XahauAccepted(kind, classic);
+    }
+
+    // The account that an X-address names, and every other text as it is.
+    private static string Classic(string account)
+    {
+        if (account is not { Length: > 0 and <= 64 } || account[0] is not ('X' or 'T')
+            || !XrplAddressCodec.IsValidXAddress(account))
+        {
+            return account;
+        }
+
+        XrplAddressCodec.CodecAddress named = XrplAddressCodec.XAddressToClassicAddress(account);
+        // Decoding ignores four bytes that are zero in every address: one that has them is not taken for it.
+        return XrplAddressCodec.ClassicAddressToXAddress(named.ClassicAddress, named.Tag, named.Test) == account
+            ? named.ClassicAddress
+            : account;
     }
 }

@@ -20,6 +20,8 @@ public sealed record XahauQuotedLine
         Currency = currency;
         BalanceBefore = balanceBefore;
         Balance = balance;
+        CheckToken(balanceBefore);
+        CheckToken(balance);
     }
 
     /// <summary>The account from whose side the balances are.</summary>
@@ -41,5 +43,25 @@ public sealed record XahauQuotedLine
     /// <param name="account"><see cref="Account"/> or <see cref="Peer"/>, as a classic address.</param>
     /// <exception cref="ArgumentNullException">The account is null.</exception>
     /// <exception cref="ArgumentException">It is neither of the two.</exception>
-    public XahauQuotedLine SeenBy(string account) => throw new NotImplementedException();
+    public XahauQuotedLine SeenBy(string account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        if (account == Account)
+            return this;
+        if (account != Peer)
+            throw new ArgumentException("The account is neither of the two of this line.", nameof(account));
+        return new XahauQuotedLine(
+            Peer, Account, Currency, BalanceBefore?.Negated(Account), Balance?.Negated(Account));
+    }
+
+    private void CheckToken(XahauAmount? balance)
+    {
+        if (balance is not null
+            && (balance.Issuer != Peer
+                || LedgerText.CurrencyBytes(balance.Currency) != LedgerText.CurrencyBytes(Currency)))
+        {
+            throw new InvalidOperationException(
+                "A balance of a line is an amount of its currency with the other account as issuer.");
+        }
+    }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Xahau.Quotes;
 
@@ -37,7 +38,7 @@ public sealed record XahauReservation
     internal XahauReservation(XahauReservationKind kind, IReadOnlyList<string> accounts, string detail)
     {
         Kind = kind;
-        Accounts = accounts;
+        Accounts = accounts.ToList().AsReadOnly();
         Detail = detail;
     }
 

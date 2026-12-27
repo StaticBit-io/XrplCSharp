@@ -8,9 +8,17 @@ namespace Xahau.Quotes;
 
 /// <summary>
 /// The price of an offer in one book as the ledger orders it. A smaller <see cref="Value"/> is better for who takes the
-/// offer.
+/// offer. Compare two with <see cref="IsBetterThan"/>, which also checks that they are of one book.
 /// </summary>
-/// <param name="Value">The price as the ledger stores it, the last 8 bytes of a <c>BookDirectory</c>.</param>
+/// <remarks>
+/// A maker who asks whether his offer would stand ahead of the best one of the book:
+/// <code>
+/// XahauQuality mine = market.QualityOf(myOffer);
+/// XahauQuality best = XahauQuality.FromBookDirectory(bestOffer.BookDirectory, mine.TakerPays, mine.TakerGets);
+/// bool isAhead = mine.IsBetterThan(best);
+/// </code>
+/// </remarks>
+/// <param name="Value">The price as the ledger stores it, encoded: no number to calculate with.</param>
 /// <param name="TakerPays">What the offers of the book ask for.</param>
 /// <param name="TakerGets">What the offers of the book give.</param>
 public sealed record XahauQuality(ulong Value, XahauIssue TakerPays, XahauIssue TakerGets)
@@ -19,7 +27,10 @@ public sealed record XahauQuality(ulong Value, XahauIssue TakerPays, XahauIssue 
     private readonly XahauIssue _takerPays = TakerPays ?? throw new ArgumentNullException(nameof(TakerPays));
     private readonly XahauIssue _takerGets = TakerGets ?? throw new ArgumentNullException(nameof(TakerGets));
 
-    /// <summary>The price as the ledger stores it, the last 8 bytes of a <c>BookDirectory</c>. Never 0.</summary>
+    /// <summary>
+    /// The price as the ledger stores it, the last 8 bytes of a <c>BookDirectory</c>: an exponent and a mantissa packed
+    /// into one number. It is not the price: nothing but the order can be read from it. Never 0.
+    /// </summary>
     public ulong Value
     {
         get => _value;

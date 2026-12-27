@@ -1,4 +1,5 @@
 // The programs that the API of Xahau.Quotes is checked against, so that CI compiles them. The guide shows the same texts.
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
@@ -13,13 +14,20 @@ namespace Xahau.Tests
     /// <summary>Not run here: they need a node with a market.</summary>
     internal static class QuoteSamples
     {
-        /// <summary>Buy with a limit for everything that it can cost. The limit is in the transaction, not in the quote.</summary>
+        /// <summary>
+        /// Buy at one's own price with a limit for everything that it can cost. The limit is in the transaction, not in
+        /// the quote. <paramref name="atMyPrice"/> gives the offer at the price of <paramref name="draft"/> that gives
+        /// this much: its <c>TakerPays</c> goes down in proportion.
+        /// </summary>
         internal static async Task BuyWithALimitAsync(
-            XahauClient client, XahauWallet wallet, OfferCreate draft, XahauAmount limit, AutofillOptions options,
-            XahauSubmitOptions submitOptions)
+            XahauClient client, XahauWallet wallet, OfferCreate draft, Func<XahauAmount, OfferCreate> atMyPrice,
+            XahauAmount limit, AutofillOptions options, XahauSubmitOptions submitOptions)
         {
             XahauMarket market = await XahauMarket.LoadAsync(client, [draft]);
-            OfferCreate offer = await client.Autofill(draft with { TakerGets = market.LargestTakerGets(limit) }, options);
+            XahauAmount largest = market.LargestTakerGets(limit);
+            if (largest < draft.TakerGets)
+                draft = atMyPrice(largest);
+            OfferCreate offer = await client.Autofill(draft, options);
             XahauOfferQuote quote = market.Quote(offer).RequireSuccess();
             await client.SubmitAndWait(quote.Transaction, wallet, submitOptions);
         }

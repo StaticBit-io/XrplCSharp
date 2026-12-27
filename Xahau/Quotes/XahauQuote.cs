@@ -26,6 +26,10 @@ internal sealed record QuoteValues
 }
 
 /// <summary>What a transaction would do in <see cref="ForLedger"/>.</summary>
+/// <remarks>
+/// <b>Call <see cref="RequireSuccess"/> before you send.</b> A quote protects nothing: what protects the sender are the
+/// limits in the transaction itself.
+/// </remarks>
 public abstract class XahauQuote
 {
     private readonly XahauMarket? _after;
@@ -44,6 +48,7 @@ public abstract class XahauQuote
         AcceptedAmendments = values.AcceptedAmendments.ToList().AsReadOnly();
         LoadedPart = values.LoadedPart;
         _after = values.After;
+        RestsOn = values.RestsOn.ToList().AsReadOnly();
         CheckValues();
     }
 
@@ -55,16 +60,20 @@ public abstract class XahauQuote
     /// <see cref="XahauMarket.Applied"/>. <b>The quote holds only if all of them are applied.</b> Empty for a quote on a
     /// market that was loaded.
     /// </summary>
-    public IReadOnlyList<XahauTransaction> RestsOn => throw new NotImplementedException();
+    public IReadOnlyList<XahauTransaction> RestsOn { get; }
 
     /// <summary>The ledger that the quote is about.</summary>
     public uint ForLedger { get; }
 
-    /// <summary>The code of the node; null when not enough was loaded.</summary>
+    /// <summary>
+    /// The code of the node, as far as the library works it out: without hooks, see <see cref="Reservations"/>. Null
+    /// when not enough was loaded.
+    /// </summary>
     public string? EngineResult { get; }
 
     /// <summary>
     /// Whether a ledger takes it (<c>tes</c>, <c>tec</c>) and charges the fee; null when <see cref="EngineResult"/> is.
+    /// <b>True is not success:</b> it is true for a <c>tec</c> too, such as <c>tecKILLED</c>.
     /// </summary>
     public bool? IsApplied => EngineResult is null
         ? null
@@ -72,26 +81,37 @@ public abstract class XahauQuote
             || EngineResult.StartsWith("tec", StringComparison.Ordinal);
 
     /// <summary>
-    /// What leaves the sender's balance, transfer fees included, without <c>Fee</c>; null unless the result is
-    /// <c>tesSUCCESS</c>.
+    /// What leaves the sender's balance in this ledger, transfer fees included, without <c>Fee</c>; null unless the
+    /// result is <c>tesSUCCESS</c>, and zero for an offer that is only placed.
     /// </summary>
+    /// <remarks>
+    /// It is no limit: a placed rest of an offer can be taken later and costs on top. Of two ways to pay, the smaller
+    /// <c>Spent</c> is the better one only when both have the same <see cref="Received"/>.
+    /// </remarks>
     public XahauAmount? Spent { get; }
 
     /// <summary>
-    /// What the sender of an offer, or the destination of a payment, receives; null unless <c>tesSUCCESS</c>.
+    /// What the sender of an offer, or the destination of a payment, receives; null unless <c>tesSUCCESS</c>, and zero
+    /// for an offer that is only placed.
     /// </summary>
     public XahauAmount? Received { get; }
 
     /// <summary>Offers that were taken, changed or removed, in the order of the ledger object id.</summary>
     public IReadOnlyList<XahauQuotedOffer> Offers { get; }
 
-    /// <summary>Accounts whose XAH, owner count or number changes, with the final values.</summary>
+    /// <summary>
+    /// Accounts whose XAH, owner count or number changes, with the values after the transaction, worked out without
+    /// hooks: for <see cref="UncertainAccounts"/> XAH and owner count can end differently.
+    /// </summary>
     public IReadOnlyList<XahauQuotedAccount> Accounts { get; }
 
     /// <summary>Lines that change, are made or deleted, with the final balances.</summary>
     public IReadOnlyList<XahauQuotedLine> Lines { get; }
 
-    /// <summary>Every reason why the ledger may differ; empty when there is none.</summary>
+    /// <summary>
+    /// The reasons that the library knows of why the ledger may differ; empty when it knows none. That is no promise:
+    /// another transaction can come first, and the market can be old.
+    /// </summary>
     public IReadOnlyList<XahauReservation> Reservations { get; }
 
     /// <summary>Accounts whose XAH and owner count can end differently because of hooks. No reservation.</summary>
@@ -110,17 +130,26 @@ public abstract class XahauQuote
     /// This quote, or <see cref="XahauQuoteNotExactException"/> when a reservation is left that is not accepted here.
     /// </summary>
     /// <param name="accepted">What the caller takes on himself, for one account each.</param>
+    /// <exception cref="ArgumentNullException">The list or one of its entries is null.</exception>
+    /// <exception cref="XahauQuoteNotExactException">A reservation is left.</exception>
     public abstract XahauQuote RequireExact(params XahauAccepted[] accepted);
 
     /// <summary>
     /// <see cref="RequireExact"/>, and <see cref="XahauQuoteNotSuccessfulException"/> when the result is not
     /// <c>tesSUCCESS</c>. A partial success passes: see <see cref="XahauOfferQuote.IsFilled"/> and
-    /// <see cref="XahauPaymentQuote.IsDeliveredInFull"/>.
+    /// <see cref="XahauPaymentQuote.IsDeliveredInFull"/>. An offer passes also when nothing was taken and it was only
+    /// placed: <see cref="Received"/> is then zero.
     /// </summary>
     /// <param name="accepted">What the caller takes on himself, for one account each.</param>
+    /// <exception cref="ArgumentNullException">The list or one of its entries is null.</exception>
+    /// <exception cref="XahauQuoteNotExactException">A reservation is left.</exception>
+    /// <exception cref="XahauQuoteNotSuccessfulException">The result is not <c>tesSUCCESS</c>.</exception>
     public abstract XahauQuote RequireSuccess(params XahauAccepted[] accepted);
 
-    /// <summary>The market for the next transaction of the same ledger.</summary>
+    /// <summary>
+    /// The market for the next transaction of the same ledger. There is one also after a failure: call
+    /// <see cref="RequireSuccess"/> on each step of a plan.
+    /// </summary>
     /// <exception cref="InvalidOperationException">The result is not known.</exception>
     public XahauMarket After => EngineResult is null
         ? throw new InvalidOperationException(
@@ -165,17 +194,24 @@ public abstract class XahauQuote
     private void CheckValues()
     {
         bool isNotLoaded = Reservations.Any(r => r.Kind == XahauReservationKind.NotEnoughLoaded);
-        if (isNotLoaded != (EngineResult is null))
-            throw new ArgumentException("A quote has no result exactly when not enough was loaded.");
-        if (isNotLoaded && (Reservations.Any(r => r.Kind != XahauReservationKind.NotEnoughLoaded)
-            || Offers.Count > 0 || Accounts.Count > 0 || Lines.Count > 0 || UncertainAccounts.Count > 0
-            || _after is not null))
-        {
-            throw new ArgumentException("A quote without a result says nothing about what would change.");
-        }
-        if (!isNotLoaded && LoadedPart is not null)
-            throw new ArgumentException("A loaded part is given only when not enough was loaded.");
-        if (!IsSuccess && (Spent is not null || Received is not null))
-            throw new ArgumentException("Only a success has amounts.");
+        Require(isNotLoaded == (EngineResult is null), "A quote has no result exactly when not enough was loaded.");
+        Require(
+            !isNotLoaded || (Reservations.All(r => r.Kind == XahauReservationKind.NotEnoughLoaded)
+                && Offers.Count == 0 && Accounts.Count == 0 && Lines.Count == 0 && UncertainAccounts.Count == 0
+                && _after is null),
+            "A quote without a result says nothing about what would change.");
+        Require(isNotLoaded || LoadedPart is null, "A loaded part is given only when not enough was loaded.");
+        Require(
+            IsSuccess == (Spent is not null) && IsSuccess == (Received is not null),
+            "A success has its amounts, and nothing else has any.");
+        Require(
+            IsApplied != false || (Offers.Count == 0 && Accounts.Count == 0 && Lines.Count == 0),
+            "What no ledger takes changes nothing.");
+    }
+
+    private protected static void Require(bool holds, string rule)
+    {
+        if (!holds)
+            throw new InvalidOperationException(rule);
     }
 }

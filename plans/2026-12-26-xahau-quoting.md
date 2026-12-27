@@ -100,12 +100,15 @@ public sealed class XahauMarket
     /// The next Sequence of a loaded account, counting Applied. ArgumentException for an account that was not loaded.
     public uint NextSequence(string account);
     /// What the account holds, locked amounts included; zero without a line; null when it was not loaded.
+    /// Not what can be spent. NextSequence does not know transactions that are on their way.
     public XahauAmount? BalanceOf(string account, XahauIssue asset);
     /// The price at which the ledger would order this offer, tick size included.
     /// InvalidOperationException when an issuer, and so its tick size, is not known.
     public XahauQuality QualityOf(OfferCreate offer);
     /// The largest TakerGets of an offer that takes no more than total from its sender, transfer fees included, however
     /// often it is taken in part. At the transfer rate of Base: a later change of the rate is not covered. XAH as it is.
+    /// Changing TakerGets alone changes the price unless TakerPays is changed in proportion; for a price limit use the
+    /// smaller of this and one's own TakerGets. InvalidOperationException when the issuer was not loaded.
     public XahauAmount LargestTakerGets(XahauAmount total);
 
     public XahauOfferQuote Quote(OfferCreate offer);
@@ -113,7 +116,8 @@ public sealed class XahauMarket
     public XahauQuote Quote(XahauTransaction transaction);
 }
 
-public sealed record XahauMarketLedger(uint Index, string Hash, DateTimeOffset CloseTime);
+/// Built by the library only, as are the other records below with properties alone.
+public sealed record XahauMarketLedger { public uint Index { get; } public string Hash { get; } public DateTimeOffset CloseTime { get; } }
 
 public sealed record XahauMarketOptions
 {
@@ -147,22 +151,27 @@ public abstract class XahauQuote
     /// The transaction that was quoted: send exactly this one.
     public abstract XahauTransaction Transaction { get; }
     public uint ForLedger { get; }
-    /// The code of the node; null when not enough was loaded.
+    /// The transactions before this one that it rests on, those of Applied: it holds only if all of them are applied.
+    public IReadOnlyList<XahauTransaction> RestsOn { get; }
+    /// The code of the node as far as the library works it out, without hooks; null when not enough was loaded.
     public string? EngineResult { get; }
-    /// Whether a ledger takes it (tes, tec) and charges the fee; null when EngineResult is.
+    /// Whether a ledger takes it (tes, tec) and charges the fee; null when EngineResult is. True also for a tec.
     public bool? IsApplied { get; }
-    /// What leaves the sender's balance, transfer fees included, without Fee; null unless the result is tesSUCCESS.
+    /// What leaves the sender's balance, transfer fees included, without Fee; null unless the result is tesSUCCESS,
+    /// zero for an offer that is only placed. No limit: a placed rest costs on top.
     public XahauAmount? Spent { get; }
     /// What the sender of an offer, or the destination of a payment, receives; null unless tesSUCCESS.
     public XahauAmount? Received { get; }
     /// Offers that were taken, changed or removed, in the order of the ledger object id.
     public IReadOnlyList<XahauQuotedOffer> Offers { get; }
-    /// Accounts whose XAH, owner count or number changes, with the final values.
+    /// Accounts whose XAH, owner count or number changes, with the values worked out without hooks: see
+    /// UncertainAccounts.
     public IReadOnlyList<XahauQuotedAccount> Accounts { get; }
     /// Lines that change, are made or deleted, with the final balances.
     public IReadOnlyList<XahauQuotedLine> Lines { get; }
 
-    /// Every reason why the ledger may differ; empty when there is none.
+    /// The reasons that the library knows of why the ledger may differ; empty when it knows none. That is no promise:
+    /// another transaction can come first, and the market can be old.
     public IReadOnlyList<XahauReservation> Reservations { get; }
     /// Accounts whose XAH and owner count can end differently because of hooks. No reservation.
     public IReadOnlyList<string> UncertainAccounts { get; }
@@ -174,10 +183,12 @@ public abstract class XahauQuote
     /// This quote, or XahauQuoteNotExactException when a reservation is left that is not accepted here.
     public abstract XahauQuote RequireExact(params XahauAccepted[] accepted);
     /// RequireExact, and XahauQuoteNotSuccessfulException when the result is not tesSUCCESS.
-    /// A partial success passes: see IsFilled and IsDeliveredInFull.
+    /// A partial success passes: see IsFilled and IsDeliveredInFull. So does an offer that was only placed.
+    /// Call it before sending: a quote protects nothing, the limits in the transaction do.
     public abstract XahauQuote RequireSuccess(params XahauAccepted[] accepted);
 
-    /// The market for the next transaction of the same ledger. InvalidOperationException when the result is not known.
+    /// The market for the next transaction of the same ledger, also after a failure: call RequireSuccess on each step.
+    /// InvalidOperationException when the result is not known.
     public XahauMarket After { get; }
 }
 
@@ -185,11 +196,12 @@ public sealed class XahauOfferQuote : XahauQuote
 {
     public override OfferCreate Transaction { get; }
     /// A forecast: Spent, and what the placed rest would cost if it were taken whole at today's transfer rate, without Fee.
-    /// Nothing holds the ledger to it. See XahauMarket.LargestTakerGets.
+    /// Null unless tesSUCCESS. Nothing holds the ledger to it. See XahauMarket.LargestTakerGets.
     public XahauAmount? ForecastTotal { get; }
-    /// The rest in the book; null when nothing is placed.
+    /// The rest in the book; null when nothing is placed, and when the result is not known.
     public XahauPlacedOffer? Placed { get; }
-    /// Whether nothing was left of the offer; null unless tesSUCCESS.
+    /// Whether it exchanged all it was for: TakerPays received whole or, with tfSell, TakerGets given whole. False also
+    /// when the rest was dropped. Null unless tesSUCCESS.
     public bool? IsFilled { get; }
     public override XahauOfferQuote RequireExact(params XahauAccepted[] accepted);
     public override XahauOfferQuote RequireSuccess(params XahauAccepted[] accepted);
@@ -206,38 +218,76 @@ public sealed class XahauPaymentQuote : XahauQuote
 
 public enum XahauReservationKind { NotEnoughLoaded, HookCanRefuse, HookCanChangeReserve, StateNotExact }
 
-/// Accounts: whose hook, or whose state. Detail: a sentence for a log.
-public sealed record XahauReservation(XahauReservationKind Kind, IReadOnlyList<string> Accounts, string Detail);
+/// Accounts: whose hook, or whose state. Detail: a sentence for a log, which names no account.
+/// The enums XahauReservationKind and XahauOfferChange can get values; an unknown one is not to be ignored.
+public sealed record XahauReservation
+{
+    public XahauReservationKind Kind { get; }
+    public IReadOnlyList<string> Accounts { get; }
+    public string Detail { get; }
+}
 
 /// What a caller takes on himself, for one account whose hook he knows. There is nothing for NotEnoughLoaded and
 /// StateNotExact: they cannot be accepted.
 public sealed record XahauAccepted
 {
-    /// Its hook can refuse the transaction, which costs the fee.
+    /// Its hook can refuse the transaction, which costs the fee. A classic address or an X-address.
     public static XahauAccepted RefusalBy(string account);
     /// Its hook can change its reserve, so that amounts and result can differ.
     public static XahauAccepted ReserveChangeBy(string account);
 }
 
-public sealed record XahauLoadedPart(string EngineResult, XahauAmount? Spent, XahauAmount? Received);
+public sealed record XahauLoadedPart { public string EngineResult { get; } public XahauAmount? Spent { get; } public XahauAmount? Received { get; } }
 
 public enum XahauOfferChange { Taken, TakenInPart, Unfunded, Expired, Empty, DeepFrozen, TooSmall, Unauthorized, SelfCrossed, Cancelled }
 
 /// TakerPays and TakerGets are what is left, null when the offer is gone; Paid and Received are the owner's part.
-public sealed record XahauQuotedOffer(string OfferId, string Owner, XahauOfferChange Change,
-    XahauAmount? TakerPays, XahauAmount? TakerGets, XahauAmount Received, XahauAmount Paid);
+public sealed record XahauQuotedOffer
+{
+    public string OfferId { get; }
+    public string Owner { get; }
+    public XahauOfferChange Change { get; }
+    public XahauAmount? TakerPays { get; }
+    public XahauAmount? TakerGets { get; }
+    public XahauAmount Received { get; }
+    public XahauAmount Paid { get; }
+}
 
-public sealed record XahauPlacedOffer(string OfferId, XahauAmount TakerPays, XahauAmount TakerGets, XahauQuality Quality);
+public sealed record XahauPlacedOffer
+{
+    public string OfferId { get; }
+    public XahauAmount TakerPays { get; }
+    public XahauAmount TakerGets { get; }
+    public XahauQuality Quality { get; }
+}
 
-public sealed record XahauQuotedAccount(string Account, bool IsNew, XahauAmount BalanceBefore, XahauAmount Balance,
-    uint OwnerCount, uint Sequence);
+public sealed record XahauQuotedAccount
+{
+    public string Account { get; }
+    public bool IsNew { get; }
+    public XahauAmount BalanceBefore { get; }
+    public XahauAmount Balance { get; }
+    public uint OwnerCount { get; }
+    public uint Sequence { get; }
+}
 
-/// From the side of Account, which is the low account of the ledger object. Balance is null when the line is deleted,
-/// BalanceBefore when it is new.
-public sealed record XahauQuotedLine(string Account, string Peer, string Currency, XahauAmount? BalanceBefore, XahauAmount? Balance);
+/// The balances are as Account sees its own: amounts with Peer as issuer, positive when Account holds the token. In a
+/// quote Account is the low account of the ledger object. Balance is null when the line is deleted, BalanceBefore when
+/// it is new.
+public sealed record XahauQuotedLine
+{
+    public string Account { get; }
+    public string Peer { get; }
+    public string Currency { get; }
+    public XahauAmount? BalanceBefore { get; }
+    public XahauAmount? Balance { get; }
+    /// From the side of one of the two accounts; ArgumentException for another one.
+    public XahauQuotedLine SeenBy(string account);
+}
 
 /// The price of an offer in one book as the ledger orders it. A smaller Value is better for who takes the offer.
 /// Value is never 0, which is no price and would pass for the best one: ArgumentOutOfRangeException.
+/// Value is encoded, not the price: only IsBetterThan compares it.
 public sealed record XahauQuality(ulong Value, XahauIssue TakerPays, XahauIssue TakerGets)
 {
     /// From the last 16 digits of a BookDirectory of this book.
@@ -283,16 +333,22 @@ Exceptions, all derived from `XrplException`:
 | `XahauQuoteNotSuccessfulException` | `XahauQuote Quote`, `string EngineResult` | `RequireSuccess` |
 | `XahauMarketLoadException` | `string? Command` | an answer for another ledger or object, or for a ledger that is not validated |
 
-`ArgumentException` that names the field: `Fee` missing, `Sequence` and `TicketSequence` both missing. `XahauTransactionException`: what the wallet would not sign. `XahauAmount` (existing) gets `<`, `>`, `<=`, `>=`: `ArgumentNullException` for `null`, `ArgumentException` for another asset.
+`ArgumentException` that names the field: `Fee` missing, `Sequence` and `TicketSequence` both missing. `XahauTransactionException`: what the wallet would not sign. `XahauAmount` (existing) gets `<`, `>`, `<=`, `>=`: `ArgumentNullException` for `null`, `ArgumentException` for another asset. It has no `IComparable`: amounts of different assets have no order.
+
+What a quote is built with is checked: values that contradict each other are an `InvalidOperationException`. A success has `Spent`, `Received`, and `IsFilled` and `ForecastTotal` or `IsDeliveredInFull`; nothing else has them. What no ledger takes has no offers, accounts or lines.
 
 ### Three programs
 
 The API is checked against them. They are methods of `Tests/Xahau.Tests/QuoteSamples.cs` and run on the stand: 1 and 2 from task 4.1 on, 3 from 6.1 on.
 
 ```csharp
-// 1. Buy with a limit for everything that it can cost. The limit is in the transaction, not in the quote.
+// 1. Buy at one's own price with a limit for everything that it can cost. The limit is in the transaction, not in the
+//    quote. atMyPrice(gets) is the offer at the price of the draft that gives this much.
 XahauMarket market = await XahauMarket.LoadAsync(client, [draft]);
-OfferCreate offer = await client.Autofill(draft with { TakerGets = market.LargestTakerGets(limit) }, options);
+XahauAmount largest = market.LargestTakerGets(limit);
+if (largest < draft.TakerGets)
+    draft = atMyPrice(largest);
+OfferCreate offer = await client.Autofill(draft, options);
 XahauOfferQuote quote = market.Quote(offer).RequireSuccess();
 await client.SubmitAndWait(quote.Transaction, wallet, submitOptions);
 
@@ -698,9 +754,9 @@ How it loads:
 - [ ] **Step 3:** `ForecastTotal` = `Spent` + `Placed.TakerGets` times the transfer rate, rounded up; no rate for XAH and for the issuer as sender. `LargestTakerGets(total)`: XAH as it is; else `total` divided by the rate, rounded down, less one part in 10^12, which covers that every part that is taken rounds up. Test: 10,000 seeded cases, an offer with this `TakerGets` taken in 1 to 200 parts, by the issuer and by holders in turn: never more than `total`, and never less than `total` less three parts in 10^12, or one unit where that is larger, when every part pays the fee.
 - [ ] **Step 4:** Mapping: final balances from the engine's view and never from differences; low and high account by the bytes of the account ids, not by the text of the addresses; every member that is `null` "unless `tesSUCCESS`"; `NotInDomain` cannot occur and throws; `IsApplied` is `false` for `tem`, `tef`, `ter` and `tel`.
 - [ ] **Step 5:** **Too large.** The node answers `tecOVERSIZE` when a transaction changes more than 5,200 ledger objects (`xahaud: Protocol.h:54`, `Transactor.cpp`, `finishApply`), and pages of directories count, which a quote does not know. So an upper bound is computed from `TouchedCount`: 11 for each offer that is taken or removed (itself, and at most five pages in each of two directories, `xahaud: ApplyView.cpp`, `dirRemove`), 11 for each line that is made or deleted, 1 for each line changed and each account, and 20 for the transaction itself. Above 5,200 the quote throws `XahauQuoteUnsupportedException`. Tests at 5,199, 5,200 and 5,201, and for the second transaction of a plan. The limit of 1,000 removed offers after a `tecKILLED` lies behind this bound.
-- [ ] **Step 6:** Rows for offers: `tecKILLED` with and without an unfunded offer; `tecINSUF_RESERVE_OFFER`; a rest that is placed with the quality of the offer before the crossing; expiry at close time minus one, equal, and plus one, for the own offer and for one in the book; review focus 2, `LastLedgerSequence` = `Base.Index` and one more; review focus 4, an `ImmediateOrCancel` offer taken for a hundredth.
+- [ ] **Step 6:** Rows for offers: `tecKILLED` with and without an unfunded offer; `tecINSUF_RESERVE_OFFER`; a rest that is placed with the quality of the offer before the crossing; expiry at close time minus one, equal, and plus one, for the own offer and for one in the book; review focus 2, `LastLedgerSequence` = `Base.Index` and one more; review focus 4, an `ImmediateOrCancel` offer taken for a hundredth. `IsFilled` is `false` for a success with nothing placed in three cases, one row each: the funds ran out, the tick size rounded the rest to zero, the reserve for the rest was not there.
 - [ ] **Step 7:** Rows for payments: XAH to an account; XAH that makes an account, `IsNew`, its number, and `tecNO_DST_INSUF_NATIVE` one drop below the reserve; `tecUNFUNDED_PAYMENT` one drop to each side of the edge, where the balance **before** the fee has to be at least the amount plus the larger of reserve and fee (`Payment.cpp:556-575`); `tecNO_DST`, `tecDST_TAG_NEEDED`; deposit authorization with, without and with the exception for a poor destination; a token through the issuer with a transfer fee; a book; `SendMax` one unit too small; `DeliverMin`; `tfLimitQuality`; `tfNoRippleDirect`; six paths of eight steps; the token `XRP` as a step; a payment to oneself, in one asset and in two; `tfPartialPayment` that delivers a hundredth.
-- [ ] **Step 8:** `After`: the table of section 7, one row per line and for each: XAH, owner count, number, ticket, lines, offers. `tem`, `tef`, `ter`, `tel` give a state equal to the one before, without the transaction in `Applied`; an unknown result throws when `After` is read. `Base`, `ForLedger`, `Rules` and the time stay. A placed offer can be crossed next, after those of the same quality. The old number gives `tefPAST_SEQ`, a ticket used twice `tefNO_TICKET`. A plan of ten equals the same ten on snapshots made by hand from the results.
+- [ ] **Step 8:** `After`: the table of section 7, one row per line and for each: XAH, owner count, number, ticket, lines, offers. `tem`, `tef`, `ter`, `tel` give a state equal to the one before, without the transaction in `Applied`; an unknown result throws when `After` is read. The constructor of a quote with a known result requires the state after it, and the `NotImplementedException` of `After` goes: a forgotten state is a contradiction like the others. `RestsOn` of a quote is `Applied` of its market. `LargestTakerGets` throws `InvalidOperationException` when the issuer was not loaded. `Base`, `ForLedger`, `Rules` and the time stay. A placed offer can be crossed next, after those of the same quality. The old number gives `tefPAST_SEQ`, a ticket used twice `tefNO_TICKET`. A plan of ten equals the same ten on snapshots made by hand from the results.
 - [ ] **Step 9:** 16 threads quote 100 different transactions on one market: every result equals the one computed alone. Commit `feat(xahau): quote offers and payments`.
 
 **Gate:** **unit**.
@@ -711,7 +767,7 @@ How it loads:
 **Reads:** sections 6 and 8. **Produces:** `HookListeners.Listens(InstalledHook hook, HookDefinitionEntry? definition, HookDirection direction, XahauTransactionType type)`, `HookListeners.Collects(InstalledHook hook, HookDefinitionEntry? definition)`, both `internal static bool`.
 
 - [ ] **Step 1:** `Listens` in the order of `applyHook.cpp:852-868`: the mask by direction on the hook, `HookOn` on the hook, the two of the definition, else all but `SetHook`. Eight rows, one for each first hit and both directions. An empty position does not listen. `HookName` is not looked at.
-- [ ] **Step 2:** Which reservation, when:
+- [ ] **Step 2:** Which reservation, when. `Detail` names no account:
 
 | Reservation | Rule |
 | --- | --- |

@@ -22,5 +22,7 @@ public sealed class XahauQuoteNotExactException : XrplException
     public IReadOnlyList<XahauReservation> Reservations { get; }
 
     private static string Describe(XahauReservation reservation)
-        => $"{reservation.Kind} ({string.Join(", ", reservation.Accounts)}): {reservation.Detail}";
+        => reservation.Accounts.Count == 0
+            ? $"{reservation.Kind}: {reservation.Detail}"
+            : $"{reservation.Kind} ({string.Join(", ", reservation.Accounts)}): {reservation.Detail}";
 }
