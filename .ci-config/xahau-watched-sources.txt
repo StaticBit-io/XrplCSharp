@@ -128,3 +128,18 @@ include/xrpl/protocol/SystemParameters.h
 src/xrpld/app/tx/detail/SetSignerList.h
 src/xrpld/conditions/Condition.h
 src/xrpld/conditions/Fulfillment.h
+# Where Xahau/Engine/AmendmentClasses.cs and EngineRules.cs name the places of the amendments.
+src/libxrpl/protocol/AMMCore.cpp
+src/libxrpl/protocol/Rules.cpp
+src/libxrpl/protocol/STLedgerEntry.cpp
+src/xrpld/app/ledger/Ledger.cpp
+src/xrpld/app/paths/RippleCalc.cpp
+src/xrpld/app/paths/detail/StrandFlow.h
+src/xrpld/app/paths/detail/XRPEndpointStep.cpp
+src/xrpld/app/tx/detail/InvariantCheck.cpp
+src/xrpld/app/tx/detail/Offer.h
+src/xrpld/app/tx/detail/OfferStream.cpp
+src/xrpld/ledger/View.h
+src/xrpld/ledger/detail/ApplyStateTable.cpp
+src/xrpld/ledger/detail/ApplyView.cpp
+src/xrpld/ledger/detail/View.cpp

@@ -12,7 +12,7 @@
 # newer (the new one is ahead) to $GITHUB_OUTPUT, or to stdout without it.
 #
 # bump rewrites Dockerfile.xahaud, the files of Xahau/Protocol that `update` writes (definitions,
-# source.json, the table of transaction fields and the sources it is made from) and
+# source.json, the tables, the list of amendments and the sources they are made from) and
 # xahau-genesis.json, which have to move together: TestUStandImage compares the first with
 # source.json. The order follows from `update` refusing a node of another release: the new
 # binary first runs from the current genesis file, `update` reads its protocol, the genesis
@@ -180,6 +180,8 @@ changes() {
     before[$0] != after[$0] { print "changed", $0 }
   ' <(echo "$old_tree") <(echo "$new_tree") <(echo "$watched"))
 
+  printf '## Amendments\n\n'
+  printf '`Xahau/Protocol/amendments.json` is rewritten with the release. `TestUAmendmentClasses` is red until every new amendment has a class in `Xahau/Engine/AmendmentClasses.cs`.\n\n'
   printf '## Sources of the rules\n\n'
   printf 'All changes between the two releases: https://github.com/%s/compare/%s...%s\n\n' "$UPSTREAM" "$old" "$new"
   if [ -n "$differ" ]; then

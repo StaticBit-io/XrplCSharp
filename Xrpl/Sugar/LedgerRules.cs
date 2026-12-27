@@ -39,6 +39,9 @@ namespace Xrpl.Sugar
             LendingProtocolV1_1 = source.LendingProtocolV1_1;
             OutsideTransaction = source.OutsideTransaction;
             AmbientRounding = source.AmbientRounding;
+            AmountsBeforeNumber = source.AmountsBeforeNumber;
+            LockedBalances = source.LockedBalances;
+            LayeredDebits = source.LayeredDebits;
         }
 
         /// <summary>
@@ -221,6 +224,28 @@ namespace Xrpl.Sugar
         /// transaction to nearest; the tests replay rippled's vectors in every mode.
         /// </summary>
         internal NumberRounding AmbientRounding { get; set; } = NumberRounding.ToNearest;
+
+        /// <summary>
+        /// Token amounts are computed without <c>fixUniversalNumber</c>: digits past the sixteenth are cut, and a sum is
+        /// aligned to the larger exponent before it is added. <c>Number</c> keeps rounding as <see cref="AmbientRounding"/>
+        /// says. False for the XRP Ledger.
+        /// </summary>
+        internal bool AmountsBeforeNumber { get; init; }
+
+        /// <summary>
+        /// <c>PaychanAndEscrowForTokens</c>, which the XRP Ledger does not have: what escrows and channels lock on a trust line cannot be spent.
+        /// False for the XRP Ledger.
+        /// </summary>
+        internal bool LockedBalances { get; init; }
+
+        /// <summary>
+        /// The debits of a trust line are kept for each layer in a payment and added one layer after the other, which shows
+        /// in the digits that are cut or rounded. False for the XRP Ledger.
+        /// </summary>
+        internal bool LayeredDebits { get; init; }
+
+        /// <summary>The rounding with which a token amount is built.</summary>
+        internal NumberRounding AmountRounding => AmountsBeforeNumber ? NumberRounding.TowardsZero : AmbientRounding;
 
         /// <summary>
         /// These rules with <c>MPTokensV2</c> on, which also takes <c>Number</c> to its large

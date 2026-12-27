@@ -12,10 +12,15 @@ The files in this folder are copies from [Xahau/xahaud](https://github.com/Xahau
 | `ledger_entries.macro` | `include/xrpl/protocol/detail/ledger_entries.macro` |
 | `LedgerFormats.cpp` | `src/libxrpl/protocol/LedgerFormats.cpp` |
 | `InnerObjectFormats.cpp` | `src/libxrpl/protocol/InnerObjectFormats.cpp` |
+| `features.macro` | `include/xrpl/protocol/detail/features.macro` |
 | `LICENSE.md` | `LICENSE.md` |
 
 `Tools/XahauProtocol` makes `transactions.json`, `ledger-entries.json` and `inner-objects.json` from them. A unit test makes
 the tables again and compares, which needs no network.
+
+`../amendments.json` lists every amendment of `features.macro` with the files of the node, among those that offers and payments
+go through, that ask for it. Those files are not copied: `table` reads them from the pinned commit. What an amendment means for
+a quote is written by hand in `Xahau/Engine/AmendmentClasses.cs`, and a unit test is red while one has no class.
 
 Do not edit the copies. `Tools/XahauProtocol update` replaces them together with the tables, and `table --check` compares them
 with the pinned commit.

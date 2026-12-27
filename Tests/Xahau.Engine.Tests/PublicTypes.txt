@@ -338,6 +338,8 @@ Xahau.Models.Transactions.XahauTransactionResponse
 Xahau.Models.Transactions.XahauTransactionType
 Xahau.Models.Transactions.XahauTransactionUnknown
 Xahau.Protocol.XahauProtocol
+Xahau.Quotes.XahauMarketAmendment
+Xahau.Quotes.XahauQuoteUnsupportedException
 Xahau.Utils.LedgerIds
 Xahau.Utils.PreimageCondition
 Xahau.Utils.XahauBinary

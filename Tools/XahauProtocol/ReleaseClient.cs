@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -89,9 +90,18 @@ internal sealed class ReleaseClient
         }
     }
 
-    /// <summary>The list of amendments in the source at a commit.</summary>
-    internal Task<string> FeaturesMacroAsync(string commit, CancellationToken cancellationToken)
-        => SourceAsync(commit, "include/xrpl/protocol/detail/features.macro", cancellationToken);
+    /// <summary>The paths of all files of the source at a commit.</summary>
+    internal async Task<IReadOnlyList<string>> TreeAsync(string commit, CancellationToken cancellationToken)
+    {
+        JsonNode answer = await ApiAsync($"git/trees/{commit}?recursive=1", cancellationToken);
+        // A cut list would let files go unsearched.
+        if (answer["truncated"]?.GetValue<bool>() != false)
+            throw new InvalidOperationException($"GitHub cut the list of files of {commit}.");
+        return answer["tree"]!.AsArray()
+            .Where(entry => entry!["type"]!.GetValue<string>() == "blob")
+            .Select(entry => entry!["path"]!.GetValue<string>())
+            .ToList();
+    }
 
     /// <summary>A file of the source at a commit.</summary>
     internal Task<string> SourceAsync(string commit, string path, CancellationToken cancellationToken)

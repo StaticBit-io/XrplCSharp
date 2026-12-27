@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -64,6 +66,15 @@ namespace Xahau.Tests
             }
             Assert.IsTrue(File.Exists(Path.Combine(_folder, "xahaud", "transactions.macro")));
             Assert.IsTrue(File.Exists(Path.Combine(_folder, "xahaud", "LICENSE.md")));
+            Assert.IsTrue(File.Exists(Path.Combine(_folder, "xahaud", "features.macro")));
+            JsonNode cron = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(_folder, "amendments.json")))!
+                ["amendments"]!.AsArray().Single(a => a!["name"]!.GetValue<string>() == "Cron")!;
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    "src/libxrpl/protocol/RippleCalc.cpp", "src/xrpld/app/paths/RippleCalc.cpp", "src/xrpld/ledger/RippleCalc.cpp",
+                },
+                cron["askedIn"]!.AsArray().Select(path => path!.GetValue<string>()).ToArray());
         }
 
         [TestMethod]
@@ -90,6 +101,15 @@ namespace Xahau.Tests
 
             await File.AppendAllTextAsync(Path.Combine(_folder, "xahaud", "TxFlags.h"), "// edited\n");
             Assert.AreEqual(1, await Program.RunAsync(new[] { "table", "--check" }, new FakeServers(), _folder));
+        }
+
+        [TestMethod]
+        public async Task TestUTable_RefusesACommitWithoutAFileItSearches()
+        {
+            Assert.AreEqual(0, (await UpdateAsync(new FakeServers())).Code);
+
+            FakeServers servers = new FakeServers { Missing = "src/xrpld/app/tx/detail/CreateOffer.cpp" };
+            Assert.AreEqual(2, await Program.RunAsync(new[] { "table" }, servers, _folder));
         }
 
         [TestMethod]
@@ -226,6 +246,9 @@ namespace Xahau.Tests
 
             internal string Downloaded { get; init; } = Binary;
 
+            /// <summary>A file that the commit does not have.</summary>
+            internal string? Missing { get; init; }
+
             internal string? DefinitionsError { get; init; }
 
             /// <summary>A source file that has a line more than the generator understands.</summary>
@@ -249,8 +272,14 @@ namespace Xahau.Tests
                 Uri url = request.RequestUri!;
                 string body = url.Host switch
                 {
-                    "api.github.com" => url.AbsolutePath.Contains("/releases/") ? ReleaseAnswer() : TagAnswer(),
-                    "raw.githubusercontent.com" => Source(url.Segments[^1]),
+                    "api.github.com" => url.AbsolutePath.Contains("/releases/") ? ReleaseAnswer()
+                        : url.AbsolutePath.Contains("/git/trees/") ? TreeAnswer()
+                        : TagAnswer(),
+                    "raw.githubusercontent.com" => url.AbsolutePath.EndsWith("/RippleCalc.cpp", StringComparison.Ordinal)
+                        ? "// view.rules().enabled(featureEscrow)\nif (view.rules().enabled(featureCron)) {}"
+                        : AmendmentTable.SearchedFiles.Any(path => url.AbsolutePath.EndsWith(path, StringComparison.Ordinal))
+                            ? "nothing is asked here"
+                            : Source(url.Segments[^1]),
                     "download.test" => Downloaded,
                     "node.test" => NodeAnswer(await request.Content!.ReadAsStringAsync(cancellationToken)),
                     _ => throw new InvalidOperationException($"Nothing answers at {url}."),
@@ -265,6 +294,19 @@ namespace Xahau.Tests
                     return Macro;
                 string text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "xahaud", file));
                 return file == BrokenSource ? text + "\nsomething new;\n" : text;
+            }
+
+            private string TreeAnswer()
+            {
+                IEnumerable<string> paths = AmendmentTable.SearchedFiles
+                    .Append("src/xrpld/app/paths/RippleCalc.cpp")
+                    .Append("src/xrpld/ledger/RippleCalc.cpp")
+                    .Append("src/libxrpl/protocol/RippleCalc.cpp")
+                    .Where(path => path != Missing);
+                JsonArray tree = new JsonArray(paths
+                    .Select(path => (JsonNode?)new JsonObject { ["path"] = path, ["type"] = "blob" })
+                    .ToArray());
+                return new JsonObject { ["tree"] = tree, ["truncated"] = false }.ToJsonString();
             }
 
             private static string TagAnswer()
