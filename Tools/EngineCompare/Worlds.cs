@@ -1101,7 +1101,7 @@ internal static class Worlds
             };
             Offering huge = world.Offer(Address("owner1"), sells, buys, sells.Parse("9000000000000000000"), buys.Of(1_000_000));
             Endow(world, huge.Owner, sells, buys, 1_000_000);
-            if (buys.IsMpt)
+            if (buys.IsMpt && !world.Holdings.Any(h => h.Account == huge.Owner && h.MptIssuanceId == buys.Currency.MptIssuanceId))
             {
                 world.Holdings.Add(new DexMptHolding { Account = huge.Owner, MptIssuanceId = buys.Currency.MptIssuanceId, Amount = 100_000_000, Authorized = true });
             }

@@ -98,9 +98,11 @@ echo "== Results against $version"
 run new compare ref.tsv new.tsv "$(native "$repo/.ci-config/engine-expected-differences.jsonl")" --write actual-differences.jsonl || status=1
 
 echo "== Allocation against $version"
-TRACE_ONLY=1 run ref alloc ref.alloc.tsv
-exit 0
+# Side by side: the count is of allocated bytes, which the other process does not change.
+run ref alloc ref.alloc.tsv > "$work/ref.alloc.log" &
+reference=$!
 run new alloc new.alloc.tsv
+wait "$reference"
 run new alloc-limits ref.alloc.tsv new.alloc.tsv || status=1
 
 if [ "${ENGINE_COMPARE_TIME:-0}" = 1 ]; then

@@ -134,8 +134,6 @@ internal static class Program
         },
     };
 
-    private static int _traced;
-
     private static object Evaluate(DexSnapshot snapshot, object transaction, LedgerRules rules) => transaction switch
     {
         PlainOffer plain => OfferCreateCrossing.Cross(snapshot, plain.Account, plain.TakerPays, plain.TakerGets, plain.Fee, plain.Flags, rules),
@@ -169,8 +167,6 @@ internal static class Program
         }
         catch (Exception error)
         {
-            if (Interlocked.Increment(ref _traced) < 12)
-                Console.WriteLine("TRACE " + error);
             fields.Add(name + ".throws=" + error.GetType().FullName);
             return snapshot;
         }
@@ -504,10 +500,6 @@ internal static class Program
             }
 
             Add(first, fields.GetValueOrDefault("1.EngineResult") ?? "throws " + fields.GetValueOrDefault("1.throws"));
-            if (fields.GetValueOrDefault("1.EngineResult") is null or "tecINTERNAL" or "tefEXCEPTION")
-                Add(other, "TRACE " + kind + " " + (fields.GetValueOrDefault("1.EngineResult") ?? "throws") + " " + id[..0]);
-            if (fields.GetValueOrDefault("1.EngineResult") is null or "tecINTERNAL" or "tefEXCEPTION" && other.Count < 40)
-                Console.WriteLine("TRACE " + id);
             Add(second, fields.GetValueOrDefault("2.EngineResult") ?? "throws " + fields.GetValueOrDefault("2.throws"));
             foreach (string reason in fields.Where(f => f.Key.StartsWith("1.Offers[", StringComparison.Ordinal) || f.Key.StartsWith("2.Offers[", StringComparison.Ordinal))
                          .Where(f => f.Key.EndsWith("].Reason", StringComparison.Ordinal)).Select(f => f.Value).Distinct())
@@ -701,47 +693,72 @@ internal static class Program
     private static DexSnapshot After(object result) =>
         result is OfferCrossingResult offer ? offer.SnapshotAfter : ((PaymentFlowResult)result).SnapshotAfter;
 
-    /// <summary>The three things measured of a cell, each as what to prepare and what to measure.</summary>
-    private static IEnumerable<(string Name, Func<object> Prepare, Action<object> Measured)> Calls(Cell cell)
+    /// <summary>What is measured of a cell: a call on a fresh snapshot, a warm call on the same one, and reading the snapshot left.</summary>
+    private static readonly string[] Measures = { "fresh", "warm", "after" };
+
+    /// <summary>
+    /// One round over a cell: the three measures, each as <paramref name="counter"/> before and after.
+    /// The snapshot is made outside the measurement.
+    /// </summary>
+    private static double[] Round(Cell cell, Func<double> counter)
     {
-        yield return (cell.Name + "/warm", () => cell.Snapshot, s => Evaluate((DexSnapshot)s, cell.Transaction, null));
-        yield return (cell.Name + "/fresh", () => Fresh(cell.Snapshot), s => Evaluate((DexSnapshot)s, cell.Transaction, null));
-        yield return (cell.Name + "/after", () => Evaluate(cell.Snapshot, cell.Transaction, null), r => After(r));
+        DexSnapshot snapshot = Fresh(cell.Snapshot);
+        double a = counter();
+        object result = Evaluate(snapshot, cell.Transaction, null);
+        double b = counter();
+        object again = Evaluate(snapshot, cell.Transaction, null);
+        double c = counter();
+        DexSnapshot after = After(result);
+        double d = counter();
+        GC.KeepAlive(again);
+        GC.KeepAlive(after);
+        return new[] { b - a, c - b, d - c };
+    }
+
+    private static double Median(IEnumerable<double> values)
+    {
+        double[] sorted = values.OrderBy(v => v).ToArray();
+        return (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2;
     }
 
     private static void Alloc(string output)
     {
-        using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
-        foreach (Cell cell in Matrix())
+        List<Cell> cells = Matrix().ToList();
+        List<string>[] lines = new List<string>[cells.Count];
+
+        // The count is that of the thread, so cells can be measured side by side.
+        Parallel.For(0, cells.Count, new ParallelOptions { MaxDegreeOfParallelism = 2 }, index =>
         {
+            Cell cell = cells[index];
+            Stopwatch first = Stopwatch.StartNew();
             object check = Evaluate(cell.Snapshot, cell.Transaction, null);
+            first.Stop();
             string code = check is OfferCrossingResult o ? o.EngineResult : ((PaymentFlowResult)check).EngineResult;
             if (code != "tesSUCCESS")
                 throw new InvalidOperationException($"{cell.Name} measures nothing: {code}");
 
-            foreach ((string name, Func<object> prepare, Action<object> measured) in Calls(cell))
+            // A call that takes a large book whole runs for seconds. Its allocation does not vary
+            // from call to call, so it is not repeated 301 times.
+            (int warm, int measured) = first.Elapsed.TotalMilliseconds > 20 ? (1, 3) : (200, 101);
+            for (int i = 0; i < warm; i++)
+                Round(cell, static () => GC.GetAllocatedBytesForCurrentThread());
+
+            double[][] samples = new double[measured][];
+            for (int i = 0; i < measured; i++)
+                samples[i] = Round(cell, static () => GC.GetAllocatedBytesForCurrentThread());
+
+            lines[index] = new List<string>();
+            for (int m = 0; m < Measures.Length; m++)
             {
-                Stopwatch trace = Stopwatch.StartNew();
-                measured(prepare());
-                Console.WriteLine($"TRACE {name}: first {trace.Elapsed.TotalMilliseconds:F1} ms");
-                if (Environment.GetEnvironmentVariable("TRACE_ONLY") != null)
-                    continue;
-                for (int i = 0; i < 200; i++)
-                    measured(prepare());
-
-                long[] samples = new long[101];
-                for (int i = 0; i < samples.Length; i++)
-                {
-                    object prepared = prepare();
-                    long before = GC.GetAllocatedBytesForCurrentThread();
-                    measured(prepared);
-                    samples[i] = GC.GetAllocatedBytesForCurrentThread() - before;
-                }
-
-                Array.Sort(samples);
-                writer.WriteLine($"allocated\t{name}\t{samples[samples.Length / 2].ToString(CultureInfo.InvariantCulture)}");
+                lines[index].Add($"allocated\t{cell.Name}/{Measures[m]}\t{Median(samples.Select(s => s[m])).ToString("F0", CultureInfo.InvariantCulture)}");
             }
-        }
+
+            Console.WriteLine($"{cell.Name}: {first.Elapsed.TotalMilliseconds:F0} ms a call, {measured} measured");
+        });
+
+        using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
+        foreach (string line in lines.SelectMany(l => l))
+            writer.WriteLine(line);
 
         foreach (int size in new[] { 10, 100, 1000 })
         {
@@ -819,25 +836,24 @@ internal static class Program
         using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
         foreach (Cell cell in Matrix())
         {
-            foreach ((string name, Func<object> prepare, Action<object> measured) in Calls(cell))
-            {
-                for (int i = 0; i < 5; i++)
-                    measured(prepare());
+            Stopwatch first = Stopwatch.StartNew();
+            Evaluate(cell.Snapshot, cell.Transaction, null);
+            first.Stop();
 
-                List<double> samples = new List<double>();
-                GC.Collect();
-                Stopwatch total = Stopwatch.StartNew();
-                while (samples.Count < 7 || (total.ElapsedMilliseconds < 150 && samples.Count < 2000))
-                {
-                    object prepared = prepare();
-                    long start = Stopwatch.GetTimestamp();
-                    measured(prepared);
-                    samples.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000);
-                }
+            // A call of seconds is measured once a run; the ten rounds give it its median.
+            bool slow = first.Elapsed.TotalMilliseconds > 1000;
+            Func<double> microseconds = static () => Stopwatch.GetTimestamp() * 1e6 / Stopwatch.Frequency;
+            for (int i = 0; i < (slow ? 0 : 5); i++)
+                Round(cell, microseconds);
 
-                samples.Sort();
-                writer.WriteLine($"time\t{name}\t{samples[samples.Count / 2].ToString("F3", CultureInfo.InvariantCulture)}");
-            }
+            List<double[]> samples = new List<double[]>();
+            GC.Collect();
+            Stopwatch total = Stopwatch.StartNew();
+            while (samples.Count < (slow ? 1 : 7) || (total.ElapsedMilliseconds < 150 && samples.Count < 2000))
+                samples.Add(Round(cell, microseconds));
+
+            for (int m = 0; m < Measures.Length; m++)
+                writer.WriteLine($"time\t{cell.Name}/{Measures[m]}\t{Median(samples.Select(s => s[m])).ToString("F3", CultureInfo.InvariantCulture)}");
         }
     }
 
@@ -846,11 +862,7 @@ internal static class Program
         static Dictionary<string, double> Medians(string[] files)
         {
             List<Dictionary<string, double>> tables = files.Select(Table).ToList();
-            return tables[0].Keys.ToDictionary(name => name, name =>
-            {
-                double[] values = tables.Select(t => t[name]).OrderBy(v => v).ToArray();
-                return (values[(values.Length - 1) / 2] + values[values.Length / 2]) / 2;
-            });
+            return tables[0].Keys.ToDictionary(name => name, name => Median(tables.Select(t => t[name])));
         }
 
         Dictionary<string, double> a = Medians(first), b = Medians(current), c = Medians(again);
