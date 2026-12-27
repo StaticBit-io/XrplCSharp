@@ -79,7 +79,8 @@ public class ErrorResponse : BaseResponse
     /// </summary>
     /// <remarks>
     /// Caution: if the original request carried secrets, they are echoed here — same warning as
-    /// the field it replaces.
+    /// the field it replaces. <c>admin_password</c> is one of them: the text is the node's own. The texts that
+    /// <c>OnWarning</c> and <c>OnServerWarning</c> get have it masked.
     /// </remarks>
     [JsonIgnore]
     public RawJson RawRequest =>

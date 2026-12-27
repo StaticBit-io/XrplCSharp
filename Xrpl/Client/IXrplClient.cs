@@ -124,9 +124,17 @@ namespace Xrpl.Client
         event OnError OnError;
 
         /// <summary>Node warning reported over the socket.</summary>
+        /// <remarks>
+        /// <b>Breaking</b>: in the text of the message the value of <c>admin_password</c>, which the node repeats beside an
+        /// error, is <c>&lt;masked&gt;</c>.
+        /// </remarks>
         event OnWarning OnWarning;
 
         /// <summary>Server warnings attached to a response envelope.</summary>
+        /// <remarks>
+        /// <b>Breaking</b>: in the text of the message the value of <c>admin_password</c>, which the node repeats beside an
+        /// error, is <c>&lt;masked&gt;</c>.
+        /// </remarks>
         event OnServerWarning OnServerWarning;
 
         /// <summary>The socket finished connecting.</summary>
