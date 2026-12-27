@@ -1,7 +1,8 @@
 name: Release Watch
 
-# Two watchers, one job each, so that a failure of one neither hides nor stops the other:
-# `watch` for rippled (described below) and `xahau` for xahaud.
+# Three watchers, one job each, so that a failure of one neither hides nor stops the others:
+# `watch` for rippled (described below), `xahau` for xahaud and `engine` for the published Xrpl
+# that the engine comparison (.ci-config/compare-engines.sh) takes as its reference.
 #
 # `xahau` compares the release in Xahau/Protocol/source.json with the newest xahaud release
 # and, when that is newer, moves the pin, the definitions and the genesis file together
@@ -9,7 +10,7 @@ name: Release Watch
 # XAHAU_BASE_BRANCH with the same credentials.
 #
 # Inputs of a run started by hand:
-#   target        which of the two runs
+#   target        which of the watchers runs
 #   dry_run       no issue, comment, label, branch or pull request. The run is red when a
 #                 watcher finds that the release differs from the pin
 #   xrpl_release, xahau_release
@@ -49,7 +50,7 @@ on:
       target:
         description: 'Which watcher to run'
         type: choice
-        options: [all, xrpl, xahau]
+        options: [all, xrpl, xahau, engine]
         default: all
       dry_run:
         description: 'Write no issue, branch or pull request'
@@ -97,7 +98,7 @@ env:
 jobs:
   watch:
     # True on schedule too, where there is no target.
-    if: inputs.target != 'xahau'
+    if: inputs.target != 'xahau' && inputs.target != 'engine'
     runs-on: ubuntu-latest
     steps:
       - name: Mint GitHub App token
@@ -351,7 +352,7 @@ jobs:
           exit 1
 
   xahau:
-    if: inputs.target != 'xrpl'
+    if: inputs.target != 'xrpl' && inputs.target != 'engine'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -524,3 +525,128 @@ jobs:
         run: |
           echo "::error::dry run: xahaud $NEW_RELEASE differs from the pin $OLD_RELEASE (bump: ${BUMP:-not run}); nothing was written"
           exit 1
+
+  engine:
+    # A newer Xrpl on nuget.org becomes the reference of the engine comparison. The differences
+    # that were expected against the older one are in it, so the list is emptied.
+    if: inputs.target != 'xrpl' && inputs.target != 'xahau'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ENGINE_BASE_BRANCH: dev
+    steps:
+      - name: Mint GitHub App token
+        id: app-token
+        if: env.HAS_APP == 'true' && env.DRY_RUN != 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_WATCH_APP_ID }}
+          private-key: ${{ secrets.RELEASE_WATCH_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DRY_RUN == 'true' && github.ref || env.ENGINE_BASE_BRANCH }}
+          token: ${{ env.DRY_RUN != 'true' && (steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT) || github.token }}
+          persist-credentials: ${{ env.DRY_RUN != 'true' }}
+
+      - name: Detect a newer Xrpl
+        id: detect
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ ! -f .ci-config/engine-reference.txt ]; then
+            echo "::notice::$ENGINE_BASE_BRANCH has no engine comparison yet."
+            exit 0
+          fi
+          read -r pinned _ < .ci-config/engine-reference.txt
+          latest=$(curl -sf --retry 3 --max-time 30 https://api.nuget.org/v3-flatcontainer/xrpl/index.json \
+            | jq -r '.versions[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)?$"))' | sort -V | tail -1)
+          if [[ ! "$latest" =~ ^[0-9]+(\.[0-9]+){2,3}$ ]]; then
+            echo "::error::not a version of Xrpl: ${latest@Q}"
+            exit 1
+          fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          if [ "$latest" = "$pinned" ] || [ "$(printf '%s\n%s\n' "$pinned" "$latest" | sort -V | tail -1)" = "$pinned" ]; then
+            echo "The reference is the newest published Xrpl ($pinned)."
+            exit 0
+          fi
+          if [ "$DRY_RUN" != "true" ] \
+            && [ -n "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "engine-reference/$latest" --state open --json number --jq '.[0].number // empty')" ]; then
+            echo "The pull request for $latest is already open."
+            exit 0
+          fi
+          echo "bump=true" >> "$GITHUB_OUTPUT"
+
+      - name: Move the reference
+        if: steps.detect.outputs.bump == 'true'
+        env:
+          LATEST: ${{ steps.detect.outputs.latest }}
+        run: |
+          set -euo pipefail
+          curl -sfL --retry 3 -o "$RUNNER_TEMP/xrpl.nupkg" "https://api.nuget.org/v3-flatcontainer/xrpl/$LATEST/xrpl.$LATEST.nupkg"
+          hash=$(openssl dgst -sha512 -binary "$RUNNER_TEMP/xrpl.nupkg" | base64 | tr -d '\n')
+          printf '%s %s\n' "$LATEST" "$hash" > .ci-config/engine-reference.txt
+          : > .ci-config/engine-expected-differences.jsonl
+          git diff --stat
+
+      - name: Open the pull request
+        if: steps.detect.outputs.bump == 'true' && env.CAN_PR == 'true' && env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_WATCH_PAT }}
+          LATEST: ${{ steps.detect.outputs.latest }}
+          PINNED: ${{ steps.detect.outputs.pinned }}
+        run: |
+          set -euo pipefail
+          branch="engine-reference/$LATEST"
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor }}@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add .ci-config/engine-reference.txt .ci-config/engine-expected-differences.jsonl
+          git commit -m "ci: compare the engine with Xrpl $LATEST"
+          git push -u origin "$branch" --force
+          body=$(printf '## Summary\n\nAutomated by the release-watch workflow: Xrpl %s -> %s is the reference of the engine comparison, and the list of expected differences is empty.\n\nA difference that the run of this pull request shows is a change made after %s was published: it goes into the list with its reason.\n' "$PINNED" "$LATEST" "$LATEST")
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$ENGINE_BASE_BRANCH" --head "$branch" \
+            --title "ci: compare the engine with Xrpl $LATEST" --body "$body"
+
+      - name: Fail where no pull request can be opened
+        if: steps.detect.outputs.bump == 'true' && (env.DRY_RUN == 'true' || env.CAN_PR != 'true')
+        env:
+          LATEST: ${{ steps.detect.outputs.latest }}
+          PINNED: ${{ steps.detect.outputs.pinned }}
+        run: |
+          echo "::error::Xrpl $LATEST is newer than the reference $PINNED of the engine comparison; no pull request was opened (dry run, or no credentials)"
+          exit 1
+
+      - name: Notify on tracking issue (workflow failure)
+        if: failure() && env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          number=$(gh issue list --repo "$REPO" --label "$ISSUE_LABEL" --state open \
+            --json number --jq '.[0].number // empty')
+          if [ -z "$number" ]; then
+            gh label create "$ISSUE_LABEL" --repo "$REPO" \
+              --description "rippled stable release tracking" --color 0e8a16 2>/dev/null || true
+            number=$(gh issue create --repo "$REPO" --title "$ISSUE_TITLE" --label "$ISSUE_LABEL" \
+              --body "Automated notifications from the release-watch workflow (.github/workflows/release-watch.yml)." \
+              | grep -oE '[0-9]+$')
+          fi
+          # One notification per failure streak, as the `watch` job does, with a marker of its own.
+          marker='<!-- release-watch:engine-failure -->'
+          last_id=$(gh api "repos/$REPO/issues/$number/comments" --paginate --jq '.[].id' | tail -1)
+          if [ -n "$last_id" ]; then
+            last_body=$(gh api "repos/$REPO/issues/comments/$last_id" --jq .body)
+            if grep -qF "$marker" <<< "$last_body"; then
+              echo "Latest comment is already a failure notification; skipping."
+              exit 0
+            fi
+          fi
+          comment=$(printf '%s\nThe engine job of release-watch **failed**: the reference of the engine comparison was not moved. See %s/%s/actions/runs/%s\n' \
+            "$marker" "$GITHUB_SERVER_URL" "$REPO" "${{ github.run_id }}")
+          gh issue comment "$number" --repo "$REPO" --body "$comment"

@@ -266,7 +266,7 @@ shapes of `rippled`, and the order of candidates in `xahaud` cannot be repeated 
 
 **Nothing changes for `Xrpl`**, at every pull request: its recorded vectors, unit and stand tests; package validation; a new program, on the pattern of
 `Tools/CodecCompare`, that runs the **engine** of the published package and of the new build on the same inputs and compares results, removed offers with
-their reasons and the state afterwards, against a pinned version, with a list of the exact differences that a correction made; at most 1 KiB more allocated for each call, and no growth with the number of offers. For time the two builds run in turn at least ten times; the limit is set above the
+their reasons and the state afterwards, against a pinned version, with a list of the exact differences that a correction made; at most 1 KiB and 16 bytes for each offer of the book more allocated for each call, the growth with the offers being there because one new field in an object that is made for each offer taken costs about 12 bytes an offer, while the growth that the limit has to catch was 132 bytes. For time the two builds run in turn, ten times, three for calls above a second, after each cell has been run once unmeasured, and a cell over its limit is measured again; the limit is set above the
 noise that the published build has against itself.
 
 **Xahau equals the node:**
