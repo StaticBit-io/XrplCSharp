@@ -145,7 +145,9 @@ namespace Xrpl.Tests.ClientLib
             await Task.WhenAny(node.SessionAsync(1), Task.Delay(TimeSpan.FromSeconds(3)));
 
             Assert.AreEqual(1, node.Sessions.Items.Count, string.Join(" ", statuses.Items));
-            Assert.AreEqual("Disconnected/ConnectHandlerFailed", statuses.Items.Last(), string.Join(" ", statuses.Items));
+            // The state and not the last event: events are raised outside the lock, so the "restoring" of the close can arrive after
+            // the end that has overruled it.
+            Assert.AreEqual(XrpConnectionState.Disconnected, connection.CurrentConnectionState, string.Join(" ", statuses.Items));
             Assert.AreEqual(ConnectionWaitOutcome.ConnectHandlerFailed, await connection.WaitForConnectionOutcomeAsync());
             await Assert.ThrowsExactlyAsync<ConnectHandlerFailedException>(() => Within(connection.Request(Command("a"))));
 
