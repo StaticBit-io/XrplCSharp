@@ -9,6 +9,7 @@ using Xrpl.Amounts;
 using Xrpl.BinaryCodec.Numbers;
 using Xrpl.Models.Common;
 using Xrpl.Models.Transactions;
+using Xrpl.Utils.Hashes;
 using Xrpl.Sugar;
 using Xrpl.Utils;
 using Xrpl.Wallet;
@@ -82,9 +83,11 @@ public class TestUMptDex
     private static DexSnapshot Snapshot(
         IEnumerable<DexMptIssuance> issuances,
         IEnumerable<DexMptHolding> holdings,
-        IEnumerable<DexOffer> offers = null) =>
+        IEnumerable<DexOffer> offers = null,
+        params DexCredential[] credentials) =>
         new DexSnapshot
         {
+            Credentials = credentials,
             ParentCloseTime = 800_000_000,
             ReserveBase = 10_000_000,
             ReserveIncrement = 2_000_000,
@@ -351,6 +354,30 @@ public class TestUMptDex
         Snapshot(
             new[] { Issuance(UsdId, 1000, transferFee: transferFee) },
             new[] { Holding(Alice, UsdId, 1000, locked), Holding(Bob, UsdId, 0) });
+
+    /// <summary>
+    /// An MPT moves directly before MPTokensV2 and through the payment engine with it; both delete
+    /// the expired credential the payment presents.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Pay_PresentingAnExpiredCredential_DeletesItWithTecExpired(bool mptV2)
+    {
+        DexCredential expired = new DexCredential { Subject = Alice, Issuer = Carol, CredentialType = "01", Accepted = true, Expiration = 799_999_999 };
+        DexSnapshot snapshot = Snapshot(
+            new[] { Issuance(UsdId, 1000) },
+            new[] { Holding(Alice, UsdId, 1000), Holding(Bob, UsdId, 0) },
+            credentials: expired);
+        Payment payment = Pay(Alice, Bob, Units(Usd, 100));
+        payment.CredentialIDs = new List<string> { Hashes.HashCredential(Alice, Carol, "01") };
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, payment, mptV2 ? V2 : BeforeV2);
+
+        Assert.AreEqual("tecEXPIRED", result.EngineResult);
+        Assert.AreEqual(1u, result.SnapshotAfter.Accounts.Single(a => a.Address == Alice).OwnerCount);
+        Assert.AreEqual(0, result.SnapshotAfter.Credentials.Count);
+    }
 
     /// <summary>Between holders the 1% fee is issued on top: 100 delivered costs 101, which SendMax must allow.</summary>
     [TestMethod]

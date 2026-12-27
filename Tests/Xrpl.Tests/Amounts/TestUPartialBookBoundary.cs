@@ -354,6 +354,45 @@ public class TestUPartialBookBoundary
     }
 
     [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    public void AnOpenOfferAfterADomainOfferAsksForDeeperBooks(bool domainAgain, bool expected)
+    {
+        DexDomain domain = new DexDomain
+        {
+            DomainId = DomainId,
+            Owner = Carol,
+            AcceptedCredentials = new[] { new DexCredentialType { Issuer = Carol, CredentialType = "02" } },
+        };
+        DexSnapshot market = Market();
+        // As a loader read it for a domain offer: the domain's book of the pair, not the open one.
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = market.ParentCloseTime,
+            ReserveBase = market.ReserveBase,
+            ReserveIncrement = market.ReserveIncrement,
+            Accounts = market.Accounts,
+            TrustLines = market.TrustLines,
+            Domains = new[] { domain },
+            Credentials = new[] { new DexCredential { Subject = Alice, Issuer = Carol, CredentialType = "02", Accepted = true } },
+            ReadBooks = new[] { new DexBook { TakerPays = Xrp, TakerGets = Usd, DomainId = DomainId } },
+        };
+        OfferCreate first = Create(Alice, Dollars("1"), Drops(2_000_000));
+        first.DomainID = DomainId;
+        OfferCrossingResult inDomain = OfferCreateCrossing.Cross(snapshot, first);
+        OfferCreate next = Create(Alice, Dollars("1"), Drops(1_000_000));
+        next.Sequence = 11;
+        next.DomainID = domainAgain ? DomainId : null;
+
+        OfferCrossingResult result = OfferCreateCrossing.Cross(inDomain.SnapshotAfter, next);
+
+        Assert.AreEqual("tesSUCCESS", inDomain.EngineResult);
+        Assert.IsFalse(inDomain.NeedsDeeperBooks);
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(expected, result.NeedsDeeperBooks);
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public void OneOfTwoPathsMeetingAPartlyReadBookAsksForDeeperBooks(bool partial)

@@ -307,6 +307,21 @@ public class TestUReserveCounts
         Assert.AreEqual(2, result.SnapshotAfter.Credentials.Count);
     }
 
+    [TestMethod]
+    public void TecExpiredDeletesTheCredentialAnIssuedCurrencyPaymentPresents()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(3), 2), null, null, Credential(Alice, Other, Now - 1));
+        Payment payment = Presenting(Other);
+        payment.Amount = Dollars("1").ToCurrency();
+        payment.SendMax = Drops(Increment).ToCurrency();
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, payment);
+
+        Assert.AreEqual("tecEXPIRED", result.EngineResult);
+        Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter));
+        Assert.AreEqual(0, result.SnapshotAfter.Credentials.Count);
+    }
+
     private static uint OwnerCount(DexSnapshot snapshot, string address) => snapshot.Accounts.Single(a => a.Address == address).OwnerCount;
 
     [TestMethod]
