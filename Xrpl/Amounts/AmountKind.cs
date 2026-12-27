@@ -1,4 +1,3 @@
-// throwaway: a change of an engine file, so that CI measures time
 namespace Xrpl.Amounts
 {
     /// <summary>What an amount holds, which decides how rippled's <c>STAmount</c> rounds it.</summary>
