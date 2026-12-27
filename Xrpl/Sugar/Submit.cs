@@ -51,6 +51,13 @@ public static class SubmitSugar
     /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
     /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
     /// </para>
+    /// <para>
+    /// A <see cref="RippledException"/> does not say that nothing was submitted either. Behind a Clio server an error such as
+    /// <c>timeout</c>, <c>requestError</c>, <c>invalidResponse</c> or <c>connectionError</c> can come after a rippled took the
+    /// transaction. Only the errors that a node gives before it processes a transaction prove it, such as
+    /// <c>invalidTransaction</c>, <c>tooBusy</c> or <c>noCurrent</c>, and of an answer that was <c>forwarded</c> only
+    /// <c>invalidTransaction</c>. After any other one look the transaction up, or wait for it, before you send another one.
+    /// </para>
     /// </remarks>
     /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
     public static async Task<Submit> Submit(
@@ -219,9 +226,13 @@ public static class SubmitSugar
     /// <item><description><see cref="TransactionExpiredException"/>: never applied, a replacement is safe;</description></item>
     /// <item><description><see cref="TransactionOutcomeUnknownException"/>: possibly applied, find out with
     /// <see cref="WaitForTransactionOutcome"/> before sending a replacement. Any failure of the submit
-    /// request other than an error answer from the node ends here, with the cause inside;</description></item>
-    /// <item><description>an error answer to the submit request (<see cref="RippledException"/>), or any
-    /// failure before it - autofill, signing, reading the validated ledger: nothing was submitted;</description></item>
+    /// request that does not prove the opposite ends here, with the cause inside, an error answer of the node included:
+    /// behind a Clio server <c>timeout</c>, <c>requestError</c>, <c>invalidResponse</c> or <c>connectionError</c> can come
+    /// after a rippled took the transaction;</description></item>
+    /// <item><description>an error answer that the node gives before it processes a transaction, such as
+    /// <c>invalidTransaction</c>, <c>tooBusy</c> or <c>noCurrent</c> (<see cref="RippledException"/>; of an answer that was
+    /// <c>forwarded</c> only <c>invalidTransaction</c>), or any failure before the request - autofill, signing, reading the
+    /// validated ledger: nothing was submitted;</description></item>
     /// <item><description><see cref="ForeignNetworkException"/>: the transaction or the node belongs to Xahau, and nothing
     /// was submitted. If the client finds itself on such a node after the submission, that is a
     /// <see cref="TransactionOutcomeUnknownException"/> with this one inside.</description></item>
@@ -431,21 +442,64 @@ public static class SubmitSugar
             cancellationToken);
 
     /// <summary>
+    /// The errors that come before the node processes a transaction it was given in <c>tx_blob</c>, with their places in
+    /// rippled 3.5.0 and in Clio 2.9.0. A name that is not here proves nothing.
+    /// </summary>
+    private static readonly HashSet<string> NotProcessed = new(StringComparer.Ordinal)
+    {
+        // rippled, handlers/transaction/Submit.cpp, before processTransaction (:121).
+        "invalidParams", // Submit.cpp:70, a blob that is no hex; TransactionSign.cpp:958, a fail_hard that is no boolean
+        "invalidTransaction", // Submit.cpp:82, :98, :109
+
+        // rippled, before the handler of the command is called.
+        "slowDown", // ServerHandler.cpp:462; Clio RPCServerHandler.hpp:95 and :107
+        "missingCommand", // ServerHandler.cpp:480; Clio Factories.cpp:47
+        "invalid_API_version", // ServerHandler.cpp:480; Clio Factories.cpp:54
+        "forbidden", // ServerHandler.cpp:509
+        "tooBusy", // RPCHandler.cpp:123; Clio RPCServerHandler.hpp:118
+        "commandMissing", // RPCHandler.cpp:128
+        "unknownCmd", // RPCHandler.cpp:132 and :144
+        "noPermission", // RPCHandler.cpp:147; Clio RPCEngine.hpp:140
+        "notSupported", // RPCHandler.cpp:151
+        "amendmentBlocked", // Handler.h:144
+        "unlBlocked", // Handler.h:149
+        "noNetwork", // Handler.h:159
+        "notSynced", // Handler.h:161, :169, :181
+        "noCurrent", // Handler.h:168, :180
+        "noClosed", // Handler.h:188
+
+        // Clio, before it looks at the request.
+        "notReady", // RPCServerHandler.hpp:155
+    };
+
+    /// <summary>
     /// Whether a failed submit request certainly left nothing on the network.
     /// </summary>
     /// <remarks>
-    /// Only an error answer from the node is certain, because it refused the request, and the refusal of
-    /// a node of another network, which comes before the request is written. The connection
-    /// rejects a request it already wrote to the socket with the same types it uses for one it
-    /// never sent - <see cref="DisconnectedException"/> on a close, the not-connected family when
-    /// a reconnect gives up - so none of those tells the two apart. Nor does an <c>internal</c>
-    /// error: rippled answers <c>internalSubmit</c> when processing the transaction throws, and
-    /// <c>internalJson</c> after it was processed.
+    /// <para>
+    /// Certain are the refusal of a node of another network and of a message that is too large, which come before the request
+    /// is written, and an error answer whose name is in <see cref="NotProcessed"/>. The connection rejects a request it
+    /// already wrote to the socket with the same types it uses for one it never sent - <see cref="DisconnectedException"/> on a
+    /// close, the not-connected family when a reconnect gives up - so none of those tells the two apart.
+    /// </para>
+    /// <para>
+    /// Other error answers prove nothing. rippled answers <c>internalSubmit</c> when processing the transaction throws, and
+    /// <c>internalJson</c> after it was processed. A Clio server passes <c>submit</c> on: it writes the request to a rippled
+    /// and then reads the answer (<c>ForwardingSource.cpp</c>), so <c>timeout</c>, <c>requestError</c> and
+    /// <c>invalidResponse</c> can come after that rippled took the transaction, and it tries one rippled after the other
+    /// (<c>LoadBalancer.cpp</c>), so neither <c>connectionError</c> nor an error that the last one answered with says anything
+    /// about the ones before. Of an answer that was passed on (<c>forwarded</c>) only <c>invalidTransaction</c> counts: no
+    /// rippled takes such bytes.
+    /// </para>
     /// </remarks>
     internal static bool WasNotSubmitted(Exception exception) =>
-        exception is ForeignNetworkException
-        || exception is RippledException rippled
-        && !(rippled.Response?.Error?.StartsWith("internal", StringComparison.Ordinal) ?? false);
+        exception switch
+        {
+            ForeignNetworkException or RequestTooLargeException => true,
+            RippledException { Response: { Error: { } error } response } =>
+                response.Forwarded == true ? error == "invalidTransaction" : NotProcessed.Contains(error),
+            _ => false,
+        };
 
     private static Func<TxRequest, CancellationToken, Task<TransactionSummary>> Lookup(IXrplClient client) =>
         async (request, cancellationToken) =>
@@ -579,6 +633,13 @@ public static class SubmitSugar
     /// <remarks>
     /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
     /// already. Look it up by its hash before you send another one, or use <see cref="SubmitRequestAndWait"/>.
+    /// <para>
+    /// A <see cref="RippledException"/> does not say that nothing was submitted either. Behind a Clio server an error such as
+    /// <c>timeout</c>, <c>requestError</c>, <c>invalidResponse</c> or <c>connectionError</c> can come after a rippled took the
+    /// transaction. Only the errors that a node gives before it processes a transaction prove it, such as
+    /// <c>invalidTransaction</c>, <c>tooBusy</c> or <c>noCurrent</c>, and of an answer that was <c>forwarded</c> only
+    /// <c>invalidTransaction</c>. After any other one look the transaction up, or wait for it, before you send another one.
+    /// </para>
     /// </remarks>
     /// <exception cref="ForeignNetworkException">The transaction or the node belongs to Xahau. Nothing was sent.</exception>
     public static async Task<Submit> SubmitRequest(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
@@ -628,6 +689,10 @@ public static class SubmitSugar
     /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
     /// has submitted nothing.
     /// </exception>
+    /// <remarks>
+    /// An error answer to the submit request does not always say that nothing was submitted, see
+    /// <see cref="SubmitRequest"/>.
+    /// </remarks>
     public static async Task<Submit> SubmitMulti(
         this IXrplClient client,
         ITransactionRequest tx,
@@ -656,6 +721,10 @@ public static class SubmitSugar
     /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
     /// has submitted nothing.
     /// </exception>
+    /// <remarks>
+    /// An error answer to the submit request does not always say that nothing was submitted, see
+    /// <see cref="SubmitRequest"/>.
+    /// </remarks>
     public static async Task<Submit> SubmitMulti(
         this IXrplClient client,
         Dictionary<string, object> tx,
@@ -702,6 +771,10 @@ public static class SubmitSugar
     /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
     /// has submitted nothing.
     /// </exception>
+    /// <remarks>
+    /// An error answer to the submit request does not always say that nothing was submitted, see
+    /// <see cref="SubmitRequest"/>.
+    /// </remarks>
     public static async Task<Submit> SubmitMultiBatch(
         this IXrplClient client,
         Dictionary<string, object> txJson,
@@ -863,6 +936,10 @@ public static class SubmitSugar
     /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
     /// has submitted nothing.
     /// </exception>
+    /// <remarks>
+    /// An error answer to the submit request does not always say that nothing was submitted, see
+    /// <see cref="SubmitRequest"/>.
+    /// </remarks>
     public static async Task<Submit> SubmitMultiBatch(
     this IXrplClient client,
     Batch tx,
@@ -1398,6 +1475,9 @@ public static class SubmitSugar
     /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
     /// has submitted nothing.
     /// </exception>
+    /// <remarks>
+    /// Outcomes are those of <see cref="SubmitRequestAndWait"/>.
+    /// </remarks>
     public static async Task<TransactionSummary> SubmitAndWaitSponsored(
         this IXrplClient client,
         Dictionary<string, object> transaction,
@@ -1449,6 +1529,9 @@ public static class SubmitSugar
     /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
     /// has submitted nothing.
     /// </exception>
+    /// <remarks>
+    /// Outcomes are those of <see cref="SubmitRequestAndWait"/>.
+    /// </remarks>
     public static Task<TransactionSummary> SubmitAndWaitSponsored(
         this IXrplClient client,
         ITransactionRequest transaction,

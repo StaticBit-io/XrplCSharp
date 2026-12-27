@@ -519,6 +519,11 @@ namespace Xrpl.Client
         /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
         /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
         /// </para>
+        /// <para>
+        /// A <see cref="Exceptions.RippledException"/> does not say that nothing was submitted: behind a Clio server an error
+        /// such as <c>timeout</c> or <c>connectionError</c> can come after a rippled took the transaction. See
+        /// <c>SubmitRequest</c> for the errors that prove it.
+        /// </para>
         /// </remarks>
         /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
         Task<Submit> Submit(Dictionary<string, object> tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
@@ -544,6 +549,11 @@ namespace Xrpl.Client
         /// <para>
         /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
         /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
+        /// </para>
+        /// <para>
+        /// A <see cref="Exceptions.RippledException"/> does not say that nothing was submitted: behind a Clio server an error
+        /// such as <c>timeout</c> or <c>connectionError</c> can come after a rippled took the transaction. See
+        /// <c>SubmitRequest</c> for the errors that prove it.
         /// </para>
         /// </remarks>
         /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>

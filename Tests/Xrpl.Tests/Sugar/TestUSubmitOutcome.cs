@@ -920,6 +920,9 @@ public class TestUSubmitOutcome
         /// <summary>The answer to <c>submit</c>; an error by name when it is set.</summary>
         public Func<int, string> SubmitError { get; set; } = _ => null;
 
+        /// <summary>Whether that error is one that a Clio server has passed on from a rippled.</summary>
+        public bool ErrorIsForwarded { get; set; }
+
         private int _submitted;
 
         /// <summary>Whether the account's <c>Sequence</c> goes up with every submitted transaction.</summary>
@@ -995,7 +998,9 @@ public class TestUSubmitOutcome
                     return session.AnswerAsync(request, $"{{\"ledger\":{{\"closed\":true,\"ledger_index\":\"{validated}\"}},\"ledger_index\":{validated},\"validated\":true}}");
                 case "submit":
                     return SubmitError(Interlocked.Increment(ref _submitted) - 1) is { } error
-                        ? session.FailAsync(request, error)
+                        ? ErrorIsForwarded
+                            ? session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"{error}\",\"forwarded\":true}}")
+                            : session.FailAsync(request, error)
                         : session.AnswerAsync(request, $"{{\"engine_result\":\"{EngineResult}\",\"engine_result_code\":0,\"engine_result_message\":\"\"}}");
                 case "tx" when Interlocked.Increment(ref _lookups) <= NotFound:
                     return session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"txnNotFound\",\"searched_all\":true}}");
@@ -1466,6 +1471,97 @@ public class TestUSubmitOutcome
         string[] blobs = await node.SubmittedAsync();
         Assert.HasCount(2, blobs);
         Assert.AreEqual(1, blobs.Distinct().Count());
+        await client.Disconnect();
+    }
+
+    private static RippledException Answer(string error, bool? forwarded = null) =>
+        new RippledException(error, new ErrorResponse { Error = error, Forwarded = forwarded });
+
+    /// <summary>
+    /// A Clio server writes the request to a rippled and then reads the answer, so these can come after rippled took the
+    /// transaction; <c>connectionError</c> too, as it tries one rippled after the other. An error that nobody has listed
+    /// proves nothing either.
+    /// </summary>
+    [TestMethod]
+    [DataRow("timeout")]
+    [DataRow("requestError")]
+    [DataRow("invalidResponse")]
+    [DataRow("connectionError")]
+    [DataRow("internal")]
+    [DataRow("internalSubmit")]
+    [DataRow("internalJson")]
+    [DataRow("aNameOfALaterVersion")]
+    public async Task AnErrorThatProvesNothingLeavesTheOutcomeUnknown(string error)
+    {
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => Submitting(Answer(error)));
+
+        Assert.AreEqual(Hash, unknown.Hash);
+        Assert.IsInstanceOfType<RippledException>(unknown.InnerException);
+    }
+
+    /// <summary>The refusals that come before the transaction is processed.</summary>
+    [TestMethod]
+    [DataRow("invalidTransaction")]
+    [DataRow("invalidParams")]
+    [DataRow("tooBusy")]
+    [DataRow("slowDown")]
+    [DataRow("commandMissing")]
+    [DataRow("missingCommand")]
+    [DataRow("invalid_API_version")]
+    [DataRow("unknownCmd")]
+    [DataRow("noPermission")]
+    [DataRow("forbidden")]
+    [DataRow("notSupported")]
+    [DataRow("amendmentBlocked")]
+    [DataRow("unlBlocked")]
+    [DataRow("noNetwork")]
+    [DataRow("notSynced")]
+    [DataRow("noCurrent")]
+    [DataRow("noClosed")]
+    [DataRow("notReady")]
+    public async Task ARefusalBeforeProcessingProvesThatNothingWasSubmitted(string error)
+    {
+        RippledException refusal = await Assert.ThrowsExactlyAsync<RippledException>(() => Submitting(Answer(error)));
+
+        Assert.AreEqual(error, refusal.Response.Error);
+    }
+
+    /// <summary>Another rippled, asked first, can have taken the transaction: only bytes that none takes are proof.</summary>
+    [TestMethod]
+    public async Task APassedOnAnswerProvesItOnlyForBytesThatNoneTakes()
+    {
+        await Assert.ThrowsExactlyAsync<RippledException>(() => Submitting(Answer("invalidTransaction", forwarded: true)));
+        await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => Submitting(Answer("invalidParams", forwarded: true)));
+        await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => Submitting(Answer("tooBusy", forwarded: true)));
+    }
+
+    /// <summary>
+    /// A submission that may have reached a node keeps its transaction taken: an equal payment that runs at the same time
+    /// must not be sent and reported as a success of its own.
+    /// </summary>
+    [TestMethod]
+    [DataRow("SubmitAndWait", "timeout", false)]
+    [DataRow("Submit", "timeout", false)]
+    [DataRow("client.Submit", "requestError", false)]
+    [DataRow("SubmitMulti", "invalidResponse", false)]
+    [DataRow("SubmitAndWaitSponsored", "connectionError", false)]
+    [DataRow("Submit", "tooBusy", true)]
+    public async Task AnErrorThatProvesNothingKeepsTheTransactionTaken(string method, string error, bool forwarded)
+    {
+        using PayingNode node = new PayingNode(held: 2) { SubmitError = call => call == 0 ? error : null, ErrorIsForwarded = forwarded };
+        XrplClient client = await ConnectedAsync(node);
+
+        Task first = SubmitWith(client, method, PaymentFor(method));
+        await node.AskedAsync(1);
+        Task second = SubmitWith(client, method, PaymentFor(method));
+        await node.AskedAsync(2);
+        node.Let(0);
+        await Assert.ThrowsAsync<XrplException>(() => first.WaitAsync(Observed<string>.Limit));
+        node.Let(1);
+
+        await Assert.ThrowsExactlyAsync<DuplicateTransactionException>(() => second.WaitAsync(Observed<string>.Limit));
+        Assert.HasCount(1, await node.SubmittedAsync());
         await client.Disconnect();
     }
 }
