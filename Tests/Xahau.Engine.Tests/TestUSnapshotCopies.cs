@@ -146,7 +146,9 @@ public class TestUSnapshotCopies
         XrplAmount gets = XrplAmount.Parse(Usd, "10");
         // With a boundary of its own: the index of a snapshot states one for a partly read book that has none.
         DexBook unrelated = new DexBook { TakerPays = Other, TakerGets = Native, DomainId = new string('F', 64), WorstReadQuality = XrplQuality.FromAmounts(gets, pays, Rules) };
-        return new DexSnapshot
+        LineKey locked = LineKey.Of(Maker, Gateway, UsdCode);
+        XrplAmount one = XrplAmount.Parse(Usd, "1");
+        return new DexSnapshot(new Dictionary<LineKey, XrplAmount> { [locked] = locked.IsFirst(Maker) ? one : -one })
         {
             ParentCloseTime = 800_000_000,
             LedgerSequence = 7,
@@ -216,10 +218,6 @@ public class TestUSnapshotCopies
             Credentials = new[] { new DexCredential { Issuer = Gateway, CredentialType = "AA" } },
             PartialBooks = new[] { unrelated },
             ApproximatedOwners = new[] { Bystander },
-            Locks = new Dictionary<LineKey, XrplAmount>
-            {
-                [LineKey.Of(Maker, Gateway, UsdCode)] = LineKey.Of(Maker, Gateway, UsdCode).IsFirst(Maker) ? XrplAmount.Parse(Usd, "1") : -XrplAmount.Parse(Usd, "1"),
-            },
         };
     }
 }

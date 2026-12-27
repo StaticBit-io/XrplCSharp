@@ -190,7 +190,7 @@ public class TestULocks
         {
             IssuedCurrency ofSource = new IssuedCurrency { Currency = UsdCode, Issuer = Taker };
             IssuedCurrency ofDestination = new IssuedCurrency { Currency = UsdCode, Issuer = Receiver };
-            DexSnapshot snapshot = new DexSnapshot
+            DexSnapshot snapshot = new DexSnapshot(new Dictionary<LineKey, XrplAmount> { [LineKey.Of(middle, Receiver, UsdCode)] = Signed(middle, Receiver, ofDestination, locked) })
             {
                 Accounts = new List<DexAccount> { Account(Taker), Account(middle), Account(Receiver) },
                 TrustLines = new List<DexTrustLine>
@@ -198,7 +198,6 @@ public class TestULocks
                     new DexTrustLine { Account = middle, Balance = XrplAmount.Zero(ofSource), Limit = XrplAmount.Parse(ofSource, "1000"), Reserve = true },
                     new DexTrustLine { Account = middle, Balance = XrplAmount.Parse(ofDestination, "50"), Limit = XrplAmount.Parse(ofDestination, "1000"), Reserve = true },
                 },
-                Locks = new Dictionary<LineKey, XrplAmount> { [LineKey.Of(middle, Receiver, UsdCode)] = Signed(middle, Receiver, ofDestination, locked) },
             };
             PaymentFlow.PaymentOrder payment = new PaymentFlow.PaymentOrder
             {
@@ -345,7 +344,7 @@ public class TestULocks
         Snapshot(new[] { line }, null, locks);
 
     private static DexSnapshot Snapshot(DexTrustLine[] lines, DexOffer[] offers, Dictionary<LineKey, XrplAmount> locks) =>
-        new DexSnapshot
+        new DexSnapshot(locks)
         {
             ParentCloseTime = 800_000_000,
             ReserveBase = 1_000_000,
@@ -353,7 +352,6 @@ public class TestULocks
             Accounts = new[] { Gateway, Taker, Receiver }.Concat(lines.Select(line => line.Account)).Concat(new[] { Above }).Distinct().Select(Account).ToList(),
             TrustLines = lines,
             Offers = offers,
-            Locks = locks,
         };
 
     private static DexOffer Offer(string owner, IssuedCurrency paysAsset, string pays, IssuedCurrency getsAsset, string gets)
