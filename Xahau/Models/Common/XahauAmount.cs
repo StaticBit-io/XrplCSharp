@@ -246,7 +246,23 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
     /// <exception cref="ArgumentException">The two are amounts of different assets.</exception>
     public static bool operator >=(XahauAmount left, XahauAmount right) => Compare(left, right) >= 0;
 
-    private static int Compare(XahauAmount left, XahauAmount right) => throw new NotImplementedException();
+    private static int Compare(XahauAmount left, XahauAmount right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        if (!left.IsSameAsset(right))
+            throw new ArgumentException("Only amounts of one asset have an order.", nameof(right));
+
+        int sign = left.Sign;
+        if (sign != right.Sign)
+            return sign.CompareTo(right.Sign);
+        // Equal numbers have equal parts; the comparison of sizes does not take zero.
+        if (left._number == right._number)
+            return 0;
+        return left.AsQuantity().IsMoreThan(right.AsQuantity()) ? sign : -sign;
+    }
+
+    private int Sign => _number.Mantissa == 0 ? 0 : _number.Negative ? -1 : 1;
 
     /// <summary>The number and what it counts, with the texts as they are.</summary>
     public override string ToString() => IsNative ? $"{Value} drops of XAH" : $"{Value} {Currency}/{Issuer}";

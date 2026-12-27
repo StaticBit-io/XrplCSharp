@@ -1,4 +1,4 @@
-using System;
+using Xahau.Models.Common;
 
 namespace Xahau.Quotes;
 
@@ -21,9 +21,18 @@ public sealed record XahauAccepted
 
     /// <summary>Its hook can refuse the transaction, which costs the fee.</summary>
     /// <param name="account">The account of the hook.</param>
-    public static XahauAccepted RefusalBy(string account) => throw new NotImplementedException();
+    /// <exception cref="System.ArgumentException">It is not a classic address.</exception>
+    public static XahauAccepted RefusalBy(string account) => For(XahauReservationKind.HookCanRefuse, account);
 
     /// <summary>Its hook can change its reserve, so that amounts and result can differ.</summary>
     /// <param name="account">The account of the hook.</param>
-    public static XahauAccepted ReserveChangeBy(string account) => throw new NotImplementedException();
+    /// <exception cref="System.ArgumentException">It is not a classic address.</exception>
+    public static XahauAccepted ReserveChangeBy(string account)
+        => For(XahauReservationKind.HookCanChangeReserve, account);
+
+    private static XahauAccepted For(XahauReservationKind kind, string account)
+    {
+        LedgerText.CheckAccount(account, nameof(account));
+        return new XahauAccepted(kind, account);
+    }
 }

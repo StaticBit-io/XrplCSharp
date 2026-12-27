@@ -1,3 +1,5 @@
+using System;
+
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
 
@@ -10,6 +12,8 @@ public sealed class XahauOfferQuote : XahauQuote
         XahauPlacedOffer? placed = null, bool? isFilled = null)
         : base(values)
     {
+        if (!IsSuccess && (forecastTotal is not null || placed is not null || isFilled is not null))
+            throw new ArgumentException("Only a success has a forecast, a placed rest and a fill.");
         Transaction = transaction;
         ForecastTotal = forecastTotal;
         Placed = placed;

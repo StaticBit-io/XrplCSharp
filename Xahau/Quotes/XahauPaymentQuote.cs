@@ -1,3 +1,5 @@
+using System;
+
 using Xahau.Models.Transactions;
 
 namespace Xahau.Quotes;
@@ -8,6 +10,8 @@ public sealed class XahauPaymentQuote : XahauQuote
     internal XahauPaymentQuote(Payment transaction, QuoteValues values, bool? isDeliveredInFull = null)
         : base(values)
     {
+        if (!IsSuccess && isDeliveredInFull is not null)
+            throw new ArgumentException("Only a success delivers.");
         Transaction = transaction;
         IsDeliveredInFull = isDeliveredInFull;
     }

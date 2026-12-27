@@ -43,6 +43,7 @@ public abstract class XahauQuote
         AcceptedAmendments = values.AcceptedAmendments.ToList().AsReadOnly();
         LoadedPart = values.LoadedPart;
         _after = values.After;
+        CheckValues();
     }
 
     /// <summary>The transaction that was quoted: send exactly this one.</summary>
@@ -57,7 +58,10 @@ public abstract class XahauQuote
     /// <summary>
     /// Whether a ledger takes it (<c>tes</c>, <c>tec</c>) and charges the fee; null when <see cref="EngineResult"/> is.
     /// </summary>
-    public bool? IsApplied => throw new NotImplementedException();
+    public bool? IsApplied => EngineResult is null
+        ? null
+        : EngineResult.StartsWith("tes", StringComparison.Ordinal)
+            || EngineResult.StartsWith("tec", StringComparison.Ordinal);
 
     /// <summary>
     /// What leaves the sender's balance, transfer fees included, without <c>Fee</c>; null unless the result is
@@ -110,9 +114,60 @@ public abstract class XahauQuote
 
     /// <summary>The market for the next transaction of the same ledger.</summary>
     /// <exception cref="InvalidOperationException">The result is not known.</exception>
-    public XahauMarket After => throw new NotImplementedException();
+    public XahauMarket After => EngineResult is null
+        ? throw new InvalidOperationException(
+            "Not enough was loaded to say what the transaction does, so there is no state after it.")
+        : _after ?? throw new NotImplementedException();
 
-    private protected void CheckExact(XahauAccepted[] accepted) => throw new NotImplementedException();
+    /// <summary>Whether the result is <c>tesSUCCESS</c>, the only one with amounts.</summary>
+    private protected bool IsSuccess => EngineResult == "tesSUCCESS";
 
-    private protected void CheckSuccess(XahauAccepted[] accepted) => throw new NotImplementedException();
+    private protected void CheckExact(XahauAccepted[] accepted)
+    {
+        ArgumentNullException.ThrowIfNull(accepted);
+        foreach (XahauAccepted one in accepted)
+            ArgumentNullException.ThrowIfNull(one, nameof(accepted));
+
+        List<XahauReservation> left = [];
+        foreach (XahauReservation reservation in Reservations)
+        {
+            // No XahauAccepted is of another kind than the two about hooks, so the others stay whatever is given.
+            string[] others = reservation.Accounts
+                .Where(account => !accepted.Any(one => one.Kind == reservation.Kind && one.Account == account))
+                .ToArray();
+            bool isAccepted = others.Length == 0
+                && reservation.Accounts.Count > 0
+                && reservation.Kind is XahauReservationKind.HookCanRefuse or XahauReservationKind.HookCanChangeReserve;
+            if (!isAccepted)
+                left.Add(reservation with { Accounts = others });
+        }
+        if (left.Count > 0)
+            throw new XahauQuoteNotExactException(this, left.AsReadOnly());
+    }
+
+    private protected void CheckSuccess(XahauAccepted[] accepted)
+    {
+        CheckExact(accepted);
+        // An exact quote has a result: one without has NotEnoughLoaded.
+        if (!IsSuccess)
+            throw new XahauQuoteNotSuccessfulException(this, EngineResult!);
+    }
+
+    // What a quote is built from must not let a value that is not known look like a known one.
+    private void CheckValues()
+    {
+        bool isNotLoaded = Reservations.Any(r => r.Kind == XahauReservationKind.NotEnoughLoaded);
+        if (isNotLoaded != (EngineResult is null))
+            throw new ArgumentException("A quote has no result exactly when not enough was loaded.");
+        if (isNotLoaded && (Reservations.Any(r => r.Kind != XahauReservationKind.NotEnoughLoaded)
+            || Offers.Count > 0 || Accounts.Count > 0 || Lines.Count > 0 || UncertainAccounts.Count > 0
+            || _after is not null))
+        {
+            throw new ArgumentException("A quote without a result says nothing about what would change.");
+        }
+        if (!isNotLoaded && LoadedPart is not null)
+            throw new ArgumentException("A loaded part is given only when not enough was loaded.");
+        if (!IsSuccess && (Spent is not null || Received is not null))
+            throw new ArgumentException("Only a success has amounts.");
+    }
 }

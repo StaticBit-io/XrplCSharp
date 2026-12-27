@@ -237,6 +237,7 @@ public sealed record XahauQuotedAccount(string Account, bool IsNew, XahauAmount 
 public sealed record XahauQuotedLine(string Account, string Peer, string Currency, XahauAmount? BalanceBefore, XahauAmount? Balance);
 
 /// The price of an offer in one book as the ledger orders it. A smaller Value is better for who takes the offer.
+/// Value is never 0, which is no price and would pass for the best one: ArgumentOutOfRangeException.
 public sealed record XahauQuality(ulong Value, XahauIssue TakerPays, XahauIssue TakerGets)
 {
     /// From the last 16 digits of a BookDirectory of this book.
