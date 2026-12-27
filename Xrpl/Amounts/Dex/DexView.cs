@@ -4,7 +4,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Xrpl.Sugar;
-using Xrpl.Utils.Hashes;
 
 using static Xrpl.Models.Common.Common;
 
@@ -238,7 +237,7 @@ namespace Xrpl.Amounts
 
                 (string Subject, string Issuer, string Type) key = CredentialKey(credential.Subject, credential.Issuer, credential.CredentialType);
                 _credentials[key] = credential;
-                _credentialsById[Hashes.HashCredential(credential.Subject, credential.Issuer, key.Type)] = credential;
+                _credentialsById[DexIds.Credential(credential.Subject, credential.Issuer, key.Type)] = credential;
             }
 
             foreach (DexBook book in snapshot.PartialBooks ?? Array.Empty<DexBook>())
@@ -389,7 +388,7 @@ namespace Xrpl.Amounts
                 {
                     (string Subject, string Issuer, string Type) key = CredentialKey(removed.Subject, removed.Issuer, removed.CredentialType);
                     _credentials.Remove(key);
-                    _credentialsById.Remove(Hashes.HashCredential(removed.Subject, removed.Issuer, key.Type));
+                    _credentialsById.Remove(DexIds.Credential(removed.Subject, removed.Issuer, key.Type));
                 }
             }
 

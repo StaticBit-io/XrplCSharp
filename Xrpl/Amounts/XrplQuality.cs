@@ -185,7 +185,7 @@ namespace Xrpl.Amounts
             {
                 resultIn = XrplAmountMath.MulRoundImpl(limit, rate, @in.Asset, @in.Kind, roundUp, strict, rules);
             }
-            catch (AmountRangeException) when (@in.Kind == AmountKind.Xrp && (rules ?? new LedgerRules()).CurrentFixCleanup3_5_0)
+            catch (AmountRangeException) when (@in.Kind == AmountKind.Xrp && (rules ?? LedgerRules.WhenNotGiven()).CurrentFixCleanup3_5_0)
             {
                 // tryMulRound: an XRP product past the ledger's range is larger than the offer's
                 // input, which the clamp below would return anyway. An arithmetic overflow still

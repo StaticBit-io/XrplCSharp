@@ -1,10 +1,4 @@
-using System;
-using System.Threading;
-using System.Threading.Tasks;
-
 using Xrpl.BinaryCodec.Numbers;
-using Xrpl.Client;
-using Xrpl.Models.Methods;
 
 namespace Xrpl.Sugar
 {
@@ -12,8 +6,12 @@ namespace Xrpl.Sugar
     /// The amendments that change how rippled computes lending, vault and AMM amounts: which
     /// <c>Number</c> rounding the ledger uses and which fixes apply. Defaults are the newest rules.
     /// </summary>
-    public sealed class LedgerRules
+    public sealed partial class LedgerRules
     {
+        // Fields, not auto-properties: WithMPTokensV2 sets them on a copy, which an init accessor cannot.
+        private bool _largeNumbers = true;
+        private bool _mpTokensV2;
+
         /// <summary>
         /// Whether <c>fixCleanup3_2_0</c> is enabled: the rounded target state after a payment
         /// rounds principal up and interest down, and <c>(1 + r)^n - 1</c> is evaluated without
@@ -39,6 +37,7 @@ namespace Xrpl.Sugar
         /// </summary>
         public bool FixCleanup3_4_0 { get; init; } = true;
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// Whether <c>fixCleanup3_5_0</c> is enabled: a direct MPT payment and an MPT sent through
         /// its issuer charge the transfer fee in exact integer arithmetic, rounded up; an XRP amount
@@ -53,16 +52,20 @@ namespace Xrpl.Sugar
         /// records. <see cref="FromNodeAsync"/> tells such a node from an older one by whether its
         /// <c>feature</c> list names the amendment.
         /// </remarks>
+#pragma warning restore CS1574
         public bool FixCleanup3_5_0 { get; init; } = true;
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// Whether SingleAssetVault, LendingProtocol or MPTokensV2 is enabled, which switches
         /// rippled's <c>Number</c> to the large mantissa. Lending and vaults imply it; AMM arithmetic
         /// follows it. <see cref="FromNodeAsync"/> derives it from those amendments; set by hand, it
         /// selects the scale on its own, as rippled's tests do through <c>setMantissaScale</c>.
         /// </summary>
-        public bool LargeNumbers { get; init; } = true;
+#pragma warning restore CS1574
+        public bool LargeNumbers { get => _largeNumbers; init => _largeNumbers = value; }
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// Whether <c>fixAMMv1_1</c> is enabled: AMM swaps round in the pool's favour, a pool offer
         /// beside an order book is sized from its coarser side, a single-path AMM offer in offer
@@ -74,6 +77,7 @@ namespace Xrpl.Sugar
         /// runs it whatever the ledger records, so <see cref="FromNodeAsync"/> always sets it.
         /// Set it to false by hand only to replay the behaviour before the amendment.
         /// </remarks>
+#pragma warning restore CS1574
         public bool FixAMMv1_1 { get; init; } = true;
 
         /// <summary>
@@ -82,18 +86,22 @@ namespace Xrpl.Sugar
         /// </summary>
         public bool FixAMMv1_2 { get; init; } = true;
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// Whether <c>fixAMMv1_3</c> is enabled: AMM deposits and withdrawals round against the
         /// trader. <see cref="AmmLiquidity"/> follows these rules only.
         /// </summary>
+#pragma warning restore CS1574
         public bool FixAMMv1_3 { get; init; } = true;
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// Whether <c>MPTokensV2</c> is enabled, which refuses a withdrawal that empties a pool
         /// side without its LP tokens or the other side. On a node it also selects the large
         /// <c>Number</c> mantissa, which <see cref="FromNodeAsync"/> records in <see cref="LargeNumbers"/>.
         /// </summary>
-        public bool MPTokensV2 { get; init; }
+#pragma warning restore CS1574
+        public bool MPTokensV2 { get => _mpTokensV2; init => _mpTokensV2 = value; }
 
         /// <summary>
         /// Whether <c>fixReducedOffersV2</c> is enabled: an offer cut down to an input limit is
@@ -101,6 +109,7 @@ namespace Xrpl.Sugar
         /// </summary>
         public bool FixReducedOffersV2 { get; init; } = true;
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// Whether <c>fixFillOrKill</c> is enabled: a fill-or-kill offer without <c>tfSell</c> must
         /// receive all of its <c>TakerPays</c>, not spend all of its <c>TakerGets</c>.
@@ -110,6 +119,7 @@ namespace Xrpl.Sugar
         /// runs it whatever the ledger records, so <see cref="FromNodeAsync"/> always sets it.
         /// Set it to false by hand only to replay the behaviour before the amendment.
         /// </remarks>
+#pragma warning restore CS1574
         public bool FixFillOrKill { get; init; } = true;
 
         /// <summary>
@@ -159,12 +169,14 @@ namespace Xrpl.Sugar
         /// </summary>
         internal bool CurrentFixCleanup3_5_0 => OutsideTransaction ? FixCleanup3_5_0Known ?? FixCleanup3_5_0 : FixCleanup3_5_0;
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// Whether the node knows <c>fixCleanup3_5_0</c>: rippled 3.5.0 on. A node before it runs
         /// the old code outside a transaction too. Set only by <see cref="FromFeatures"/>, from whether
         /// the response names the amendment, whatever its state; null for
         /// rules built by hand, which then follow <see cref="FixCleanup3_5_0"/> there as well.
         /// </summary>
+#pragma warning restore CS1574
         internal bool? FixCleanup3_5_0Known { get; init; }
 
         /// <summary>These rules as code outside a transaction sees them.</summary>
@@ -185,26 +197,13 @@ namespace Xrpl.Sugar
         /// These rules with <c>MPTokensV2</c> on, which also takes <c>Number</c> to its large
         /// scale: a node that runs the amendment as a <c>[features]</c> preset.
         /// </summary>
-        internal LedgerRules WithMPTokensV2() =>
-            new LedgerRules
-            {
-                FixCleanup3_1_3 = FixCleanup3_1_3,
-                FixCleanup3_2_0 = FixCleanup3_2_0,
-                FixCleanup3_3_0 = FixCleanup3_3_0,
-                FixCleanup3_4_0 = FixCleanup3_4_0,
-                FixCleanup3_5_0 = FixCleanup3_5_0,
-                FixCleanup3_5_0Known = FixCleanup3_5_0Known,
-                LargeNumbers = true,
-                FixAMMv1_1 = FixAMMv1_1,
-                FixAMMv1_2 = FixAMMv1_2,
-                FixAMMv1_3 = FixAMMv1_3,
-                MPTokensV2 = true,
-                FixReducedOffersV2 = FixReducedOffersV2,
-                FixFillOrKill = FixFillOrKill,
-                LendingProtocolV1_1 = LendingProtocolV1_1,
-                OutsideTransaction = OutsideTransaction,
-                AmbientRounding = AmbientRounding,
-            };
+        internal LedgerRules WithMPTokensV2()
+        {
+            LedgerRules copy = (LedgerRules)MemberwiseClone();
+            copy._largeNumbers = true;
+            copy._mpTokensV2 = true;
+            return copy;
+        }
 
         /// <summary>These rules with <paramref name="rounding"/> as the ambient mode, as a <c>Number::setround</c> scope sees them.</summary>
         internal LedgerRules WithRounding(NumberRounding rounding)
@@ -212,72 +211,6 @@ namespace Xrpl.Sugar
             LedgerRules copy = (LedgerRules)MemberwiseClone();
             copy.AmbientRounding = rounding;
             return copy;
-        }
-
-        /// <summary>Reads the amendments from the node.</summary>
-        /// <remarks>
-        /// The rules come from the <c>feature</c> command, which reports the amendments the
-        /// ledger's <c>Amendments</c> object records. A node can also apply amendments listed in
-        /// the <c>[features]</c> stanza of its config: they act as presets of its rules without
-        /// being enabled on the ledger, and <c>feature</c> reports them as disabled. A standalone
-        /// test node started that way runs amendments this method sees as off, and the engine
-        /// then differs from it; build the <see cref="LedgerRules"/> by hand for such a node, or
-        /// enable the amendments at genesis through the <c>[amendments]</c> stanza. Mainnet,
-        /// testnet and devnet enable amendments on the ledger.
-        /// </remarks>
-        public static async Task<LedgerRules> FromNodeAsync(IXrplClient client, CancellationToken cancellationToken = default)
-        {
-            if (client == null)
-                throw new ArgumentNullException(nameof(client));
-
-            ServerFeatures features = await client
-                .ServerFeatures(cancellationToken: cancellationToken)
-                .Typed()
-                .ConfigureAwait(false);
-
-            return FromFeatures(features);
-        }
-
-        /// <summary>
-        /// The rules for the amendments a <c>feature</c> response reports enabled, as
-        /// <see cref="FromNodeAsync"/> reads them, for a caller that already holds the response.
-        /// </summary>
-        /// <param name="features">The node's answer to <c>feature</c>.</param>
-        /// <remarks>
-        /// A retired amendment is on whatever the response says: <c>feature</c> reports the
-        /// ledger's state, which a private or standalone ledger may never have changed. Whether the
-        /// response names <c>fixCleanup3_5_0</c> at all tells a rippled 3.5.0 node from an older one,
-        /// which changes how path finding rounds outside a transaction; rules built by hand cannot
-        /// carry that, so build them here when the rules are compared with a node's path finding.
-        /// Amendments a node applies from the <c>[features]</c> stanza of its config are not read:
-        /// <c>feature</c> reports them disabled, or does not list them at all when the binary marks
-        /// them unsupported, as rippled 3.5.0 does <c>MPTokensV2</c>.
-        /// </remarks>
-        /// <exception cref="ArgumentNullException"><paramref name="features"/> is null.</exception>
-        public static LedgerRules FromFeatures(ServerFeatures features)
-        {
-            if (features == null)
-                throw new ArgumentNullException(nameof(features));
-
-            bool Enabled(string name) => features.GetByName(name)?.Value?.Enabled == true;
-
-            return new LedgerRules
-            {
-                FixCleanup3_1_3 = Enabled("fixCleanup3_1_3"),
-                FixCleanup3_2_0 = Enabled("fixCleanup3_2_0"),
-                FixCleanup3_3_0 = Enabled("fixCleanup3_3_0"),
-                FixCleanup3_4_0 = Enabled("fixCleanup3_4_0"),
-                FixCleanup3_5_0 = Enabled("fixCleanup3_5_0"),
-                FixCleanup3_5_0Known = features.GetByName("fixCleanup3_5_0") != null,
-                LargeNumbers = Enabled("SingleAssetVault") || Enabled("LendingProtocol") || Enabled("MPTokensV2"),
-                FixAMMv1_1 = true,
-                FixAMMv1_2 = Enabled("fixAMMv1_2"),
-                FixAMMv1_3 = Enabled("fixAMMv1_3"),
-                MPTokensV2 = Enabled("MPTokensV2"),
-                FixReducedOffersV2 = Enabled("fixReducedOffersV2"),
-                FixFillOrKill = true,
-                LendingProtocolV1_1 = Enabled("LendingProtocolV1_1"),
-            };
         }
     }
 }

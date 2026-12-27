@@ -110,7 +110,7 @@ namespace Xrpl.Amounts
                 throw new ArgumentException("The pool's balances need their assets.");
             RequireTradingFee(tradingFee, nameof(tradingFee));
 
-            return AmmBookLiquidity.OfferFor((poolIn, poolOut), tradingFee, bookQuality, rules ?? new LedgerRules(), null) is { } offer
+            return AmmBookLiquidity.OfferFor((poolIn, poolOut), tradingFee, bookQuality, rules ?? LedgerRules.WhenNotGiven(), null) is { } offer
                 ? new AmmPoolOffer(offer.In, offer.Out, offer.Quality)
                 : null;
         }

@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-using Xrpl.Utils.Hashes;
-
 using static Xrpl.Models.Common.Common;
 
 namespace Xrpl.Amounts
@@ -247,7 +245,7 @@ namespace Xrpl.Amounts
                     $"The offer {account} placed has no ledger index: the snapshot gives the account no Sequence and the transaction neither a Sequence nor a TicketSequence.");
             }
 
-            string index = Hashes.HashOfferId(account, sequence);
+            string index = DexIds.Offer(account, sequence);
             if (world.Offers.ContainsKey(index) && !(delta.Offers.TryGetValue(index, out DexOffer removed) && removed == null))
                 throw new InvalidOperationException($"The snapshot already holds the offer {index} that {account} places with sequence {sequence}.");
 

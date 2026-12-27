@@ -1,130 +1,51 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
 using Xrpl.BinaryCodec.Numbers;
-using Xrpl.Models.Transactions;
 using Xrpl.Sugar;
-using Xrpl.Utils;
-using Xrpl.Utils.Hashes;
 
 using static Xrpl.Models.Common.Common;
 
 namespace Xrpl.Amounts
 {
-    /// <summary>
-    /// An <c>OfferCreate</c> crossed locally against a <see cref="DexSnapshot"/>, the way rippled
-    /// 3.4.1's payment engine crosses it: every offer of the book in quality order, the AMM pool
-    /// interleaved with them, the auto-bridge through XRP when neither side is XRP, and the
-    /// result the node would return.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// The crossing repeats <c>OfferCreate</c>'s checks - the <c>tem</c> codes of
-    /// <c>preflight</c>, the frozen, unfunded, expired and unauthorized cases of
-    /// <c>preclaim</c>, the permissioned domain - then <c>OfferSequence</c>'s cancellation and
-    /// <c>OfferCreate::flowCross</c> with the engine under it: strands, book steps, the AMM's
-    /// synthetic offers and <c>StrandFlow</c>, including their rounding, so against the same
-    /// state the amounts match the node's to the last digit.
-    /// </para>
-    /// <para>
-    /// MPT books (<c>MPTokensV2</c>) cross as the node crosses them: the issuances' transfer fees,
-    /// locks and trade permissions, the MPTokens a crossing creates, and an issuer's own offers
-    /// bounded by what it may still issue. Not covered: sponsored reserves, and vault shares,
-    /// whose underlying asset's permissions are not consulted. A result is exact only against the state
-    /// it was given; <c>simulate</c> remains the reference for a transaction that is about to be
-    /// submitted.
-    /// </para>
-    /// </remarks>
-    public static class OfferCreateCrossing
+    /// <summary>The flags of an <c>OfferCreate</c> the engine reads, with the protocol's values.</summary>
+    [Flags]
+    internal enum OfferOrderFlags : uint
+    {
+        /// <summary><c>tfPassive</c>.</summary>
+        Passive = 0x00010000,
+
+        /// <summary><c>tfImmediateOrCancel</c>.</summary>
+        ImmediateOrCancel = 0x00020000,
+
+        /// <summary><c>tfFillOrKill</c>.</summary>
+        FillOrKill = 0x00040000,
+
+        /// <summary><c>tfSell</c>.</summary>
+        Sell = 0x00080000,
+
+        /// <summary><c>tfHybrid</c>.</summary>
+        Hybrid = 0x00100000,
+    }
+
+    public static partial class OfferCreateCrossing
     {
         private const int MaxTickSize = 16;
 
         /// <summary>
-        /// What an <c>OfferCreate</c> by <paramref name="account"/> would do against
-        /// <paramref name="snapshot"/>.
+        /// An <c>OfferCreate</c> given as plain values: what <c>OfferCreate::preflight</c> and on
+        /// do with it, the same as for the transaction.
         /// </summary>
-        /// <param name="snapshot">The ledger state to cross against.</param>
-        /// <param name="account">The account placing the offer; it must be in the snapshot.</param>
-        /// <param name="takerPays">The offer's <c>TakerPays</c>: what the account wants.</param>
-        /// <param name="takerGets">The offer's <c>TakerGets</c>: what the account gives.</param>
-        /// <param name="fee">The transaction's fee in drops, charged before anything is crossed.</param>
-        /// <param name="flags">The offer's flags: <c>tfPassive</c>, <c>tfImmediateOrCancel</c>, <c>tfFillOrKill</c>, <c>tfSell</c>.</param>
-        /// <param name="rules">The amendments in force; the current rules when null.</param>
-        /// <exception cref="ArgumentException">The account is not in the snapshot, the two sides are the same asset, or the snapshot lists a trust line twice.</exception>
-        public static OfferCrossingResult Cross(
-            DexSnapshot snapshot,
-            string account,
-            XrplAmount takerPays,
-            XrplAmount takerGets,
-            ulong fee,
-            OfferCreateFlags flags = 0,
-            LedgerRules rules = null)
+        internal static OfferCrossingResult Run(DexSnapshot snapshot, Order order, LedgerRules rules)
         {
-            if (snapshot == null)
-                throw new ArgumentNullException(nameof(snapshot));
-            if (account == null)
-                throw new ArgumentNullException(nameof(account));
-            if (XrplAmount.SameAsset(takerPays.Asset, takerGets.Asset))
-                throw new ArgumentException("An offer cannot trade an asset for itself.");
-
-            Order order = new Order
-            {
-                Account = account,
-                TakerPays = takerPays,
-                TakerGets = takerGets,
-                Fee = fee,
-                Flags = flags,
-            };
-
-            // The same preflight as the transaction overload: without it an MPT side crossed while
-            // MPTokensV2 is off, where the node answers temDISABLED.
-            rules ??= new LedgerRules();
-            return Preflight(order, rules) is { } malformed
-                ? NotApplied(snapshot, malformed, order)
-                : Apply(snapshot, order, rules);
-        }
-
-        /// <summary>What <paramref name="offer"/> would do against <paramref name="snapshot"/>.</summary>
-        /// <remarks>
-        /// With <c>OfferSequence</c>, the offer it cancels must be in the snapshot to be removed;
-        /// <see cref="DexSnapshot.FromNodeAsync(Xrpl.Client.IXrplClient, OfferCreate, DexSnapshotOptions, System.Threading.CancellationToken)"/>
-        /// reads it.
-        /// </remarks>
-        /// <param name="snapshot">The ledger state to cross against.</param>
-        /// <param name="offer">The transaction, with its <c>Fee</c> set.</param>
-        /// <param name="rules">The amendments in force; the current rules when null.</param>
-        /// <exception cref="ArgumentException">The offer lacks its account or amounts, the account is not in the snapshot, or the snapshot lists a trust line twice.</exception>
-        public static OfferCrossingResult Cross(DexSnapshot snapshot, OfferCreate offer, LedgerRules rules = null)
-        {
-            if (snapshot == null)
-                throw new ArgumentNullException(nameof(snapshot));
-            if (offer?.Account == null || offer.TakerPays == null || offer.TakerGets == null)
-                throw new ArgumentException("An offer needs Account, TakerPays and TakerGets.", nameof(offer));
-
-            Order order = new Order
-            {
-                Account = offer.Account,
-                TakerPays = offer.TakerPays.ToXrplAmount(),
-                TakerGets = offer.TakerGets.ToXrplAmount(),
-                Fee = offer.Fee?.Value is { } feeText ? ulong.Parse(feeText, CultureInfo.InvariantCulture) : 0,
-                FeePayer = offer.GetFeePayer(),
-                Flags = offer.Flags ?? 0,
-                Sequence = offer.Sequence ?? 0,
-                OfferSequence = offer.OfferSequence,
-                TicketSequence = offer.TicketSequence,
-                Expiration = offer.Expiration is { } expiration ? DateTimeUtils.ToRippleTime(expiration) : null,
-                DomainId = offer.DomainID,
-            };
-
-            rules ??= new LedgerRules();
+            rules ??= LedgerRules.WhenNotGiven();
             return Preflight(order, rules) is { } malformed
                 ? NotApplied(snapshot, malformed, order)
                 : Apply(snapshot, order, rules);
         }
 
         /// <summary>An <c>OfferCreate</c>'s fields, as the engine reads them.</summary>
-        private sealed class Order
+        internal sealed class Order
         {
             internal string Account { get; init; }
 
@@ -137,7 +58,7 @@ namespace Xrpl.Amounts
             /// <summary>The delegate or fee sponsor who pays the fee; null for the account.</summary>
             internal string FeePayer { get; init; }
 
-            internal OfferCreateFlags Flags { get; init; }
+            internal OfferOrderFlags Flags { get; init; }
 
             internal uint Sequence { get; init; }
 
@@ -157,12 +78,12 @@ namespace Xrpl.Amounts
             if (!rules.MPTokensV2 && (order.TakerPays.Kind == AmountKind.Mpt || order.TakerGets.Kind == AmountKind.Mpt))
                 return "temDISABLED";
 
-            OfferCreateFlags flags = order.Flags;
-            if (flags.HasFlag(OfferCreateFlags.tfHybrid) && string.IsNullOrEmpty(order.DomainId))
+            OfferOrderFlags flags = order.Flags;
+            if (flags.HasFlag(OfferOrderFlags.Hybrid) && string.IsNullOrEmpty(order.DomainId))
                 return "temINVALID_FLAG";
             if (rules.FixCleanup3_2_0 && order.DomainId != null && order.DomainId.Trim('0').Length == 0)
                 return "temMALFORMED";
-            if (flags.HasFlag(OfferCreateFlags.tfImmediateOrCancel) && flags.HasFlag(OfferCreateFlags.tfFillOrKill))
+            if (flags.HasFlag(OfferOrderFlags.ImmediateOrCancel) && flags.HasFlag(OfferOrderFlags.FillOrKill))
                 return "temINVALID_FLAG";
             if (order.Expiration == 0)
                 return "temBAD_EXPIRATION";
@@ -277,7 +198,7 @@ namespace Xrpl.Amounts
             string account = order.Account;
             XrplAmount takerPays = order.TakerPays;
             XrplAmount takerGets = order.TakerGets;
-            OfferCreateFlags flags = order.Flags;
+            OfferOrderFlags flags = order.Flags;
 
             DexWorld world = new DexWorld(snapshot, account, order.Fee, order.FeePayer)
             {
@@ -304,7 +225,7 @@ namespace Xrpl.Amounts
             // The offer named by OfferSequence goes first; not finding it is no error.
             if (order.OfferSequence is { } cancelSequence)
             {
-                if (world.Offers.TryGetValue(Hashes.HashOfferId(account, cancelSequence), out DexOffer existing) &&
+                if (world.Offers.TryGetValue(DexIds.Offer(account, cancelSequence), out DexOffer existing) &&
                     string.Equals(existing.Account, account, StringComparison.Ordinal))
                 {
                     ledger.DeleteOffer(existing.Index, OfferRemovalReason.Cancelled);
@@ -317,7 +238,7 @@ namespace Xrpl.Amounts
             if (Expired(snapshot, order.Expiration))
                 return FeeOnly(world, rules, "tecEXPIRED", order, WithoutExpiredCredentials(world, rules, order));
 
-            bool sell = flags.HasFlag(OfferCreateFlags.tfSell);
+            bool sell = flags.HasFlag(OfferOrderFlags.Sell);
             if (!RoundToTickSize(world, ref takerPays, ref takerGets, sell, rules))
                 return Result(world, ledger, "tesSUCCESS", XrplAmount.Zero(takerGets.Asset), XrplAmount.Zero(takerPays.Asset), null);
 
@@ -339,10 +260,10 @@ namespace Xrpl.Amounts
             if (placeOffer.In.IsZero || placeOffer.Out.IsZero)
                 return Result(world, ledger, result, paid, got, null);
 
-            if (flags.HasFlag(OfferCreateFlags.tfFillOrKill))
+            if (flags.HasFlag(OfferOrderFlags.FillOrKill))
                 return Killed(world, cancel, takerPays, takerGets);
 
-            if (flags.HasFlag(OfferCreateFlags.tfImmediateOrCancel))
+            if (flags.HasFlag(OfferOrderFlags.ImmediateOrCancel))
             {
                 return crossed
                     ? Result(world, ledger, "tesSUCCESS", paid, got, null)
@@ -374,7 +295,7 @@ namespace Xrpl.Amounts
                 XrplQuality.FromAmounts(takerPays, takerGets, rules),
                 order.Expiration,
                 order.DomainId,
-                flags.HasFlag(OfferCreateFlags.tfHybrid));
+                flags.HasFlag(OfferOrderFlags.Hybrid));
             return Result(world, ledger, "tesSUCCESS", paid, got, placed);
         }
 
@@ -449,7 +370,7 @@ namespace Xrpl.Amounts
             if (tickSize == 0 || tickSize == MaxTickSize)
                 return (takerPays, takerGets);
 
-            rules ??= new LedgerRules();
+            rules ??= LedgerRules.WhenNotGiven();
             XrplAmount rate = XrplQuality.FromAmounts(takerPays, takerGets, rules).Round(tickSize).RateAmount;
 
             // An MPT side is exact and is never the one rounded.
@@ -472,7 +393,7 @@ namespace Xrpl.Amounts
             DexView psbCancel,
             string account,
             (XrplAmount In, XrplAmount Out) takerAmount,
-            OfferCreateFlags flags,
+            OfferOrderFlags flags,
             string domainId,
             LedgerRules rules)
         {
@@ -518,13 +439,13 @@ namespace Xrpl.Amounts
                 // A passive offer crosses only better offers. A zero threshold - the taker's price is
                 // not representable - admits none already; under fixCleanup3_5_0 it is not moved,
                 // as one step past it wraps around to the worst quality, which admits every offer.
-                if (flags.HasFlag(OfferCreateFlags.tfPassive) && !(rules.FixCleanup3_5_0 && limit.Value == 0))
+                if (flags.HasFlag(OfferOrderFlags.Passive) && !(rules.FixCleanup3_5_0 && limit.Value == 0))
                     limit = new XrplQuality(unchecked(limit.Value - 1));
 
                 if (sendMax > inStartBalance)
                     sendMax = inStartBalance;
 
-                bool sell = flags.HasFlag(OfferCreateFlags.tfSell);
+                bool sell = flags.HasFlag(OfferOrderFlags.Sell);
                 XrplAmount deliver = takerAmount.Out;
                 if (sell)
                 {
@@ -568,7 +489,7 @@ namespace Xrpl.Amounts
                         strands,
                         takerAmount.In.Asset,
                         deliver,
-                        partialPayment: !flags.HasFlag(OfferCreateFlags.tfFillOrKill),
+                        partialPayment: !flags.HasFlag(OfferOrderFlags.FillOrKill),
                         sell ? CrossingMode.Sell : CrossingMode.Yes,
                         limit,
                         sendMax,
@@ -795,6 +716,7 @@ namespace Xrpl.Amounts
         /// <summary>The MPTokens the transaction created: the taker's for an MPT it buys, an offer owner's for one it is paid.</summary>
         public IReadOnlyList<MpTokenChange> MpTokens { get; }
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// Whether the node may cross offers the snapshot does not have, so the result is not to be
         /// relied on. The engine saw past what was read of a book held in part
@@ -809,6 +731,7 @@ namespace Xrpl.Amounts
         /// turns to. Read a snapshot for this transaction from the present ledger, once the earlier
         /// ones are in it, and read deeper if the flag is still set.
         /// </remarks>
+#pragma warning restore CS1574
         public bool NeedsDeeperBooks { get; }
 
         /// <summary>
