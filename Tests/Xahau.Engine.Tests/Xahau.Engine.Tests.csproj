@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="PublicTypes.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ReviewedAskedIn.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- TestUAmendmentClasses holds the classes against what the pinned release declares. -->
     <None Include="..\..\Xahau\Protocol\amendments.json" Link="amendments.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Xahau\Protocol\xahaud\features.macro" Link="features.macro" CopyToOutputDirectory="PreserveNewest" />

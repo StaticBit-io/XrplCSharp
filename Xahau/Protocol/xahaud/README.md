@@ -20,7 +20,9 @@ the tables again and compares, which needs no network.
 
 `../amendments.json` lists every amendment of `features.macro` with the files of the node, among those that offers and payments
 go through, that ask for it. Those files are not copied: `table` reads them from the pinned commit. What an amendment means for
-a quote is written by hand in `Xahau/Engine/AmendmentClasses.cs`, and a unit test is red while one has no class.
+a quote is written by hand in `Xahau/Engine/AmendmentClasses.cs`, and a unit test is red while one has no class, or while
+the files that ask for it are not those of `Tests/Xahau.Engine.Tests/ReviewedAskedIn.txt`. CI does not check `askedIn` against
+the node, since that takes the sources of the pinned commit; the weekly definitions watch does, with `table --check`.
 
 Do not edit the copies. `Tools/XahauProtocol update` replaces them together with the tables, and `table --check` compares them
 with the pinned commit.

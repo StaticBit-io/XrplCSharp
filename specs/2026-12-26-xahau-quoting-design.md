@@ -110,7 +110,7 @@ Three new rules of the engine: the arithmetic of amounts from before `fixUnivers
 always on Xahau, that the debits of a line are kept for each layer and added like the node adds them, since the order shows where digits are cut or rounded. The first is separate from the rounding of `Number`: the node cuts amounts and still rounds a `Number` to nearest. Under the rules of the XRP Ledger all are off.
 
 The library has a table of every amendment of the pinned release, made from its `features.macro`, since `source.json` lacks those that the release does not
-support, `AMM` among them. A test checks it against both:
+support, `AMM` among them. A test checks it against both, and against a reviewed list of the files of the node that ask for each:
 
 | Class | Example | What a market does |
 | --- | --- | --- |
@@ -118,6 +118,7 @@ support, `AMM` among them. A test checks it against both:
 | the engine has it as a rule | `fixUniversalNumber`, `fixReducedOffersV2` | follows it |
 | the engine assumes it on | `FlowCross`, `fixReducedOffersV1` | refuses when it is off, unless it is retired |
 | the engine cannot do it | `AMM` | refuses when it is on |
+| not supported by the pinned release | `MPTokensV1`, `JsonTx` | enabled, treated like one that is not in the table: only a later release can enable it, and nobody has read its code |
 | not in the table | a future one | refuses, unless the caller accepts this amendment by its id |
 
 Refusing means `XahauQuoteUnsupportedException` from `LoadAsync`, before the books are read, naming the amendment. There is no switch that accepts all
