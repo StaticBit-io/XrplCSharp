@@ -386,14 +386,14 @@ namespace Xrpl.Core
             }
         }
 
-        // The decoder itself takes some phrases with a word missing and gives another key for them. The
-        // published wallet has to keep that; here such a phrase is refused.
+        // The decoder itself takes some phrases with a word missing and gives another key for them, so the
+        // number of words is checked here.
         private static byte[] DecodeRfc1751(string mnemonic)
         {
             string[] words = mnemonic.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (words.Length != Rfc1751WordCount)
             {
-                throw new ArgumentException($"An RFC 1751 phrase has {Rfc1751WordCount} words, not {words.Length}.", nameof(mnemonic));
+                throw new ArgumentException(KeyDerivation.Rfc1751CountMessage(words.Length), nameof(mnemonic));
             }
 
             try

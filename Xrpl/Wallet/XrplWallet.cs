@@ -313,10 +313,12 @@ namespace Xrpl.Wallet
 
         /// <summary>Makes the wallet of a mnemonic: BIP-39, or RFC 1751 with the encoding <c>rfc1751</c>.</summary>
         /// <remarks>
-        /// Count the words of an RFC 1751 phrase before you use the wallet: it has twelve. Of the phrases with 7 to 11 words about
-        /// one in four passes the check of the decoder and gives the wallet of <b>another</b> account.
-        /// <see cref="LedgerKey.FromMnemonic"/> refuses every other number of words.
+        /// <b>Breaking</b>: an RFC 1751 phrase has twelve words, and a shorter one is refused. Of the phrases with 7 to 11 words
+        /// about one in four used to pass the check of the decoder and to give the wallet of another account than the one the
+        /// twelve words are of. A wallet that was made of such a phrase is reached with the same words and the word <c>A</c>
+        /// appended for each missing one.
         /// </remarks>
+        /// <exception cref="ArgumentException">An RFC 1751 phrase of 7 to 11 words.</exception>
         public static XrplWallet FromMnemonic(string mnemonic,
             string? masterAddress = null,
             string? derivationPath = null,

@@ -19,6 +19,8 @@ namespace Xrpl.Tests.Wallet.Tests.Recording
     /// Changed on purpose, with the release that refuses two keys that do not belong together: the lines
     /// <c>pair that does not match</c>, <c>pair short public key</c> and <c>sign pair that does not match</c>.
     /// Neither pair could sign a transaction that a node takes.
+    /// And with the release that refuses an RFC 1751 phrase of 7 to 11 words: <c>rfc1751 11 words</c>. The line
+    /// after it has the values that line had, for the same words with the word <c>A</c>.
     /// </para>
     /// </summary>
     [TestClass]
@@ -115,7 +117,8 @@ namespace Xrpl.Tests.Wallet.Tests.Recording
             rfc1751 null => System.NullReferenceException: Object reference not set to an instance of an object.
             rfc1751 empty => System.ArgumentException: Word 1 is not an RFC1751 word.
             rfc1751 6 words => Xrpl.AddressCodec.EncodingFormatException: version has expected length of 16 bytes are 8
-            rfc1751 11 words => 02D663D56A8847C1A4D6FD36AACDCE787171A6BF6862CCB40E5B62F3DF86A3796B | 00F2724CB89E78FA5C029B68A1498ACB5BE118163D1AF135993A227A3F7F819593 | sp6Zxce2g6X26y4teYHME1qBGxzEP | rP1dpsFuJEwzm8kvEtiXMq66F6wFBNoGRM
+            rfc1751 11 words => System.ArgumentException: An RFC 1751 phrase has 12 words, not 11. A word may be missing. A wallet that an earlier version of this library made of such a shorter phrase is reached with the same phrase: append the word A for each missing word. (Parameter 'mnemonic')
+            rfc1751 11 words and the word A => 02D663D56A8847C1A4D6FD36AACDCE787171A6BF6862CCB40E5B62F3DF86A3796B | 00F2724CB89E78FA5C029B68A1498ACB5BE118163D1AF135993A227A3F7F819593 | sp6Zxce2g6X26y4teYHME1qBGxzEP | rP1dpsFuJEwzm8kvEtiXMq66F6wFBNoGRM
             rfc1751 18 words => Xrpl.AddressCodec.EncodingFormatException: version has expected length of 16 bytes are 24
             rfc1751 parity => System.Exception: Parity error in words 1-6.
             rfc1751 unknown word => System.ArgumentException: Word 12 is not an RFC1751 word.
@@ -281,6 +284,7 @@ namespace Xrpl.Tests.Wallet.Tests.Recording
             Record("rfc1751 empty", () => XrplWallet.FromMnemonic("", encoding: "rfc1751"));
             Record("rfc1751 6 words", () => XrplWallet.FromMnemonic("CAB BETH HANK BIRD MEND SIGN", encoding: "rfc1751"));
             Record("rfc1751 11 words", () => XrplWallet.FromMnemonic(Rfc1751[..Rfc1751.LastIndexOf(' ')], encoding: "rfc1751"));
+            Record("rfc1751 11 words and the word A", () => XrplWallet.FromMnemonic(Rfc1751[..Rfc1751.LastIndexOf(' ')] + " A", encoding: "rfc1751"));
             Record("rfc1751 18 words", () => XrplWallet.FromMnemonic(Rfc1751 + " CAB BETH HANK BIRD MEND SIGN", encoding: "rfc1751"));
             Record("rfc1751 parity", () => XrplWallet.FromMnemonic(Rfc1751.Replace("SIGN", "SILK"), encoding: "rfc1751"));
             Record("rfc1751 unknown word", () => XrplWallet.FromMnemonic(Rfc1751.Replace("STUB", "NOTAWORD"), encoding: "rfc1751"));
