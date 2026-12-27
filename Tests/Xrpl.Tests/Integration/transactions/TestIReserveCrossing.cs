@@ -298,7 +298,12 @@ public class TestIReserveCrossing
         Market market = await Open();
         await dex.Fund(market.Gateway, market.Sender, market.Usd, "5");
         uint ticket = await Ticket(market.Sender);
-        await LeaveOnly(market, market.Base + market.Increment + market.Increment / 2);
+
+        // A payment keeps the reserve of the line and the ticket; only a fee goes below it.
+        await LeaveOnly(market, market.Base + 2 * market.Increment);
+        await dex.Submit(
+            new AccountSet { Account = market.Sender.ClassicAddress, Fee = Drops(market.Increment / 2).ToCurrency() },
+            market.Sender);
 
         OfferCrossingResult result = await dex.CrossAndCompare(market.Sender, new OfferCreate
         {
