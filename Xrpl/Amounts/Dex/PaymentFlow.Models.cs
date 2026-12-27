@@ -95,5 +95,4 @@ namespace Xrpl.Amounts
             return result;
         }
     }
-    }
 }
