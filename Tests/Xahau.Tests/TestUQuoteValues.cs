@@ -9,6 +9,8 @@ using Xahau.Models.Methods;
 using Xahau.Models.Transactions;
 using Xahau.Quotes;
 
+using Xrpl.AddressCodec;
+
 namespace Xahau.Tests
 {
     /// <summary>
@@ -48,11 +50,17 @@ namespace Xahau.Tests
         [DataRow("1e95", "9999999999999999e80")]
         [DataRow("-1e3", "-999.9")]
         [DataRow("-1e-81", "0")]
+        [DataRow("1e-81", "1e95")]
+        [DataRow("9999999999999998", "9999999999999999")]
         [DataRow("0", "1e-81")]
         [DataRow("1.000000000000001", "1.000000000000002")]
         public void TestUAmounts_OfATokenHaveTheOrderOfTheirValues(string smaller, string larger)
             => AssertBelow(
                 XahauAmount.ReadToken("USD", Gateway, smaller), XahauAmount.ReadToken("USD", Gateway, larger));
+
+        [TestMethod]
+        public void TestUAmounts_OfOneCurrencyInTwoSpellingsHaveAnOrder()
+            => AssertBelow(XahauAmount.Issued("USD", Gateway, "1"), XahauAmount.Issued(UsdHex, Gateway, "2"));
 
         [TestMethod]
         public void TestUAmounts_EqualOnesAreNeitherBelowNorAbove()
@@ -268,6 +276,24 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
+        public void TestUAccepted_TakesAnXAddressForItsAccount()
+        {
+            string extended = XrplAddressCodec.ClassicAddressToXAddress(Sender, 7, false);
+            XahauOfferQuote quote = Offer("tesSUCCESS", Refusal(Sender));
+
+            Assert.AreEqual(XahauAccepted.RefusalBy(Sender), XahauAccepted.RefusalBy(extended));
+            Assert.AreSame(quote, quote.RequireExact(XahauAccepted.RefusalBy(extended)));
+        }
+
+        [TestMethod]
+        public void TestUAccepted_SaysWhatItAccepts()
+        {
+            Assert.AreEqual($"refusal by the hook of {Sender}", XahauAccepted.RefusalBy(Sender).ToString());
+            Assert.AreEqual(
+                $"reserve change by the hook of {Sender}", XahauAccepted.ReserveChangeBy(Sender).ToString());
+        }
+
+        [TestMethod]
         public void TestUAcceptance_AQuoteWithoutReservationsNeedsNone()
         {
             XahauOfferQuote quote = Offer("tesSUCCESS");
@@ -344,8 +370,20 @@ namespace Xahau.Tests
         {
             XahauOfferQuote quote = Offer("tesSUCCESS", Refusal());
 
-            Assert.ThrowsExactly<XahauQuoteNotExactException>(
+            XahauQuoteNotExactException refused = Assert.ThrowsExactly<XahauQuoteNotExactException>(
                 () => quote.RequireExact(XahauAccepted.RefusalBy(Sender)));
+            Assert.AreEqual("The quote is not exact: HookCanRefuse: Made by a test.", refused.Message);
+        }
+
+        [TestMethod]
+        public void TestUAcceptance_AReservationKeepsItsAccounts()
+        {
+            string[] accounts = { Sender };
+            XahauReservation reservation = Refusal(accounts);
+
+            accounts[0] = Destination;
+
+            CollectionAssert.AreEqual(new[] { Sender }, reservation.Accounts.ToArray());
         }
 
         [TestMethod]
@@ -402,51 +440,157 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
-        public void TestUQuote_IsNotMadeWithValuesThatContradictItsResult()
+        public void TestUQuote_WithoutAResultIsNotMadeWithAnythingThatWouldChange()
         {
-            XahauAmount one = XahauAmount.Native(1);
-            XahauReservation unknown = Reservation(XahauReservationKind.NotEnoughLoaded, Sender);
-            XahauPlacedOffer placed = new(Directory89, one, one, new XahauQuality(1, XahauIssue.Native, Etx));
-            XahauQuotedAccount account = new(Sender, false, one, one, 0, 1);
-            QuoteValues known = new() { ForLedger = 10, EngineResult = "tesSUCCESS" };
-            QuoteValues failed = known with { EngineResult = "tecKILLED" };
-            QuoteValues notLoaded = known with { EngineResult = null, Reservations = new[] { unknown } };
+            QuoteValues notLoaded = Values(null, Reservation(XahauReservationKind.NotEnoughLoaded, Sender));
 
-            Action[] wrong =
-            {
-                () => Make(known with { EngineResult = null }),
-                () => Make(known with { Reservations = new[] { unknown } }),
-                () => Make(notLoaded with { Reservations = new[] { unknown, Refusal(Sender) } }),
-                () => Make(notLoaded with { Accounts = new[] { account } }),
-                () => Make(notLoaded with { Spent = one }),
-                () => Make(failed with { Spent = one }),
-                () => Make(failed with { Received = one }),
-                () => Make(known with { LoadedPart = new XahauLoadedPart("tesSUCCESS", one, one) }),
-                () => new XahauOfferQuote(Order(), failed, forecastTotal: one),
-                () => new XahauOfferQuote(Order(), failed, placed: placed),
+            AssertRefused(
+                () => Make(Values(null)),
+                () => Make(notLoaded with { EngineResult = "tecKILLED" }),
+                () => Make(notLoaded with { Reservations = new[] { notLoaded.Reservations[0], Refusal(Sender) } }),
+                () => Make(notLoaded with { Offers = new[] { Taken() } }),
+                () => Make(notLoaded with { Accounts = new[] { Changed() } }),
+                () => Make(notLoaded with { Lines = new[] { Line() } }),
+                () => Make(notLoaded with { UncertainAccounts = new[] { Sender } }),
+                () => Make(notLoaded with { After = Market() }),
+                () => Make(notLoaded with { Spent = One }),
+                () => Make(Values("tesSUCCESS") with { LoadedPart = new XahauLoadedPart("tesSUCCESS", One, One) }));
+
+            _ = Make(notLoaded with { LoadedPart = new XahauLoadedPart("tesSUCCESS", One, One) });
+        }
+
+        [TestMethod]
+        public void TestUQuote_ASuccessIsNotMadeWithUnknownAmounts()
+        {
+            QuoteValues success = Values("tesSUCCESS");
+
+            AssertRefused(
+                () => new XahauOfferQuote(Order(), success with { Spent = null }, One, null, false),
+                () => new XahauOfferQuote(Order(), success with { Received = null }, One, null, false),
+                () => new XahauOfferQuote(Order(), success, null, null, false),
+                () => new XahauOfferQuote(Order(), success, One, null, null),
+                () => new XahauPaymentQuote(Transfer(), success with { Spent = null }, true),
+                () => new XahauPaymentQuote(Transfer(), success with { Received = null }, true),
+                () => new XahauPaymentQuote(Transfer(), success, null));
+
+            _ = new XahauOfferQuote(Order(), success, One, Placed(), false);
+            _ = new XahauOfferQuote(Order(), success, One, null, true);
+            _ = new XahauPaymentQuote(Transfer(), success, false);
+        }
+
+        [TestMethod]
+        public void TestUQuote_AFailureIsNotMadeWithWhatOnlyASuccessHas()
+        {
+            QuoteValues failed = Values("tecKILLED");
+
+            AssertRefused(
+                () => Make(failed with { Spent = One }),
+                () => Make(failed with { Received = One }),
+                () => new XahauOfferQuote(Order(), failed, forecastTotal: One),
+                () => new XahauOfferQuote(Order(), failed, placed: Placed()),
                 () => new XahauOfferQuote(Order(), failed, isFilled: false),
-                () => new XahauPaymentQuote(Transfer(), failed, isDeliveredInFull: false),
-            };
+                () => new XahauPaymentQuote(Transfer(), failed, isDeliveredInFull: false));
+        }
 
-            foreach (Action make in wrong)
-                Assert.ThrowsExactly<ArgumentException>(make);
+        [TestMethod]
+        public void TestUQuote_AFilledOfferIsNotPlaced()
+            => AssertRefused(() => new XahauOfferQuote(Order(), Values("tesSUCCESS"), One, Placed(), true));
 
-            _ = new XahauOfferQuote(Order(), known with { Spent = one, Received = one }, one, placed, false);
-            _ = new XahauPaymentQuote(Transfer(), known with { Spent = one, Received = one }, true);
-            _ = Make(notLoaded with { LoadedPart = new XahauLoadedPart("tesSUCCESS", one, one) });
+        [TestMethod]
+        public void TestUQuote_WhatNoLedgerTakesIsNotMadeWithChanges()
+        {
+            QuoteValues refused = Values("temBAD_AMOUNT");
+
+            AssertRefused(
+                () => Make(refused with { Offers = new[] { Taken() } }),
+                () => Make(refused with { Accounts = new[] { Changed() } }),
+                () => Make(refused with { Lines = new[] { Line() } }));
+
+            // A claimed failure changes the account of the sender.
+            _ = Make(Values("tecKILLED") with { Accounts = new[] { Changed() }, Offers = new[] { Taken() } });
+        }
+
+        [TestMethod]
+        public void TestUQuote_SaysWhatItRestsOn()
+        {
+            OfferCreate before = Order();
+            List<XahauTransaction> applied = new() { before };
+            XahauOfferQuote quote = Make(Values("tecKILLED") with { RestsOn = applied });
+
+            applied.Clear();
+
+            Assert.AreSame(before, quote.RestsOn.Single());
+            Assert.AreEqual(0, Make(Values("tecKILLED")).RestsOn.Count);
         }
 
         [TestMethod]
         public void TestUQuote_KeepsItsLists()
         {
             List<XahauReservation> reservations = new() { Refusal(Sender) };
-            XahauOfferQuote quote = Make(
-                new QuoteValues { ForLedger = 10, EngineResult = "tesSUCCESS", Reservations = reservations });
+            XahauOfferQuote quote = Offer("tesSUCCESS");
+            quote = Make(Values("tesSUCCESS") with { Reservations = reservations });
 
             reservations.Clear();
 
             Assert.AreEqual(1, quote.Reservations.Count);
             Assert.ThrowsExactly<NotSupportedException>(() => ((IList<XahauReservation>)quote.Reservations).Clear());
+        }
+
+        [TestMethod]
+        public void TestULine_IsSeenByEachOfItsTwoAccounts()
+        {
+            XahauQuotedLine line = new(
+                Gateway, Sender, "USD", XahauAmount.Issued("USD", Sender, "-5"), XahauAmount.Issued("USD", Sender, "-7.5"));
+
+            XahauQuotedLine holder = line.SeenBy(Sender);
+
+            Assert.AreEqual(Sender, holder.Account);
+            Assert.AreEqual(Gateway, holder.Peer);
+            Assert.AreEqual(XahauAmount.Issued("USD", Gateway, "5"), holder.BalanceBefore);
+            Assert.AreEqual(XahauAmount.Issued("USD", Gateway, "7.5"), holder.Balance);
+            Assert.IsTrue(holder.Balance! > XahauAmount.Issued("USD", Gateway, "7"));
+            Assert.AreSame(line, line.SeenBy(Gateway));
+            Assert.AreEqual(line, holder.SeenBy(Gateway));
+        }
+
+        [TestMethod]
+        public void TestULine_SeenByTheOtherKeepsWhatIsNotThereAndWhatIsZero()
+        {
+            XahauQuotedLine made = new(Gateway, Sender, "USD", null, XahauAmount.Issued("USD", Sender, "0"));
+            XahauQuotedLine deleted = new(Gateway, Sender, "USD", XahauAmount.Issued("USD", Sender, "1e-81"), null);
+
+            Assert.IsNull(made.SeenBy(Sender).BalanceBefore);
+            Assert.AreEqual("0", made.SeenBy(Sender).Balance!.Value);
+            Assert.IsNull(deleted.SeenBy(Sender).Balance);
+            Assert.AreEqual(XahauAmount.ReadToken("USD", Gateway, "-1e-81"), deleted.SeenBy(Sender).BalanceBefore);
+        }
+
+        [TestMethod]
+        public void TestULine_IsSeenByItsOwnAccountsOnly()
+        {
+            XahauQuotedLine line = Line();
+
+            Assert.ThrowsExactly<ArgumentException>(() => line.SeenBy(Destination));
+            Assert.ThrowsExactly<ArgumentNullException>(() => line.SeenBy(null!));
+        }
+
+        [TestMethod]
+        public void TestULine_HasTheBalancesOfItsOwnToken()
+        {
+            XahauAmount[] wrong =
+            {
+                XahauAmount.Issued("USD", Gateway, "1"),
+                XahauAmount.Issued("EUR", Sender, "1"),
+                XahauAmount.Native(1),
+            };
+
+            foreach (XahauAmount balance in wrong)
+            {
+                AssertRefused(
+                    () => new XahauQuotedLine(Gateway, Sender, "USD", balance, null),
+                    () => new XahauQuotedLine(Gateway, Sender, "USD", null, balance));
+            }
+            _ = new XahauQuotedLine(Gateway, Sender, UsdHex, null, XahauAmount.Issued("USD", Sender, "1"));
         }
 
         private static void AssertBelow(XahauAmount smaller, XahauAmount larger)
@@ -469,6 +613,8 @@ namespace Xahau.Tests
             (left, right) => left >= right,
         };
 
+        private static XahauAmount One => XahauAmount.Native(1);
+
         private static OfferCreate Order() => new()
         {
             Account = Sender,
@@ -485,12 +631,47 @@ namespace Xahau.Tests
         private static XahauReservation Refusal(params string[] accounts)
             => Reservation(XahauReservationKind.HookCanRefuse, accounts);
 
-        private static XahauOfferQuote Make(QuoteValues values) => new(Order(), values);
+        private static void AssertRefused(params Func<object>[] makes)
+        {
+            foreach (Func<object> make in makes)
+                Assert.ThrowsExactly<InvalidOperationException>(() => make());
+        }
+
+        /// <summary>The values that go with a result: a success has its amounts.</summary>
+        private static QuoteValues Values(string? result, params XahauReservation[] reservations) => new()
+        {
+            ForLedger = 10,
+            RestsOn = Array.Empty<XahauTransaction>(),
+            EngineResult = result,
+            Reservations = reservations,
+            Spent = result == "tesSUCCESS" ? One : null,
+            Received = result == "tesSUCCESS" ? One : null,
+        };
+
+        private static XahauOfferQuote Make(QuoteValues values) => values.EngineResult == "tesSUCCESS"
+            ? new(Order(), values, One, null, false)
+            : new(Order(), values);
 
         private static XahauOfferQuote Offer(string? result, params XahauReservation[] reservations)
-            => Make(new QuoteValues { ForLedger = 10, EngineResult = result, Reservations = reservations });
+            => Make(Values(result, reservations));
 
         private static XahauPaymentQuote Payment(string? result, params XahauReservation[] reservations)
-            => new(Transfer(), new QuoteValues { ForLedger = 10, EngineResult = result, Reservations = reservations });
+            => new(Transfer(), Values(result, reservations), result == "tesSUCCESS" ? true : null);
+
+        private static XahauPlacedOffer Placed()
+            => new(Directory89, One, One, new XahauQuality(1, XahauIssue.Native, Etx));
+
+        private static XahauQuotedOffer Taken()
+            => new(Directory89, Destination, XahauOfferChange.Taken, null, null, One, One);
+
+        private static XahauQuotedAccount Changed() => new(Sender, false, One, One, 0, 1);
+
+        private static XahauQuotedLine Line()
+            => new(Gateway, Sender, "USD", null, XahauAmount.Issued("USD", Sender, "-1"));
+
+        private static XahauMarket Market() => new(
+            new XahauMarketLedger(9, Directory89, DateTimeOffset.UnixEpoch),
+            new XahauMarketRules(Array.Empty<XahauMarketAmendment>(), Array.Empty<XahauMarketAmendment>()),
+            Array.Empty<XahauTransaction>());
     }
 }

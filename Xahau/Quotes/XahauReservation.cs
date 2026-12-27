@@ -3,6 +3,10 @@ using System.Collections.Generic;
 namespace Xahau.Quotes;
 
 /// <summary>Why the ledger may differ from a quote.</summary>
+/// <remarks>
+/// A later version can have more values. Do not ignore one that you do not know: it is a reason like the others, and
+/// <see cref="XahauQuote.RequireExact"/> does not accept it.
+/// </remarks>
 public enum XahauReservationKind
 {
     /// <summary>
@@ -28,7 +32,21 @@ public enum XahauReservationKind
 }
 
 /// <summary>One reason why the ledger may differ from a quote.</summary>
-/// <param name="Kind">The kind of the reason.</param>
-/// <param name="Accounts">Accounts: whose hook, or whose state.</param>
-/// <param name="Detail">A sentence for a log.</param>
-public sealed record XahauReservation(XahauReservationKind Kind, IReadOnlyList<string> Accounts, string Detail);
+public sealed record XahauReservation
+{
+    internal XahauReservation(XahauReservationKind kind, IReadOnlyList<string> accounts, string detail)
+    {
+        Kind = kind;
+        Accounts = accounts;
+        Detail = detail;
+    }
+
+    /// <summary>The kind of the reason.</summary>
+    public XahauReservationKind Kind { get; }
+
+    /// <summary>Accounts: whose hook, or whose state.</summary>
+    public IReadOnlyList<string> Accounts { get; }
+
+    /// <summary>A sentence for a log. It names no account: those are in <see cref="Accounts"/>.</summary>
+    public string Detail { get; }
+}

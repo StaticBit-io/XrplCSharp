@@ -3,6 +3,7 @@ using Xahau.Models.Common;
 namespace Xahau.Quotes;
 
 /// <summary>What a transaction does to an offer in the book.</summary>
+/// <remarks>A later version can have more values. Do not ignore one that you do not know.</remarks>
 public enum XahauOfferChange
 {
     /// <summary>It is taken whole.</summary>
@@ -37,12 +38,38 @@ public enum XahauOfferChange
 }
 
 /// <summary>An offer of the book that a transaction takes, changes or removes.</summary>
-/// <param name="OfferId">The id of the ledger object.</param>
-/// <param name="Owner">The account that placed it.</param>
-/// <param name="Change">What happens to it.</param>
-/// <param name="TakerPays">What is left of what it asks for; null when the offer is gone.</param>
-/// <param name="TakerGets">What is left of what it gives; null when the offer is gone.</param>
-/// <param name="Received">What its owner receives.</param>
-/// <param name="Paid">What its owner pays.</param>
-public sealed record XahauQuotedOffer(string OfferId, string Owner, XahauOfferChange Change,
-    XahauAmount? TakerPays, XahauAmount? TakerGets, XahauAmount Received, XahauAmount Paid);
+public sealed record XahauQuotedOffer
+{
+    internal XahauQuotedOffer(string offerId, string owner, XahauOfferChange change,
+        XahauAmount? takerPays, XahauAmount? takerGets, XahauAmount received, XahauAmount paid)
+    {
+        OfferId = offerId;
+        Owner = owner;
+        Change = change;
+        TakerPays = takerPays;
+        TakerGets = takerGets;
+        Received = received;
+        Paid = paid;
+    }
+
+    /// <summary>The id of the ledger object.</summary>
+    public string OfferId { get; }
+
+    /// <summary>The account that placed it.</summary>
+    public string Owner { get; }
+
+    /// <summary>What happens to it.</summary>
+    public XahauOfferChange Change { get; }
+
+    /// <summary>What is left of what it asks for; null when the offer is gone.</summary>
+    public XahauAmount? TakerPays { get; }
+
+    /// <summary>What is left of what it gives; null when the offer is gone.</summary>
+    public XahauAmount? TakerGets { get; }
+
+    /// <summary>What its owner receives.</summary>
+    public XahauAmount Received { get; }
+
+    /// <summary>What its owner pays.</summary>
+    public XahauAmount Paid { get; }
+}

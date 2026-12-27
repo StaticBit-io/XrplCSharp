@@ -22,6 +22,7 @@ internal sealed record QuoteValues
     internal IReadOnlyList<string> AcceptedAmendments { get; init; } = [];
     internal XahauLoadedPart? LoadedPart { get; init; }
     internal XahauMarket? After { get; init; }
+    internal required IReadOnlyList<XahauTransaction> RestsOn { get; init; }
 }
 
 /// <summary>What a transaction would do in <see cref="ForLedger"/>.</summary>
@@ -48,6 +49,13 @@ public abstract class XahauQuote
 
     /// <summary>The transaction that was quoted: send exactly this one.</summary>
     public abstract XahauTransaction Transaction { get; }
+
+    /// <summary>
+    /// The transactions before this one that the quote rests on: those that the market had in
+    /// <see cref="XahauMarket.Applied"/>. <b>The quote holds only if all of them are applied.</b> Empty for a quote on a
+    /// market that was loaded.
+    /// </summary>
+    public IReadOnlyList<XahauTransaction> RestsOn => throw new NotImplementedException();
 
     /// <summary>The ledger that the quote is about.</summary>
     public uint ForLedger { get; }
@@ -139,7 +147,7 @@ public abstract class XahauQuote
                 && reservation.Accounts.Count > 0
                 && reservation.Kind is XahauReservationKind.HookCanRefuse or XahauReservationKind.HookCanChangeReserve;
             if (!isAccepted)
-                left.Add(reservation with { Accounts = others });
+                left.Add(new XahauReservation(reservation.Kind, others, reservation.Detail));
         }
         if (left.Count > 0)
             throw new XahauQuoteNotExactException(this, left.AsReadOnly());
