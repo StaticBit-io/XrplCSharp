@@ -107,6 +107,10 @@ namespace Xrpl.Amounts
                 if (world.PoolAccounts.Contains(key.Account) || world.PoolAccounts.Contains(key.Issuer))
                     continue;
 
+                // Not the ledger's subtraction, whichever arithmetic it has. A node records the balance before and
+                // after and no difference of them (xahaud: ApplyStateTable.cpp:175-200), so the change is what lies
+                // between the two. Its subtraction without fixUniversalNumber would report a change of up to 10 units
+                // of the last digit as none.
                 XrplAmount change = XrplAmountMath.ExactDifference(final.Read(key).Current, final.SnapshotBalance(key));
                 if (!change.IsZero)
                     balances.Add(new BalanceChange(key.Account, change));

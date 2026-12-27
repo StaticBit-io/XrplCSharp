@@ -239,10 +239,11 @@ static void farExponents()
                     }
 }
 
-// Both ends of the range of mantissa and exponent, and native amounts above 10^16 drops.
+// Both ends of the range of mantissa and exponent, and native amounts above 10^16 drops. An offer may ask for more
+// drops than exist; the largest such amounts are tried with the switch off, the state of the network.
 static std::vector<STAmount> ends()
 {
-    return {
+    std::vector<STAmount> values = {
         token(9999999999999999ull, 80), token(1000000000000000ull, 80), token(9999999999999999ull, -96),
         token(1000000000000000ull, -96), token(1000000000000001ull, -96), token(9999999999999999ull, 80, true),
         token(1000000000000000ull, -96, true), token(1000000000000000ull, -15), token(1000000000000000ull, -14),
@@ -251,6 +252,9 @@ static std::vector<STAmount> ends()
         native(1), native(3), native(10), native(3000000000ull), native(10000000000000001ull), native(99999999999999999ull),
         native(100000000000000000ull), native(100000000000000000ull, true), native(7, true),
     };
+    if (getSTNumberSwitchover())
+        std::erase_if(values, [](STAmount const& v) { return v.native() && v.mantissa() > 10000000000000001ull; });
+    return values;
 }
 
 static void rangeEnds()

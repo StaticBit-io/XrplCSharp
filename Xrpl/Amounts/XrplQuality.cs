@@ -57,7 +57,7 @@ namespace Xrpl.Amounts
         /// (<c>Quality(Amounts)</c>, <c>getRate(out, in)</c>).
         /// </summary>
         public static XrplQuality FromAmounts(XrplAmount @in, XrplAmount @out, LedgerRules rules = null) =>
-            new XrplQuality(GetRate(@out, @in, XrplAmountMath.Context(rules).Rounding));
+            new XrplQuality(GetRate(@out, @in, rules ?? LedgerRules.WhenNotGiven()));
 
         /// <summary>
         /// The quality an order book directory is sorted by: the last 16 hex digits of its index,
@@ -147,14 +147,14 @@ namespace Xrpl.Amounts
         }
 
         /// <summary><c>getRate(offerOut, offerIn)</c>: zero when the output is zero or the division fails.</summary>
-        internal static ulong GetRate(XrplAmount offerOut, XrplAmount offerIn, NumberRounding ambient)
+        internal static ulong GetRate(XrplAmount offerOut, XrplAmount offerIn, LedgerRules rules)
         {
             if (offerOut.IsZero)
                 return 0;
 
             try
             {
-                XrplAmount rate = XrplAmountMath.DivideInto(offerIn, offerOut, null, AmountKind.Iou, ambient);
+                XrplAmount rate = XrplAmountMath.DivideInto(offerIn, offerOut, null, AmountKind.Iou, rules);
                 if (rate.IsZero)
                     return 0;
 

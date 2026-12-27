@@ -171,6 +171,20 @@ public class TestUArithmetic
     private static string Text((XrplAmount In, XrplAmount Out) amounts) => $"{Text(amounts.In)} {Text(amounts.Out)}";
 
     /// <summary>
+    /// What a quote reports as the change of a balance is what lies between the balances the node records, not their
+    /// difference in the ledger's arithmetic, which is zero for up to 10 units of the last digit.
+    /// </summary>
+    [TestMethod]
+    public void TestUBalanceChange_IsNotTheLedgersSubtraction()
+    {
+        XrplAmount before = Amount("I:1000000000000000e-15");
+        XrplAmount after = Amount("I:1000000000000005e-15");
+
+        Assert.IsTrue(XrplAmountMath.Subtract(after, before, Before).IsZero);
+        Assert.AreEqual("I:5000000000000000e-30", Text(XrplAmountMath.ExactDifference(after, before)));
+    }
+
+    /// <summary>
     /// Offers that mainnet has placed: the quality of each is the last 16 digits of its <c>BookDirectory</c>. Many of them
     /// have another quality under <c>Number</c>, so the old arithmetic is what makes them agree.
     /// </summary>

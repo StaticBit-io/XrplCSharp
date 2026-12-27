@@ -79,7 +79,7 @@ namespace Xrpl.Amounts
 
             return amount.IsIntegral
                 ? MulRatioIntegral(amount, num, den, roundUp)
-                : MulRatioIou(amount, num, den, roundUp, XrplAmountMath.Context(rules).Rounding);
+                : MulRatioIou(amount, num, den, roundUp, (rules ?? LedgerRules.WhenNotGiven()).AmountRounding);
         }
 
         /// <summary>
