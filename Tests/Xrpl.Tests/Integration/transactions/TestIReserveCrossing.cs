@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -262,6 +263,29 @@ public class TestIReserveCrossing
         long fee = balance - Held(result.Paid) - (await Account(market.Sender)).Balance;
         Assert.AreEqual(balance - fee - market.Base - 2 * market.Increment, Held(result.Paid), "all above the reserve");
         await AssertOwnerCount(market, result.SnapshotAfter, 2);
+    }
+
+    [TestMethod]
+    public async Task APaymentPresentingAnExpiredCredentialDeletesIt()
+    {
+        Market market = await Open();
+        await dex.Trust(market.Sender, market.Usd);
+        uint expiration = await dex.LastCloseTime() + 30;
+        await dex.Credential(market.Gateway, market.Sender, "OLD", expiration);
+        await dex.WaitForCloseAfter(expiration);
+
+        PaymentFlowResult result = await dex.PayAndCompare(market.Sender, new Payment
+        {
+            Account = market.Sender.ClassicAddress,
+            Destination = market.Receiver.ClassicAddress,
+            Amount = Amount(market.Usd, "1").ToCurrency(),
+            SendMax = Drops(2_000_000).ToCurrency(),
+            CredentialIDs = new List<string> { CredentialId(market.Sender, market.Gateway, "OLD") },
+        });
+
+        Assert.AreEqual("tecEXPIRED", result.EngineResult);
+        Assert.AreEqual(0, result.SnapshotAfter.Credentials.Count);
+        await AssertOwnerCount(market, result.SnapshotAfter, 1);
     }
 
     [TestMethod]
