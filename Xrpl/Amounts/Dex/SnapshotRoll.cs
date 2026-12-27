@@ -186,7 +186,7 @@ namespace Xrpl.Amounts
                     Balance = state.Balance,
                     Limit = state.First.Limit,
                     PeerLimit = state.Second.Limit,
-                    QualityIn = 0,
+                    QualityIn = state.First.QualityIn,
                     QualityOut = state.First.QualityOut,
                     PeerQualityIn = state.Second.QualityIn,
                     PeerQualityOut = state.Second.QualityOut,
