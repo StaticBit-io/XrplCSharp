@@ -585,7 +585,7 @@ namespace Xrpl.Amounts
         internal IReadOnlyDictionary<BookKey, DexBook> PartialBooks => _partialBooks;
 
         /// <summary>Whether the loader built this snapshot and never read the book, so that nothing is known of it.</summary>
-        internal bool NeverRead(BookKey book) => _readBooks != null && !_readBooks.Contains(book);
+        internal bool NeverRead(BookKey book) => _readBooks != null && !_readBooks.Any(read => (read with { Domain = string.Empty }) == (book with { Domain = string.Empty }));
 
         /// <summary>The books that hold at least one offer.</summary>
         internal IEnumerable<BookKey> BookKeys => _books.Keys;
