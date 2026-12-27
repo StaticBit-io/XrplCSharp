@@ -208,8 +208,10 @@ public static class SubmitSugar
     /// <see cref="WaitForTransactionOutcome"/>.
     /// <para>
     /// <b>Breaking</b>: a <c>tem</c> is reported at once only when no ledger can change it, such as <c>temREDUNDANT</c> or
-    /// <c>temBAD_FEE</c>. Where the ledger or an amendment decides about the code (<c>temDISABLED</c>, <c>temBAD_PATH</c>,
-    /// <c>temMALFORMED</c>, <c>temBAD_AMOUNT</c> among them), the transaction can still be applied: rippled up to 3.4.1 keeps
+    /// <c>temBAD_FEE</c>; for a <c>Payment</c> also <c>temBAD_AMOUNT</c>, and for one of XRP to XRP
+    /// <c>temBAD_SEND_XRP_PATHS</c>, <c>temBAD_SEND_XRP_LIMIT</c> and <c>temBAD_SEND_XRP_NO_DIRECT</c>. Where the ledger or
+    /// an amendment decides about the code (<c>temDISABLED</c>, <c>temBAD_PATH</c>, <c>temMALFORMED</c>,
+    /// <c>temINVALID_FLAG</c> among them), the transaction can still be applied: rippled up to 3.4.1 keeps
     /// it and tries it again in later ledgers, and any version passes it on while the node is not in full mode. The call waits
     /// for the outcome up to the <c>LastLedgerSequence</c>: success if it is applied, otherwise
     /// <see cref="TransactionExpiredException"/> (or <see cref="TransactionOutcomeUnknownException"/>), whose
@@ -342,7 +344,11 @@ public static class SubmitSugar
             // Under fail_hard the node drops what it refuses, but not a copy that it was given before.
             refusalIsFinal: failHard && !mayHaveBeenSubmitted,
             TimeSpan.FromMilliseconds(LEDGER_CLOSE_TIME),
-            cancellationToken);
+            cancellationToken,
+            // Only a tem asks what the transaction is.
+            response.EngineResult?.StartsWith("tem", StringComparison.Ordinal) == true
+                ? JsonNode.Parse(XrplBinaryCodec.Decode(signedTx).ToString())?.AsObject()
+                : null);
     }
 
     /// <summary>
@@ -895,13 +901,36 @@ public static class SubmitSugar
     };
 
     /// <summary>
+    /// Whether no ledger can change this <c>tem</c> for this transaction: a code of <see cref="TemOfEveryLedger"/>, or one
+    /// that depends on the ledger for other transactions only.
+    /// </summary>
+    /// <remarks>
+    /// In rippled 3.4.1 and 3.5.0 a <c>Payment</c> gets <c>temBAD_AMOUNT</c> from <c>Payment::preflight</c> and
+    /// <c>Transactor::preflightUniversal</c> only, which look at its fields; nothing under <c>tx/paths</c> answers it. A
+    /// <c>Payment</c> whose <c>Amount</c> is XRP and that has no <c>SendMax</c> is one of XRP to XRP, whatever the
+    /// amendments, so its <c>Paths</c>, <c>tfLimitQuality</c> and <c>tfNoRippleDirect</c> are refused by every ledger.
+    /// </remarks>
+    private static bool IsTemOfEveryLedger(string result, JsonObject transaction)
+    {
+        if (TemOfEveryLedger.Contains(result))
+            return true;
+        if (transaction?["TransactionType"]?.GetValue<string>() != "Payment")
+            return false;
+
+        return result == "temBAD_AMOUNT"
+            || result is "temBAD_SEND_XRP_PATHS" or "temBAD_SEND_XRP_LIMIT" or "temBAD_SEND_XRP_NO_DIRECT"
+            // XRP is written as a number of drops, a token or an MPT as an object.
+            && transaction["Amount"] is JsonValue && !transaction.ContainsKey("SendMax");
+    }
+
+    /// <summary>
     /// The core of reliable submission: polls until the transaction is in a validated ledger, or
     /// it is certain it never will be, or that cannot be told.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The provisional result of the submission is taken as final for a <c>tem</c> that no ledger can change
-    /// (<see cref="TemOfEveryLedger"/>), and for any <c>tem</c> with <paramref name="refusalIsFinal"/>. Another one is waited
+    /// (<see cref="IsTemOfEveryLedger"/>), and for any <c>tem</c> with <paramref name="refusalIsFinal"/>. Another one is waited
     /// for: up to 3.4.1 rippled keeps such a transaction and tries it again, and a node that is not in full mode relays it, so
     /// it can still be applied.
     /// Without <c>fail_hard</c> rippled holds a locally submitted transaction
@@ -945,13 +974,14 @@ public static class SubmitSugar
         string submissionResult,
         bool refusalIsFinal,
         TimeSpan pollInterval,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        JsonObject transaction = null)
     {
         try
         {
             return await PollForOutcome(
                 lookup, validatedLedgerIndex, ledgerHoldsTransaction, txHash, lastLedgerSequence, minLedger,
-                submissionResult, refusalIsFinal, pollInterval, cancellationToken);
+                submissionResult, refusalIsFinal, transaction, pollInterval, cancellationToken);
         }
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested && ex is not TransactionWaitCanceledException)
         {
@@ -969,11 +999,12 @@ public static class SubmitSugar
         uint minLedger,
         string submissionResult,
         bool refusalIsFinal,
+        JsonObject transaction,
         TimeSpan pollInterval,
         CancellationToken cancellationToken)
     {
-        if (submissionResult != null && submissionResult.StartsWith("tem", StringComparison.Ordinal)
-            && (refusalIsFinal || TemOfEveryLedger.Contains(submissionResult)))
+        bool isTem = submissionResult != null && submissionResult.StartsWith("tem", StringComparison.Ordinal);
+        if (isTem && (refusalIsFinal || IsTemOfEveryLedger(submissionResult, transaction)))
         {
             throw new TransactionFailedException(
                 $"Final tx result is not success: {submissionResult}",
@@ -1139,6 +1170,12 @@ public static class SubmitSugar
             }
         }
 
+        // Without this a caller reads "expired" and builds the same transaction again.
+        string Malformed() =>
+            isTem
+                ? $" The node called the transaction malformed with {submissionResult}: building it again the same way will not help."
+                : string.Empty;
+
         // The range proves the transaction never applied only when it can hold every ledger the
         // transaction could be in. A result saying the blob or its sequence was already used
         // points at an earlier submission, possibly in a ledger before the range.
@@ -1149,7 +1186,7 @@ public static class SubmitSugar
                     "was already used, possibly by an earlier submission applied before them.",
                     null)
                 : new TransactionExpiredException(
-                    $"Transaction {txHash} has expired: {reason}. Preliminary result: {submissionResult ?? "none"}",
+                    $"Transaction {txHash} has expired: {reason}. Preliminary result: {submissionResult ?? "none"}{Malformed()}",
                     txHash,
                     lastLedgerSequence,
                     minLedger,
@@ -1158,7 +1195,7 @@ public static class SubmitSugar
 
         TransactionOutcomeUnknownException Unknown(string message, Exception inner) =>
             new TransactionOutcomeUnknownException(
-                message + $" Preliminary result: {submissionResult ?? "none"}.",
+                message + $" Preliminary result: {submissionResult ?? "none"}.{Malformed()}",
                 txHash,
                 lastLedgerSequence,
                 minLedger,

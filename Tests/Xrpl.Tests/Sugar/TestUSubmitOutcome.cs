@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -82,7 +83,7 @@ public class TestUSubmitOutcome
 
         public int LedgerReads(uint index) => Calls.FindAll(call => call == $"ledger {index}").Count;
 
-        public Task<TransactionSummary> Run(string submissionResult, bool failHard = false, uint minLedger = MinLedger, uint lastLedger = LastLedger, CancellationToken cancellationToken = default) =>
+        public Task<TransactionSummary> Run(string submissionResult, bool failHard = false, uint minLedger = MinLedger, uint lastLedger = LastLedger, CancellationToken cancellationToken = default, JsonObject transaction = null) =>
             SubmitSugar.WaitForFinalTransactionOutcome(
                 (request, _) =>
                 {
@@ -106,7 +107,8 @@ public class TestUSubmitOutcome
                 submissionResult,
                 failHard,
                 TimeSpan.Zero,
-                cancellationToken);
+                cancellationToken,
+                transaction);
     }
 
     [TestMethod]
@@ -842,6 +844,66 @@ public class TestUSubmitOutcome
         }
     }
 
+    private static JsonObject Of(string type, string amount = "\"1000000\"", bool sendMax = false) =>
+        JsonNode.Parse($"{{\"TransactionType\":\"{type}\",\"Amount\":{amount}{(sendMax ? ",\"SendMax\":\"1\"" : "")}}}").AsObject();
+
+    private const string Token = "{\"currency\":\"USD\",\"issuer\":\"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh\",\"value\":\"1\"}";
+
+    /// <summary>What the type of the transaction, and for some codes its amounts, make final.</summary>
+    [TestMethod]
+    [DataRow("temBAD_AMOUNT", "Payment", false, false)]
+    [DataRow("temBAD_AMOUNT", "Payment", true, true)]
+    [DataRow("temBAD_SEND_XRP_PATHS", "Payment", false, false)]
+    [DataRow("temBAD_SEND_XRP_LIMIT", "Payment", false, false)]
+    [DataRow("temBAD_SEND_XRP_NO_DIRECT", "Payment", false, false)]
+    public async Task ATemThatTheTypeMakesFinalFailsAtOnce(string result, string type, bool token, bool sendMax)
+    {
+        Script script = new Script();
+
+        TransactionFailedException error = await Assert.ThrowsExactlyAsync<TransactionFailedException>(
+            () => script.Run(result, transaction: Of(type, token ? Token : "\"1000000\"", sendMax)));
+
+        Assert.AreEqual(result, error.EngineResult);
+        Assert.IsEmpty(script.Calls);
+    }
+
+    [TestMethod]
+    [DataRow("temBAD_AMOUNT", "OfferCreate", false, false)]
+    [DataRow("temBAD_AMOUNT", "Clawback", true, false)]
+    [DataRow("temBAD_SEND_XRP_PATHS", "CheckCash", false, false)]
+    [DataRow("temBAD_SEND_XRP_PATHS", "Payment", true, false)]
+    [DataRow("temBAD_SEND_XRP_LIMIT", "Payment", false, true)]
+    [DataRow("temBAD_SEND_XRP_NO_DIRECT", "Payment", true, true)]
+    [DataRow("temMALFORMED", "Payment", false, false)]
+    [DataRow("temINVALID_FLAG", "Payment", false, false)]
+    public async Task ATemThatTheTypeDoesNotMakeFinalIsWaitedFor(string result, string type, bool token, bool sendMax)
+    {
+        Script script = new Script().NotFound(searchedAll: true).Validated(110).NotFound(searchedAll: true);
+
+        TransactionExpiredException expired = await Assert.ThrowsExactlyAsync<TransactionExpiredException>(
+            () => script.Run(result, transaction: Of(type, token ? Token : "\"1000000\"", sendMax)));
+
+        Assert.AreEqual(result, expired.PreliminaryResult);
+        Assert.Contains($"malformed with {result}", expired.Message);
+        Assert.Contains("will not help", expired.Message);
+    }
+
+    /// <summary>The type is read from the signed bytes.</summary>
+    [TestMethod]
+    [DataRow("temBAD_AMOUNT")]
+    [DataRow("temBAD_SEND_XRP_PATHS")]
+    public async Task ATemOfAPaymentIsFinalForSubmitAndWait(string engineResult)
+    {
+        using PayingNode node = new PayingNode(held: 0) { EngineResult = engineResult, NotFound = int.MaxValue };
+        XrplClient client = await ConnectedAsync(node);
+
+        await Assert.ThrowsExactlyAsync<TransactionFailedException>(
+            () => client.SubmitAndWait(Payment(), Payer).WaitAsync(Observed<string>.Limit));
+
+        Assert.AreEqual(0, node.Lookups);
+        await client.Disconnect();
+    }
+
     private const string PayTo = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
 
     /// <summary>
@@ -1305,7 +1367,7 @@ public class TestUSubmitOutcome
     [TestMethod]
     public async Task ARefusedBatchLeavesNoNumbersInTheDictionary()
     {
-        using PayingNode node = new PayingNode(held: 2) { SequenceAdvances = true };
+        using PayingNode node = new PayingNode(held: 2);
         XrplClient client = await ConnectedAsync(node);
         Dictionary<string, object> own = Inner(Payer);
         Dictionary<string, object> theirs = Inner(Other);
@@ -1333,17 +1395,10 @@ public class TestUSubmitOutcome
         Task second = SubmitWith(client, "SubmitMultiBatch", refused);
         await node.AskedAsync(2);
         node.Let(0);
+        await first.WaitAsync(Observed<string>.Limit);
         node.Let(1);
-        try
-        {
-            await Task.WhenAll(first, second).WaitAsync(Observed<string>.Limit);
-        }
-        catch (DuplicateTransactionException)
-        {
-            // Which of the two it is, is read below.
-        }
+        await Assert.ThrowsExactlyAsync<DuplicateTransactionException>(() => second.WaitAsync(Observed<string>.Limit));
 
-        Assert.IsTrue(second.IsFaulted && first.IsCompletedSuccessfully, $"{first.Exception} {second.Exception}");
         CollectionAssert.AreEquivalent(new[] { "TransactionType", "Account", "Flags", "RawTransactions" }, refused.Keys);
         Assert.AreSame(wrappers, refused["RawTransactions"]);
         Assert.AreSame(own, wrappers[0]["RawTransaction"]);
