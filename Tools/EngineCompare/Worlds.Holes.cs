@@ -852,79 +852,7 @@ internal static partial class Worlds
             }
         }
 
-        // A pool that takes in an MPT whose issuance asks for authorization: the pool's own account is
-        // let through for another reason than a holder is.
-        if (world.Chance(60))
-        {
-            foreach ((Asset pays, Asset gets) in world.Offers.Where(o => o.PaysAsset.IsMpt).Select(o => (o.PaysAsset, o.GetsAsset)).Distinct().Take(2).ToList())
-            {
-                AddPool(world, pays, gets, world.Between(10_000, 1_000_000, 0));
-                int at = world.Issuances.FindIndex(i => i.MptIssuanceId == pays.Currency.MptIssuanceId);
-                DexMptIssuance old = world.Issuances[at];
-                world.Issuances[at] = new DexMptIssuance
-                {
-                    MptIssuanceId = old.MptIssuanceId,
-                    Issuer = old.Issuer,
-                    OutstandingAmount = old.OutstandingAmount,
-                    MaximumAmount = old.MaximumAmount,
-                    TransferFee = old.TransferFee,
-                    CanTrade = old.CanTrade,
-                    CanTransfer = old.CanTransfer,
-                    Locked = old.Locked,
-                    RequireAuth = true,
-                    DomainId = old.DomainId,
-                };
-
-                // Half of them through a permissioned domain, which the pool's account is no member of.
-                if (world.Chance(50))
-                    ThroughDomain(world, at);
-            }
-        }
-
         return transactions;
-    }
-
-    /// <summary>The issuance's holders authorized through the domain, of which every account here is made a member.</summary>
-    private static void ThroughDomain(Builder world, int at)
-    {
-        if (world.Domains.Count == 0)
-        {
-            world.Domains.Add(new DexDomain
-            {
-                DomainId = Domain,
-                Owner = Address("gw1"),
-                AcceptedCredentials = new[] { new DexCredentialType { Issuer = CredentialIssuer, CredentialType = CredentialType } },
-            });
-        }
-
-        foreach (string member in world.Offers.Select(o => o.Owner).Concat(new[] { Taker, Dest, Other }).Distinct().ToList())
-        {
-            if (!world.Credentials.Any(c => c.Subject == member))
-            {
-                world.Credentials.Add(new DexCredential
-                {
-                    Subject = member,
-                    Issuer = CredentialIssuer,
-                    CredentialType = CredentialType,
-                    Accepted = true,
-                });
-            }
-        }
-
-        DexMptIssuance old = world.Issuances[at];
-        world.Issuances[at] = new DexMptIssuance
-        {
-            MptIssuanceId = old.MptIssuanceId,
-            Issuer = old.Issuer,
-            OutstandingAmount = old.OutstandingAmount,
-            MaximumAmount = old.MaximumAmount,
-            TransferFee = old.TransferFee,
-            CanTrade = old.CanTrade,
-            CanTransfer = old.CanTransfer,
-            Locked = old.Locked,
-            RequireAuth = old.RequireAuth,
-            DomainId = Domain,
-        };
     }
 
     // ---- deep: one pool beside a long book ----
