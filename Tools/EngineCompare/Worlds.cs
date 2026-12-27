@@ -275,7 +275,7 @@ internal static class Worlds
             return ((ulong)(exponent + 100) << 56) | (ulong)quotient;
         }
 
-        internal DexSnapshot Build()
+        internal DexSnapshot Build(bool mayBePartial = true)
         {
             // Each book in book order: better quality first, and in the order placed within one.
             List<DexOffer> offers = Offers
@@ -332,8 +332,17 @@ internal static class Worlds
                 DepositPreauthorizedCredentials = a.PreauthorizedCredentials,
             }).ToList();
 
+            // A book said to be read only in part: a result that walks past its last offer says so.
+            List<DexBook> partial = new List<DexBook>();
+            if (mayBePartial && Offers.Count > 0 && Chance(10))
+            {
+                Offering deepest = Offers[0];
+                partial.Add(new DexBook { TakerPays = deepest.PaysAsset.Currency, TakerGets = deepest.GetsAsset.Currency, DomainId = deepest.DomainId });
+            }
+
             return new DexSnapshot
             {
+                PartialBooks = partial,
                 ParentCloseTime = CloseTime,
                 LedgerSequence = _ledger,
                 ReserveBase = ReserveBase,
@@ -374,6 +383,7 @@ internal static class Worlds
             issuer.DefaultRipple = !world.Chance(5);
             if (world.Chance(35))
                 issuer.TransferRate = world.Chance(5) ? 2_000_000_000 : (uint)(1_000_000_000 + world.Random.Next(world.Chance(70) ? 20_000_000 : 1_000_000_000));
+            issuer.DisallowIncoming = world.Chance(6);
             if (world.Chance(25))
                 issuer.TickSize = (byte)world.Random.Next(3, 16);
         }
@@ -833,6 +843,12 @@ internal static class Worlds
             world.Of(Sponsor).Balance = world.Chance(10) ? ReserveBase + 5 : 50_000_000;
         }
 
+        else if (world.Chance(4))
+        {
+            payment.Delegate = Sponsor;
+            world.Of(Sponsor).Balance = world.Chance(10) ? ReserveBase + 5 : 50_000_000;
+        }
+
         if (world.Chance(5))
         {
             payment.Sequence = 0;
@@ -987,8 +1003,17 @@ internal static class Worlds
         world.Of(Taker);
         Issuers(world, sells, buys);
         decimal depth = world.Between(100, 100_000, 2);
+        // Half of the pools have their auction slot taken, held by the taker or not, expired or not.
+        bool slot = world.Chance(50);
+        string holder = slot ? world.Pick(Taker, Other) : null;
         world.Pools.Add(new DexAmmPool
         {
+            SlotAccount = holder,
+            SlotAuthAccounts = slot && world.Chance(40) ? new[] { Taker } : Array.Empty<string>(),
+            SlotExpiration = slot ? (world.Chance(75) ? CloseTime + 1000 : CloseTime - 1000) : null,
+            DiscountedFee = slot ? (ushort)world.Random.Next(0, 101) : (ushort)0,
+            AssetFrozen = world.Chance(3),
+            Asset2Frozen = world.Chance(3),
             Account = Address("pool"),
             Balance = sells.Of(depth * buys.Value / sells.Value * world.Between(0.97, 1.02)),
             Balance2 = buys.Of(depth),
@@ -1295,7 +1320,7 @@ internal static class Worlds
         OfferCreate little = OfferTx(Taker, Usd, Xrp, 0.01m, 0.03m, 100, 0);
         Payment pay = PayTx(world, Taker, Dest, Usd.Of(total), Xrp.Of(total * 3), PaymentFlags.tfPartialPayment, 100);
         Payment littlePay = PayTx(world, Taker, Dest, Usd.Of(0.01m), Xrp.Of(0.03m), 0, 100);
-        return (world.Build(), whole, pay, little, littlePay);
+        return (world.Build(mayBePartial: false), whole, pay, little, littlePay);
     }
 
     // ---- inputs as text ----
@@ -1351,6 +1376,7 @@ internal static class Worlds
                 Add("flags", (uint?)payment.Flags);
                 Add("domain", payment.DomainID);
                 Add("sponsor", payment.Sponsor);
+                Add("delegate", payment.Delegate);
                 Add("sponsorflags", (uint?)payment.SponsorFlags);
                 Add("credentials", payment.CredentialIDs == null ? null : string.Join(",", payment.CredentialIDs));
                 Add("paths", payment.Paths == null

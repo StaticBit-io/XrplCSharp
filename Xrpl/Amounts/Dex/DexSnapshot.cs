@@ -489,7 +489,7 @@ namespace Xrpl.Amounts
                     return DiscountedFee;
             }
 
-            return (ushort)(TradingFee + 1);
+            return TradingFee;
         }
     }
 }
