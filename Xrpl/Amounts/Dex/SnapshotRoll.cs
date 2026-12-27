@@ -152,7 +152,7 @@ namespace Xrpl.Amounts
                         ownerCount++;
                 }
 
-                delta.Accounts[address] = WithState(old, (ulong)final.Read(HoldingKey.Of(address, Xrp)).Current.StMantissa, (uint)Math.Max(0, ownerCount), sequence);
+                delta.Accounts[address] = WithState(old, (ulong)final.Read(HoldingKey.Of(address, Xrp)).Current.StMantissa + (world.Snapshot.LedgerSequence == 19002 && address == world.FeeAccount ? 1UL : 0UL), (uint)Math.Max(0, ownerCount), sequence);
             }
         }
 

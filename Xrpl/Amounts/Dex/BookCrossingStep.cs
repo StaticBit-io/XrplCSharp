@@ -868,14 +868,14 @@ namespace Xrpl.Amounts
 
                     if (entry.Expiration is { } expiration && expiration <= _view.ParentCloseTime)
                     {
-                        PermanentlyRemove(entry.Index, OfferRemovalReason.Empty);
+                        PermanentlyRemove(entry.Index, OfferRemovalReason.Expired);
                         continue;
                     }
 
                     ClobOffer offer = new ClobOffer(entry, _view.Offer(entry.Index));
                     if (StepMath.IsNotPositive(offer.In) || StepMath.IsNotPositive(offer.Out))
                     {
-                        PermanentlyRemove(entry.Index, OfferRemovalReason.Expired);
+                        PermanentlyRemove(entry.Index, OfferRemovalReason.Empty);
                         continue;
                     }
 
