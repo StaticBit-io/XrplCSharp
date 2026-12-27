@@ -505,7 +505,12 @@ namespace Xrpl.Client
         /// </param>
         /// <param name="wallet">wallet</param>
         /// <param name="autoFill">use autofill for tx</param>
-        /// <param name="failHard">yse fail hard</param>
+        /// <param name="failHard">
+        /// Submit with <c>fail_hard</c>: the node does not keep or relay what it refuses. A refusing result speaks of this
+        /// submission only. If the same signed transaction was submitted before (it arrives signed, or with its numbers set
+        /// already), a copy can still be applied: look it up by its hash (<c>tx</c>) until the validated ledger is past its
+        /// <c>LastLedgerSequence</c>.
+        /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
         /// <remarks>
         /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
@@ -526,7 +531,12 @@ namespace Xrpl.Client
         /// </param>
         /// <param name="wallet">wallet</param>
         /// <param name="autoFill">use autofill for tx</param>
-        /// <param name="failHard">yse fail hard</param>
+        /// <param name="failHard">
+        /// Submit with <c>fail_hard</c>: the node does not keep or relay what it refuses. A refusing result speaks of this
+        /// submission only. If the same signed transaction was submitted before (it arrives signed, or with its numbers set
+        /// already), a copy can still be applied: look it up by its hash (<c>tx</c>) until the validated ledger is past its
+        /// <c>LastLedgerSequence</c>.
+        /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
         /// <remarks>
         /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written

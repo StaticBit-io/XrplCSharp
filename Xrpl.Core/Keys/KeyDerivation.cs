@@ -68,7 +68,7 @@ namespace Xrpl.Core
         /// <param name="passphrase">The BIP-39 passphrase. Not used with RFC 1751.</param>
         /// <exception cref="ValidationException">The words are not a BIP-39 mnemonic.</exception>
         /// <exception cref="ArgumentException">
-        /// <b>Breaking</b>: an RFC 1751 phrase of 7 to 11 words. A wallet that was made of one is reached by appending the word
+        /// An RFC 1751 phrase of 7 to 11 words. A wallet that was made of one is reached by appending the word
         /// <c>A</c> for each missing word.
         /// </exception>
         public static DerivedKey FromMnemonic(

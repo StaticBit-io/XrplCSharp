@@ -406,6 +406,32 @@ public class TestIClawback
     }
 
     /// <summary>
+    /// Without <c>fail_hard</c> a <c>tem</c> that the type of the transaction does not make final is waited for: the node
+    /// is asked until the <c>LastLedgerSequence</c>, and no ledger has taken the transaction.
+    /// </summary>
+    [TestMethod]
+    public async Task TestClawback_SelfClawbackWithoutFailHardExpires()
+    {
+        ClawBack clawback = new ClawBack
+        {
+            Account = walletIssuer.ClassicAddress,
+            Amount = new Currency
+            {
+                CurrencyCode = CurrencyCode,
+                Issuer = walletIssuer.ClassicAddress,
+                Value = "10"
+            },
+            LastLedgerSequence = await client.GetLedgerIndex() + 4,
+        };
+        ClawBack autofilled = await client.Autofill(clawback);
+
+        TransactionExpiredException expired = await Assert.ThrowsExactlyAsync<TransactionExpiredException>(
+            () => client.SubmitAndWait(autofilled, walletIssuer, true));
+
+        Assert.AreEqual("temBAD_AMOUNT", expired.PreliminaryResult);
+    }
+
+    /// <summary>
     /// Tests the complete clawback lifecycle: issue tokens, clawback some, verify balance changes.
     /// </summary>
     [TestMethod]

@@ -23,6 +23,13 @@ namespace Xrpl.Client.Exceptions
     /// transaction.
     /// </para>
     /// <para>
+    /// A refusal under <c>fail_hard</c> says that the transaction has failed only for one that was <b>not submitted
+    /// before</b>. <c>SubmitAndWait</c> takes every transaction for such a one: one that arrives signed, one whose
+    /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already, or a request submitted again within one ledger can be a
+    /// copy of an earlier submission, which can still be applied. Where that can be, look <see cref="Hash"/> up (<c>tx</c>),
+    /// and again when the validated ledger is past the <c>LastLedgerSequence</c>, before the payment is made anew.
+    /// </para>
+    /// <para>
     /// This derives from <see cref="RippleException"/> and keeps the message it always had, so a
     /// <c>catch (RippleException)</c> and anything matching on the text carry on unchanged. What is
     /// new is beside the message rather than inside it.

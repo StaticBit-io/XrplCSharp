@@ -193,7 +193,11 @@ namespace Xrpl.Wallet
             if (!belong)
             {
                 // The keys stay out of the message: one of them is a secret, and they may have been given in the wrong order.
-                throw new ArgumentException("The public key and the private key do not belong together.", nameof(publicKey));
+                // 64 hex digits without a prefix are read as a secp256k1 key, also beside an Ed25519 public key.
+                string prefix = privateKey.Length == 64 && publicKey.StartsWith("ED", StringComparison.OrdinalIgnoreCase)
+                    ? " An Ed25519 private key is written with the prefix ED before its 64 hex digits."
+                    : string.Empty;
+                throw new ArgumentException("The public key and the private key do not belong together." + prefix, nameof(publicKey));
             }
         }
 

@@ -2,6 +2,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using System;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -71,6 +72,30 @@ public class TestUMaskedRequestEcho
         // The text of the node itself is what it is documented to be.
         Assert.Contains(Password, error.Response.RawRequest.ToString());
         await client.Disconnect();
+    }
+
+    /// <summary>A node that cannot read a message answers with the whole text of it, in one string.</summary>
+    [TestMethod]
+    public void AStringThatQuotesThePasswordIsMasked()
+    {
+        string quoted = JsonSerializer.Serialize($"{{\"admin_password\":\"{Password}\"");
+        byte[] frame = Encoding.UTF8.GetBytes($"{{\"error\":\"invalidParams\",\"request\":[{quoted}],\"note\":\"stays\"}}");
+
+        string text = RequestEcho.Text(frame);
+
+        Assert.AreEqual("{\"error\":\"invalidParams\",\"request\":[\"<masked>\"],\"note\":\"stays\"}", text);
+    }
+
+    /// <summary>What cannot be read cannot be masked, so none of it is shown.</summary>
+    [TestMethod]
+    public void AFrameThatCannotBeReadIsWithheld()
+    {
+        byte[] frame = Encoding.UTF8.GetBytes($"{{\"admin_password\":\"{Password}");
+
+        string text = RequestEcho.Text(frame);
+
+        Assert.DoesNotContain(Password, text);
+        Assert.StartsWith("<withheld", text);
     }
 
     /// <summary>An answer that nobody waits for any more goes the way of a stream message.</summary>

@@ -128,7 +128,19 @@ public static class SubmitSugar
     /// something of its own, such as an <c>InvoiceID</c> or a memo; then the one that the ledger does not take is not
     /// reported as a success.
     /// </para>
+    /// <para>
+    /// With <paramref name="failHard"/> a refusal is reported at once, as <see cref="TransactionFailedException"/>. That the
+    /// transaction has failed holds only for one that was <b>not submitted before</b>. One that arrives signed, one whose
+    /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already (a dictionary that was used before), or a request
+    /// submitted again within one ledger can be a copy of an earlier submission, which a node can still hold and apply.
+    /// Before such a payment is made anew, look the transaction up by the <c>Hash</c> of the exception (<c>tx</c>), and again
+    /// when the validated ledger is past its <c>LastLedgerSequence</c>.
+    /// </para>
     /// </remarks>
+    /// <exception cref="DuplicateTransactionException">
+    /// Another call of this client that runs at the same time is sending the very same transaction. This one has submitted
+    /// nothing.
+    /// </exception>
     public static Task<TransactionSummary> SubmitAndWait(
         this IXrplClient client,
         ITransactionRequest transaction,
@@ -158,7 +170,19 @@ public static class SubmitSugar
     /// something of its own, such as an <c>InvoiceID</c> or a memo; then the one that the ledger does not take is not
     /// reported as a success.
     /// </para>
+    /// <para>
+    /// With <paramref name="failHard"/> a refusal is reported at once, as <see cref="TransactionFailedException"/>. That the
+    /// transaction has failed holds only for one that was <b>not submitted before</b>. One that arrives signed, one whose
+    /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already (a dictionary that was used before), or a request
+    /// submitted again within one ledger can be a copy of an earlier submission, which a node can still hold and apply.
+    /// Before such a payment is made anew, look the transaction up by the <c>Hash</c> of the exception (<c>tx</c>), and again
+    /// when the validated ledger is past its <c>LastLedgerSequence</c>.
+    /// </para>
     /// </remarks>
+    /// <exception cref="DuplicateTransactionException">
+    /// Another call of this client that runs at the same time is sending the very same transaction. This one has submitted
+    /// nothing.
+    /// </exception>
     public static async Task<TransactionSummary> SubmitAndWait(
         this IXrplClient client,
         Dictionary<string, object> transaction,
@@ -216,7 +240,8 @@ public static class SubmitSugar
     /// for the outcome up to the <c>LastLedgerSequence</c>: success if it is applied, otherwise
     /// <see cref="TransactionExpiredException"/> (or <see cref="TransactionOutcomeUnknownException"/>), whose
     /// <c>PreliminaryResult</c> is the code. <see cref="SubmitAndWait(IXrplClient, Dictionary{string, object}, XrplWallet, bool, bool, CancellationToken)"/>
-    /// with <paramref name="failHard"/>, under which the node keeps nothing, reports every <c>tem</c> at once.
+    /// with <paramref name="failHard"/>, under which the node keeps nothing, reports every <c>tem</c> at once, which holds for
+    /// a transaction that was not submitted before, see there.
     /// </para>
     /// <para>
     /// <b>Breaking</b>: with <paramref name="failHard"/> a refusal is <b>not</b> reported at once. It is about this submission
@@ -224,7 +249,12 @@ public static class SubmitSugar
     /// applied. The call waits for the outcome up to the <c>LastLedgerSequence</c>: success if a copy is applied, otherwise
     /// <see cref="TransactionExpiredException"/> (or <see cref="TransactionOutcomeUnknownException"/>), whose
     /// <c>PreliminaryResult</c> is the refusal. <see cref="SubmitAndWait(IXrplClient, Dictionary{string, object}, XrplWallet, bool, bool, CancellationToken)"/>,
-    /// which signs itself, reports the refusal at once.
+    /// which signs itself, reports the refusal at once, which holds for a transaction that was not submitted before, see
+    /// there.
+    /// </para>
+    /// <para>
+    /// Bytes of the caller are not compared with those of other calls: two threads that each sign a transaction and submit it
+    /// here get two successes for one payment if the bytes are equal.
     /// </para>
     /// </remarks>
     public static Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default) =>

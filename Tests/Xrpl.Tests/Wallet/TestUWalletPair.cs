@@ -45,6 +45,19 @@ namespace Xrpl.Tests.Wallet.Tests.Pair
             Assert.AreEqual(Master, new XrplWallet(Ed.PublicKey, Ed.PrivateKey, Master).ClassicAddress);
         }
 
+        /// <summary>An Ed25519 key without its prefix is read as a secp256k1 one, so the message says what is missing.</summary>
+        [TestMethod]
+        public void AnEd25519PrivateKeyWithoutItsPrefixIsToldSo()
+        {
+            ArgumentException error = Assert.ThrowsExactly<ArgumentException>(
+                () => new XrplWallet(Ed.PublicKey, Ed.PrivateKey.Substring(2)));
+            ArgumentException other = Assert.ThrowsExactly<ArgumentException>(
+                () => new XrplWallet(Secp.PublicKey, Ed.PrivateKey));
+
+            Assert.Contains("prefix ED", error.Message);
+            Assert.DoesNotContain("prefix ED", other.Message);
+        }
+
         /// <summary>Without two keys there is nothing to compare.</summary>
         [TestMethod]
         public void AWalletWithoutAPrivateKeyIsStillMade()

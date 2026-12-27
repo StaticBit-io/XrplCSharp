@@ -17,8 +17,9 @@ namespace Xrpl.Sugar;
 /// <para>
 /// A call begins (<see cref="Begin"/>) before the transaction is filled in, because two calls that overlap can be given the same
 /// numbers even when one of them signs only after the other has ended. So a hash that may have been submitted is remembered
-/// until every call that began before its own call ended is over, and no longer: a call that begins afterwards is not compared
-/// with it.
+/// until every call that began before its own call ended has claimed its transaction or is over, and no longer: a call that
+/// begins afterwards is not compared with it. A call claims once, so one that waits long for its outcome holds back nothing
+/// but its own.
 /// </para>
 /// <para>All members can be used from several threads.</para>
 /// </remarks>
@@ -30,7 +31,7 @@ internal sealed class TransactionsInFlight
     private readonly object _lock = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
-    // The moments at which the calls that are not over have begun.
+    // The moments at which the calls that can still claim a transaction have begun: not claimed yet, and not over.
     private readonly SortedSet<long> _running = new();
     private long _clock;
 
@@ -83,6 +84,8 @@ internal sealed class TransactionsInFlight
             }
 
             entry.Holders++;
+            _running.Remove(began);
+            Forget();
         }
     }
 
@@ -99,12 +102,28 @@ internal sealed class TransactionsInFlight
                     entry.SubmittedUntil = ++_clock;
             }
 
-            long oldest = _running.Count == 0 ? long.MaxValue : _running.Min;
-            foreach (string over in _entries.Where(known => known.Value.Holders == 0 && known.Value.SubmittedUntil < oldest)
-                         .Select(known => known.Key).ToArray())
-            {
-                _entries.Remove(over);
-            }
+            Forget();
+        }
+    }
+
+    // Under the lock: drops what no call can be compared with any more.
+    private void Forget()
+    {
+        long oldest = _running.Count == 0 ? long.MaxValue : _running.Min;
+        foreach (string over in _entries.Where(known => known.Value.Holders == 0 && known.Value.SubmittedUntil < oldest)
+                     .Select(known => known.Key).ToArray())
+        {
+            _entries.Remove(over);
+        }
+    }
+
+    /// <summary>How many transactions are remembered.</summary>
+    internal int Count
+    {
+        get
+        {
+            lock (_lock)
+                return _entries.Count;
         }
     }
 
