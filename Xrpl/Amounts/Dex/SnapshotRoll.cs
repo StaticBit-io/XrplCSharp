@@ -140,12 +140,9 @@ namespace Xrpl.Amounts
                 }
                 else if (string.Equals(address, world.FeeAccount, StringComparison.Ordinal))
                 {
-                    // A ticket is consumed and its object deleted instead of the sequence moving on.
-                    if (world.TicketSequence != null)
-                    {
-                        ownerCount--;
-                    }
-                    else
+                    // A ticket is consumed instead of the sequence moving on; the view has already
+                    // let its reserve go.
+                    if (world.TicketSequence == null)
                     {
                         uint current = CurrentSequence(world, old);
                         sequence = current == 0 ? 0 : current + 1;

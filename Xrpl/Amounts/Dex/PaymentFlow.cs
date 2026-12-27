@@ -526,7 +526,7 @@ namespace Xrpl.Amounts
         {
             DexSnapshot snapshot = world.Snapshot;
             DexAccount source = world.Accounts[account];
-            decimal reserve = snapshot.ReserveBase + (decimal)snapshot.ReserveIncrement * source.OwnerCount;
+            decimal reserve = snapshot.ReserveBase + (decimal)snapshot.ReserveIncrement * view.OwnerCount(account);
 
             // Payment::doApply (rippled #6568): the balance is read before the fee, and only a sender who
             // also pays the fee must keep it; with a delegate or fee sponsor paying, the reserve alone.
