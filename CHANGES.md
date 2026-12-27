@@ -4,6 +4,15 @@
 
 Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.0.0, and `Xrpl` 11.34.0.0, `Xrpl.BinaryCodec` 11.29.0.0, `Xrpl.X402` 1.1.1, `Xrpl.X402.AspNetCore` 1.2.1.
 
+### Payment engine shared by `Xrpl` and `Xahau`
+
+* `Xahau` compiles the files of `Xrpl.Amounts` that name no client and no transaction model, with `LedgerRules`, `AmmFormulas` and `AssetRounding`, as internal types; `Xrpl.Engine.Shared.props` lists them
+* `check-packages.py` fails when a shared file differs from the last release tag while the version of `Xrpl` or `Xahau` is on nuget.org, and `release-dry-run.sh` counts the shared files among the sources of `Xahau`
+* `check-watched-sources.sh` reads the files named on the lines with `xahaud` of the shared files; the sources of the payment engine of `xahaud` are added to `xahau-watched-sources.txt`
+* `check-retired-rules.sh` reads every part of `LedgerRules`
+* `test-release-checks.py` (new, in `build-and-lint`) and a self-check of `check-watched-sources.sh` show that each of these checks can fail
+* `engine-watch` watches `OfferEntry.h` and `OfferEntry.cpp`; every watch names the listed paths that upstream no longer has
+
 ### `Xrpl` and the base packages
 
 * `Xrpl.Amounts`: a used ticket (`TicketSequence`) and the offer cancelled by `OfferSequence` free their owner reserve before the crossing and the payment, as in rippled. `OfferCreateCrossing` and `PaymentFlow` kept it, so for a sender near the reserve they quoted less XRP than the ledger moved, or answered `tecINSUF_RESERVE_OFFER` or `tecUNFUNDED_PAYMENT` where the node answers `tesSUCCESS`

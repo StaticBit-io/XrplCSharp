@@ -29,6 +29,9 @@ mkdir "$work/packed" "$work/feed" "$work/apps"
 bash .ci-config/pack-packages.sh "$work/packed" "$@"
 "$python" -I .ci-config/check-packages.py "$work/packed"
 
+# A list that cannot be read in full stops the run, also while nothing is published.
+bash .ci-config/shared-engine-files.sh Xrpl.Engine.Shared.props > /dev/null
+
 echo "== Local feed"
 declare -A versions
 core_is_new=false
@@ -60,10 +63,18 @@ while read -r id project _ <&3; do
         # A warning only: not every change in a project's directory has to reach its users.
         if [ -n "$release_tag" ]; then
             changed=0
-            git diff --quiet "$release_tag" -- "$(dirname "$project")" || changed=$?
+            bash .ci-config/release-changed-sources.sh "$release_tag" "$project" || changed=$?
             case $changed in
                 0) ;;
-                1) echo "::warning::$id $version is on nuget.org, but its sources differ from $release_tag: the release will not publish the change" ;;
+                1)
+                    # The tags follow the version of Xrpl: a release that leaves it as it was makes none,
+                    # and no ref names what it published.
+                    after=""
+                    if [ "$id" != Xrpl ]; then
+                        after=", unless this version was published after that tag with the change in it (only a new version of Xrpl makes a tag)"
+                    fi
+                    echo "::warning::$id $version is on nuget.org, but its sources differ from $release_tag: the release will not publish the change$after"
+                    ;;
                 *) exit "$changed" ;;
             esac
         fi
