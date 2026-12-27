@@ -287,6 +287,51 @@ namespace Xrpl.Tests.ClientLib
             await Within(connection.Disconnect());
         }
 
+        /// <summary>
+        /// Any positive <c>ConnectionAcquisitionTimeout</c> is allowed, also one that is longer than a single wait of .NET
+        /// can be. The wait for the handler of a refused handshake threw <see cref="ArgumentOutOfRangeException"/> for it, a
+        /// handshake that was not refused included.
+        /// </summary>
+        [TestMethod]
+        public async Task TestUConnectAndChangeServer_TakeTheLongestTimeout()
+        {
+            using ScriptedNode node = new ScriptedNode((session, request) => session.AnswerAsync(request));
+            Connection.ConnectionOptions options = Options();
+            options.ConnectionAcquisitionTimeout = TimeSpan.MaxValue;
+            Connection connection = new Connection(node.Url, options);
+
+            await Within(connection.Connect(CancellationToken.None));
+            await Within(connection.ChangeServer(node.Url));
+
+            await Within(connection.Disconnect());
+        }
+
+        /// <summary>The same when there is a handler to wait for: the token still ends the call.</summary>
+        [TestMethod]
+        public async Task TestUFailedHandshake_WaitsForTheHandlerUnderTheLongestTimeout()
+        {
+            Connection.ConnectionOptions options = Options();
+            options.ConnectionAcquisitionTimeout = TimeSpan.MaxValue;
+            Connection connection = new Connection(RefusingUrl(), options);
+            TaskCompletionSource release = NewGate();
+            Observed<int> entered = new Observed<int>();
+            connection.OnDisconnect += async (_, _) =>
+            {
+                entered.Add(1);
+                await release.Task;
+            };
+            using CancellationTokenSource cancel = new CancellationTokenSource();
+
+            Task call = connection.Connect(cancel.Token);
+            await entered.WaitAsync(_ => true);
+            Assert.IsFalse(call.IsCompleted, "The call waits for the handler.");
+            cancel.Cancel();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => Within(call));
+
+            release.SetResult();
+            await Within(connection.Disconnect());
+        }
+
         private static string RefusingUrl()
         {
             using TcpListener refusing = new TcpListener(IPAddress.Loopback, 0);

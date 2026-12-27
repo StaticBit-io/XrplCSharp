@@ -2065,18 +2065,32 @@ public abstract partial class LedgerConnection
     {
         TimeSpan limit = CoreOptions.ConnectionAcquisitionTimeout;
         DateTime began = DateTime.UtcNow;
-        try
+
+        // A completed task is not waited for at all, and a longer limit than one wait of .NET takes is served in several.
+        while (!handlerOfRefusal.IsCompleted)
         {
-            await handlerOfRefusal.WaitAsync(limit, cancellationToken);
+            TimeSpan remaining = limit - (DateTime.UtcNow - began);
+            if (remaining <= TimeSpan.Zero)
+                break;
+
+            try
+            {
+                await handlerOfRefusal.WaitAsync(remaining > MaxSignalWait ? MaxSignalWait : remaining, cancellationToken);
+            }
+            catch (System.TimeoutException) when (!handlerOfRefusal.IsCompleted)
+            {
+                // The head of the next pass tells whether the limit is reached.
+            }
+            catch (OperationCanceledException) when (!handlerOfRefusal.IsCompleted)
+            {
+                // The wait below says what became of the connection.
+                break;
+            }
         }
-        catch (System.TimeoutException) when (!handlerOfRefusal.IsCompleted)
-        {
-            // The wait below says what became of the connection.
-        }
-        catch (OperationCanceledException) when (!handlerOfRefusal.IsCompleted)
-        {
-            // The same.
-        }
+
+        // What a finished handler threw still reaches the caller.
+        if (handlerOfRefusal.IsCompleted)
+            await handlerOfRefusal;
 
         await WaitForConnectionFromAsync(signal, limit, cancellationToken, began);
     }
