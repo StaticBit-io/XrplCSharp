@@ -129,6 +129,7 @@ namespace Xrpl.Tests.ClientLib
             connection.OnConnected += () => Interlocked.Increment(ref handled) == 1 ? handler.Task : Task.CompletedTask;
             await Within(connection.Connect(CancellationToken.None));
             NodeSession session = await node.SessionAsync(0);
+            ConnectionSession failed = connection.NewestSession!;
             bool? closed = null;
             connection.OnConnectionStatus += info =>
             {
@@ -138,12 +139,11 @@ namespace Xrpl.Tests.ClientLib
                     session.CloseAsync(1001).GetAwaiter().GetResult();
                 else
                     session.Drop();
-                closed = SpinWait.SpinUntil(() => connection.State() == System.Net.WebSockets.WebSocketState.Closed, Observed<string>.Limit);
+                closed = failed.Ended.Wait(Observed<string>.Limit);
                 // Time for a reconnect to get through before the client goes on with giving up.
                 Task.WhenAny(node.SessionAsync(1), Task.Delay(TimeSpan.FromSeconds(1))).GetAwaiter().GetResult();
             };
             Observed<string> statuses = Statuses(connection);
-            ConnectionSession failed = connection.NewestSession!;
 
             handler.SetException(new InvalidOperationException("handler"));
             await Within(failed.Opening);
