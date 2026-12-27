@@ -60,10 +60,33 @@ namespace Xrpl.Amounts
                 return XrplAmount.Canonical(a.Asset, a.Kind, sum.Sign < 0, BigInteger.Abs(sum), 0, c.Rounding);
             }
 
+            if (rules is { AmountsBeforeNumber: true })
+                return AddBeforeNumber(a, b);
+
             // IOUAmount + IOUAmount: the Number sum in the ledger's scale, then normalized to 16
             // digits with the sign taken into account.
             XrplNumber total = XrplNumber.Add(a.Value, b.Value, c);
             return Exact(a.Asset, a.Kind, total, c.Rounding);
+        }
+
+        // A token sum without fixUniversalNumber, the same in STAmount and IOUAmount
+        // (xahaud: STAmount.cpp:376-425, IOUAmount.cpp:130-172).
+        private static XrplAmount AddBeforeNumber(XrplAmount a, XrplAmount b)
+        {
+            long x = a.IsNegative ? -(long)a.StMantissa : (long)a.StMantissa;
+            long y = b.IsNegative ? -(long)b.StMantissa : (long)b.StMantissa;
+
+            // The amount of the smaller exponent loses digits, toward zero for both signs, before the two are added.
+            for (int e = a.StExponent; e < b.StExponent && x != 0; e++)
+                x /= 10;
+            for (int e = b.StExponent; e < a.StExponent && y != 0; e++)
+                y /= 10;
+
+            // What is left of two amounts that all but cancel is noise to the node: up to 10 units are zero.
+            long sum = x + y;
+            return sum >= -10 && sum <= 10
+                ? XrplAmount.Zero(a.Asset)
+                : XrplAmount.Canonical(a.Asset, a.Kind, sum < 0, Math.Abs(sum), Math.Max(a.StExponent, b.StExponent), NumberRounding.TowardsZero);
         }
 
         /// <summary><c>STAmount - STAmount</c>.</summary>
@@ -96,6 +119,15 @@ namespace Xrpl.Amounts
             if (IntegralProduct(v1, v2, kind) is { } exact)
                 return XrplAmount.FromStParts(asset, kind, (ulong)exact, 0, false, NumberRounding.ToNearest);
 
+            if (rules is { AmountsBeforeNumber: true })
+            {
+                // Without fixUniversalNumber: the mantissas' product over 10^14, plus 7, cut (xahaud: STAmount.cpp:1205-1275).
+                (ulong value1, int offset1) = Scaled(v1);
+                (ulong value2, int offset2) = Scaled(v2);
+                ulong product = unchecked((ulong)MulDiv(value1, value2, TenTo14, 0) + 7);
+                return FromEngineParts(asset, kind, product, offset1 + offset2 + 14, v1.IsNegative != v2.IsNegative, NumberRounding.TowardsZero, rules);
+            }
+
             NumberContext c = Context(rules);
             return XrplAmount.FromNumber(asset, XrplNumber.Multiply(v1.Value, v2.Value, c), c.Rounding);
         }
@@ -107,7 +139,7 @@ namespace Xrpl.Amounts
         /// <exception cref="DivideByZeroException"><paramref name="den"/> is zero.</exception>
         /// <exception cref="OverflowException">The quotient is beyond what the asset can hold.</exception>
         public static XrplAmount Divide(XrplAmount num, XrplAmount den, IssuedCurrency asset, LedgerRules rules = null) =>
-            DivideInto(num, den, asset, XrplAmount.KindOf(asset), Context(rules).Rounding);
+            DivideInto(num, den, asset, XrplAmount.KindOf(asset), rules ?? LedgerRules.WhenNotGiven());
 
         /// <summary>
         /// <c>mulRound</c>: the product as an amount of <paramref name="asset"/>, away from zero when
@@ -153,8 +185,8 @@ namespace Xrpl.Amounts
             return XrplAmount.Canonical(a.Asset, a.Kind, difference.Sign < 0, BigInteger.Abs(difference), exponent, NumberRounding.ToNearest);
         }
 
-        /// <summary><c>divide</c> into an amount of the given kind, built in <paramref name="ambient"/>.</summary>
-        internal static XrplAmount DivideInto(XrplAmount num, XrplAmount den, IssuedCurrency asset, AmountKind kind, NumberRounding ambient)
+        /// <summary><c>divide</c> into an amount of the given kind, built as <paramref name="rules"/> build an amount.</summary>
+        internal static XrplAmount DivideInto(XrplAmount num, XrplAmount den, IssuedCurrency asset, AmountKind kind, LedgerRules rules)
         {
             if (den.IsZero)
                 throw new DivideByZeroException("division by zero");
@@ -164,7 +196,7 @@ namespace Xrpl.Amounts
             (ulong numVal, int numOffset) = Scaled(num);
             (ulong denVal, int denOffset) = Scaled(den);
             ulong quotient = unchecked((ulong)MulDiv(numVal, TenTo17, denVal, 0) + 5);
-            return XrplAmount.FromStParts(asset, kind, quotient, numOffset - denOffset - 17, num.IsNegative != den.IsNegative, ambient);
+            return FromEngineParts(asset, kind, quotient, numOffset - denOffset - 17, num.IsNegative != den.IsNegative, rules.AmountRounding, rules);
         }
 
         internal static XrplAmount MulRoundImpl(
@@ -207,9 +239,9 @@ namespace Xrpl.Amounts
                     CanonicalizeRound(kind != AmountKind.Iou, ref amount, ref offset);
             }
 
-            // The strict form builds the result toward zero; the legacy one in the ambient mode.
-            NumberRounding build = strict ? NumberRounding.TowardsZero : c.Rounding;
-            XrplAmount result = XrplAmount.FromStParts(asset, kind, amount, offset, resultNegative, build);
+            // The strict form builds the result toward zero; the legacy one as the rules build an amount.
+            NumberRounding build = strict ? NumberRounding.TowardsZero : (rules ?? LedgerRules.WhenNotGiven()).AmountRounding;
+            XrplAmount result = FromEngineParts(asset, kind, amount, offset, resultNegative, build, rules);
             return SmallestIfLost(result, asset, kind, roundUp, resultNegative);
         }
 
@@ -255,10 +287,26 @@ namespace Xrpl.Amounts
             if (resultNegative != roundUp)
                 CanonicalizeRound(kind != AmountKind.Iou, ref amount, ref offset);
 
-            NumberRounding build = strict ? RoundMode(resultNegative, roundUp) : c.Rounding;
-            XrplAmount result = XrplAmount.FromStParts(asset, kind, amount, offset, resultNegative, build);
+            // Without fixUniversalNumber the direction the strict form asks of Number does not reach the amount: it is cut.
+            NumberRounding build = strict && !current.AmountsBeforeNumber ? RoundMode(resultNegative, roundUp) : current.AmountRounding;
+            XrplAmount result = FromEngineParts(asset, kind, amount, offset, resultNegative, build, current);
             return SmallestIfLost(result, asset, kind, roundUp, resultNegative);
         }
+
+        // STAmount(asset, value, exponent, negative) of the 64 bits a product or a quotient leaves. With
+        // fixUniversalNumber a token takes them through int64, as FromStParts does; without it canonicalize works on
+        // all 64 bits and cuts (xahaud: STAmount.cpp:682-800). A native amount above 10^16 drops reaches such values.
+        private static XrplAmount FromEngineParts(
+            IssuedCurrency asset,
+            AmountKind kind,
+            ulong value,
+            int exponent,
+            bool negative,
+            NumberRounding rounding,
+            LedgerRules rules) =>
+            rules is { AmountsBeforeNumber: true } && kind == AmountKind.Iou
+                ? XrplAmount.Canonical(asset, kind, negative, value, exponent, NumberRounding.TowardsZero)
+                : XrplAmount.FromStParts(asset, kind, value, exponent, negative, rounding);
 
         /// <summary><c>canonicalizeRound</c>, the legacy one: it keeps only the last discarded digit.</summary>
         internal static void CanonicalizeRound(bool integral, ref ulong value, ref int offset)
