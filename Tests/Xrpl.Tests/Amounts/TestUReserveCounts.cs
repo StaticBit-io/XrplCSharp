@@ -95,7 +95,7 @@ public class TestUReserveCounts
             TakerGets = Drops(10 * Increment).ToCurrency(),
             Flags = flags,
             Fee = new Currency { Value = Fee.ToString(CultureInfo.InvariantCulture) },
-            Sequence = ticket == null ? 10 : 0,
+            Sequence = ticket == null ? 10u : 0u,
             TicketSequence = ticket,
             OfferSequence = cancel,
             DomainID = domain,
