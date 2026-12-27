@@ -151,9 +151,17 @@ namespace Xrpl.Client
         ///     if (stopping || ++failures > 5)
         ///         return;
         ///     await Task.Delay(TimeSpan.FromSeconds(1 &lt;&lt; failures));
+        ///     // Asked again: a ChangeServer brings back a client that was stopped during the pause.
+        ///     if (stopping)
+        ///         return;
         ///     await client.ChangeServer(servers[failures % servers.Length]);
         /// };
         /// </code>
+        /// <para>
+        /// <b>A handler must not wait for something that the caller of <c>Connect</c> or <c>ChangeServer</c> holds</b>, such as a semaphore
+        /// around both. Such a call waits for the handler of its failed attempt, and then neither goes on: after an attempt that has
+        /// timed out until <see cref="Xrpl.Core.TransportOptions.ConnectionAcquisitionTimeout"/>, after a refused connection for good.
+        /// </para>
         /// </remarks>
         event OnDisconnect OnDisconnect;
 
@@ -240,6 +248,10 @@ namespace Xrpl.Client
         event OnServerStatus OnServerStatus;
 
         /// <summary>Connection state transitions, for diagnostics.</summary>
+        /// <remarks>
+        /// An event is raised after the state has changed and outside the lock of the client, so under load one that a later change has
+        /// overtaken can arrive after that one. What counts is <c>connection.CurrentConnectionState</c>.
+        /// </remarks>
         event Action<ConnectionStatusInfo> OnConnectionStatus;
         double feeCushion { get; set; }
         string maxFeeXRP { get; set; }

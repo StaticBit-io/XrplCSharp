@@ -155,10 +155,11 @@ public static class SubmitSugar
     /// <para>
     /// <b>A <c>tem</c> without <paramref name="failHard"/></b>: rippled up to 3.4.1 keeps the transaction and tries it again in
     /// later ledgers, and any version passes it on while the node is not in full mode. Where the ledger decides about the
-    /// code (<c>temDISABLED</c>, <c>temBAD_PATH</c>), it can still be applied. Before you send a replacement, call
-    /// <see cref="WaitForTransactionOutcome"/> with the hash of the exception, the <c>LastLedgerSequence</c> of the transaction
-    /// and a ledger that was validated before the submission; <see cref="TransactionExpiredException"/> is the proof. Or submit
-    /// with <paramref name="failHard"/>: then the node neither keeps it nor passes it on.
+    /// code (<c>temDISABLED</c>, <c>temBAD_PATH</c>), it can still be applied. The simplest is to submit with
+    /// <paramref name="failHard"/>: then the node neither keeps it nor passes it on. Otherwise note the validated ledger
+    /// (<c>GetLedgerIndex</c>) before the submission and set <c>LastLedgerSequence</c> yourself: the exception has neither. Before you
+    /// send a replacement, call <see cref="WaitForTransactionOutcome"/> with the two and the hash of the exception;
+    /// <see cref="TransactionExpiredException"/> is the proof.
     /// </para>
     /// <para>
     /// With <paramref name="failHard"/> a refusal is reported at once and is about <b>this</b> submission only. If the same signed

@@ -18,8 +18,10 @@ namespace Xrpl.Client.Exceptions
     /// <para>
     /// A <c>tem</c> for a transaction that was submitted without <c>fail_hard</c> is what the node says now and no proof
     /// that it is never applied: rippled up to 3.4.1 tries it again in later ledgers, and a node that is not in full mode
-    /// passes it on. Before you send a replacement, call <c>WaitForTransactionOutcome</c> with <see cref="Hash"/>: it ends in a
-    /// <see cref="TransactionExpiredException"/> when the transaction can no longer be applied.
+    /// passes it on. With <c>fail_hard</c> it does neither. Otherwise, before you send a replacement, call
+    /// <c>WaitForTransactionOutcome</c> with <see cref="Hash"/>, the <c>LastLedgerSequence</c> of the transaction and a ledger that was
+    /// validated before the submission: it ends in a <see cref="TransactionExpiredException"/> when the transaction can no
+    /// longer be applied. This exception does not have the two numbers: set the one yourself and note the other before you submit.
     /// </para>
     /// <para>
     /// This derives from <see cref="RippleException"/> and keeps the message it always had, so a
