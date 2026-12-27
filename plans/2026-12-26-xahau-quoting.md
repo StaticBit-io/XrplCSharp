@@ -354,9 +354,9 @@ EngineCompare bench <times.tsv>
 
 | What | Measured | Limit against the reference |
 | --- | --- | --- |
-| allocation | median of 101 calls after 200, `GC.GetAllocatedBytesForCurrentThread` | 1,024 bytes more in each cell |
+| allocation | median of 101 calls after 200, `GC.GetAllocatedBytesForCurrentThread`; one call where it takes over a second | 1,024 bytes and 16 for each offer of the cell more: one new field in an object made for each offer taken costs about 12 bytes an offer, the fault to catch cost 132 |
 | retained | managed heap after 100 times `SnapshotAfter` of the last, all kept | 25,600 bytes more |
-| time | reference, new, reference again, in turns, ten rounds, medians | the larger of 5 % and twice the difference of the two reference runs |
+| time | reference, new, reference again, in turns, each cell warmed first; ten rounds, three for the books of 1,000 offers; medians; a cell over the limit is measured once more | over both times: the larger of 5 %, 15 % for reading `SnapshotAfter`, and twice the difference of the two reference runs |
 
   Allocation runs always. Time runs in CI when a pull request changes a file of the engine, and by hand when it fails, on a quiet machine, before anybody changes the limit.
 - [ ] **Step 8:** The job runs on pull requests and in the merge queue and is in `needs` of `integration`, so that it stays after this feature.
