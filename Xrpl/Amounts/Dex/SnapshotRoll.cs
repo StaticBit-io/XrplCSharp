@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 using Xrpl.Utils.Hashes;
 
@@ -44,6 +45,8 @@ namespace Xrpl.Amounts
                 delta.Placed = Place(world, placed, delta);
             CollectPools(world, final, delta);
             CollectMpts(world, final, delta);
+            foreach (DexCredential credential in final.RemovedCredentials)
+                delta.RemovedCredentials.Add(credential);
 
             DexSnapshot after = new DexSnapshot
             {
@@ -58,7 +61,9 @@ namespace Xrpl.Amounts
                 MptIssuances = PatchIssuances(before.MptIssuances, delta),
                 MptHoldings = PatchHoldings(world, before.MptHoldings, delta),
                 Domains = before.Domains,
-                Credentials = before.Credentials,
+                Credentials = delta.RemovedCredentials.Count == 0
+                    ? before.Credentials
+                    : before.Credentials.Where(credential => !delta.RemovedCredentials.Contains(credential)).ToList(),
                 PartialBooks = before.PartialBooks,
                 ApproximatedOwners = before.ApproximatedOwners,
             };

@@ -289,10 +289,13 @@ namespace Xrpl.Amounts
 
             // A member whose only matching credentials have expired is refused here, with the fee.
             if (!string.IsNullOrEmpty(order.DomainId) && rules.FixCleanup3_4_0 && world.ValidDomain(order.DomainId, account) is { } domain)
-                return FeeOnly(world, rules, domain == "tecEXPIRED" ? domain : "tecNO_PERMISSION", order);
+                return domain == "tecEXPIRED"
+                    ? FeeOnly(world, rules, domain, order, WithoutExpiredCredentials(world, rules, order))
+                    : FeeOnly(world, rules, "tecNO_PERMISSION", order);
 
-            DexView ledger = new DexView(world, rules);
-            DexView cancel = new DexView(world, rules);
+            // doApply deletes the member's expired credentials before either sandbox exists.
+            DexView ledger = WithoutExpiredCredentials(world, rules, order);
+            DexView cancel = WithoutExpiredCredentials(world, rules, order);
 
             // The offer named by OfferSequence goes first; not finding it is no error.
             if (order.OfferSequence is { } cancelSequence)
@@ -308,7 +311,7 @@ namespace Xrpl.Amounts
             }
 
             if (Expired(snapshot, order.Expiration))
-                return FeeOnly(world, rules, "tecEXPIRED", order);
+                return FeeOnly(world, rules, "tecEXPIRED", order, WithoutExpiredCredentials(world, rules, order));
 
             bool sell = flags.HasFlag(OfferCreateFlags.tfSell);
             if (!RoundToTickSize(world, ref takerPays, ref takerGets, sell, rules))
@@ -333,13 +336,13 @@ namespace Xrpl.Amounts
                 return Result(world, ledger, result, paid, got, null);
 
             if (flags.HasFlag(OfferCreateFlags.tfFillOrKill))
-                return Result(world, cancel, "tecKILLED", XrplAmount.Zero(takerGets.Asset), XrplAmount.Zero(takerPays.Asset), null);
+                return Killed(world, cancel, takerPays, takerGets);
 
             if (flags.HasFlag(OfferCreateFlags.tfImmediateOrCancel))
             {
                 return crossed
                     ? Result(world, ledger, "tesSUCCESS", paid, got, null)
-                    : Result(world, cancel, "tecKILLED", XrplAmount.Zero(takerGets.Asset), XrplAmount.Zero(takerPays.Asset), null);
+                    : Killed(world, cancel, takerPays, takerGets);
             }
 
             // A quality too small to write would rest where no crossing can reach it: under
@@ -348,7 +351,7 @@ namespace Xrpl.Amounts
             {
                 return crossed
                     ? Result(world, ledger, "tesSUCCESS", paid, got, null)
-                    : Result(world, cancel, "tecKILLED", XrplAmount.Zero(takerGets.Asset), XrplAmount.Zero(takerPays.Asset), null);
+                    : Killed(world, cancel, takerPays, takerGets);
             }
 
             // The reserve for one more object, against the balance before the fee. The owner
@@ -369,6 +372,23 @@ namespace Xrpl.Amounts
                 order.DomainId,
                 flags.HasFlag(OfferCreateFlags.tfHybrid));
             return Result(world, ledger, "tesSUCCESS", paid, got, placed);
+        }
+
+        /// <summary>A view of the ledger once <c>doApply</c> has deleted the expired credentials of a domain offer's account.</summary>
+        private static DexView WithoutExpiredCredentials(DexWorld world, LedgerRules rules, Order order)
+        {
+            DexView view = new DexView(world, rules);
+            if (!string.IsNullOrEmpty(order.DomainId))
+                view.RemoveExpiredCredentials(order.DomainId, order.Account);
+
+            return view;
+        }
+
+        /// <summary><c>tecKILLED</c>: the context is reset and only the offer removals are made again.</summary>
+        private static OfferCrossingResult Killed(DexWorld world, DexView cancel, XrplAmount takerPays, XrplAmount takerGets)
+        {
+            cancel.RestoreCredentials();
+            return Result(world, cancel, "tecKILLED", XrplAmount.Zero(takerGets.Asset), XrplAmount.Zero(takerPays.Asset), null);
         }
 
         /// <summary>
@@ -656,9 +676,9 @@ namespace Xrpl.Amounts
         }
 
         /// <summary>A <c>tec</c> result: the fee is charged and nothing else stays.</summary>
-        private static OfferCrossingResult FeeOnly(DexWorld world, LedgerRules rules, string engineResult, Order order)
+        private static OfferCrossingResult FeeOnly(DexWorld world, LedgerRules rules, string engineResult, Order order, DexView kept = null)
         {
-            LedgerChanges changes = LedgerChanges.Collect(world, new DexView(world, rules));
+            LedgerChanges changes = LedgerChanges.Collect(world, kept ?? new DexView(world, rules));
             return new OfferCrossingResult(
                 engineResult, true, XrplAmount.Zero(order.TakerGets.Asset), XrplAmount.Zero(order.TakerPays.Asset), null, null, changes);
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Xrpl.Sugar;
@@ -360,6 +361,18 @@ namespace Xrpl.Amounts
             _domains = parent._domains;
             _credentials = parent._credentials;
             _credentialsById = parent._credentialsById;
+            if (delta.RemovedCredentials.Count > 0)
+            {
+                _credentials = new Dictionary<(string Subject, string Issuer, string Type), DexCredential>(parent._credentials, parent._credentials.Comparer);
+                _credentialsById = new Dictionary<string, DexCredential>(parent._credentialsById, parent._credentialsById.Comparer);
+                foreach (DexCredential removed in delta.RemovedCredentials)
+                {
+                    (string Subject, string Issuer, string Type) key = CredentialKey(removed.Subject, removed.Issuer, removed.CredentialType);
+                    _credentials.Remove(key);
+                    _credentialsById.Remove(Hashes.HashCredential(removed.Subject, removed.Issuer, key.Type));
+                }
+            }
+
             _partialBooks = parent._partialBooks;
         }
 
@@ -549,6 +562,9 @@ namespace Xrpl.Amounts
 
         /// <summary>The offer the transaction placed; null for none.</summary>
         internal DexOffer Placed { get; set; }
+
+        /// <summary>The expired credentials the transaction deleted.</summary>
+        internal HashSet<DexCredential> RemovedCredentials { get; } = new HashSet<DexCredential>();
 
         /// <summary>The pools whose balances moved, by pool account.</summary>
         internal Dictionary<string, DexAmmPool> Pools { get; } = new Dictionary<string, DexAmmPool>(StringComparer.Ordinal);
@@ -973,6 +989,9 @@ namespace Xrpl.Amounts
         private readonly List<FillRecord> _fills = new List<FillRecord>();
         private readonly DexView _parent;
 
+        // Written on an outer view only, which is never applied to another.
+        private readonly List<(DexCredential Credential, string Owner)> _removedCredentials = new List<(DexCredential, string)>();
+
         internal DexView(DexWorld world, LedgerRules rules)
         {
             World = world;
@@ -991,6 +1010,45 @@ namespace Xrpl.Amounts
         internal LedgerRules Rules { get; }
 
         internal uint ParentCloseTime => World.Snapshot.ParentCloseTime;
+
+        /// <summary>The credentials <see cref="RemoveExpiredCredentials"/> deleted in this view.</summary>
+        internal IEnumerable<DexCredential> RemovedCredentials => _removedCredentials.Select(removed => removed.Credential);
+
+        /// <summary>
+        /// <c>credentials::removeExpired</c> under <c>verifyValidDomain</c>: the expired credentials of
+        /// <paramref name="subject"/> that the domain accepts are deleted before a domain transaction
+        /// runs, releasing the reserve of whoever owns each - the subject once it accepted it, the
+        /// issuer until then. Only under <c>fixCleanup3_4_0</c>, and never for the domain's owner.
+        /// </summary>
+        internal void RemoveExpiredCredentials(string domainId, string subject)
+        {
+            if (!Rules.FixCleanup3_4_0 || !World.Domains.TryGetValue(BookKey.DomainKey(domainId), out DexDomain domain) ||
+                string.Equals(domain.Owner, subject, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            foreach (DexCredentialType accepted in domain.AcceptedCredentials ?? Array.Empty<DexCredentialType>())
+            {
+                DexCredential credential = World.Credential(subject, accepted.Issuer, accepted.CredentialType);
+                if (credential == null || !World.Expired(credential) || _removedCredentials.Exists(removed => removed.Credential == credential))
+                    continue;
+
+                string owner = credential.Accepted ? subject : credential.Issuer;
+                _removedCredentials.Add((credential, owner));
+                AdjustOwnerCount(owner, -1);
+                SettleOwnerCount(owner);
+            }
+        }
+
+        /// <summary>Takes the deletions back, for a result that keeps none of the transaction but offer removals (<c>tecKILLED</c>).</summary>
+        internal void RestoreCredentials()
+        {
+            foreach ((DexCredential _, string owner) in _removedCredentials)
+                AdjustOwnerCount(owner, 1);
+
+            _removedCredentials.Clear();
+        }
 
         /// <summary>Writes this layer's changes into its parent.</summary>
         internal void ApplyTo(DexView parent)

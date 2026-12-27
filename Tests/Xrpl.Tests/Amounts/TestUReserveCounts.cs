@@ -1,0 +1,172 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Xrpl.Amounts;
+using Xrpl.Models.Common;
+using Xrpl.Models.Transactions;
+using Xrpl.Utils.Hashes;
+using Xrpl.Wallet;
+
+using static Xrpl.Models.Common.Common;
+
+namespace XrplTests.Xrpl.Amounts;
+
+/// <summary>
+/// The owner count the reserve is computed from, for a sender half an owner reserve above a
+/// threshold: what is released before the crossing, what is remembered during it, and who pays the fee.
+/// </summary>
+[TestClass]
+public class TestUReserveCounts
+{
+    private const uint Now = 800_000_000;
+    private const long Base = 10_000_000;
+    private const long Increment = 2_000_000;
+    private const long Fee = 10;
+    private const string Old = "01";
+    private const string Valid = "02";
+
+    // Real addresses: offers and credentials are keyed by the hash of their accounts.
+    private static readonly string Gw = XrplWallet.Generate().ClassicAddress;
+    private static readonly string Alice = XrplWallet.Generate().ClassicAddress;
+    private static readonly string Bob = XrplWallet.Generate().ClassicAddress;
+    private static readonly string Carol = XrplWallet.Generate().ClassicAddress;
+    private static readonly IssuedCurrency Xrp = new IssuedCurrency { Currency = "XRP" };
+    private static readonly IssuedCurrency Usd = new IssuedCurrency { Currency = "USD", Issuer = Gw };
+    private static readonly string DomainId = new string('A', 64);
+
+    private static XrplAmount Dollars(string value) => XrplAmount.Parse(Usd, value);
+
+    private static XrplAmount Drops(long drops) => XrplAmount.Parse(Xrp, drops.ToString(CultureInfo.InvariantCulture));
+
+    private static long Held(XrplAmount drops) => (long)drops.StMantissa;
+
+    /// <summary>A balance that, once the fee is paid, is half an owner reserve above the reserve of <paramref name="owned"/> objects.</summary>
+    private static long Above(int owned) => Base + owned * Increment + Increment / 2 + Fee;
+
+    private static DexAccount Account(string address, long balance = 1_000_000_000, uint ownerCount = 2) =>
+        new DexAccount { Address = address, Balance = (ulong)balance, OwnerCount = ownerCount, Sequence = 10 };
+
+    private static DexTrustLine Line(string holder, string balance) =>
+        new DexTrustLine { Account = holder, Balance = Dollars(balance), Limit = Dollars("1000"), Reserve = true };
+
+    private static DexOffer Offer(string owner, uint sequence, XrplAmount takerPays, XrplAmount takerGets, string domain = null) =>
+        new DexOffer
+        {
+            Index = Hashes.HashOfferId(owner, sequence),
+            Account = owner,
+            TakerPays = takerPays,
+            TakerGets = takerGets,
+            Quality = XrplQuality.FromAmounts(takerPays, takerGets),
+            DomainId = domain,
+        };
+
+    /// <summary>Carol sells a hundred dollars at one XRP each; Alice and Bob hold a line for them.</summary>
+    private static DexSnapshot Snapshot(DexAccount alice, IEnumerable<DexOffer> offers = null, string domain = null, params DexCredential[] credentials) =>
+        new DexSnapshot
+        {
+            ParentCloseTime = Now,
+            ReserveBase = Base,
+            ReserveIncrement = Increment,
+            Accounts = new[] { Account(Gw), alice, Account(Bob), Account(Carol) },
+            TrustLines = new[] { Line(Alice, "10"), Line(Bob, "0"), Line(Carol, "500") },
+            Offers = (offers ?? Array.Empty<DexOffer>()).Append(Offer(Carol, 1, Drops(100_000_000), Dollars("100"), domain)).ToList(),
+            Domains = new[]
+            {
+                new DexDomain
+                {
+                    DomainId = DomainId,
+                    Owner = Carol,
+                    AcceptedCredentials = new[] { new DexCredentialType { Issuer = Carol, CredentialType = Old }, new DexCredentialType { Issuer = Carol, CredentialType = Valid } },
+                },
+            },
+            Credentials = credentials,
+        };
+
+    /// <summary>Alice offers ten owner reserves of XRP at Carol's price, more than she can spend.</summary>
+    private static OfferCreate SellXrp(uint? ticket = null, uint? cancel = null, OfferCreateFlags flags = OfferCreateFlags.tfImmediateOrCancel, string domain = null) =>
+        new OfferCreate
+        {
+            Account = Alice,
+            TakerPays = Dollars("20").ToCurrency(),
+            TakerGets = Drops(10 * Increment).ToCurrency(),
+            Flags = flags,
+            Fee = new Currency { Value = Fee.ToString(CultureInfo.InvariantCulture) },
+            Sequence = ticket == null ? 10 : 0,
+            TicketSequence = ticket,
+            OfferSequence = cancel,
+            DomainID = domain,
+        };
+
+    private static uint OwnerCount(DexSnapshot snapshot) => snapshot.Accounts.Single(a => a.Address == Alice).OwnerCount;
+
+    // ---- expired credentials of a domain ----
+
+    private static DexCredential Credential(string subject, string type, uint? expiration = null) =>
+        new DexCredential { Subject = subject, Issuer = Carol, CredentialType = type, Accepted = true, Expiration = expiration };
+
+    [TestMethod]
+    public void AnExpiredCredentialFreesItsReserveBeforeTheCrossing()
+    {
+        // Alice owns a line and two credentials, one of them expired.
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(3), 3), null, DomainId, Credential(Alice, Old, Now - 1), Credential(Alice, Valid));
+
+        OfferCrossingResult result = OfferCreateCrossing.Cross(snapshot, SellXrp(domain: DomainId));
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(Increment + Increment / 2, Held(result.Paid));
+        Assert.AreEqual(2u, OwnerCount(result.SnapshotAfter));
+        Assert.AreEqual(Valid, result.SnapshotAfter.Credentials.Single().CredentialType);
+    }
+
+    [TestMethod]
+    public void ADomainPaymentSpendsWhatAnExpiredCredentialFrees()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(3), 3), null, DomainId, Credential(Alice, Old, Now - 1), Credential(Alice, Valid), Credential(Bob, Valid));
+        Payment payment = new Payment
+        {
+            Account = Alice,
+            Destination = Bob,
+            Amount = Dollars("20").ToCurrency(),
+            SendMax = Drops(10 * Increment).ToCurrency(),
+            Flags = PaymentFlags.tfPartialPayment,
+            Fee = new Currency { Value = "10" },
+            DomainID = DomainId,
+        };
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, payment);
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(Increment + Increment / 2, Held(result.Paid.Value));
+        Assert.AreEqual(2u, OwnerCount(result.SnapshotAfter));
+    }
+
+    [TestMethod]
+    public void TecExpiredKeepsTheDeletionOnce()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(3), 2), null, DomainId, Credential(Alice, Old, Now - 1));
+
+        OfferCrossingResult first = OfferCreateCrossing.Cross(snapshot, SellXrp(domain: DomainId));
+        OfferCrossingResult second = OfferCreateCrossing.Cross(first.SnapshotAfter, SellXrp(domain: DomainId));
+
+        Assert.AreEqual("tecEXPIRED", first.EngineResult);
+        Assert.AreEqual(1u, OwnerCount(first.SnapshotAfter));
+        Assert.AreEqual("tecNO_PERMISSION", second.EngineResult);
+        Assert.AreEqual(1u, OwnerCount(second.SnapshotAfter));
+    }
+
+    [TestMethod]
+    public void TecKilledKeepsTheExpiredCredential()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(3), 3), null, DomainId, Credential(Alice, Old, Now - 1), Credential(Alice, Valid));
+
+        OfferCrossingResult result = OfferCreateCrossing.Cross(snapshot, SellXrp(flags: OfferCreateFlags.tfFillOrKill, domain: DomainId));
+
+        Assert.AreEqual("tecKILLED", result.EngineResult);
+        Assert.AreEqual(3u, OwnerCount(result.SnapshotAfter));
+        Assert.AreEqual(2, result.SnapshotAfter.Credentials.Count);
+    }
+}

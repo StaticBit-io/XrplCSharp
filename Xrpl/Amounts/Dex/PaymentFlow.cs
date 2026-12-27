@@ -118,20 +118,34 @@ namespace Xrpl.Amounts
             if (!string.IsNullOrEmpty(payment.DomainID) && rules.FixCleanup3_4_0 &&
                 (VerifyDomain(world, payment.DomainID, account) ?? VerifyDomain(world, payment.DomainID, destination)) is { } expired)
             {
-                return Applied(world, new DexView(world, rules), expired, null, null);
+                // The deletion of the expired credentials stays with tecEXPIRED.
+                return Applied(world, expired == "tecEXPIRED" ? WithoutExpiredCredentials(world, payment, rules) : new DexView(world, rules), expired, null, null);
             }
 
             // The destination account is created before any funds move.
             if (!destinationExists)
                 world.Accounts.Create(destinationAccount = new DexAccount { Address = destination });
 
-            DexView view = new DexView(world, rules);
+            DexView view = WithoutExpiredCredentials(world, payment, rules);
             if (ripple)
                 return Ripple(world, view, payment, account, destination, destinationAccount, amount, maxSource, deliverMin, paths, partialPayment, limitQuality, defaultPaths, rules);
 
             return amount.Kind == AmountKind.Mpt
                 ? DirectMpt(world, view, payment, account, destination, destinationAccount, amount, maxSource, deliverMin, partialPayment)
                 : DirectXrp(world, view, payment, account, destination, destinationAccount, amount, fee, payment.GetFeePayer());
+        }
+
+        /// <summary>A view of the ledger once <c>doApply</c> has deleted the expired credentials of a domain payment's two parties.</summary>
+        private static DexView WithoutExpiredCredentials(DexWorld world, Payment payment, LedgerRules rules)
+        {
+            DexView view = new DexView(world, rules);
+            if (!string.IsNullOrEmpty(payment.DomainID))
+            {
+                view.RemoveExpiredCredentials(payment.DomainID, payment.Account);
+                view.RemoveExpiredCredentials(payment.DomainID, payment.Destination);
+            }
+
+            return view;
         }
 
         /// <summary>

@@ -238,4 +238,29 @@ public class TestIReserveCrossing
         Assert.AreEqual("tesSUCCESS", result.EngineResult);
         await AssertOwnerCount(market, result.SnapshotAfter, 0);
     }
+
+    [TestMethod]
+    public async Task AnExpiredCredentialFreesItsReserveBeforeTheCrossing()
+    {
+        Market market = await Open();
+        XrplWallet owner = market.Gateway;
+        string domain = await dex.Domain(owner, (owner, "OLD"), (owner, "KYC"));
+        await dex.Trust(market.Sender, market.Usd);
+        uint expiration = await dex.LastCloseTime() + 60;
+        await dex.Credential(owner, market.Sender, "OLD", expiration);
+        await dex.Credential(owner, market.Sender, "KYC");
+        await dex.Offer(owner, Amount(market.Usd, "100"), Drops(100_000_000), domainId: domain);
+        long balance = market.Base + 3 * market.Increment + market.Increment / 2;
+        await LeaveOnly(market, balance);
+        await dex.WaitForCloseAfter(expiration);
+
+        OfferCreate offer = SellXrp(market);
+        offer.DomainID = domain;
+        OfferCrossingResult result = await dex.CrossAndCompare(market.Sender, offer);
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        long fee = balance - Held(result.Paid) - (await Account(market.Sender)).Balance;
+        Assert.AreEqual(balance - fee - market.Base - 2 * market.Increment, Held(result.Paid), "all above the reserve");
+        await AssertOwnerCount(market, result.SnapshotAfter, 2);
+    }
 }
