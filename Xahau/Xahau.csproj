@@ -57,7 +57,10 @@
     Nobody can call the internal types of the engine, whose names begin with Xrpl, so their documentation is taken out
     of Xahau.xml. The file the compiler wrote is the one that is copied to the output and packed.
   -->
-  <Target Name="RemoveEngineDocumentation" AfterTargets="CoreCompile" Condition="'@(DocFileItem)' != '' And Exists('@(DocFileItem->'%(FullPath)')')">
+  <!-- Inputs and the stamp: the file is rewritten only after the compiler has written it, so a build without changes leaves it. -->
+  <Target Name="RemoveEngineDocumentation" AfterTargets="CoreCompile"
+          Inputs="@(DocFileItem->'%(FullPath)')" Outputs="@(DocFileItem->'%(FullPath).trimmed')"
+          Condition="'$(DesignTimeBuild)' != 'true' And '@(DocFileItem)' != '' And Exists('@(DocFileItem->'%(FullPath)')')">
     <PropertyGroup>
       <_EngineDocumentationFile>@(DocFileItem->'%(FullPath)')</_EngineDocumentationFile>
       <_EngineDocumentationFilter>
@@ -72,6 +75,10 @@
     </PropertyGroup>
     <XslTransformation XslContent="$(_EngineDocumentationFilter)" XmlInputPaths="$(_EngineDocumentationFile)" OutputPaths="$(_EngineDocumentationFile).filtered" />
     <Move SourceFiles="$(_EngineDocumentationFile).filtered" DestinationFiles="$(_EngineDocumentationFile)" />
+    <Touch Files="$(_EngineDocumentationFile).trimmed" AlwaysCreate="true" />
+    <ItemGroup>
+      <FileWrites Include="@(DocFileItem->'%(FullPath).trimmed')" />
+    </ItemGroup>
   </Target>
 
 </Project>
