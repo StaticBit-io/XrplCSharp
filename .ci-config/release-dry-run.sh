@@ -29,12 +29,8 @@ mkdir "$work/packed" "$work/feed" "$work/apps"
 bash .ci-config/pack-packages.sh "$work/packed" "$@"
 "$python" -I .ci-config/check-packages.py "$work/packed"
 
-# The engine files that a project which imports the list compiles from outside its directory.
-shared=$(sed -n 's/.*<SharedEngineFile Include="$(MSBuildThisFileDirectory)\([^"]*\)".*/\1/p' Xrpl.Engine.Shared.props)
-if [ -z "$shared" ]; then
-    echo "::error::no SharedEngineFile in Xrpl.Engine.Shared.props"
-    exit 1
-fi
+# A list that cannot be read in full stops the run, also while nothing is published.
+bash .ci-config/shared-engine-files.sh Xrpl.Engine.Shared.props > /dev/null
 
 echo "== Local feed"
 declare -A versions
@@ -66,16 +62,19 @@ while read -r id project _ <&3; do
         echo "$id $version: on nuget.org, the release skips it"
         # A warning only: not every change in a project's directory has to reach its users.
         if [ -n "$release_tag" ]; then
-            sources=("$(dirname "$project")")
-            if grep -q 'Xrpl\.Engine\.Shared\.props' "$project"; then
-                mapfile -t linked <<< "$shared"
-                sources+=(Xrpl.Engine.Shared.props "${linked[@]%$'\r'}")
-            fi
             changed=0
-            git diff --quiet "$release_tag" -- "${sources[@]}" || changed=$?
+            bash .ci-config/release-changed-sources.sh "$release_tag" "$project" || changed=$?
             case $changed in
                 0) ;;
-                1) echo "::warning::$id $version is on nuget.org, but its sources differ from $release_tag: the release will not publish the change" ;;
+                1)
+                    # The tags follow the version of Xrpl: a release that leaves it as it was makes none,
+                    # and no ref names what it published.
+                    after=""
+                    if [ "$id" != Xrpl ]; then
+                        after=", unless this version was published after that tag with the change in it (only a new version of Xrpl makes a tag)"
+                    fi
+                    echo "::warning::$id $version is on nuget.org, but its sources differ from $release_tag: the release will not publish the change$after"
+                    ;;
                 *) exit "$changed" ;;
             esac
         fi

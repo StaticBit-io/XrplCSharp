@@ -102,6 +102,7 @@ def check_shared_engine(own):
     """A shared file changes both packages, so neither may keep a published version after it."""
     published = [p for p in ENGINE_PACKAGES if is_published(p, own[p])]
     if not published:
+        print("shared engine: not compared, versions not published")
         return []
     tags = git("tag", "-l", "v*", "--sort=-v:refname").split()
     if not tags:
@@ -118,6 +119,7 @@ def check_shared_engine(own):
     changed = set(git("diff", "--name-only", "--no-renames", tag, "--", *sorted(now | then)).split())
     # A file that enters or leaves the list changes what Xahau holds, even if its text does not.
     changed |= now ^ then
+    print(f"shared engine: compared {len(now | then)} files with {tag}, {len(changed)} differ")
     if not changed:
         return []
     return [f"{package} {own[package]} is on nuget.org, but {len(changed)} shared engine files differ from {tag}, "

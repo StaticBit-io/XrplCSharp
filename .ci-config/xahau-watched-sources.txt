@@ -4,7 +4,7 @@
 # between the pinned release and dev, and by xahau-release-watch.sh, which names in its pull
 # request those that differ between two releases. check-watched-sources.sh, run by
 # build-and-lint, fails when Xahau/**/*.cs cites a file of the node that is not listed here, or a
-# shared engine file of Xrpl.Engine.Shared.props does after `xahaud:`.
+# shared engine file of Xrpl.Engine.Shared.props does on a line with the word xahaud.
 #
 # One path of xahaud per line: those of the pinned release, and of dev where a file has moved
 # there. A path that exists neither there nor at the pin turns the watch red.
@@ -157,3 +157,14 @@ src/libxrpl/protocol/Rules.cpp
 src/libxrpl/basics/Number.cpp
 include/xrpl/basics/Number.h
 include/xrpl/protocol/XRPAmount.h
+src/xrpld/app/paths/Flow.h
+src/xrpld/app/paths/RippleCalc.h
+src/xrpld/app/paths/Credit.h
+src/xrpld/app/paths/TrustLine.cpp
+src/xrpld/app/paths/TrustLine.h
+src/xrpld/app/tx/detail/OfferStream.h
+src/xrpld/app/tx/detail/BookTip.h
+src/xrpld/ledger/PaymentSandbox.h
+src/xrpld/ledger/detail/ApplyStateTable.h
+include/xrpl/protocol/IOUAmount.h
+include/xrpl/protocol/Rules.h

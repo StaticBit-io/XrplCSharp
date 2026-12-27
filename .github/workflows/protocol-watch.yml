@@ -170,6 +170,8 @@ jobs:
               include/xrpl/protocol/PathAsset.h
               src/libxrpl/protocol/Indexes.cpp
               src/libxrpl/ledger/helpers/OfferHelpers.cpp
+              include/xrpl/ledger/entries/OfferEntry.h
+              src/libxrpl/ledger/entries/OfferEntry.cpp
               src/libxrpl/ledger/helpers/PermissionedDEXHelpers.cpp
               src/libxrpl/ledger/helpers/CredentialHelpers.cpp
               src/libxrpl/tx/transactors/dex/OfferCreate.cpp
@@ -279,12 +281,12 @@ jobs:
           echo "current: $current"
 
           # Watched paths that upstream no longer has. A moved file is reported once, when its
-          # entry leaves the baseline, and is named in every later run. A path the pinned
-          # commit does not have either is a mistake or out of date, and would watch nothing.
-          if [ -n "$BASELINE_FILE" ]; then
-            gone=$(jq -rn --argjson cur "$current" --arg watch "$WATCH" \
-              '($watch | split("\n") | map(select(. != ""))) - ($cur | keys) | .[]')
-            if [ -n "$gone" ]; then
+          # entry leaves the baseline, and is named in every later run. A path the baseline
+          # ref does not have either is a mistake or out of date, and would watch nothing.
+          gone=$(jq -rn --argjson cur "$current" --arg watch "$WATCH" \
+            '($watch | split("\n") | map(select(. != ""))) - ($cur | keys) | .[]')
+          if [ -n "$gone" ]; then
+            if [ -n "$BASELINE_REF" ]; then
               pinned=$(WATCH="$gone" snapshot_at "$BASELINE_REF")
               unknown=$(jq -rn --argjson pin "$pinned" --arg gone "$gone" \
                 '($gone | split("\n")) - ($pin | keys) | .[]')
@@ -292,9 +294,9 @@ jobs:
                 echo "::error::watched paths that exist neither on $UPSTREAM_REF nor at $BASELINE_REF, fix the list: $(echo $unknown)"
                 exit 1
               fi
-              echo "::warning::watched paths gone from $UPSTREAM $UPSTREAM_REF: $(echo $gone)"
-              { echo "Gone from \`$UPSTREAM\` \`$UPSTREAM_REF\`:"; echo "$gone" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
             fi
+            echo "::warning::watched paths gone from $UPSTREAM $UPSTREAM_REF: $(echo $gone)"
+            { echo "Gone from \`$UPSTREAM\` \`$UPSTREAM_REF\`:"; echo "$gone" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
           # A rehearsal of the report: one watched file is compared as a copy with a line added.
