@@ -1677,26 +1677,35 @@ namespace Xrpl.Amounts
         /// </summary>
         internal XrplAmount Spendable(HoldingKey key)
         {
-            Holding holding = Read(key);
-            XrplAmount current = holding.Current;
             if ((Rules.LockedBalances || Rules.LayeredDebits) && !key.IsMpt && key.Issuer.Length != 0 &&
                 !string.Equals(key.Account, key.Issuer, StringComparison.Ordinal))
             {
-                LineKey line = LineKey.Of(key.Account, key.Issuer, key.Currency);
-                bool first = line.IsFirst(key.Account);
-                if (Rules.LockedBalances && holding.Exists)
-                    current = WithoutLocked(line, first, current);
-                if (Rules.LayeredDebits)
-                    return LayeredSpendable(line, first, current);
+                return SpendableOfLine(key);
             }
 
+            Holding holding = Read(key);
             XrplAmount original = Initial(key).Current;
             XrplAmount usable = StepMath.Subtract(original, holding.Debits, Rules);
-            XrplAmount result = StepMath.Min(current, StepMath.Min(usable, original));
+            XrplAmount result = StepMath.Min(holding.Current, StepMath.Min(usable, original));
             if (key.Issuer.Length == 0 && result.IsNegative)
                 return XrplAmount.Zero(result.Asset);
 
             return result;
+        }
+
+        // Apart from Spendable, which the XRP Ledger runs for every offer: it has neither locks nor layered debits.
+        private XrplAmount SpendableOfLine(HoldingKey key)
+        {
+            Holding holding = Read(key);
+            LineKey line = LineKey.Of(key.Account, key.Issuer, key.Currency);
+            bool first = line.IsFirst(key.Account);
+            XrplAmount current = Rules.LockedBalances && holding.Exists ? WithoutLocked(line, first, holding.Current) : holding.Current;
+            if (Rules.LayeredDebits)
+                return LayeredSpendable(line, first, current);
+
+            XrplAmount original = Initial(key).Current;
+            XrplAmount usable = StepMath.Subtract(original, holding.Debits, Rules);
+            return StepMath.Min(current, StepMath.Min(usable, original));
         }
 
         /// <summary>
