@@ -43,7 +43,7 @@ public class TestIReserveCrossing
     /// <summary>A book that sells USD for XRP at 1:1, a sender, and the node's reserves in drops.</summary>
     private sealed record Market(XrplWallet Gateway, XrplWallet Sender, XrplWallet Receiver, IssuedCurrency Usd, long Base, long Increment);
 
-    private static async Task<Market> Open()
+    private static async Task<Market> Open(long depth = 100_000_000)
     {
         XrplWallet[] w = await dex.Wallets(4);
         XrplWallet gw = w[0], maker = w[1], sender = w[2], receiver = w[3];
@@ -51,7 +51,7 @@ public class TestIReserveCrossing
         await dex.Issuer(gw);
         await dex.Trusts((maker, usd), (receiver, usd));
         await dex.Pays((gw, maker, Amount(usd, "500")));
-        await dex.Offer(maker, Amount(usd, "100"), Drops(100_000_000));
+        await dex.Offer(maker, Amount(usd, Usd(depth)), Drops(depth));
 
         DexSnapshot snapshot = await DexSnapshot.FromNodeAsync(client, sender.ClassicAddress, usd, Xrp);
         return new Market(gw, sender, receiver, usd, (long)snapshot.ReserveBase, (long)snapshot.ReserveIncrement);
@@ -262,5 +262,53 @@ public class TestIReserveCrossing
         long fee = balance - Held(result.Paid) - (await Account(market.Sender)).Balance;
         Assert.AreEqual(balance - fee - market.Base - 2 * market.Increment, Held(result.Paid), "all above the reserve");
         await AssertOwnerCount(market, result.SnapshotAfter, 2);
+    }
+
+    [TestMethod]
+    public async Task TheRemainderIsPlacedAfterACancellationNearTheReserve()
+    {
+        Market market = await Open(depth: 1_000_000);
+        await dex.Trust(market.Sender, market.Usd);
+        uint resting = await RestingOffer(market);
+        await LeaveOnly(market, market.Base + 2 * market.Increment + market.Increment / 2);
+
+        OfferCrossingResult result = await dex.CrossAndCompare(market.Sender, SellXrp(market, cancel: resting, flags: 0));
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        await AssertOwnerCount(market, result.SnapshotAfter, 2);
+    }
+
+    [TestMethod]
+    public async Task AnOfferSequenceThatIsGoneFreesNothing()
+    {
+        Market market = await Open();
+        await dex.Trust(market.Sender, market.Usd);
+        uint gone = await RestingOffer(market);
+        await dex.Submit(new OfferCancel { Account = market.Sender.ClassicAddress, OfferSequence = gone }, market.Sender);
+        uint ticket = await Ticket(market.Sender);
+        long balance = market.Base + 2 * market.Increment + market.Increment / 2;
+        await LeaveOnly(market, balance);
+
+        await SellsDownTo(market, balance, ticket, gone, 1);
+    }
+
+    [TestMethod]
+    public async Task AnOfferWithATicketIsRefusedWhenTheFreedReserveIsNotEnough()
+    {
+        Market market = await Open();
+        await dex.Fund(market.Gateway, market.Sender, market.Usd, "5");
+        uint ticket = await Ticket(market.Sender);
+        await LeaveOnly(market, market.Base + market.Increment + market.Increment / 2);
+
+        OfferCrossingResult result = await dex.CrossAndCompare(market.Sender, new OfferCreate
+        {
+            Account = market.Sender.ClassicAddress,
+            TakerPays = Drops(1_000_000_000).ToCurrency(),
+            TakerGets = Amount(market.Usd, "1").ToCurrency(),
+            TicketSequence = ticket,
+        });
+
+        Assert.AreEqual("tecINSUF_RESERVE_OFFER", result.EngineResult);
+        await AssertOwnerCount(market, result.SnapshotAfter, 1);
     }
 }

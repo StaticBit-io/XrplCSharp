@@ -169,4 +169,74 @@ public class TestUReserveCounts
         Assert.AreEqual(3u, OwnerCount(result.SnapshotAfter));
         Assert.AreEqual(2, result.SnapshotAfter.Credentials.Count);
     }
+
+    // ---- a used ticket and a cancelled offer ----
+
+    /// <summary>An offer of Alice's that nothing crosses.</summary>
+    private static DexOffer Resting() => Offer(Alice, 5, Dollars("1000"), Drops(1_000_000));
+
+    private static OfferCrossingResult Sell(int owned, uint? ticket, uint? cancel, params DexOffer[] offers) =>
+        OfferCreateCrossing.Cross(Snapshot(Account(Alice, Above(owned), (uint)owned), offers), SellXrp(ticket, cancel));
+
+    [TestMethod]
+    public void ATicketFreesItsReserve()
+    {
+        // A line and a ticket.
+        OfferCrossingResult result = Sell(2, 7, null);
+
+        Assert.AreEqual(Increment + Increment / 2, Held(result.Paid));
+        Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter));
+    }
+
+    [TestMethod]
+    public void ACancelledOfferFreesItsReserve()
+    {
+        OfferCrossingResult result = Sell(2, null, 5, Resting());
+
+        Assert.AreEqual(Increment + Increment / 2, Held(result.Paid));
+        Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter));
+    }
+
+    [TestMethod]
+    public void ATicketAndACancelledOfferFreeBothReserves()
+    {
+        OfferCrossingResult result = Sell(3, 7, 5, Resting());
+
+        Assert.AreEqual(2 * Increment + Increment / 2, Held(result.Paid));
+        Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter));
+    }
+
+    [TestMethod]
+    public void AnOfferRemovedInsideTheCrossingStaysInTheReserve()
+    {
+        // A line, the offer to cancel and Alice's own offer at the top of the book she crosses. The
+        // crossing removes the latter in its sandbox, which keeps the owner count at its highest.
+        DexOffer own = Offer(Alice, 6, Drops(900_000), Dollars("1"));
+        DexSnapshot snapshot = Snapshot(Account(Alice, Base + 3 * Increment + Increment / 2 + Fee, 3), new[] { Resting(), own });
+
+        OfferCrossingResult result = OfferCreateCrossing.Cross(snapshot, SellXrp(cancel: 5));
+
+        Assert.AreEqual(Increment + Increment / 2, Held(result.Paid));
+        Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter));
+    }
+
+    [TestMethod]
+    public void ADirectXrpPaymentWithATicketSpendsTheFreedReserve()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(1), 1));
+        Payment payment = new Payment
+        {
+            Account = Alice,
+            Destination = Bob,
+            Amount = Drops(Increment).ToCurrency(),
+            Fee = new Currency { Value = "10" },
+            Sequence = 0,
+            TicketSequence = 7,
+        };
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, payment);
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(0u, OwnerCount(result.SnapshotAfter));
+    }
 }
