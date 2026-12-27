@@ -211,7 +211,7 @@ jobs:
           done
           code=0
           out=$(dotnet run --no-build --project Tools/XahauProtocol -- table --check 2>&1) || code=$?
-          printf '== tables of transactions, ledger entries and inner objects (exit %s)\n%s\n' "$code" "$out" | tee -a "$report"
+          printf '== tables of transactions, ledger entries, inner objects and amendments (exit %s)\n%s\n' "$code" "$out" | tee -a "$report"
           if [ "$code" -gt "$status" ]; then status=$code; fi
           exit "$status"
 

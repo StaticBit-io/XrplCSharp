@@ -14,6 +14,9 @@ namespace XahauProtocolTool;
 /// <summary>One amendment as <c>features.macro</c> declares it.</summary>
 internal sealed record DeclaredAmendment(string Name, bool Supported, bool Retired)
 {
+    /// <summary>The name by which the code of the node asks for one that is not retired.</summary>
+    internal string CppName => Name.StartsWith("fix", StringComparison.Ordinal) ? Name : "feature" + Name;
+
     /// <summary>The id in a ledger: SHA-512Half of the name.</summary>
     internal string Id => Convert.ToHexString(SHA512.HashData(Encoding.UTF8.GetBytes(Name)), 0, 32);
 }
@@ -37,7 +40,8 @@ internal static partial class AmendmentTable
         "src/xrpld/app/tx/detail/CreateOffer.cpp", "src/xrpld/app/tx/detail/OfferStream.cpp",
         "src/xrpld/app/tx/detail/Offer.h", "src/xrpld/app/tx/detail/apply.cpp",
         "src/xrpld/app/tx/detail/applySteps.cpp", "src/xrpld/app/tx/detail/InvariantCheck.cpp",
-        "src/xrpld/app/hook/detail/applyHook.cpp",
+        "src/xrpld/app/hook/detail/applyHook.cpp", "src/xrpld/app/hook/detail/HookAPI.cpp",
+        "src/xrpld/app/ledger/Ledger.cpp", "src/xrpld/app/misc/detail/TxQ.cpp", "src/xrpld/app/tx/detail/Transactor.h",
     };
 
     /// <summary>The searched files of the source at a commit, by their paths.</summary>
@@ -102,13 +106,14 @@ internal static partial class AmendmentTable
     /// <param name="sources">The searched files.</param>
     internal static string Generate(string featuresMacro, IReadOnlyList<(string Path, string Text)> sources)
     {
+        IReadOnlyList<DeclaredAmendment> declared = Declarations(featuresMacro);
         List<(string Path, HashSet<string> Names)> asked = sources
             .OrderBy(source => source.Path, StringComparer.Ordinal)
-            .Select(source => (source.Path, Asked(source.Text)))
+            .Select(source => (source.Path, Asked(source.Text, declared)))
             .ToList();
 
         JsonArray amendments = new JsonArray();
-        foreach (DeclaredAmendment amendment in Declarations(featuresMacro))
+        foreach (DeclaredAmendment amendment in declared)
         {
             amendments.Add(new JsonObject
             {
@@ -125,11 +130,20 @@ internal static partial class AmendmentTable
         return new JsonObject { ["amendments"] = amendments }.ToJsonString(ProtocolSnapshot.FileOptions) + "\n";
     }
 
-    /// <summary>The amendments that a file asks for with <c>enabled(...)</c>; a comment asks for nothing.</summary>
-    internal static HashSet<string> Asked(string source)
-        => Question().Matches(Comment().Replace(source, " "))
-            .Select(match => (match.Groups["kind"].Value == "fix" ? "fix" : "") + match.Groups["name"].Value)
+    /// <summary>
+    /// The amendments whose C++ name is a word of a file, comments aside: they are asked for in more forms than
+    /// <c>enabled(...)</c>. A retired amendment has no such name.
+    /// </summary>
+    internal static HashSet<string> Asked(string source, IReadOnlyList<DeclaredAmendment> declared)
+    {
+        HashSet<string> words = Word().Matches(Comment().Replace(source, " "))
+            .Select(match => match.Value)
             .ToHashSet(StringComparer.Ordinal);
+        return declared
+            .Where(a => !a.Retired && words.Contains(a.CppName))
+            .Select(a => a.Name)
+            .ToHashSet(StringComparer.Ordinal);
+    }
 
     [GeneratedRegex(@"^XRPL_(?<kind>FEATURE|FIX)\s*\(\s*(?<name>\w+)\s*,\s*Supported::(?<supported>yes|no)\b")]
     private static partial Regex Declaration();
@@ -137,8 +151,8 @@ internal static partial class AmendmentTable
     [GeneratedRegex(@"^XRPL_RETIRE\s*\(\s*(?<name>\w+)\s*\)")]
     private static partial Regex Retirement();
 
-    [GeneratedRegex(@"\benabled\s*\(\s*(?<kind>feature|fix)(?<name>\w+)\s*\)")]
-    private static partial Regex Question();
+    [GeneratedRegex(@"\w+")]
+    private static partial Regex Word();
 
     [GeneratedRegex(@"//[^\n]*|/\*.*?\*/", RegexOptions.Singleline)]
     private static partial Regex Comment();

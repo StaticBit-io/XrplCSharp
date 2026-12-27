@@ -130,12 +130,98 @@ public class TestUEngineRules
     public void TestUAccepted_HasOnlyWhatIsEnabledAndUnknown()
         => Assert.AreEqual(0, From(Network(), Unknown, Id("Touch")).Accepted.Count);
 
+    [TestMethod]
+    public void TestUEachAssumedAmendment_IsNamedWhenItAloneIsOff()
+    {
+        AmendmentEntry[] assumed = AmendmentClasses.All.Where(a => a.Class == AmendmentClass.AssumedOn && !a.Retired).ToArray();
+
+        Assert.AreEqual(16, assumed.Length);
+        foreach (AmendmentEntry entry in assumed)
+            Assert.AreEqual($"{entry.Name}:True", Named(Refused(Without(entry.Name))), entry.Name);
+    }
+
+    [TestMethod]
+    public void TestUAnEmptyLedger_IsRefusedForAllThatIsAssumed()
+    {
+        XahauQuoteUnsupportedException refusal = Refused(new List<string>());
+
+        CollectionAssert.AreEquivalent(
+            AmendmentClasses.All.Where(a => a.Class == AmendmentClass.AssumedOn && !a.Retired).Select(a => a.Id).ToArray(),
+            refusal.Amendments.Select(a => a.Id).ToArray());
+    }
+
+    [TestMethod]
+    public void TestUAnIdTwice_CountsOnce()
+    {
+        List<string> twice = Network().Concat(Network()).Append(Unknown).Append(Unknown.ToLowerInvariant()).ToList();
+
+        Assert.AreEqual($"{Unknown}:False", Named(Refused(twice)));
+        CollectionAssert.AreEqual(new[] { Unknown }, From(twice, Unknown, Unknown).Accepted.ToArray());
+    }
+
+    [TestMethod]
+    public void TestUKnownIds_AreFoundInEitherCase()
+    {
+        List<string> lower = Network().Select(id => id.ToLowerInvariant()).ToList();
+
+        Assert.IsTrue(From(lower).Rules.LockedBalances);
+        Assert.AreEqual("AMM:False", Named(Refused(lower.Append(Id("AMM").ToLowerInvariant()).ToList())));
+    }
+
+    [TestMethod]
+    public void TestUOwnerPaysFee_IsRefusedAlsoWhenItsIdIsAccepted()
+    {
+        Assert.AreEqual("OwnerPaysFee:False", Named(Refused(With("OwnerPaysFee"))));
+        Assert.AreEqual("OwnerPaysFee:False", Named(Refused(With("OwnerPaysFee"), Id("OwnerPaysFee"))));
+    }
+
+    [TestMethod]
+    public void TestUAnAmendmentTheReleaseDoesNotSupport_IsTreatedAsUnknown()
+    {
+        string[] later = AmendmentClasses.All.Where(a => !a.Supported && a.Class != AmendmentClass.Unsupported)
+            .Select(a => a.Name).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.AreEqual(
+            "AMMClawback Credentials DID DynamicNFT HookOnV2 InvariantsV1_1 JsonTx MPTokensV1 NFTokenMintOffer "
+            + "PermissionedDomains XChainBridge",
+            string.Join(' ', later));
+        foreach (string name in later)
+        {
+            XahauQuoteUnsupportedException refusal = Refused(With(name));
+            Assert.AreEqual($"{name}:False", Named(refusal));
+            StringAssert.Contains(refusal.Message, "XahauMarketOptions.AcceptedAmendments");
+            CollectionAssert.AreEqual(new[] { Id(name) }, From(With(name), Id(name)).Accepted.ToArray(), name);
+        }
+    }
+
+    [TestMethod]
+    public void TestUTheRefusal_SaysWhatToDo()
+    {
+        foreach (XahauQuoteUnsupportedException refusal in new[] { Refused(With("AMM")), Refused(Without("FlowCross")) })
+        {
+            StringAssert.Contains(refusal.Message, "Update the library.");
+            Assert.IsFalse(refusal.Message.Contains("AcceptedAmendments", StringComparison.Ordinal), refusal.Message);
+        }
+
+        StringAssert.Contains(Refused(Network().Append(Unknown).ToList()).Message, "XahauMarketOptions.AcceptedAmendments");
+    }
+
+    [TestMethod]
+    public void TestUARetiredAmendment_IsOnInEveryLedger()
+    {
+        AmendmentEntry entry = new AmendmentEntry("Gone", Unknown, AmendmentClass.Rule, true, true, "made by the test");
+
+        Assert.IsTrue(EngineRules.IsOn(entry, new HashSet<string>()));
+        Assert.IsFalse(EngineRules.IsOn(entry with { Retired = false }, new HashSet<string>()));
+        Assert.IsTrue(EngineRules.IsOn(entry with { Retired = false }, new HashSet<string> { Unknown }));
+    }
+
     /// <summary>
-    /// A default of <see cref="LedgerRules"/> is a rule of the XRP Ledger, so a property added later is not to keep it
+    /// A default of <see cref="LedgerRules"/> is a rule of the XRP Ledger, so a member added later is not to keep it
     /// here by being forgotten.
     /// </summary>
     [TestMethod]
-    public void TestUEveryPropertyOfTheRules_IsSetOnPurpose()
+    public void TestUEverythingSettableOfTheRules_IsSetOnPurpose()
     {
         Dictionary<string, object> expected = new Dictionary<string, object>(StringComparer.Ordinal)
         {
@@ -157,18 +243,25 @@ public class TestUEngineRules
             ["LockedBalances"] = true,
             ["LayeredDebits"] = true,
         };
-        PropertyInfo[] init = typeof(LedgerRules)
-            .GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-            .Where(p => p.SetMethod != null && p.SetMethod.ReturnParameter.GetRequiredCustomModifiers()
-                .Any(m => m.FullName == "System.Runtime.CompilerServices.IsExternalInit"))
-            .ToArray();
+        // Everything that can be set: properties with a setter of any kind, and fields that are no property's.
+        const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        Dictionary<string, Func<LedgerRules, object>> settable = typeof(LedgerRules).GetProperties(Instance)
+            .Where(p => p.SetMethod != null)
+            .Select(p => (p.Name, Get: (Func<LedgerRules, object>)(r => p.GetValue(r))))
+            .Concat(typeof(LedgerRules).GetFields(Instance)
+                .Where(f => !f.Name.StartsWith('<'))
+                .Select(f => (f.Name, Get: (Func<LedgerRules, object>)(r => f.GetValue(r)))))
+            .ToDictionary(m => m.Name, m => m.Get, StringComparer.Ordinal);
+        // Not rules of a ledger: the rounding of a scope of Number, and whether code runs outside a transaction.
+        expected["AmbientRounding"] = NumberRounding.ToNearest;
+        expected["OutsideTransaction"] = false;
 
         CollectionAssert.AreEqual(
             expected.Keys.Order(StringComparer.Ordinal).ToArray(),
-            init.Select(p => p.Name).Order(StringComparer.Ordinal).ToArray(),
-            "A property of LedgerRules has to be set by EngineRules.From and named here.");
+            settable.Keys.Order(StringComparer.Ordinal).ToArray(),
+            "A member of LedgerRules that can be set has to be set by EngineRules.From and named here.");
         LedgerRules rules = From(Network()).Rules;
-        foreach (PropertyInfo property in init)
-            Assert.AreEqual(expected[property.Name], property.GetValue(rules), property.Name);
+        foreach ((string name, Func<LedgerRules, object> get) in settable)
+            Assert.AreEqual(expected[name], get(rules), name);
     }
 }

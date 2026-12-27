@@ -127,7 +127,8 @@ public sealed record XahauMarketOptions
     public int MaxParallelRequests { get; init; } = 4;
     /// Requests in all, 1 and up. What is missing when they are used up is unknown.
     public int MaxRequests { get; init; } = 5_000;
-    /// Ids of amendments that the library does not know and that the caller takes responsibility for.
+    /// Ids of amendments that the library does not know, or that its release does not support, and that the caller
+    /// takes responsibility for.
     public IReadOnlyCollection<string> AcceptedAmendments { get; init; } = [];
 }
 
@@ -138,7 +139,8 @@ public sealed class XahauMarketRules
     public IReadOnlyList<XahauMarketAmendment> Majorities { get; }
 }
 
-/// Name is null and IsSupported false for one the library does not know. MajoritySince is set in Majorities only.
+/// Name is null and IsSupported false for one the library does not know; IsSupported is false too for one that its
+/// release does not support, and for one whose behaviour it does not have. MajoritySince is set in Majorities only.
 public sealed record XahauMarketAmendment(string Id, string? Name, bool IsSupported, DateTimeOffset? MajoritySince);
 
 /// What a transaction would do in ForLedger.
@@ -444,7 +446,7 @@ partial class LedgerRules { internal static LedgerRules WhenNotGiven(); }   // n
 
 ```csharp
 internal enum AmendmentClass { NoEffect, Rule, AssumedOn, Unsupported }
-internal sealed record AmendmentEntry(string Name, string Id, AmendmentClass Class, bool Retired, string Reason);
+internal sealed record AmendmentEntry(string Name, string Id, AmendmentClass Class, bool Retired, bool Supported, string Reason);
 internal static class AmendmentClasses
 {
     internal static IReadOnlyList<AmendmentEntry> All { get; }                 // 127 at this pin
@@ -464,9 +466,11 @@ internal sealed record EngineRules(LedgerRules Rules, bool GenesisSequence, bool
 }
 ```
 
-**How the table is made and kept.** `XahauProtocol table` reads the copy of `features.macro` and writes `amendments.json`: name, id (SHA-512Half of the name), `supported`, `retired`, and `askedIn`, the files below that ask for it with `enabled(...)`. The class and the reason are written by hand in `AmendmentClasses.cs`, because they are a judgement. When the pin moves, the pull request of the watch brings the new `amendments.json`, and the test is red until somebody has classified what is new.
+**How the table is made and kept.** `XahauProtocol table` reads the copy of `features.macro` and writes `amendments.json`: name, id (SHA-512Half of the name), `supported`, `retired`, and `askedIn`, the files below in which its C++ name (`featureX`, `fixY`) is a word, comments aside. The class and the reason are written by hand in `AmendmentClasses.cs`, because they are a judgement, and the places that were read stand in `Tests/Xahau.Engine.Tests/ReviewedAskedIn.txt`. When the pin moves, the pull request of the watch brings the new `amendments.json` and names the amendments whose `askedIn`, `supported` or `retired` changed, and the test is red until somebody has classified what is new and read the new places.
 
-The files that are searched: `src/xrpld/app/paths/**`, `src/xrpld/ledger/**`, `src/xrpld/app/tx/detail/` with `Transactor.cpp`, `Payment.cpp`, `CreateOffer.cpp`, `OfferStream.cpp`, `Offer.h`, `apply.cpp`, `applySteps.cpp`, `InvariantCheck.cpp`; `src/xrpld/app/hook/detail/applyHook.cpp`; `src/libxrpl/protocol/`.
+**What the release does not support.** An amendment with `Supported::no` can only be enabled by a later release, whose code nobody has read. Enabled, it is treated like an unknown one: refused unless accepted by id. `AMM` and `OwnerPaysFee` are refused always.
+
+The files that are searched: `src/xrpld/app/paths/**`, `src/xrpld/ledger/**`, `src/xrpld/app/tx/detail/` with `Transactor.cpp`, `Payment.cpp`, `CreateOffer.cpp`, `OfferStream.cpp`, `Offer.h`, `apply.cpp`, `applySteps.cpp`, `InvariantCheck.cpp`, `Transactor.h`; `src/xrpld/app/hook/detail/applyHook.cpp` and `HookAPI.cpp`; `src/xrpld/app/ledger/Ledger.cpp`; `src/xrpld/app/misc/detail/TxQ.cpp`; `src/libxrpl/protocol/`.
 
 The classes of what these sources ask in offers and payments. Whoever does the task reads each place again; a change of this table is a change of the plan.
 
@@ -476,12 +480,12 @@ The classes of what these sources ask in offers and payments. Whoever does the t
 | `AssumedOn`: refuse when off | `Flow` (`RippleCalc.cpp:62`), `FlowCross` (`BookStep.cpp:741`, `CreateOffer.cpp:946`), `FlowSortStrands` (`StrandFlow.h:450`), `fix1515` (`BookStep.cpp:87`), `fix1781` (`XRPEndpointStep.cpp:364`), `fixQualityUpperBound` (`DirectStep.cpp:846`), `fixRmSmallIncreasedQOffers`, `fixReducedOffersV1` (`OfferStream.cpp:157,186`; `Offer.h:241`), `fix1578`, `ImmediateOfferKilled` (`CreateOffer.cpp:1208,1218`), `DepositAuth`, `DepositPreauth` (`Payment.cpp:392-396`), `fixSTAmountCanonicalize` (`Transactor.cpp:2232`), `TicketBatch` (`Transactor.cpp:770`), `Hooks` (`CreateOffer.cpp:172`: `OfferID`), `XRPFees`: the reserves in drops in `FeeSettings` |
 | `AssumedOn`, retired: accepted when the entry does not list them | `TickSize`, `fix1373` |
 | `Unsupported`: refuse when on | `AMM`; `OwnerPaysFee` (`RippleCalc.cpp:96`) |
-| `NoEffect`, although asked there | `IOUIssuerWeakTSH`: only which hooks run afterwards, and we name the larger set. `NamedHooks`: such hooks count as listening. `BalanceRewards`, `IOURewardClaim`, `fix240819`: counters of the reward, no balance. `Touch`, `fixProvisionalDoubleThreading`, `fixCheckThreading`, `fixPreviousTxnID`: threading and metadata. `fixTakerDryOfferRemoval`: the crossing code from before `FlowCross`. `DeepFreeze`, `Clawback`, `ZeroB2M`, `InvariantsV1_1`, `fixIOULockedBalanceInvariant`, `fixNFTokenPageLinks`, `PWALoader`: checks after the engine or other transactions; the flags of a deep freeze are read without asking. `MPTokensV1`, `Credentials`, `PermissionedDomains`: only for fields that no class of the library has. `JsonTx`, `OnChainManifests`, `Import`, `RequireFullyCanonicalSig`, `fixMasterKeyAsRegularKey`: how a transaction is signed and numbered in forms that the wallet does not make. `RNG`, `Cron`, `ExtendedHookState`, `HooksUpdate1`, `fixXahauV3`, `fixHookAPI20251128`, `fix20260929`, `fix20261005`, `EscrowDestinationCancel`, `PriceOracle`, `XChainBridge`, `DID`: hooks and other types. `fixPageCap`: a directory of more than 262,144 pages. `AMMClawback`: nothing without `AMM`. `fixInnerObjTemplate`: only with `AMM` |
+| `NoEffect`, although asked there | `IOUIssuerWeakTSH`: only which hooks run afterwards, and we name the larger set. `NamedHooks`: such hooks count as listening. `BalanceRewards`, `IOURewardClaim`, `fix240819`: counters of the reward, no balance. `Touch`, `fixProvisionalDoubleThreading`, `fixCheckThreading`, `fixPreviousTxnID`: threading and metadata. `fixTakerDryOfferRemoval`: the crossing code from before `FlowCross`. `DeepFreeze`, `Clawback`, `ZeroB2M`, `InvariantsV1_1`, `fixIOULockedBalanceInvariant`, `fixNFTokenPageLinks`, `PWALoader`: checks after the engine or other transactions; the flags of a deep freeze are read without asking. `MPTokensV1`, `Credentials`, `PermissionedDomains`: only for fields that no class of the library has. `JsonTx`, `OnChainManifests`, `Import`, `RequireFullyCanonicalSig`, `fixMasterKeyAsRegularKey`: how a transaction is signed and numbered in forms that the wallet does not make. `RNG`, `Cron`, `ExtendedHookState`, `HooksUpdate1`, `fixXahauV3`, `fixHookAPI20251128`, `fix20260929`, `fix20261005`, `EscrowDestinationCancel`, `PriceOracle`, `XChainBridge`, `DID`: hooks and other types. `fixPageCap`: a directory of more than 262,144 pages. `AMMClawback`: nothing without `AMM`. `fixInnerObjTemplate`: only with `AMM`. `HookAPISerializedType240`, `fixHookMap`, `fixFloatDivide`: hooks. `fixCronStacking`: cron transactions. `NonFungibleTokensV1`, `NonFungibleTokensV1_1`, `fixNFTokenNegOffer`, `fixNFTokenDirV1`: other transactions. `fixIOULockedBalanceInvariant` and `DeepFreeze` have no effect only if no quote ends with what their checks refuse, which task 3.1 proves or refuses |
 | `NoEffect`, not asked there | every other name of `features.macro`, with the reason "not asked in offers and payments" |
 
-- [ ] **Step 1:** Tests of the table: names and ids of `All` equal those of `amendments.json`; every amendment of `source.json` is among them; `retired` agrees with `source.json`; an entry whose `askedIn` is not empty has a reason other than "not asked in offers and payments", and the other way round; what `source.json` calls enabled contains no `Unsupported`, and all of `AssumedOn` that is not retired is enabled, so that mainnet is not refused. `table --check` compares `features.macro` with the pinned commit.
+- [ ] **Step 1:** Tests of the table: names and ids of `All` equal those of `amendments.json`; every amendment of `source.json` is among them; `retired` agrees with `source.json`; an entry whose `askedIn` is not empty has a reason other than "not asked in offers and payments", and the other way round, but for those asked elsewhere or nowhere (`AMMClawback`, `PermissionedDomains`, `TickSize`, `XChainBridge`, `fix1373`); `askedIn` equals the reviewed list; no `Unsupported` is retired; what `source.json` calls enabled contains no `Unsupported`, and all of `AssumedOn` that is not retired is enabled, so that mainnet is not refused. `table --check` compares `features.macro` with the pinned commit.
 - [ ] **Step 2:** `From` sets every `FixCleanup*`, `FixAMM*`, `MPTokensV2`, `LargeNumbers` and `LendingProtocolV1_1` to `false` and `LayeredDebits` to `true` always: the node keeps debits by layer whatever its arithmetic is.
-- [ ] **Step 3:** Tests of the rules: the enabled amendments of `source.json` give `AmountsBeforeNumber`, `LockedBalances`, `FixReducedOffersV2`, `FixFillOrKill`; with `fixUniversalNumber` added `AmountsBeforeNumber` is off; without `PaychanAndEscrowForTokens` no locks; without `FlowCross` refused and named; without `TickSize` accepted; with `AMM` refused, and accepting its id does not help; with an unknown id refused, and accepted by its id in either case of letters; with `AMM` and an unknown one both are named; an accepted id that is not enabled is not in `Accepted`.
+- [ ] **Step 3:** Tests of the rules: the enabled amendments of `source.json` give `AmountsBeforeNumber`, `LockedBalances`, `FixReducedOffersV2`, `FixFillOrKill`; with `fixUniversalNumber` added `AmountsBeforeNumber` is off; without `PaychanAndEscrowForTokens` no locks; without `FlowCross` refused and named; without `TickSize` accepted; with `AMM` refused, and accepting its id does not help; with an unknown id refused, and accepted by its id in either case of letters; an amendment that the release does not support the same; with `AMM` and an unknown one both are named; an accepted id that is not enabled is not in `Accepted`.
 - [ ] **Step 4:** Show that a new amendment is noticed: a copy of `features.macro` with one more line gives a red test that names it. Commit `feat(xahau): what each amendment means for a quote`.
 
 **Gate:** **unit**, **compare**; `dotnet run --project Tools/XahauProtocol -- table --check`.
