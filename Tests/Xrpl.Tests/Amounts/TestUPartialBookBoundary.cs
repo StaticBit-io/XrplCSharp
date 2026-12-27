@@ -201,12 +201,13 @@ public class TestUPartialBookBoundary
     }
 
     [TestMethod]
-    public void APartlyFilledPlacedOfferKeepsItsPlace()
+    public void APartlyFilledOfferOfTheBoundaryPriceKeepsItsPlace()
     {
-        DexSnapshot after = Buy(AfterAlice(4_500_000), "2", 1_800_000).SnapshotAfter;
+        OfferCrossingResult result = Buy(AfterAlice(5_000_000), "2", 2_000_000);
 
-        DexOffer left = after.Offers.Single(o => o.Account == Alice);
-        Assert.AreEqual(Dollars("3"), left.TakerGets);
+        DexOffer left = result.SnapshotAfter.Offers.Single(o => o.Account == Alice);
+        Assert.IsTrue(result.NeedsDeeperBooks);
+        Assert.AreEqual(Dollars("4"), left.TakerGets);
         Assert.IsTrue(left.EnteredLater);
     }
 
@@ -216,7 +217,6 @@ public class TestUPartialBookBoundary
     public void AnOfferReadForOfferSequenceStandsBehindAfterTecKilled(long drops)
     {
         // As the loader adds it: at the boundary price or worse, and not from the book.
-        DexOffer read = Offer(new string('2', 64), Alice, Drops(drops), Dollars("5"));
         DexOffer resting = Offer(Hashes.HashOfferId(Alice, 5), Alice, Drops(drops), Dollars("5")).With(Drops(drops), Dollars("5"), enteredLater: true);
         DexSnapshot market = Stated(Market(), resting);
         OfferCreate kill = Create(Alice, Dollars("1"), Drops(1), OfferCreateFlags.tfFillOrKill);
@@ -224,16 +224,22 @@ public class TestUPartialBookBoundary
 
         OfferCrossingResult killed = OfferCreateCrossing.Cross(market, kill);
 
-        Assert.AreEqual(read.Quality.Value, resting.Quality.Value);
         Assert.AreEqual("tecKILLED", killed.EngineResult);
         Assert.IsFalse(killed.NeedsDeeperBooks);
+        Assert.IsTrue(killed.SnapshotAfter.Offers.Single(o => o.Account == Alice).EnteredLater);
+        Assert.AreEqual(Price(1_000_000, "1").Value, Book(killed.SnapshotAfter).WorstReadQuality.Value.Value);
         Assert.IsTrue(Buy(killed.SnapshotAfter, "3", 6_000_000).NeedsDeeperBooks);
     }
 
     [TestMethod]
     public void AnOfferInTwoBooksIsMeasuredInEach()
     {
-        DexDomain domain = new DexDomain { DomainId = DomainId, Owner = Alice };
+        DexDomain domain = new DexDomain
+        {
+            DomainId = DomainId,
+            Owner = Carol,
+            AcceptedCredentials = new[] { new DexCredentialType { Issuer = Carol, CredentialType = "02" } },
+        };
         DexSnapshot market = Stated(Market());
         DexSnapshot snapshot = new DexSnapshot
         {
@@ -245,14 +251,18 @@ public class TestUPartialBookBoundary
             Offers = market.Offers,
             PartialBooks = market.PartialBooks,
             Domains = new[] { domain },
+            Credentials = new[] { Alice, Bob }
+                .Select(subject => new DexCredential { Subject = subject, Issuer = Carol, CredentialType = "02", Accepted = true })
+                .ToList(),
         };
         OfferCreate hybrid = Create(Alice, Drops(10_000_000), Dollars("5"), OfferCreateFlags.tfHybrid);
         hybrid.DomainID = DomainId;
         DexSnapshot after = OfferCreateCrossing.Cross(snapshot, hybrid).SnapshotAfter;
-        OfferCrossingResult inDomain = OfferCreateCrossing.Cross(after, DomainBuy(domain.Owner));
+        OfferCrossingResult inDomain = OfferCreateCrossing.Cross(after, DomainBuy(Bob));
 
         Assert.AreEqual(2, after.Offers.Count);
         Assert.IsTrue(Buy(after, "3", 6_000_000).NeedsDeeperBooks, "the open book is read in part");
+        Assert.AreEqual(Drops(2_000_000), inDomain.Paid, "Alice's hybrid offer, taken by another member");
         Assert.IsFalse(inDomain.NeedsDeeperBooks, "the domain book is held whole");
     }
 
@@ -341,5 +351,47 @@ public class TestUPartialBookBoundary
         Assert.IsFalse(bought.NeedsDeeperBooks);
         Assert.AreEqual("tesSUCCESS", sold.EngineResult);
         Assert.IsTrue(sold.NeedsDeeperBooks);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void OneOfTwoPathsMeetingAPartlyReadBookAsksForDeeperBooks(bool partial)
+    {
+        IssuedCurrency eur = new IssuedCurrency { Currency = "EUR", Issuer = Gw };
+        DexSnapshot market = Market();
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = market.ParentCloseTime,
+            ReserveBase = market.ReserveBase,
+            ReserveIncrement = market.ReserveIncrement,
+            Accounts = market.Accounts,
+            TrustLines = market.TrustLines,
+            Offers = market.Offers,
+            // Only the second path turns to the euro.
+            PartialBooks = partial ? new[] { new DexBook { TakerPays = Xrp, TakerGets = eur } } : Array.Empty<DexBook>(),
+        };
+        Payment payment = new Payment
+        {
+            Account = Bob,
+            Destination = Carol,
+            Amount = Dollars("1").ToCurrency(),
+            SendMax = Drops(6_000_000).ToCurrency(),
+            Flags = PaymentFlags.tfPartialPayment,
+            Fee = new Currency { Value = "10" },
+            Paths = new List<List<PathStep>>
+            {
+                new List<PathStep>
+                {
+                    new PathStep { CurrencyCode = "EUR", Issuer = Gw },
+                    new PathStep { CurrencyCode = "USD", Issuer = Gw },
+                },
+            },
+        };
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, payment);
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(partial, result.NeedsDeeperBooks);
     }
 }

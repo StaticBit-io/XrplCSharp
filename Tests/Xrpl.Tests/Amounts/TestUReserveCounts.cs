@@ -8,6 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xrpl.Amounts;
 using Xrpl.Models.Common;
 using Xrpl.Models.Transactions;
+using Xrpl.Sugar;
 using Xrpl.Utils.Hashes;
 using Xrpl.Wallet;
 
@@ -303,6 +304,71 @@ public class TestUReserveCounts
 
         Assert.AreEqual("tecEXPIRED", result.EngineResult);
         Assert.AreEqual(2u, OwnerCount(result.SnapshotAfter));
+        Assert.AreEqual(2, result.SnapshotAfter.Credentials.Count);
+    }
+
+    private static uint OwnerCount(DexSnapshot snapshot, string address) => snapshot.Accounts.Single(a => a.Address == address).OwnerCount;
+
+    [TestMethod]
+    public void AnUnacceptedExpiredCredentialFreesTheIssuersReserve()
+    {
+        DexCredential offered = new DexCredential { Subject = Alice, Issuer = Carol, CredentialType = Old, Accepted = false, Expiration = Now - 1 };
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(2), 2), null, DomainId, offered, Credential(Alice, Valid));
+
+        OfferCrossingResult result = OfferCreateCrossing.Cross(snapshot, SellXrp(domain: DomainId));
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(Increment / 2, Held(result.Paid), "nothing freed for Alice");
+        Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter, Carol));
+    }
+
+    private static Payment InDomain(string destination) =>
+        new Payment
+        {
+            Account = Alice,
+            Destination = destination,
+            Amount = Dollars("20").ToCurrency(),
+            SendMax = Drops(10 * Increment).ToCurrency(),
+            Flags = PaymentFlags.tfPartialPayment,
+            Fee = new Currency { Value = "10" },
+            DomainID = DomainId,
+        };
+
+    [TestMethod]
+    public void TheDestinationsExpiredCredentialIsDeletedToo()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(2), 2), null, DomainId,
+            Credential(Alice, Valid), Credential(Bob, Old, Now - 1), Credential(Bob, Valid));
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, InDomain(Bob));
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter, Bob));
+        Assert.AreEqual(2, result.SnapshotAfter.Credentials.Count);
+    }
+
+    [TestMethod]
+    public void TheDomainOwnersExpiredCredentialStays()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(2), 2), null, DomainId, Credential(Alice, Valid), Credential(Carol, Old, Now - 1));
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, InDomain(Carol));
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(2u, OwnerCount(result.SnapshotAfter, Carol));
+        Assert.AreEqual(2, result.SnapshotAfter.Credentials.Count);
+    }
+
+    [TestMethod]
+    public void WithoutFixCleanup3_4_0NothingIsDeleted()
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(3), 3), null, DomainId, Credential(Alice, Old, Now - 1), Credential(Alice, Valid));
+
+        OfferCrossingResult result = OfferCreateCrossing.Cross(snapshot, SellXrp(domain: DomainId), new LedgerRules { FixCleanup3_4_0 = false });
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(Increment / 2, Held(result.Paid));
+        Assert.AreEqual(3u, OwnerCount(result.SnapshotAfter));
         Assert.AreEqual(2, result.SnapshotAfter.Credentials.Count);
     }
 }

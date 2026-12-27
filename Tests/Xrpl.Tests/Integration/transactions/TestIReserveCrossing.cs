@@ -355,5 +355,51 @@ public class TestIReserveCrossing
         Assert.IsTrue(predicted.NeedsDeeperBooks);
         Assert.AreEqual(3_200_000, paid, "1 USD at 1 XRP and 2 USD at 1.1");
     }
-}
 
+    [TestMethod]
+    public async Task TheOfferSequenceOfferBehindAPartlyReadBookIsReported()
+    {
+        XrplWallet[] w = await dex.Wallets(4);
+        XrplWallet gw = w[0], sender = w[1], best = w[2], unread = w[3];
+        IssuedCurrency usd = Iou("USD", gw);
+        await dex.Issuer(gw);
+        await dex.Trusts((sender, usd), (best, usd), (unread, usd));
+        await dex.Pays((gw, sender, Amount(usd, "100")), (gw, best, Amount(usd, "100")), (gw, unread, Amount(usd, "100")));
+        await dex.Offer(best, Amount(usd, "1"), Drops(1_000_000));
+        await dex.Offer(unread, Amount(usd, "10"), Drops(11_000_000));
+        uint own = await dex.OfferWithSequence(sender, Amount(usd, "5"), Drops(10_000_000));
+
+        // Cancels its own offer at 2 XRP a dollar, deeper than the one offer read, and is killed.
+        OfferCreate kill = new OfferCreate
+        {
+            Account = sender.ClassicAddress,
+            TakerPays = Amount(usd, "1").ToCurrency(),
+            TakerGets = Drops(1).ToCurrency(),
+            OfferSequence = own,
+            Flags = OfferCreateFlags.tfFillOrKill,
+        };
+        DexSnapshotOptions depth = new DexSnapshotOptions { BookDepth = 1 };
+        OfferCrossingResult killed = await dex.CrossAndCompare(sender, kill, depth);
+
+        OfferCreate buy = await client.Autofill(new OfferCreate
+        {
+            Account = sender.ClassicAddress,
+            TakerPays = Amount(usd, "3").ToCurrency(),
+            TakerGets = Drops(6_000_000).ToCurrency(),
+        });
+        LedgerRules rules = await LedgerRules.FromNodeAsync(client);
+        OfferCrossingResult predicted = OfferCreateCrossing.Cross(killed.SnapshotAfter, buy, rules);
+        long before = (await Account(sender)).Balance;
+        await client.SubmitAndWait(buy, sender, false);
+        long paid = before - (await Account(sender)).Balance - long.Parse(buy.Fee.Value, CultureInfo.InvariantCulture);
+
+        Assert.AreEqual("tecKILLED", killed.EngineResult);
+        Assert.IsFalse(killed.NeedsDeeperBooks);
+        Assert.AreEqual(
+            XrplQuality.FromAmounts(Drops(1_000_000), Amount(usd, "1")).Value,
+            killed.SnapshotAfter.PartialBooks.Single().WorstReadQuality.Value.Value,
+            "the boundary is the book's, not the cancelled offer's");
+        Assert.IsTrue(predicted.NeedsDeeperBooks);
+        Assert.AreEqual(3_200_000, paid, "1 USD at 1 XRP and 2 USD at 1.1");
+    }
+}
