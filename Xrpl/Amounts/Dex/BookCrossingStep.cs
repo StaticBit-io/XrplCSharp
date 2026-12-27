@@ -24,6 +24,9 @@ namespace Xrpl.Amounts
         private readonly IssuedCurrency _in;
         private readonly IssuedCurrency _out;
         private readonly string _domain;
+
+        // The book's entry among those read in part; null for a book held whole.
+        private readonly DexBook _partial;
         private readonly string _strandSource;
         private readonly string _strandDestination;
         private readonly IssuedCurrency _strandDeliver;
@@ -52,6 +55,7 @@ namespace Xrpl.Amounts
                 _qualityThreshold = context.LimitQuality ?? throw new FlowFailedException("tefINTERNAL", "Offer requires quality.");
 
             _ammContext = context.AmmContext;
+            context.View.World.PartialBooks.TryGetValue(BookKey.Of(@in, @out, _domain), out _partial);
             DexAmmPool pool = context.View.World.Pool(@in, @out);
             if (pool != null)
                 _amm = new AmmBookLiquidity(context.View, pool, @in, @out, context.AmmContext);
@@ -151,7 +155,7 @@ namespace Xrpl.Amounts
             }
 
             XrplQuality? book = next?.Quality;
-            if (PartlyRead(view.World) is { } partial && PastWhatWasRead(partial, next))
+            if (_partial != null && PastWhatWasRead(_partial, next))
                 view.World.ReachedPartialBook = true;
 
             XrplQuality? threshold = view.Rules.FixAMMv1_1 && book is { } lob ? QualityThresholdForAmm(lob) : null;
@@ -163,10 +167,6 @@ namespace Xrpl.Amounts
         }
 
         private IReadOnlyList<DexOffer> Offers(DexWorld world) => world.Book(_in, _out, _domain);
-
-        /// <summary>The book's entry among those read in part; null for a book held whole.</summary>
-        private DexBook PartlyRead(DexWorld world) =>
-            world.PartialBooks.TryGetValue(BookKey.Of(_in, _out, _domain), out DexBook book) ? book : null;
 
         /// <summary>
         /// Whether unread offers of the book may come before <paramref name="next"/>: there is none
@@ -290,7 +290,7 @@ namespace Xrpl.Amounts
             uint rateIn = previous == Amounts.DebtDirection.Redeems ? Rate(sb, _in) : OfferCrossing.QualityOne;
             uint rateOut = _offerCrossing ? Rate(sb, _out) : OfferCrossing.QualityOne;
 
-            OfferStream offers = new OfferStream(sb, afView, Offers(sb.World), MaxOffersToConsume, _domain, PartlyRead(sb.World))
+            OfferStream offers = new OfferStream(sb, afView, Offers(sb.World), MaxOffersToConsume, _domain, _partial)
             {
                 LpTokenIn = rules.FixCleanup3_5_0 ? sb.World.LpTokenPoolAssets(_in) : null,
                 LpTokenOut = rules.FixCleanup3_5_0 ? sb.World.LpTokenPoolAssets(_out) : null,
