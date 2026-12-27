@@ -25,7 +25,8 @@ namespace Xrpl.Amounts
         private readonly IssuedCurrency _out;
         private readonly string _domain;
 
-        // The book's entry among those read in part; null for a book held whole.
+        // The book's entry among those read in part; null for a book held whole. A book the loader
+        // never read is one of which nothing was read.
         private readonly DexBook _partial;
         private readonly string _strandSource;
         private readonly string _strandDestination;
@@ -55,7 +56,9 @@ namespace Xrpl.Amounts
                 _qualityThreshold = context.LimitQuality ?? throw new FlowFailedException("tefINTERNAL", "Offer requires quality.");
 
             _ammContext = context.AmmContext;
-            context.View.World.PartialBooks.TryGetValue(BookKey.Of(@in, @out, _domain), out _partial);
+            BookKey key = BookKey.Of(@in, @out, _domain);
+            if (!context.View.World.PartialBooks.TryGetValue(key, out _partial) && context.View.World.Index.NeverRead(key))
+                _partial = new DexBook { TakerPays = @in, TakerGets = @out, DomainId = context.DomainId };
             DexAmmPool pool = context.View.World.Pool(@in, @out);
             if (pool != null)
                 _amm = new AmmBookLiquidity(context.View, pool, @in, @out, context.AmmContext);

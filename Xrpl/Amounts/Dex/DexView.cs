@@ -584,6 +584,9 @@ namespace Xrpl.Amounts
 
         internal IReadOnlyDictionary<BookKey, DexBook> PartialBooks => _partialBooks;
 
+        /// <summary>Whether the loader built this snapshot and never read the book, so that nothing is known of it.</summary>
+        internal bool NeverRead(BookKey book) => _readBooks != null && !_readBooks.Contains(book);
+
         /// <summary>The books that hold at least one offer.</summary>
         internal IEnumerable<BookKey> BookKeys => _books.Keys;
 
@@ -1088,7 +1091,7 @@ namespace Xrpl.Amounts
 
         internal uint ParentCloseTime => World.Snapshot.ParentCloseTime;
 
-        /// <summary>The credentials <see cref="RemoveExpiredCredentials"/> deleted in this view.</summary>
+        /// <summary>The expired credentials deleted in this view.</summary>
         internal IEnumerable<DexCredential> RemovedCredentials => _removedCredentials.Select(removed => removed.Credential);
 
         /// <summary>
@@ -1107,15 +1110,33 @@ namespace Xrpl.Amounts
 
             foreach (DexCredentialType accepted in domain.AcceptedCredentials ?? Array.Empty<DexCredentialType>())
             {
-                DexCredential credential = World.Credential(subject, accepted.Issuer, accepted.CredentialType);
-                if (credential == null || !World.Expired(credential) || _removedCredentials.Exists(removed => removed.Credential == credential))
-                    continue;
-
-                string owner = credential.Accepted ? subject : credential.Issuer;
-                _removedCredentials.Add((credential, owner));
-                AdjustOwnerCount(owner, -1);
-                SettleOwnerCount(owner);
+                RemoveIfExpired(World.Credential(subject, accepted.Issuer, accepted.CredentialType));
             }
+        }
+
+        /// <summary>
+        /// <c>credentials::removeExpired</c> under <c>verifyDepositPreauth</c>: the expired ones of a
+        /// payment's <c>CredentialIDs</c> are deleted, and the payment answers <c>tecEXPIRED</c>.
+        /// </summary>
+        internal void RemovePresentedCredentials(IEnumerable<string> ids)
+        {
+            foreach (string id in ids)
+            {
+                if (World.CredentialsById.TryGetValue(id, out DexCredential credential))
+                    RemoveIfExpired(credential);
+            }
+        }
+
+        /// <summary><c>credentials::deleteSLE</c> of an expired credential, outside any payment sandbox.</summary>
+        private void RemoveIfExpired(DexCredential credential)
+        {
+            if (credential == null || !World.Expired(credential) || _removedCredentials.Exists(removed => removed.Credential == credential))
+                return;
+
+            string owner = credential.Accepted ? credential.Subject : credential.Issuer;
+            _removedCredentials.Add((credential, owner));
+            AdjustOwnerCount(owner, -1);
+            SettleOwnerCount(owner);
         }
 
         /// <summary>Takes the deletions back, for a result that keeps none of the transaction but offer removals (<c>tecKILLED</c>).</summary>

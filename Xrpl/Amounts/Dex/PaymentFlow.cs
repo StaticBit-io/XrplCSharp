@@ -135,6 +135,20 @@ namespace Xrpl.Amounts
                 : DirectXrp(world, view, payment, account, destination, destinationAccount, amount, fee, payment.GetFeePayer());
         }
 
+        /// <summary>
+        /// A payment <c>verifyDepositPreauth</c> refuses. Under <c>tecEXPIRED</c> the node deletes,
+        /// after the reset, every credential deleted until then: those of the domain, already gone in
+        /// <paramref name="view"/>, and the expired ones the payment presents.
+        /// </summary>
+        private static PaymentFlowResult Refused(DexWorld world, DexView view, List<string> credentialIds, string result)
+        {
+            if (result != "tecEXPIRED")
+                return Applied(world, new DexView(world, view.Rules), result, null, null);
+
+            view.RemovePresentedCredentials(credentialIds);
+            return Applied(world, view, result, null, null);
+        }
+
         /// <summary>A view of the ledger once <c>doApply</c> has deleted the expired credentials of a domain payment's two parties.</summary>
         private static DexView WithoutExpiredCredentials(DexWorld world, Payment payment, LedgerRules rules)
         {
@@ -172,7 +186,7 @@ namespace Xrpl.Amounts
                              view.CanTransfer(mpt, account, destination) ??
                              VerifyDepositPreauth(world, payment.CredentialIDs, account, destination, destinationAccount);
             if (refused != null)
-                return Applied(world, new DexView(world, rules), refused, null, null);
+                return Refused(world, view, payment.CredentialIDs, refused);
 
             string issuer = DexAssets.MptIssuer(mpt.MptIssuanceId);
             uint rate = OfferCrossing.QualityOne;
@@ -462,7 +476,7 @@ namespace Xrpl.Amounts
             LedgerRules rules)
         {
             if (VerifyDepositPreauth(world, payment.CredentialIDs, account, destination, destinationAccount) is { } refused)
-                return Applied(world, new DexView(world, rules), refused, null, null);
+                return Refused(world, view, payment.CredentialIDs, refused);
 
             XrplQuality? limit = limitQuality && StepMath.IsPositive(maxSource)
                 ? XrplQuality.FromAmounts(maxSource, amount, rules)
@@ -555,7 +569,7 @@ namespace Xrpl.Amounts
             if ((amount.StMantissa > snapshot.ReserveBase || destinationAccount.Balance > snapshot.ReserveBase) &&
                 VerifyDepositPreauth(world, payment.CredentialIDs, account, destination, destinationAccount) is { } refused)
             {
-                return Applied(world, new DexView(world, view.Rules), refused, null, null);
+                return Refused(world, view, payment.CredentialIDs, refused);
             }
 
             view.Send(account, string.Empty, amount);
@@ -710,6 +724,11 @@ namespace Xrpl.Amounts
         public IReadOnlyList<AmmPoolChange> Pools { get; }
 
         /// <summary>How every account's balances moved, the fee included, as the metadata will record them.</summary>
+        /// <remarks>
+        /// The fee of a delegate or a fee sponsor moves only if the snapshot holds that account; the
+        /// loader reads it. A fee paid from a pre-funded sponsorship comes from the <c>Sponsorship</c>
+        /// entry, which the engine does not model: it is taken from the sponsor's account here.
+        /// </remarks>
         public IReadOnlyList<BalanceChange> BalanceChanges { get; }
 
         /// <summary>The trust lines the payment created or deleted.</summary>
