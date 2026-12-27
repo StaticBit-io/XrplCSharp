@@ -1,3 +1,4 @@
+#nullable disable
 using Xrpl.BinaryCodec.Numbers;
 
 namespace Xrpl.Sugar
@@ -6,7 +7,12 @@ namespace Xrpl.Sugar
     /// The amendments that change how rippled computes lending, vault and AMM amounts: which
     /// <c>Number</c> rounding the ledger uses and which fixes apply. Defaults are the newest rules.
     /// </summary>
-    public sealed partial class LedgerRules
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed partial class LedgerRules
     {
 #pragma warning disable CS1591 // the constructor the compiler declared until the copy constructor was added
         public LedgerRules()

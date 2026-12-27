@@ -7,7 +7,8 @@ Also the order of packages.txt: every own dependency of a .nuspec stands earlier
 
 For each package: exactly the dependencies listed here, per target group, at the versions its
 project names (own packages: their PackageVersion); the README, the licence, and the assembly
-with its XML documentation per target. A dependency that appears or disappears has to be changed
+with its XML documentation per target. Xahau.xml holds no member of Xrpl.*: those are the types of
+the engine, internal in Xahau, and Xahau.csproj takes them out. A dependency that appears or disappears has to be changed
 here by hand, on purpose: Xrpl and Xahau must never come to reference each other.
 """
 import pathlib
@@ -81,6 +82,13 @@ def main(directory):
         with zipfile.ZipFile(path) as archive:
             names = set(archive.namelist())
             nuspec = ET.fromstring(archive.read(f"{package}.nuspec"))
+            if package == "Xahau":
+                for entry in sorted(n for n in names if n.endswith(f"/{package}.xml")):
+                    # A member name is its kind, a colon and the full name.
+                    left = [m.get("name") for m in ET.fromstring(archive.read(entry)).iter("member")
+                            if m.get("name")[2:].startswith("Xrpl.")]
+                    if left:
+                        errors.append(f"{package}: {entry} documents {len(left)} members of Xrpl.*, e.g. {left[0]}")
         for element in nuspec.iter():
             element.tag = element.tag.rsplit("}", 1)[-1]
         metadata = nuspec.find("metadata")

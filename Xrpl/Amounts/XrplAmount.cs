@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Globalization;
 using System.Numerics;
@@ -10,7 +11,12 @@ using static Xrpl.Models.Common.Common;
 
 namespace Xrpl.Amounts
 {
-    public readonly partial struct XrplAmount : IEquatable<XrplAmount>, IComparable<XrplAmount>
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    readonly partial struct XrplAmount : IEquatable<XrplAmount>, IComparable<XrplAmount>
     {
         /// <summary>Smallest mantissa of a non-zero issued-currency amount (<c>STAmount::kMinValue</c>).</summary>
         public const ulong MinIouMantissa = 1_000_000_000_000_000;

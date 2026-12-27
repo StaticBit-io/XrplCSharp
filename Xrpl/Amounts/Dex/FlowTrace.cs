@@ -1,10 +1,16 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
 
 namespace Xrpl.Amounts
 {
     /// <summary>Why an offer left the ledger during a crossing or a payment.</summary>
-    public enum OfferRemovalReason
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    enum OfferRemovalReason
     {
         /// <summary>It was taken in full.</summary>
         Consumed,
@@ -57,7 +63,12 @@ namespace Xrpl.Amounts
     /// order the engine took them: pass by pass, and within a pass by the position of the book in
     /// the strand, each book's in the order the book gave them.
     /// </summary>
-    public sealed class OfferFill
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class OfferFill
     {
         internal OfferFill(int pass, int strand, int step, string offerIndex, string owner, bool pool, XrplAmount @in, XrplAmount @out, XrplQuality quality)
         {
@@ -105,7 +116,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>How one strand fared in one pass of the engine.</summary>
-    public enum FlowPassOutcome
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    enum FlowPassOutcome
     {
         /// <summary>The strand was the best of the pass, and its liquidity was taken.</summary>
         Taken,
@@ -127,7 +143,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>One strand tried in one pass of the engine.</summary>
-    public sealed class FlowPass
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class FlowPass
     {
         internal FlowPass(int pass, int strand, FlowPassOutcome outcome, XrplAmount? @in, XrplAmount? @out)
         {

@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
 
@@ -7,7 +8,12 @@ using static Xrpl.Models.Common.Common;
 
 namespace Xrpl.Amounts
 {
-    public static partial class PaymentFlow
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    static partial class PaymentFlow
     {
         private const int MaxPathSize = 6;
         private const int MaxPathLength = 8;
@@ -648,7 +654,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>What a <c>Payment</c> would do, as <see cref="PaymentFlow"/> computes it.</summary>
-    public sealed class PaymentFlowResult
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class PaymentFlowResult
     {
         internal PaymentFlowResult(
             string engineResult,
