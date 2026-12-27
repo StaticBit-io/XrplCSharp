@@ -17,7 +17,7 @@ namespace Xrpl.Amounts
                 Array.Empty<BalanceChange>(),
                 Array.Empty<TrustLineChange>(),
                 Array.Empty<MpTokenChange>(),
-                false,
+                snapshot.ReachedPartialBook,
                 Array.Empty<OfferFill>(),
                 Array.Empty<FlowPass>(),
                 new Lazy<DexSnapshot>(() => snapshot));

@@ -24,6 +24,10 @@ namespace Xrpl.Amounts
         private readonly IssuedCurrency _in;
         private readonly IssuedCurrency _out;
         private readonly string _domain;
+
+        // The book's entry among those read in part; null for a book held whole. A book the loader
+        // never read is one of which nothing was read.
+        private readonly DexBook _partial;
         private readonly string _strandSource;
         private readonly string _strandDestination;
         private readonly IssuedCurrency _strandDeliver;
@@ -52,6 +56,9 @@ namespace Xrpl.Amounts
                 _qualityThreshold = context.LimitQuality ?? throw new FlowFailedException("tefINTERNAL", "Offer requires quality.");
 
             _ammContext = context.AmmContext;
+            BookKey key = BookKey.Of(@in, @out, _domain);
+            if (!context.View.World.PartialBooks.TryGetValue(key, out _partial) && context.View.World.Index.NeverRead(key))
+                _partial = new DexBook { TakerPays = @in, TakerGets = @out, DomainId = context.DomainId };
             DexAmmPool pool = context.View.World.Pool(@in, @out);
             if (pool != null)
                 _amm = new AmmBookLiquidity(context.View, pool, @in, @out, context.AmmContext);
@@ -140,17 +147,18 @@ namespace Xrpl.Amounts
         /// </summary>
         private object Tip(DexView view)
         {
-            XrplQuality? book = null;
+            DexOffer next = null;
             foreach (DexOffer offer in Offers(view.World))
             {
                 if (!view.Offer(offer.Index).Deleted)
                 {
-                    book = offer.Quality;
+                    next = offer;
                     break;
                 }
             }
 
-            if (book == null && IsPartial(view.World))
+            XrplQuality? book = next?.Quality;
+            if (_partial != null && PastWhatWasRead(_partial, next))
                 view.World.ReachedPartialBook = true;
 
             XrplQuality? threshold = view.Rules.FixAMMv1_1 && book is { } lob ? QualityThresholdForAmm(lob) : null;
@@ -163,7 +171,16 @@ namespace Xrpl.Amounts
 
         private IReadOnlyList<DexOffer> Offers(DexWorld world) => world.Book(_in, _out, _domain);
 
-        private bool IsPartial(DexWorld world) => world.PartialBooks.Contains(BookKey.Of(_in, _out, _domain));
+        /// <summary>
+        /// Whether unread offers of the book may come before <paramref name="next"/>: there is none
+        /// left, it is worse than the price the book was read down to, or it is of that price and
+        /// entered the snapshot later.
+        /// </summary>
+        private static bool PastWhatWasRead(DexBook partial, DexOffer next) =>
+            next == null ||
+            partial.WorstReadQuality is not { } read ||
+            next.Quality.Value > read.Value ||
+            (next.EnteredLater && next.Quality.Value == read.Value);
 
         /// <summary><c>getAMMOffer</c>: none for a domain book, which the pool does not serve, under <c>fixCleanup3_3_0</c>.</summary>
         private AmmBookOffer AmmOffer(DexView view, XrplQuality? threshold)
@@ -276,7 +293,7 @@ namespace Xrpl.Amounts
             uint rateIn = previous == Amounts.DebtDirection.Redeems ? Rate(sb, _in) : OfferCrossing.QualityOne;
             uint rateOut = _offerCrossing ? Rate(sb, _out) : OfferCrossing.QualityOne;
 
-            OfferStream offers = new OfferStream(sb, afView, Offers(sb.World), MaxOffersToConsume, _domain, IsPartial(sb.World))
+            OfferStream offers = new OfferStream(sb, afView, Offers(sb.World), MaxOffersToConsume, _domain, _partial)
             {
                 LpTokenIn = rules.FixCleanup3_5_0 ? sb.World.LpTokenPoolAssets(_in) : null,
                 LpTokenOut = rules.FixCleanup3_5_0 ? sb.World.LpTokenPoolAssets(_out) : null,
@@ -776,11 +793,11 @@ namespace Xrpl.Amounts
             private readonly IReadOnlyList<DexOffer> _book;
             private readonly int _limit;
             private readonly string _domain;
-            private readonly bool _partial;
+            private readonly DexBook _partial;
             private int _position;
             private DexOffer _tipEntry;
 
-            internal OfferStream(DexView view, DexView cancelView, IReadOnlyList<DexOffer> book, int limit, string domain, bool partial)
+            internal OfferStream(DexView view, DexView cancelView, IReadOnlyList<DexOffer> book, int limit, string domain, DexBook partial)
             {
                 _view = view;
                 _cancelView = cancelView;
@@ -852,13 +869,12 @@ namespace Xrpl.Amounts
                     _tipReason = null;
 
                     DexOffer entry = NextLive();
+
+                    // Seen is enough: the ledger would have met the unread offers first.
+                    if (_partial != null && PastWhatWasRead(_partial, entry))
+                        _view.World.ReachedPartialBook = true;
                     if (entry == null)
-                    {
-                        // The walk ran off what the snapshot read of the book, not off the book.
-                        if (_partial)
-                            _view.World.ReachedPartialBook = true;
                         return false;
-                    }
 
                     _tipEntry = entry;
                     RawTipQuality ??= entry.Quality;

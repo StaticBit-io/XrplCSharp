@@ -43,7 +43,7 @@ public class TestIReserveCrossing
     /// <summary>A book that sells USD for XRP at 1:1, a sender, and the node's reserves in drops.</summary>
     private sealed record Market(XrplWallet Gateway, XrplWallet Sender, XrplWallet Receiver, IssuedCurrency Usd, long Base, long Increment);
 
-    private static async Task<Market> Open()
+    private static async Task<Market> Open(long depth = 100_000_000)
     {
         XrplWallet[] w = await dex.Wallets(4);
         XrplWallet gw = w[0], maker = w[1], sender = w[2], receiver = w[3];
@@ -51,7 +51,7 @@ public class TestIReserveCrossing
         await dex.Issuer(gw);
         await dex.Trusts((maker, usd), (receiver, usd));
         await dex.Pays((gw, maker, Amount(usd, "500")));
-        await dex.Offer(maker, Amount(usd, "100"), Drops(100_000_000));
+        await dex.Offer(maker, Amount(usd, Usd(depth)), Drops(depth));
 
         DexSnapshot snapshot = await DexSnapshot.FromNodeAsync(client, sender.ClassicAddress, usd, Xrp);
         return new Market(gw, sender, receiver, usd, (long)snapshot.ReserveBase, (long)snapshot.ReserveIncrement);
@@ -237,5 +237,169 @@ public class TestIReserveCrossing
 
         Assert.AreEqual("tesSUCCESS", result.EngineResult);
         await AssertOwnerCount(market, result.SnapshotAfter, 0);
+    }
+
+    [TestMethod]
+    public async Task AnExpiredCredentialFreesItsReserveBeforeTheCrossing()
+    {
+        Market market = await Open();
+        XrplWallet owner = market.Gateway;
+        string domain = await dex.Domain(owner, (owner, "OLD"), (owner, "KYC"));
+        await dex.Trust(market.Sender, market.Usd);
+        uint expiration = await dex.LastCloseTime() + 30;
+        await dex.Credential(owner, market.Sender, "OLD", expiration);
+        await dex.Credential(owner, market.Sender, "KYC");
+        await dex.Offer(owner, Amount(market.Usd, "100"), Drops(100_000_000), domainId: domain);
+        long balance = market.Base + 3 * market.Increment + market.Increment / 2;
+        await LeaveOnly(market, balance);
+        await dex.WaitForCloseAfter(expiration);
+
+        OfferCreate offer = SellXrp(market);
+        offer.DomainID = domain;
+        OfferCrossingResult result = await dex.CrossAndCompare(market.Sender, offer);
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        long fee = balance - Held(result.Paid) - (await Account(market.Sender)).Balance;
+        Assert.AreEqual(balance - fee - market.Base - 2 * market.Increment, Held(result.Paid), "all above the reserve");
+        await AssertOwnerCount(market, result.SnapshotAfter, 2);
+    }
+
+    [TestMethod]
+    public async Task TheRemainderIsPlacedAfterACancellationNearTheReserve()
+    {
+        Market market = await Open(depth: 1_000_000);
+        await dex.Trust(market.Sender, market.Usd);
+        uint resting = await RestingOffer(market);
+        await LeaveOnly(market, market.Base + 2 * market.Increment + market.Increment / 2);
+
+        OfferCrossingResult result = await dex.CrossAndCompare(market.Sender, SellXrp(market, cancel: resting, flags: 0));
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        await AssertOwnerCount(market, result.SnapshotAfter, 2);
+    }
+
+    [TestMethod]
+    public async Task AnOfferSequenceThatIsGoneFreesNothing()
+    {
+        Market market = await Open();
+        await dex.Trust(market.Sender, market.Usd);
+        uint gone = await RestingOffer(market);
+        await dex.Submit(new OfferCancel { Account = market.Sender.ClassicAddress, OfferSequence = gone }, market.Sender);
+        uint ticket = await Ticket(market.Sender);
+        long balance = market.Base + 2 * market.Increment + market.Increment / 2;
+        await LeaveOnly(market, balance);
+
+        await SellsDownTo(market, balance, ticket, gone, 1);
+    }
+
+    [TestMethod]
+    public async Task AnOfferWithATicketIsRefusedWhenTheFreedReserveIsNotEnough()
+    {
+        Market market = await Open();
+        await dex.Fund(market.Gateway, market.Sender, market.Usd, "5");
+        uint ticket = await Ticket(market.Sender);
+
+        // A payment keeps the reserve of the line and the ticket; only a fee goes below it.
+        await LeaveOnly(market, market.Base + 2 * market.Increment);
+        await dex.Submit(
+            new AccountSet { Account = market.Sender.ClassicAddress, Fee = Drops(market.Increment / 2).ToCurrency() },
+            market.Sender);
+
+        OfferCrossingResult result = await dex.CrossAndCompare(market.Sender, new OfferCreate
+        {
+            Account = market.Sender.ClassicAddress,
+            TakerPays = Drops(1_000_000_000).ToCurrency(),
+            TakerGets = Amount(market.Usd, "1").ToCurrency(),
+            TicketSequence = ticket,
+        });
+
+        Assert.AreEqual("tecINSUF_RESERVE_OFFER", result.EngineResult);
+        await AssertOwnerCount(market, result.SnapshotAfter, 1);
+    }
+
+    [TestMethod]
+    public async Task AnOfferPlacedBehindTheUnreadPartOfABookIsReported()
+    {
+        XrplWallet[] w = await dex.Wallets(4);
+        XrplWallet gw = w[0], alice = w[1], other = w[2], bob = w[3];
+        IssuedCurrency usd = Iou("USD", gw);
+        await dex.Issuer(gw);
+        await dex.Trusts((alice, usd), (other, usd), (bob, usd));
+        await dex.Pays((gw, alice, Amount(usd, "100")), (gw, other, Amount(usd, "100")));
+        await dex.Offer(alice, Amount(usd, "1"), Drops(1_000_000));
+        await dex.Offer(other, Amount(usd, "10"), Drops(11_000_000));
+
+        // Read one offer deep: the one at 1.1 XRP stays unread.
+        DexSnapshot snapshot = await DexSnapshot.FromNodeAsync(client, bob.ClassicAddress, usd, Xrp, new DexSnapshotOptions { BookDepth = 1 });
+        LedgerRules rules = await LedgerRules.FromNodeAsync(client);
+        OfferCreate placed = await client.Autofill(new OfferCreate
+        {
+            Account = alice.ClassicAddress,
+            TakerPays = Drops(10_000_000).ToCurrency(),
+            TakerGets = Amount(usd, "5").ToCurrency(),
+        });
+        OfferCrossingResult first = OfferCreateCrossing.Cross(snapshot, placed, rules);
+        await client.SubmitAndWait(placed, alice, false);
+
+        OfferCreate buy = await client.Autofill(new OfferCreate
+        {
+            Account = bob.ClassicAddress,
+            TakerPays = Amount(usd, "3").ToCurrency(),
+            TakerGets = Drops(6_000_000).ToCurrency(),
+        });
+        OfferCrossingResult predicted = OfferCreateCrossing.Cross(first.SnapshotAfter, buy, rules);
+        long before = (await Account(bob)).Balance;
+        await client.SubmitAndWait(buy, bob, false);
+        long paid = before - (await Account(bob)).Balance - long.Parse(buy.Fee.Value, CultureInfo.InvariantCulture);
+
+        Assert.IsTrue(predicted.NeedsDeeperBooks);
+        Assert.AreEqual(3_200_000, paid, "1 USD at 1 XRP and 2 USD at 1.1");
+    }
+
+    [TestMethod]
+    public async Task TheOfferSequenceOfferBehindAPartlyReadBookIsReported()
+    {
+        XrplWallet[] w = await dex.Wallets(4);
+        XrplWallet gw = w[0], sender = w[1], best = w[2], unread = w[3];
+        IssuedCurrency usd = Iou("USD", gw);
+        await dex.Issuer(gw);
+        await dex.Trusts((sender, usd), (best, usd), (unread, usd));
+        await dex.Pays((gw, sender, Amount(usd, "100")), (gw, best, Amount(usd, "100")), (gw, unread, Amount(usd, "100")));
+        await dex.Offer(best, Amount(usd, "1"), Drops(1_000_000));
+        await dex.Offer(unread, Amount(usd, "10"), Drops(11_000_000));
+        uint own = await dex.OfferWithSequence(sender, Amount(usd, "5"), Drops(10_000_000));
+
+        // Cancels its own offer at 2 XRP a dollar, deeper than the one offer read, and is killed.
+        OfferCreate kill = new OfferCreate
+        {
+            Account = sender.ClassicAddress,
+            TakerPays = Amount(usd, "1").ToCurrency(),
+            TakerGets = Drops(1).ToCurrency(),
+            OfferSequence = own,
+            Flags = OfferCreateFlags.tfFillOrKill,
+        };
+        DexSnapshotOptions depth = new DexSnapshotOptions { BookDepth = 1 };
+        OfferCrossingResult killed = await dex.CrossAndCompare(sender, kill, depth);
+
+        OfferCreate buy = await client.Autofill(new OfferCreate
+        {
+            Account = sender.ClassicAddress,
+            TakerPays = Amount(usd, "3").ToCurrency(),
+            TakerGets = Drops(6_000_000).ToCurrency(),
+        });
+        LedgerRules rules = await LedgerRules.FromNodeAsync(client);
+        OfferCrossingResult predicted = OfferCreateCrossing.Cross(killed.SnapshotAfter, buy, rules);
+        long before = (await Account(sender)).Balance;
+        await client.SubmitAndWait(buy, sender, false);
+        long paid = before - (await Account(sender)).Balance - long.Parse(buy.Fee.Value, CultureInfo.InvariantCulture);
+
+        Assert.AreEqual("tecKILLED", killed.EngineResult);
+        Assert.IsFalse(killed.NeedsDeeperBooks);
+        Assert.AreEqual(
+            XrplQuality.FromAmounts(Drops(1_000_000), Amount(usd, "1")).Value,
+            killed.SnapshotAfter.PartialBooks.Single().WorstReadQuality.Value.Value,
+            "the boundary is the book's, not the cancelled offer's");
+        Assert.IsTrue(predicted.NeedsDeeperBooks);
+        Assert.AreEqual(3_200_000, paid, "1 USD at 1 XRP and 2 USD at 1.1");
     }
 }
