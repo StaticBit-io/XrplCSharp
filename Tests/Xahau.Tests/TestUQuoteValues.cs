@@ -45,7 +45,7 @@ namespace Xahau.Tests
         [TestMethod]
         [DataRow("999.9", "1e3")]
         [DataRow("1e-81", "1e-80")]
-        [DataRow("9999999999999999e80", "1000000000000001e81")]
+        [DataRow("1e95", "9999999999999999e80")]
         [DataRow("-1e3", "-999.9")]
         [DataRow("-1e-81", "0")]
         [DataRow("0", "1e-81")]
