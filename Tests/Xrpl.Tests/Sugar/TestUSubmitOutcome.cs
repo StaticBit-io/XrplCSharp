@@ -767,6 +767,21 @@ public class TestUSubmitOutcome
 
         private int _submitted;
 
+        /// <summary>The preliminary result of every submission.</summary>
+        public string EngineResult { get; set; } = "tesSUCCESS";
+
+        /// <summary>How many of the first <c>tx</c> requests find nothing.</summary>
+        public int NotFound { get; set; }
+
+        /// <summary>The validated ledger, by the number of <c>ledger</c> requests answered before.</summary>
+        public Func<int, uint> ValidatedLedger { get; set; } = _ => 100;
+
+        private int _lookups;
+        private int _ledgers;
+
+        /// <summary>How often the transaction was looked up.</summary>
+        public int Lookups => Volatile.Read(ref _lookups);
+
         /// <summary>How many of the first <c>account_info</c> requests wait for <see cref="Let"/>.</summary>
         public PayingNode(int held)
         {
@@ -808,11 +823,14 @@ public class TestUSubmitOutcome
                     return session.AnswerAsync(
                         request, "{\"info\":{\"load_factor\":1,\"validated_ledger\":{\"base_fee_xrp\":0.00001,\"reserve_base_xrp\":1,\"reserve_inc_xrp\":0.2,\"seq\":100}}}");
                 case "ledger":
-                    return session.AnswerAsync(request, "{\"ledger\":{\"closed\":true,\"ledger_index\":\"100\"},\"ledger_index\":100,\"validated\":true}");
+                    uint validated = ValidatedLedger(Interlocked.Increment(ref _ledgers) - 1);
+                    return session.AnswerAsync(request, $"{{\"ledger\":{{\"closed\":true,\"ledger_index\":\"{validated}\"}},\"ledger_index\":{validated},\"validated\":true}}");
                 case "submit":
                     return SubmitError(Interlocked.Increment(ref _submitted) - 1) is { } error
                         ? session.FailAsync(request, error)
-                        : session.AnswerAsync(request, "{\"engine_result\":\"tesSUCCESS\",\"engine_result_code\":0,\"engine_result_message\":\"applied\"}");
+                        : session.AnswerAsync(request, $"{{\"engine_result\":\"{EngineResult}\",\"engine_result_code\":0,\"engine_result_message\":\"\"}}");
+                case "tx" when Interlocked.Increment(ref _lookups) <= NotFound:
+                    return session.SendAsync($"{{\"id\":\"{request.Id}\",\"status\":\"error\",\"type\":\"response\",\"error\":\"txnNotFound\",\"searched_all\":true}}");
                 default:
                     return session.AnswerAsync(request, "{\"validated\":true,\"ledger_index\":101,\"meta\":{\"TransactionResult\":\"tesSUCCESS\"}}");
             }
@@ -976,6 +994,77 @@ public class TestUSubmitOutcome
         node.Let(1);
 
         Assert.IsTrue((await second.WaitAsync(Observed<string>.Limit)).Validated);
+        await client.Disconnect();
+    }
+    /// <summary>A signed payment that the node of the test fills in the numbers of.</summary>
+    private static async Task<string> SignedAsync(XrplClient client) =>
+        (await client.GetSignedTx(Payment(), autofill: true, Payer)).txBlob;
+
+    /// <summary>
+    /// The refusal under <c>fail_hard</c> is about this submission only: a copy of the same bytes that was submitted before
+    /// without it can still be applied, and a caller of <c>SubmitRequestAndWait</c> can have submitted one.
+    /// </summary>
+    [TestMethod]
+    [DataRow("tefBAD_AUTH")]
+    [DataRow("telINSUF_FEE_P")]
+    [DataRow("tecUNFUNDED_PAYMENT")]
+    public async Task UnderFailHardABlobOfTheCallerIsFollowedToItsOutcome(string engineResult)
+    {
+        using PayingNode node = new PayingNode(held: 0) { EngineResult = engineResult, NotFound = 1 };
+        XrplClient client = await ConnectedAsync(node);
+
+        TransactionSummary summary = await client.SubmitRequestAndWait(await SignedAsync(client), failHard: true)
+            .WaitAsync(Observed<string>.Limit);
+
+        Assert.IsTrue(summary.Validated);
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    public async Task UnderFailHardABlobOfTheCallerThatIsInNoLedgerExpires()
+    {
+        // The ledger before the submission is the second read of the node, after the one of the autofill.
+        using PayingNode node = new PayingNode(held: 0)
+        {
+            EngineResult = "tefBAD_AUTH", NotFound = int.MaxValue, ValidatedLedger = read => read < 2 ? 100u : 130u,
+        };
+        XrplClient client = await ConnectedAsync(node);
+        string blob = await SignedAsync(client);
+
+        TransactionExpiredException expired = await Assert.ThrowsExactlyAsync<TransactionExpiredException>(
+            () => client.SubmitRequestAndWait(blob, failHard: true).WaitAsync(Observed<string>.Limit));
+
+        Assert.AreEqual("tefBAD_AUTH", expired.PreliminaryResult);
+        await client.Disconnect();
+    }
+
+    /// <summary>What <c>SubmitAndWait</c> has signed itself was never submitted before, so one lookup decides, as before.</summary>
+    [TestMethod]
+    public async Task UnderFailHardARefusalOfWhatTheCallHasSignedIsFinalAtOnce()
+    {
+        using PayingNode node = new PayingNode(held: 0) { EngineResult = "tefBAD_AUTH", NotFound = int.MaxValue };
+        XrplClient client = await ConnectedAsync(node);
+
+        TransactionFailedException error = await Assert.ThrowsExactlyAsync<TransactionFailedException>(
+            () => client.SubmitAndWait(Payment(), Payer, failHard: true).WaitAsync(Observed<string>.Limit));
+
+        Assert.IsFalse(error.ReachedLedger);
+        Assert.AreEqual(1, node.Lookups);
+        await client.Disconnect();
+    }
+
+    /// <summary>A transaction that is malformed in every ledger has no earlier copy that could be applied.</summary>
+    [TestMethod]
+    public async Task UnderFailHardAMalformedBlobOfTheCallerIsFinalAtOnce()
+    {
+        using PayingNode node = new PayingNode(held: 0) { EngineResult = "temBAD_SEND_XRP_MAX", NotFound = int.MaxValue };
+        XrplClient client = await ConnectedAsync(node);
+        string blob = await SignedAsync(client);
+
+        await Assert.ThrowsExactlyAsync<TransactionFailedException>(
+            () => client.SubmitRequestAndWait(blob, failHard: true).WaitAsync(Observed<string>.Limit));
+
+        Assert.AreEqual(0, node.Lookups);
         await client.Disconnect();
     }
 }

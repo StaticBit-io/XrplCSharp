@@ -178,7 +178,7 @@ public static class SubmitSugar
         }
 
         call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: isSignedByTheCall);
-        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, failHard, cancellationToken);
+        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, failHard, mayHaveBeenSubmitted: false, cancellationToken);
     }
 
     /// <summary>
@@ -215,12 +215,32 @@ public static class SubmitSugar
     /// <see cref="TransactionExpiredException"/> is the proof.
     /// </para>
     /// <para>
-    /// With <paramref name="failHard"/> a refusal is reported at once and is about <b>this</b> submission only. If the same signed
-    /// transaction was submitted before without it, a copy can still be held by a node and be applied: find out with
-    /// <see cref="WaitForTransactionOutcome"/>, up to its <c>LastLedgerSequence</c>, before you send a replacement.
+    /// <b>Breaking</b>: with <paramref name="failHard"/> a refusal is <b>not</b> reported at once. It is about this submission
+    /// only, and a copy of the same signed transaction that was submitted before without it can still be held by a node and be
+    /// applied. The call waits for the outcome up to the <c>LastLedgerSequence</c>: success if a copy is applied, otherwise
+    /// <see cref="TransactionExpiredException"/> (or <see cref="TransactionOutcomeUnknownException"/>), whose
+    /// <c>PreliminaryResult</c> is the refusal. <see cref="SubmitAndWait(IXrplClient, Dictionary{string, object}, XrplWallet, bool, bool, CancellationToken)"/>,
+    /// which signs itself, reports the refusal at once.
     /// </para>
     /// </remarks>
-    public static async Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
+    public static Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default) =>
+        SubmitBlobAndWait(client, signedTransaction, failHard, mayHaveBeenSubmitted: true, cancellationToken);
+
+    /// <summary>The body of <see cref="SubmitRequestAndWait"/>.</summary>
+    /// <param name="client">A Client.</param>
+    /// <param name="signedTransaction">The signed transaction.</param>
+    /// <param name="failHard">Whether it is submitted with <c>fail_hard</c>.</param>
+    /// <param name="mayHaveBeenSubmitted">
+    /// Whether the same bytes can have been submitted before: true for bytes that the caller has given, false for those that
+    /// the call has signed itself.
+    /// </param>
+    /// <param name="cancellationToken">Stops waiting.</param>
+    private static async Task<TransactionSummary> SubmitBlobAndWait(
+        IXrplClient client,
+        object signedTransaction,
+        bool failHard,
+        bool mayHaveBeenSubmitted,
+        CancellationToken cancellationToken)
     {
         var signedTx = GetTxBlob(signedTransaction);
         ForeignNetwork.ThrowIfForeignBlob(signedTx);
@@ -238,7 +258,7 @@ public static class SubmitSugar
         // call that signs the same ones at the same time is refused.
         using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
         call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: false);
-        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, failHard, cancellationToken);
+        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, failHard, mayHaveBeenSubmitted, cancellationToken);
     }
 
     /// <summary>
@@ -277,7 +297,7 @@ public static class SubmitSugar
             lastLedgerSequence,
             minLedger,
             submissionResult: null,
-            failHard: false,
+            refusalIsFinal: false,
             TimeSpan.FromMilliseconds(LEDGER_CLOSE_TIME),
             cancellationToken);
     }
@@ -288,6 +308,7 @@ public static class SubmitSugar
         string signedTx,
         uint lastLedger,
         bool failHard,
+        bool mayHaveBeenSubmitted,
         CancellationToken cancellationToken)
     {
         string txHash = HashLedger.HashSignedTx(signedTx);
@@ -314,7 +335,8 @@ public static class SubmitSugar
             lastLedger,
             minLedger,
             response.EngineResult,
-            failHard,
+            // Under fail_hard the node drops what it refuses, but not a copy that it was given before.
+            refusalIsFinal: failHard && !mayHaveBeenSubmitted,
             TimeSpan.FromMilliseconds(LEDGER_CLOSE_TIME),
             cancellationToken);
     }
@@ -825,11 +847,12 @@ public static class SubmitSugar
     /// <para>
     /// The provisional result of the submission is taken as final only for a <c>tem</c>. That is not proven: up to 3.4.1
     /// rippled keeps such a transaction too and tries it again, and a node that is not in full mode relays it, so
-    /// where the ledger decides about the code it can still be applied. Under <paramref name="failHard"/> neither happens.
-    /// Without <paramref name="failHard"/> rippled holds a locally submitted transaction
+    /// where the ledger decides about the code it can still be applied. Under <c>fail_hard</c> neither happens.
+    /// Without <c>fail_hard</c> rippled holds a locally submitted transaction
     /// whatever its <c>ter</c>, <c>tef</c> or <c>tel</c>, retries it in later ledgers until its
     /// <c>LastLedgerSequence</c>, and relays it when it is not in full mode; a <c>tec</c> was
-    /// applied to the open ledger. All of those are waited for. Under <paramref name="failHard"/>
+    /// applied to the open ledger. All of those are waited for. With <paramref name="refusalIsFinal"/> - <c>fail_hard</c>,
+    /// and bytes that nobody can have submitted before -
     /// a result other than <c>tesSUCCESS</c> or <c>terQUEUED</c> is neither applied, held nor
     /// relayed, so the transaction can reach a ledger only through an earlier submission of the
     /// same blob: it is looked up once and followed if found. <c>tefALREADY</c>,
@@ -864,7 +887,7 @@ public static class SubmitSugar
         uint lastLedgerSequence,
         uint minLedger,
         string submissionResult,
-        bool failHard,
+        bool refusalIsFinal,
         TimeSpan pollInterval,
         CancellationToken cancellationToken)
     {
@@ -872,7 +895,7 @@ public static class SubmitSugar
         {
             return await PollForOutcome(
                 lookup, validatedLedgerIndex, ledgerHoldsTransaction, txHash, lastLedgerSequence, minLedger,
-                submissionResult, failHard, pollInterval, cancellationToken);
+                submissionResult, refusalIsFinal, pollInterval, cancellationToken);
         }
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested && ex is not TransactionWaitCanceledException)
         {
@@ -889,7 +912,7 @@ public static class SubmitSugar
         uint lastLedgerSequence,
         uint minLedger,
         string submissionResult,
-        bool failHard,
+        bool refusalIsFinal,
         TimeSpan pollInterval,
         CancellationToken cancellationToken)
     {
@@ -901,7 +924,7 @@ public static class SubmitSugar
                 hash: txHash);
         }
 
-        bool notHeld = IsNeitherAppliedNorHeld(submissionResult, failHard);
+        bool notHeld = IsNeitherAppliedNorHeld(submissionResult, refusalIsFinal);
         bool rangeReadable = minLedger <= lastLedgerSequence && lastLedgerSequence - minLedger < MaxLedgersToRead;
 
         // Ledgers below this one are proven not to hold the transaction; a validated ledger never
@@ -1142,8 +1165,8 @@ public static class SubmitSugar
     /// any result but <c>tesSUCCESS</c> and <c>terQUEUED</c>, except the ones an earlier submission
     /// of the same blob can cause.
     /// </summary>
-    private static bool IsNeitherAppliedNorHeld(string submissionResult, bool failHard) =>
-        failHard
+    private static bool IsNeitherAppliedNorHeld(string submissionResult, bool refusalIsFinal) =>
+        refusalIsFinal
         && submissionResult != null
         && submissionResult != "tesSUCCESS"
         && submissionResult != "terQUEUED"
@@ -1283,7 +1306,7 @@ public static class SubmitSugar
 
         var signed = SponsorSigningHelper.SignSponsored(prepared, sponseeWallet, sponsorWallet);
         call.Claim(HashLedger.HashSignedTx(signed.TxBlob), mustBeNew: true);
-        return await client.SubmitRequestAndWait(signed.TxBlob, failHard, cancellationToken);
+        return await SubmitBlobAndWait(client, signed.TxBlob, failHard, mayHaveBeenSubmitted: false, cancellationToken);
     }
 
     /// <summary>
