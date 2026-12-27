@@ -301,8 +301,16 @@ internal sealed class BookCrossingHarness
         return await SubmitAndCompare(taker, transaction, snapshot, predicted);
     }
 
+    /// <summary>A fresh snapshot of the loader that read its books whole holds every book the engine walks.</summary>
+    private static void AssertNoFalseAlarm(DexSnapshot snapshot, bool needsDeeperBooks)
+    {
+        if (snapshot.PartialBooks.Count == 0)
+            Assert.IsFalse(needsDeeperBooks, "a book the engine walks was not read");
+    }
+
     private async Task<OfferCrossingResult> SubmitAndCompare(XrplWallet taker, OfferCreate transaction, DexSnapshot snapshot, OfferCrossingResult predicted)
     {
+        AssertNoFalseAlarm(snapshot, predicted.NeedsDeeperBooks);
 
         TransactionSummary result;
         try
@@ -382,6 +390,7 @@ internal sealed class BookCrossingHarness
         LedgerRules rules = await RulesAsync();
         DexSnapshot snapshot = await DexSnapshot.FromNodeAsync(_client, transaction, options);
         PaymentFlowResult predicted = PaymentFlow.Evaluate(snapshot, transaction, rules);
+        AssertNoFalseAlarm(snapshot, predicted.NeedsDeeperBooks);
 
         TransactionSummary result;
         try
