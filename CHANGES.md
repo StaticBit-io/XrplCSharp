@@ -9,6 +9,7 @@ Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.
 * `Xahau` compiles the files of `Xrpl.Amounts` that name no client and no transaction model, with `LedgerRules`, `AmmFormulas` and `AssetRounding`, as internal types; `Xrpl.Engine.Shared.props` lists them
 * `check-packages.py` fails when a shared file differs from the last release tag while the version of `Xrpl` or `Xahau` is on nuget.org, and `release-dry-run.sh` counts the shared files among the sources of `Xahau`
 * `check-watched-sources.sh` reads the citations of the form `xahaud: File.cpp:line` in the shared files; the sources of the payment engine of `xahaud` are added to `xahau-watched-sources.txt`
+* `check-retired-rules.sh` reads every part of `LedgerRules`
 
 ### `Xrpl` and the base packages
 

@@ -3,6 +3,9 @@
 #
 #   .ci-config/check-retired-rules.sh <features.macro> [LedgerRules.cs]
 #
+# Without the second argument every LedgerRules*.cs of Xrpl/Sugar is read: LedgerRules is split
+# into parts, and the names are read in the one that Xahau does not compile.
+#
 # rippled retires an amendment two years after mainnet enables it: the name moves to
 # XRPL_RETIRE_FEATURE / XRPL_RETIRE_FIX and the pre-amendment code is deleted, so the node
 # behaves as enabled whatever the ledger records. The `feature` command still lists the name
@@ -21,9 +24,15 @@
 set -euo pipefail
 
 macro="${1:?usage: check-retired-rules.sh <features.macro> [LedgerRules.cs]}"
-rules="${2:-$(dirname "$0")/../Xrpl/Sugar/LedgerRules.cs}"
+if [ $# -ge 2 ]; then
+  rules=("$2")
+else
+  rules=("$(dirname "$0")"/../Xrpl/Sugar/LedgerRules*.cs)
+fi
 [ -s "$macro" ] || { echo "features.macro not found or empty: $macro" >&2; exit 2; }
-[ -s "$rules" ] || { echo "LedgerRules.cs not found or empty: $rules" >&2; exit 2; }
+for file in "${rules[@]}"; do
+  [ -s "$file" ] || { echo "LedgerRules source not found or empty: $file" >&2; exit 2; }
+done
 
 # The registered name of every entry, with its kind: XRPL_FIX and XRPL_RETIRE_FIX prepend "fix".
 registry=$(sed -nE \
@@ -39,10 +48,10 @@ registry=$(sed -nE \
 # folded first, so `GetByName( "Flow" )` and a call split over lines are read like the compact
 # form. Finding none means the reading code changed shape; fail rather than report an empty list
 # as clean.
-names=$( (tr '\r\n\t' '   ' < "$rules" \
+names=$( (cat "${rules[@]}" | tr '\r\n\t' '   ' \
   | grep -oE '(GetByName|Enabled)[[:space:]]*\([[:space:]]*"[A-Za-z0-9_]+"[[:space:]]*\)' || true) \
   | sed -E 's/.*"([A-Za-z0-9_]+)".*/\1/' | sort -u)
-[ -n "$names" ] || { echo "no amendment names found in $rules" >&2; exit 2; }
+[ -n "$names" ] || { echo "no amendment names found in ${rules[*]}" >&2; exit 2; }
 
 status=0
 while IFS= read -r name; do
