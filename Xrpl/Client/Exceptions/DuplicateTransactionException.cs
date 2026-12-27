@@ -12,11 +12,11 @@ namespace Xrpl.Client.Exceptions;
 /// two payments wanted, one made, twice "succeeded".
 /// </para>
 /// <list type="bullet">
-/// <item><description><b>Wanted once</b>, and this is a second try: follow the other call.
-/// <c>WaitForTransactionOutcome</c> takes the <see cref="Hash"/>, or submit its signed bytes again, which is
-/// allowed.</description></item>
-/// <item><description><b>Wanted twice</b>: call again when the other one has ended, so that this one gets the next
-/// <c>Sequence</c>, or give each transaction a ticket. The refused call has taken out of its dictionary the
+/// <item><description><b>Wanted once</b>, and this is a second try: follow the other call, with
+/// <c>WaitForTransactionOutcome</c> and the <see cref="Hash"/>, <see cref="LastLedgerSequence"/> and
+/// <see cref="MinLedger"/> of this exception.</description></item>
+/// <item><description><b>Wanted twice</b>: call again when the outcome of the other one is known, so that this one gets
+/// the next <c>Sequence</c>, or give each transaction a ticket. The refused call has taken out of its dictionary the
 /// <c>Sequence</c>, <c>Fee</c> and <c>LastLedgerSequence</c> that it filled in, so the same dictionary can be used
 /// for that.</description></item>
 /// </list>
@@ -36,14 +36,32 @@ namespace Xrpl.Client.Exceptions;
 /// </remarks>
 public sealed class DuplicateTransactionException : XrplException
 {
-    internal DuplicateTransactionException(string hash)
+    internal DuplicateTransactionException(string hash, uint lastLedgerSequence, uint minLedger)
         : base(
             $"Another call of this client has made and is sending transaction {hash}, the very same one, so this call submitted "
-            + "nothing: both would report one payment. The other call may be paying. If it is wanted once, follow that one. If a "
-            + "second payment is wanted, call again when the other call has ended, so that it gets the next Sequence, or give "
+            + "nothing: both would report one payment. The other call may be paying. If it is wanted once, follow that one "
+            + "with WaitForTransactionOutcome. If a second payment is wanted, call again when its outcome is known, so that it gets the next Sequence, or give "
             + "each a ticket. A dictionary that was submitted before keeps its numbers: a second payment needs a fresh one.")
-        => Hash = hash;
+    {
+        Hash = hash;
+        LastLedgerSequence = lastLedgerSequence;
+        MinLedger = minLedger;
+    }
 
     /// <summary>The id of the transaction that both calls made.</summary>
     public string Hash { get; }
+
+    /// <summary>
+    /// The <c>LastLedgerSequence</c> of the transaction; 0 when it has none. Such a transaction never expires: look it up by
+    /// its <see cref="Hash"/>.
+    /// </summary>
+    public uint LastLedgerSequence { get; }
+
+    /// <summary>
+    /// A ledger that was validated before the transaction was first submitted, or 0 when this call knows of none: both calls
+    /// only submit, without waiting, and the <c>LastLedgerSequence</c> was in the transaction already. With 0,
+    /// <c>WaitForTransactionOutcome</c> finds a transaction that is applied, but cannot prove that it expired: it ends as
+    /// unknown.
+    /// </summary>
+    public uint MinLedger { get; }
 }

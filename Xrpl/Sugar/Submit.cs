@@ -80,8 +80,8 @@ public static class SubmitSugar
         XrplWallet wallet,
         CancellationToken cancellationToken)
     {
-        var (signedTx, _) = await client.GetSignedTx(transaction, autofill, wallet, cancellationToken);
-        call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: isSignedByTheCall);
+        var (signedTx, tx) = await client.GetSignedTx(transaction, autofill, wallet, cancellationToken);
+        call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: isSignedByTheCall, GetLastLedgerSequence(tx));
         return await Send(call, () => SubmitRequest(client, signedTx, failHard, cancellationToken));
     }
 
@@ -177,8 +177,9 @@ public static class SubmitSugar
                 "Transaction must contain a LastLedgerSequence value for reliable submission.");
         }
 
-        call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: isSignedByTheCall);
-        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, failHard, mayHaveBeenSubmitted: false, cancellationToken);
+        uint minLedger = await ReadLedgerBeforeSubmission(client, cancellationToken);
+        call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: isSignedByTheCall, lastLedger, minLedger);
+        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, minLedger, failHard, mayHaveBeenSubmitted: false, cancellationToken);
     }
 
     /// <summary>
@@ -225,22 +226,13 @@ public static class SubmitSugar
     /// </para>
     /// </remarks>
     public static Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default) =>
-        SubmitBlobAndWait(client, signedTransaction, failHard, mayHaveBeenSubmitted: true, cancellationToken);
+        SubmitBlobAndWait(client, signedTransaction, failHard, cancellationToken);
 
     /// <summary>The body of <see cref="SubmitRequestAndWait"/>.</summary>
-    /// <param name="client">A Client.</param>
-    /// <param name="signedTransaction">The signed transaction.</param>
-    /// <param name="failHard">Whether it is submitted with <c>fail_hard</c>.</param>
-    /// <param name="mayHaveBeenSubmitted">
-    /// Whether the same bytes can have been submitted before: true for bytes that the caller has given, false for those that
-    /// the call has signed itself.
-    /// </param>
-    /// <param name="cancellationToken">Stops waiting.</param>
     private static async Task<TransactionSummary> SubmitBlobAndWait(
         IXrplClient client,
         object signedTransaction,
         bool failHard,
-        bool mayHaveBeenSubmitted,
         CancellationToken cancellationToken)
     {
         var signedTx = GetTxBlob(signedTransaction);
@@ -258,8 +250,9 @@ public static class SubmitSugar
         // Bytes of the caller: who sends them twice means that very transaction. They are claimed all the same, so that a
         // call that signs the same ones at the same time is refused.
         using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
-        call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: false);
-        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, failHard, mayHaveBeenSubmitted, cancellationToken);
+        uint minLedger = await ReadLedgerBeforeSubmission(client, cancellationToken);
+        call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: false, lastLedger, minLedger);
+        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, minLedger, failHard, mayHaveBeenSubmitted: true, cancellationToken);
     }
 
     /// <summary>
@@ -303,23 +296,33 @@ public static class SubmitSugar
             cancellationToken);
     }
 
+    /// <summary>
+    /// The validated ledger, read before anything is sent, so a failure here still means nothing was submitted. The
+    /// transaction cannot be in this ledger or an earlier one, unless it was submitted before, which bounds the search for
+    /// it.
+    /// </summary>
+    private static async Task<uint> ReadLedgerBeforeSubmission(IXrplClient client, CancellationToken cancellationToken)
+    {
+        // Before the ledger is read, whose index would be one of the other network.
+        await client.RequireXrplNodeAsync(cancellationToken);
+        return await client.GetLedgerIndex(cancellationToken);
+    }
+
+    /// <param name="mayHaveBeenSubmitted">
+    /// Whether the same bytes can have been submitted before: true for bytes that the caller has given, false for those that
+    /// the call has signed itself.
+    /// </param>
     private static async Task<TransactionSummary> SubmitSignedAndWait(
         IXrplClient client,
         TransactionsInFlight.Call call,
         string signedTx,
         uint lastLedger,
+        uint minLedger,
         bool failHard,
         bool mayHaveBeenSubmitted,
         CancellationToken cancellationToken)
     {
         string txHash = HashLedger.HashSignedTx(signedTx);
-
-        // Before the ledger is read, whose index would be one of the other network.
-        await client.RequireXrplNodeAsync(cancellationToken);
-
-        // Read before anything is sent, so a failure here still means nothing was submitted. The
-        // transaction cannot be in this ledger or an earlier one, which bounds the search for it.
-        uint minLedger = await client.GetLedgerIndex(cancellationToken);
 
         Submit response = await SubmitTracked(
             token => Send(call, () => client.SubmitRequest(signedTx, failHard, token)),
@@ -645,7 +648,7 @@ public static class SubmitSugar
         var combined = Signer.Multisign(signed);
         var txRes = XrplBinaryCodec.Decode(combined);
 
-        call.Claim(HashLedger.HashSignedTx(combined), mustBeNew: isSignedByTheCall);
+        call.Claim(HashLedger.HashSignedTx(combined), mustBeNew: isSignedByTheCall, GetLastLedgerSequence(tx));
         var response = await Send(call, () => client.SubmitRequest(combined, failHard: failHard, cancellationToken: cancellationToken));
         return response;
     }
@@ -782,7 +785,7 @@ public static class SubmitSugar
             if (!walletByAddr.TryGetValue(mainAcc, out var main))
                 throw new ValidationException($"Main account {mainAcc} not found in provided wallets");
             var final = main.Sign(JsonSerializer.Deserialize<Dictionary<string, object>>(combinedJson.ToJsonString(), XrplJsonOptions.Default));
-            call.Claim(HashLedger.HashSignedTx(final.TxBlob), mustBeNew: isSignedByTheCall);
+            call.Claim(HashLedger.HashSignedTx(final.TxBlob), mustBeNew: isSignedByTheCall, GetLastLedgerSequence(txJson));
             var submit = await Send(call, () => client.SubmitRequest(final.TxBlob, failHard, cancellationToken));
             //var txRes = XrplBinaryCodec.Decode(submit.TxBlob);
             return submit;
@@ -805,7 +808,7 @@ public static class SubmitSugar
             var msCombined = Signer.Multisign(msBlobs);
             //var txRes = XrplBinaryCodec.Decode(msCombined);
 
-            call.Claim(HashLedger.HashSignedTx(msCombined), mustBeNew: isSignedByTheCall);
+            call.Claim(HashLedger.HashSignedTx(msCombined), mustBeNew: isSignedByTheCall, GetLastLedgerSequence(txJson));
             var submit = await Send(call, () => client.SubmitRequest(msCombined, failHard, cancellationToken));
             return submit;
         }
@@ -1359,8 +1362,16 @@ public static class SubmitSugar
         prepared.Remove("TxnSignature");
 
         var signed = SponsorSigningHelper.SignSponsored(prepared, sponseeWallet, sponsorWallet);
-        call.Claim(HashLedger.HashSignedTx(signed.TxBlob), mustBeNew: true);
-        return await SubmitBlobAndWait(client, signed.TxBlob, failHard, mayHaveBeenSubmitted: false, cancellationToken);
+        uint? lastLedger = GetLastLedgerSequence(prepared);
+        if (lastLedger == null)
+        {
+            throw new ValidationException(
+                "Transaction must contain a LastLedgerSequence value for reliable submission.");
+        }
+
+        uint minLedger = await ReadLedgerBeforeSubmission(client, cancellationToken);
+        call.Claim(HashLedger.HashSignedTx(signed.TxBlob), mustBeNew: true, lastLedger, minLedger);
+        return await SubmitSignedAndWait(client, call, signed.TxBlob, lastLedger.Value, minLedger, failHard, mayHaveBeenSubmitted: false, cancellationToken);
     }
 
     /// <summary>

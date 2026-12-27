@@ -1251,6 +1251,48 @@ public class TestUSubmitOutcome
         await client.Disconnect();
     }
 
+    /// <summary>
+    /// What the refusal says is enough to follow the other call. <c>MinLedger</c> is a ledger from before the first
+    /// submission: one that the first call has read, or the one that the autofill counted <c>LastLedgerSequence</c> from,
+    /// never one that was read after. The validated ledger of the node is 100, the autofill sets 120.
+    /// </summary>
+    [TestMethod]
+    [DataRow("SubmitAndWait", "SubmitAndWait", null, 100u)]
+    [DataRow("Submit", "Submit", null, 100u)]
+    [DataRow("client.Submit", "client.Submit", null, 100u)]
+    [DataRow("SubmitAndWait", "Submit", 500u, 100u)]
+    [DataRow("Submit", "Submit", 500u, 0u)]
+    [DataRow("Submit", "SubmitAndWait", 500u, 0u)]
+    public async Task TheRefusalSaysWhatWaitingForTheOtherCallTakes(string firstMethod, string secondMethod, uint? ownLastLedger, uint minLedger)
+    {
+        using PayingNode node = new PayingNode(held: 2);
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> Own()
+        {
+            Dictionary<string, object> payment = Payment();
+            if (ownLastLedger is { } last)
+                payment["LastLedgerSequence"] = last;
+            return payment;
+        }
+
+        Task first = SubmitWith(client, firstMethod, Own());
+        await node.AskedAsync(1);
+        Task second = SubmitWith(client, secondMethod, Own());
+        await node.AskedAsync(2);
+        node.Let(0);
+        await first.WaitAsync(Observed<string>.Limit);
+        node.Let(1);
+        DuplicateTransactionException refused =
+            await Assert.ThrowsExactlyAsync<DuplicateTransactionException>(() => second.WaitAsync(Observed<string>.Limit));
+
+        Assert.AreEqual(ownLastLedger ?? 120u, refused.LastLedgerSequence);
+        Assert.AreEqual(minLedger, refused.MinLedger);
+        TransactionSummary summary = await client.WaitForTransactionOutcome(refused.Hash, refused.LastLedgerSequence, refused.MinLedger)
+            .WaitAsync(Observed<string>.Limit);
+        Assert.IsTrue(summary.Validated);
+        await client.Disconnect();
+    }
+
     private static Dictionary<string, object> Inner(XrplWallet account) => new Dictionary<string, object>
     {
         ["TransactionType"] = "Payment",

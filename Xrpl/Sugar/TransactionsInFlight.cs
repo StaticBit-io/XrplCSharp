@@ -41,6 +41,12 @@ internal sealed class TransactionsInFlight
 
         /// <summary>When the last call that may have submitted it was over; 0 for none.</summary>
         internal long SubmittedUntil { get; set; }
+
+        /// <summary>
+        /// A ledger that was validated before the transaction was first submitted, as the call that claimed it first knows
+        /// it; null when that one knows none. A later call cannot add to it: what it reads can be after the submission.
+        /// </summary>
+        internal uint? LedgerBefore { get; init; }
     }
 
     internal static TransactionsInFlight Of(IXrplClient client) => Clients.GetValue(client, _ => new TransactionsInFlight());
@@ -60,14 +66,22 @@ internal sealed class TransactionsInFlight
         }
     }
 
-    private void Claim(string hash, long began, bool mustBeNew)
+    // filledBefore: the ledger the autofill of this call read, if it wrote the LastLedgerSequence. The same bytes have the
+    // same number, so it is before the submission of whoever else has them.
+    private void Claim(string hash, long began, bool mustBeNew, uint? lastLedger, uint? ledgerBefore, uint? filledBefore)
     {
         lock (_lock)
         {
             if (!_entries.TryGetValue(hash, out Entry? entry))
-                _entries.Add(hash, entry = new Entry());
+                _entries.Add(hash, entry = new Entry { LedgerBefore = ledgerBefore ?? filledBefore });
             else if (mustBeNew && (entry.Holders > 0 || entry.SubmittedUntil > began))
-                throw new DuplicateTransactionException(hash);
+            {
+                uint? known = entry.LedgerBefore is { } first && filledBefore is { } own
+                    ? Math.Min(first, own)
+                    : entry.LedgerBefore ?? filledBefore;
+                throw new DuplicateTransactionException(hash, lastLedger ?? 0, known ?? 0);
+            }
+
             entry.Holders++;
         }
     }
@@ -119,14 +133,19 @@ internal sealed class TransactionsInFlight
         /// <summary>The call takes the transaction, before it is sent. Once for a call.</summary>
         /// <param name="hash">Its hash.</param>
         /// <param name="mustBeNew">Whether this call has made the bytes: then no call that overlaps it may have them.</param>
+        /// <param name="lastLedger">Its <c>LastLedgerSequence</c>, if it has one.</param>
+        /// <param name="ledgerBefore">A validated ledger the call has read before this, for one that waits for the outcome.</param>
         /// <exception cref="DuplicateTransactionException">
         /// It must be new, and a call that overlaps this one is sending it or may have submitted it.
         /// </exception>
-        internal void Claim(string hash, bool mustBeNew)
+        internal void Claim(string hash, bool mustBeNew, uint? lastLedger, uint? ledgerBefore = null)
         {
+            uint? filledBefore = _filledIn?.FilledInLastLedgerSequence == true && lastLedger > AutofillSugar.LEDGER_OFFSET
+                ? lastLedger - AutofillSugar.LEDGER_OFFSET
+                : null;
             try
             {
-                _known.Claim(hash, _began, mustBeNew);
+                _known.Claim(hash, _began, mustBeNew, lastLedger, ledgerBefore, filledBefore);
             }
             catch (DuplicateTransactionException)
             {

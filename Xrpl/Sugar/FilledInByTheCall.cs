@@ -44,6 +44,11 @@ internal sealed class FilledInByTheCall
     internal static FilledInByTheCall? Of(Dictionary<string, object>? transaction) =>
         transaction is null ? null : new FilledInByTheCall(transaction);
 
+    /// <summary>Whether the call itself wrote the <c>LastLedgerSequence</c> that the transaction has now.</summary>
+    internal bool FilledInLastLedgerSequence =>
+        _transaction.ContainsKey("LastLedgerSequence")
+        && _fields.Any(noted => noted.Name == "LastLedgerSequence" && !noted.WasThere);
+
     /// <summary>Puts the numbers back as they were: what the caller set stays, what was filled in is taken out.</summary>
     internal void TakeBack()
     {
