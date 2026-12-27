@@ -359,7 +359,7 @@ internal static class Worlds
             List<DexBook> partial = new List<DexBook>();
             foreach (Offering first in Offers.GroupBy(o => (o.PaysAsset, o.GetsAsset, o.DomainId)).Select(book => book.First()).ToList())
             {
-                if (mayBePartial && Chance(9))
+                if (mayBePartial && Chance(2))
                     partial.Add(new DexBook { TakerPays = first.PaysAsset.Currency, TakerGets = first.GetsAsset.Currency, DomainId = first.DomainId });
             }
 
@@ -600,7 +600,7 @@ internal static class Worlds
             taker.ExtraOwners++;
         }
 
-        OfferFeePayer(world, offer, 8);
+        OfferFeePayer(world, offer, 2);
 
         if (world.Chance(3))
         {
@@ -1339,7 +1339,7 @@ internal static class Worlds
                     (offer.Sequence, offer.TicketSequence) = (0, 50);
                 if (world.Chance(30))
                     offer.TakerGets = Xrp.Of(Math.Max(0.000001m, Math.Round(want * token.Value * 0.5m, 6))).ToCurrency();
-                OfferFeePayer(world, offer, 12);
+                OfferFeePayer(world, offer, 6);
                 first = offer;
                 break;
             }
