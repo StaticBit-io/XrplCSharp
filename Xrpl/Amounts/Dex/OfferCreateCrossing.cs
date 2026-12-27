@@ -108,6 +108,7 @@ namespace Xrpl.Amounts
                 TakerPays = offer.TakerPays.ToXrplAmount(),
                 TakerGets = offer.TakerGets.ToXrplAmount(),
                 Fee = offer.Fee?.Value is { } feeText ? ulong.Parse(feeText, CultureInfo.InvariantCulture) : 0,
+                FeePayer = offer.GetFeePayer(),
                 Flags = offer.Flags ?? 0,
                 Sequence = offer.Sequence ?? 0,
                 OfferSequence = offer.OfferSequence,
@@ -132,6 +133,9 @@ namespace Xrpl.Amounts
             internal XrplAmount TakerGets { get; init; }
 
             internal ulong Fee { get; init; }
+
+            /// <summary>The delegate or fee sponsor who pays the fee; null for the account.</summary>
+            internal string FeePayer { get; init; }
 
             internal OfferCreateFlags Flags { get; init; }
 
@@ -275,7 +279,7 @@ namespace Xrpl.Amounts
             XrplAmount takerGets = order.TakerGets;
             OfferCreateFlags flags = order.Flags;
 
-            DexWorld world = new DexWorld(snapshot, account, order.Fee)
+            DexWorld world = new DexWorld(snapshot, account, order.Fee, order.FeePayer)
             {
                 RecordPasses = true,
                 Sequence = order.Sequence == 0 ? null : order.Sequence,

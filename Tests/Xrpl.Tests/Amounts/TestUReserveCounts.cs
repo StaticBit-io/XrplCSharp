@@ -239,4 +239,30 @@ public class TestUReserveCounts
         Assert.AreEqual("tesSUCCESS", result.EngineResult);
         Assert.AreEqual(0u, OwnerCount(result.SnapshotAfter));
     }
+
+    // ---- the fee payer ----
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ADelegateOrAFeeSponsorPaysTheFeeOfAnOffer(bool delegated)
+    {
+        DexSnapshot snapshot = Snapshot(Account(Alice, Above(1), 1));
+        OfferCreate offer = SellXrp();
+        if (delegated)
+        {
+            offer.Delegate = Bob;
+        }
+        else
+        {
+            offer.Sponsor = Bob;
+            offer.SponsorFlags = SponsorCoverage.spfSponsorFee;
+        }
+
+        OfferCrossingResult result = OfferCreateCrossing.Cross(snapshot, offer);
+
+        // The fee stays with Alice, so she can sell it too.
+        Assert.AreEqual(Increment / 2 + Fee, Held(result.Paid));
+        Assert.AreEqual((ulong)(1_000_000_000 - Fee), result.SnapshotAfter.Accounts.Single(a => a.Address == Bob).Balance);
+    }
 }
