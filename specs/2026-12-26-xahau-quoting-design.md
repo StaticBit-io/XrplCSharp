@@ -132,7 +132,8 @@ Namespace `Xahau.Quotes`. Amounts are `XahauAmount`, transactions the records th
 
 ```csharp
 XahauMarket market = await XahauMarket.LoadAsync(client, [draft]);      // one validated ledger, its rules included
-draft = draft with { TakerGets = market.LargestTakerGets(limit) };      // the limit is in the transaction, transfer fees included
+XahauAmount largest = market.LargestTakerGets(limit);                   // the limit is in the transaction, transfer fees included
+if (largest < draft.TakerGets) draft = atMyPrice(largest);             // the same price: TakerPays goes down in proportion
 OfferCreate offer = await client.Autofill(draft, options);              // Fee and Sequence decide about the result
 XahauOfferQuote quote = market.Quote(offer).RequireSuccess();           // throws unless it is exact and tesSUCCESS
 await client.SubmitAndWait(quote.Transaction, wallet, submitOptions);
@@ -146,16 +147,19 @@ await client.SubmitAndWait(quote.Transaction, wallet, submitOptions);
 
 **A quote has**
 
-- `EngineResult`, and `IsApplied`: whether the ledger takes the transaction (`tes`, `tec`) or not (`tem`, `tef`, `ter`, `tel`).
-- `Spent` and `Received`, for offers and payments alike; `null` unless the result is `tesSUCCESS`. `Spent` is what leaves the balance of the sender, transfer fees included and
+- `EngineResult`, worked out without hooks, and `IsApplied`: whether the ledger takes the transaction (`tes`, `tec`) or not (`tem`, `tef`, `ter`, `tel`). A `tec` is applied and is no success.
+- `RestsOn`: the transactions before this one in the plan. The quote holds only if all of them are applied.
+- `Spent` and `Received`, for offers and payments alike; `null` unless the result is `tesSUCCESS`, and zero for an offer that is only placed. `Spent` is what leaves the balance of the sender, transfer fees included and
   the `Fee` apart. For an offer `ForecastTotal` adds what the rest that is placed would cost if it were taken whole at the transfer rate of
   this ledger. **It is a forecast and no limit:** against another counterparty the same offer costs another fee, and an issuer can change its rate.
 - **`TakerGets` is no limit either**, the transfer fee of the issuer comes on top. `XahauMarket.LargestTakerGets(total)` gives the largest one that keeps the
   sender within `total` at the rate of this ledger, however often the offer is taken in part.
-- `Placed`: the rest in the book, or `null`. `IsFilled`: whether nothing was left. Neither has to do with exactness.
-- the consumed, changed and removed offers with the reason, and the final balances and lines, not only their differences.
-- **`Reservations`**: every reason why the ledger may differ, empty when there is none. `RequireExact()` returns the quote or throws
-  `XahauQuoteNotExactException` with the list; `RequireSuccess()` asks for `tesSUCCESS` too, and all examples use it. Both take what the caller accepts, **for one named account
+- `Placed`: the rest in the book, or `null`, also when the result is not known. `IsFilled`: whether the offer exchanged all it was for, `TakerPays` received whole or, with `tfSell`,
+  `TakerGets` given whole. It is `false` when the rest was dropped: the funds ran out, the tick size rounded it to zero, or there was no reserve to place it. Neither has to do with exactness.
+- the consumed, changed and removed offers with the reason, and the final balances and lines, not only their differences. A line is from the side of its low account, with the other
+  account as issuer of the amounts, and `SeenBy` gives the side of the other one.
+- **`Reservations`**: the reasons that the library knows of why the ledger may differ, empty when it knows none; that is no promise. `RequireExact()` returns the quote or throws
+  `XahauQuoteNotExactException` with the list; `RequireSuccess()` asks for `tesSUCCESS` too, and all examples use it; it passes also for a partial success and for an offer that is only placed. Both take what the caller accepts, **for one named account
   each**: `XahauAccepted.RefusalBy(account)` and `ReserveChangeBy(account)`. An account with a hook of its own has `HookCanRefuse` on every quote, and what it risks there is
   a fee; the hook of an unknown destination is another matter. `NotEnoughLoaded` and `StateNotExact` can never be accepted.
 - `UncertainAccounts`: whose XAH balance and owner count can end differently (section 8), and `AcceptedAmendments`. They are information and no reservation.
@@ -168,7 +172,7 @@ await client.SubmitAndWait(quote.Transaction, wallet, submitOptions);
 | `StateNotExact` | the quote follows another one that a hook could refuse or change, also when the caller accepted that; or its result, or whether its fee can be paid, rests on the XAH balance or the owner count of an account that was uncertain there |
 
 **`client.QuoteAsync(transactions)`** does it in one call, for one transaction or for a plan of several in one ledger: it loads, quotes one after the other, and loads more of the same
-ledger while `NotEnoughLoaded` stands and a limit is not reached. A plan that succeeds in every step is still no promise that the ledger takes all of it: each step can land alone.
+ledger while `NotEnoughLoaded` stands and a limit is not reached. The plan goes on also after a failure, so `RequireSuccess` is called on each step. A plan that succeeds in every step is still no promise that the ledger takes all of it: each step can land alone.
 
 **The boundary of a book.** What was loaded of a book ends at the quality of its last loaded offer. That boundary stays through every `After`. An offer that a plan places
 behind it, or at the same quality, is not the next one after the loaded part: what was not read stands before it, and a walk that gets there has `NotEnoughLoaded`.
@@ -182,7 +186,7 @@ number that does not fit the state gives the result of the node: `tefPAST_SEQ`, 
 
 **The guide begins with what a quote is not.** It is about the ledger after the loaded one. Another transaction can come first, and a transaction with 20 ledgers to
 live can meet other books. Protection is in the transaction: for a payment `Amount` without `tfPartialPayment` and `SendMax`, which delivers all or
-nothing; for an offer its price, `tfFillOrKill` or `tfImmediateOrCancel`, and `LargestTakerGets` when the total is limited.
+nothing; for an offer its price, `tfFillOrKill` or `tfImmediateOrCancel`, and `LargestTakerGets` when the total is limited. A smaller `TakerGets` alone is another price: `TakerPays` goes with it.
 A bot has at most one order for one purpose on its way: as long as the outcome of a transaction is not final it does not send the next, whatever the new quote says. The guide has a sample that
 keeps the record of the submission across ledgers and restarts.
 

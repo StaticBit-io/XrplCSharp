@@ -22,6 +22,10 @@ namespace Xahau.Models.Common;
 /// JSON. Equality compares what the ledger would store: the number (<c>"1"</c> equals <c>"1.0"</c> and <c>"-0"</c>
 /// equals <c>"0"</c>), the 20 bytes of the currency (three characters equal their hex form) and the issuer.
 /// </para>
+/// <para>
+/// Amounts of one asset have the operators of an order. There is no <see cref="IComparable{T}"/>: amounts of different
+/// assets have no order, and a sort of a mixed list would fail only when it happens to compare two of them.
+/// </para>
 /// </remarks>
 [JsonConverter(typeof(XahauAmountConverter))]
 public sealed class XahauAmount : IEquatable<XahauAmount>
@@ -152,6 +156,16 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
     internal bool IsSameAsset(XahauAmount other)
         => IsNative == other.IsNative && Issuer == other.Issuer && _currencyBytes == other._currencyBytes;
 
+    /// <summary>
+    /// A balance of a trust line as its other side sees it: the sign turned round and <paramref name="issuer"/>, the
+    /// account that saw it so far, as issuer.
+    /// </summary>
+    internal XahauAmount Negated(string issuer)
+    {
+        string value = _number.Mantissa == 0 ? Value : Value[0] == '-' ? Value[1..] : "-" + Value.TrimStart('+');
+        return ReadToken(Currency, issuer, value);
+    }
+
     internal bool IsNegative => _number.Negative && _number.Mantissa != 0;
 
     /// <summary>Whether the number is above that of another amount; neither is negative.</summary>
@@ -225,6 +239,44 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
 
     /// <summary>Whether two amounts differ.</summary>
     public static bool operator !=(XahauAmount? left, XahauAmount? right) => !Equals(left, right);
+
+    /// <summary>Whether the left amount is below the right one. Only amounts of one asset have an order.</summary>
+    /// <exception cref="ArgumentNullException">One of the two is null: there is no amount to compare with.</exception>
+    /// <exception cref="ArgumentException">The two are amounts of different assets.</exception>
+    public static bool operator <(XahauAmount left, XahauAmount right) => Compare(left, right) < 0;
+
+    /// <summary>Whether the left amount is above the right one. Only amounts of one asset have an order.</summary>
+    /// <exception cref="ArgumentNullException">One of the two is null: there is no amount to compare with.</exception>
+    /// <exception cref="ArgumentException">The two are amounts of different assets.</exception>
+    public static bool operator >(XahauAmount left, XahauAmount right) => Compare(left, right) > 0;
+
+    /// <summary>Whether the left amount is not above the right one. Only amounts of one asset have an order.</summary>
+    /// <exception cref="ArgumentNullException">One of the two is null: there is no amount to compare with.</exception>
+    /// <exception cref="ArgumentException">The two are amounts of different assets.</exception>
+    public static bool operator <=(XahauAmount left, XahauAmount right) => Compare(left, right) <= 0;
+
+    /// <summary>Whether the left amount is not below the right one. Only amounts of one asset have an order.</summary>
+    /// <exception cref="ArgumentNullException">One of the two is null: there is no amount to compare with.</exception>
+    /// <exception cref="ArgumentException">The two are amounts of different assets.</exception>
+    public static bool operator >=(XahauAmount left, XahauAmount right) => Compare(left, right) >= 0;
+
+    private static int Compare(XahauAmount left, XahauAmount right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        if (!left.IsSameAsset(right))
+            throw new ArgumentException("Only amounts of one asset have an order.", nameof(right));
+
+        int sign = left.Sign;
+        if (sign != right.Sign)
+            return sign.CompareTo(right.Sign);
+        // Equal numbers have equal parts; the comparison of sizes does not take zero.
+        if (left._number == right._number)
+            return 0;
+        return left.AsQuantity().IsMoreThan(right.AsQuantity()) ? sign : -sign;
+    }
+
+    private int Sign => _number.Mantissa == 0 ? 0 : _number.Negative ? -1 : 1;
 
     /// <summary>The number and what it counts, with the texts as they are.</summary>
     public override string ToString() => IsNative ? $"{Value} drops of XAH" : $"{Value} {Currency}/{Issuer}";
