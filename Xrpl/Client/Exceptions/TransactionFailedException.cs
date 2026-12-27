@@ -26,8 +26,10 @@ namespace Xrpl.Client.Exceptions
     /// A refusal under <c>fail_hard</c> says that the transaction has failed only for one that was <b>not submitted
     /// before</b>. <c>SubmitAndWait</c> takes every transaction for such a one: one that arrives signed, one whose
     /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already, or a request submitted again within one ledger can be a
-    /// copy of an earlier submission, which can still be applied. Where that can be, look <see cref="Hash"/> up (<c>tx</c>),
-    /// and again when the validated ledger is past the <c>LastLedgerSequence</c>, before the payment is made anew.
+    /// copy of an earlier submission, which can still be applied. Where that can be, set <c>LastLedgerSequence</c> yourself
+    /// and note the validated ledger <b>before the first submission</b>; before the payment is made anew, call
+    /// <c>WaitForTransactionOutcome</c> with <see cref="Hash"/> and those two. Only <see cref="TransactionExpiredException"/>
+    /// allows a replacement: one "not found" of <c>tx</c> is no proof, as the node can have missed a ledger.
     /// </para>
     /// <para>
     /// This derives from <see cref="RippleException"/> and keeps the message it always had, so a

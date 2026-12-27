@@ -885,7 +885,7 @@ public class TestUSubmitOutcome
 
         Assert.AreEqual(result, expired.PreliminaryResult);
         Assert.Contains($"malformed with {result}", expired.Message);
-        Assert.Contains("will not help", expired.Message);
+        Assert.Contains("will usually not help", expired.Message);
     }
 
     /// <summary>The type is read from the signed bytes.</summary>

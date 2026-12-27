@@ -46,7 +46,8 @@ public static class SubmitSugar
     /// <returns>A promise that contains SubmitResponse</returns>
     /// <remarks>
     /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
-    /// already. Look it up by its hash before you send another one, or use <see cref="SubmitRequestAndWait"/>.
+    /// already. Wait for its outcome with <see cref="WaitForTransactionOutcome"/> before you send another one, or use
+    /// <see cref="SubmitRequestAndWait"/>.
     /// <para>
     /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
     /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
@@ -60,7 +61,8 @@ public static class SubmitSugar
     /// <c>timeout</c>, <c>requestError</c>, <c>invalidResponse</c> or <c>connectionError</c> can come after a rippled took the
     /// transaction. Only the errors that a node gives before it processes a transaction prove it, such as
     /// <c>invalidTransaction</c>, <c>tooBusy</c> or <c>noCurrent</c>, and of an answer that was <c>forwarded</c> only
-    /// <c>invalidTransaction</c>. After any other one look the transaction up, or wait for it, before you send another one.
+    /// <c>invalidTransaction</c>. After any other one wait for the outcome with <see cref="WaitForTransactionOutcome"/>:
+    /// only <see cref="TransactionExpiredException"/> allows a replacement.
     /// </para>
     /// </remarks>
     /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
@@ -149,8 +151,11 @@ public static class SubmitSugar
     /// transaction has failed holds only for one that was <b>not submitted before</b>. One that arrives signed, one whose
     /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already (a dictionary that was used before), or a request
     /// submitted again within one ledger can be a copy of an earlier submission, which a node can still hold and apply.
-    /// Before such a payment is made anew, look the transaction up by the <c>Hash</c> of the exception (<c>tx</c>), and again
-    /// when the validated ledger is past its <c>LastLedgerSequence</c>.
+    /// Where that can be, set <c>LastLedgerSequence</c> yourself and note the validated ledger (<c>GetLedgerIndex</c>)
+    /// <b>before the first submission</b>. Then, before the payment is made anew, call <see cref="WaitForTransactionOutcome"/>
+    /// with the <c>Hash</c> of the exception and those two: only <see cref="TransactionExpiredException"/> allows a
+    /// replacement. Looking the transaction up with <c>tx</c> is no proof, as one "not found" can come from a node that has
+    /// missed a ledger.
     /// </para>
     /// </remarks>
     /// <exception cref="DuplicateTransactionException">
@@ -196,8 +201,11 @@ public static class SubmitSugar
     /// transaction has failed holds only for one that was <b>not submitted before</b>. One that arrives signed, one whose
     /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already (a dictionary that was used before), or a request
     /// submitted again within one ledger can be a copy of an earlier submission, which a node can still hold and apply.
-    /// Before such a payment is made anew, look the transaction up by the <c>Hash</c> of the exception (<c>tx</c>), and again
-    /// when the validated ledger is past its <c>LastLedgerSequence</c>.
+    /// Where that can be, set <c>LastLedgerSequence</c> yourself and note the validated ledger (<c>GetLedgerIndex</c>)
+    /// <b>before the first submission</b>. Then, before the payment is made anew, call <see cref="WaitForTransactionOutcome"/>
+    /// with the <c>Hash</c> of the exception and those two: only <see cref="TransactionExpiredException"/> allows a
+    /// replacement. Looking the transaction up with <c>tx</c> is no proof, as one "not found" can come from a node that has
+    /// missed a ledger.
     /// </para>
     /// </remarks>
     /// <exception cref="DuplicateTransactionException">
@@ -646,13 +654,15 @@ public static class SubmitSugar
     /// <returns></returns>
     /// <remarks>
     /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
-    /// already. Look it up by its hash before you send another one, or use <see cref="SubmitRequestAndWait"/>.
+    /// already. Wait for its outcome with <see cref="WaitForTransactionOutcome"/> before you send another one, or use
+    /// <see cref="SubmitRequestAndWait"/>.
     /// <para>
     /// A <see cref="RippledException"/> does not say that nothing was submitted either. Behind a Clio server an error such as
     /// <c>timeout</c>, <c>requestError</c>, <c>invalidResponse</c> or <c>connectionError</c> can come after a rippled took the
     /// transaction. Only the errors that a node gives before it processes a transaction prove it, such as
     /// <c>invalidTransaction</c>, <c>tooBusy</c> or <c>noCurrent</c>, and of an answer that was <c>forwarded</c> only
-    /// <c>invalidTransaction</c>. After any other one look the transaction up, or wait for it, before you send another one.
+    /// <c>invalidTransaction</c>. After any other one wait for the outcome with <see cref="WaitForTransactionOutcome"/>:
+    /// only <see cref="TransactionExpiredException"/> allows a replacement.
     /// </para>
     /// </remarks>
     /// <exception cref="ForeignNetworkException">The transaction or the node belongs to Xahau. Nothing was sent.</exception>
@@ -1294,7 +1304,7 @@ public static class SubmitSugar
         // Without this a caller reads "expired" and builds the same transaction again.
         string Malformed() =>
             isTem
-                ? $" The node called the transaction malformed with {submissionResult}: building it again the same way will not help."
+                ? $" The node called the transaction malformed with {submissionResult}: building it again the same way will usually not help."
                 : string.Empty;
 
         // The range proves the transaction never applied only when it can hold every ledger the

@@ -508,8 +508,9 @@ namespace Xrpl.Client
         /// <param name="failHard">
         /// Submit with <c>fail_hard</c>: the node does not keep or relay what it refuses. A refusing result speaks of this
         /// submission only. If the same signed transaction was submitted before (it arrives signed, or with its numbers set
-        /// already), a copy can still be applied: look it up by its hash (<c>tx</c>) until the validated ledger is past its
-        /// <c>LastLedgerSequence</c>.
+        /// already), a copy can still be applied. Where that can be, set <c>LastLedgerSequence</c> yourself and note the
+        /// validated ledger before the first submission; before a replacement call <c>WaitForTransactionOutcome</c> with the
+        /// hash and those two, and replace only after <c>TransactionExpiredException</c>.
         /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
         /// <remarks>
@@ -539,8 +540,9 @@ namespace Xrpl.Client
         /// <param name="failHard">
         /// Submit with <c>fail_hard</c>: the node does not keep or relay what it refuses. A refusing result speaks of this
         /// submission only. If the same signed transaction was submitted before (it arrives signed, or with its numbers set
-        /// already), a copy can still be applied: look it up by its hash (<c>tx</c>) until the validated ledger is past its
-        /// <c>LastLedgerSequence</c>.
+        /// already), a copy can still be applied. Where that can be, set <c>LastLedgerSequence</c> yourself and note the
+        /// validated ledger before the first submission; before a replacement call <c>WaitForTransactionOutcome</c> with the
+        /// hash and those two, and replace only after <c>TransactionExpiredException</c>.
         /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
         /// <remarks>
