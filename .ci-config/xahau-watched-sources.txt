@@ -3,7 +3,8 @@
 # Read by xahau-protocol-watch (.github/workflows/protocol-watch.yml), which compares them
 # between the pinned release and dev, and by xahau-release-watch.sh, which names in its pull
 # request those that differ between two releases. check-watched-sources.sh, run by
-# build-and-lint, fails when Xahau/**/*.cs cites a file of the node that is not listed here.
+# build-and-lint, fails when Xahau/**/*.cs cites a file of the node that is not listed here, or a
+# shared engine file of Xrpl.Engine.Shared.props does after `xahaud:`.
 #
 # One path of xahaud per line: those of the pinned release, and of dev where a file has moved
 # there. A path that exists neither there nor at the pin turns the watch red.
@@ -128,3 +129,31 @@ include/xrpl/protocol/SystemParameters.h
 src/xrpld/app/tx/detail/SetSignerList.h
 src/xrpld/conditions/Condition.h
 src/xrpld/conditions/Fulfillment.h
+
+# The payment engine that Xahau compiles from Xrpl (Xrpl.Engine.Shared.props).
+src/xrpld/app/paths/Flow.cpp
+src/xrpld/app/paths/RippleCalc.cpp
+src/xrpld/app/paths/Credit.cpp
+src/xrpld/app/paths/detail/XRPEndpointStep.cpp
+src/xrpld/app/paths/detail/StrandFlow.h
+src/xrpld/app/paths/detail/StepChecks.h
+src/xrpld/app/paths/detail/Steps.h
+src/xrpld/app/paths/detail/AmountSpec.h
+src/xrpld/app/paths/detail/FlatSets.h
+src/xrpld/ledger/detail/View.cpp
+src/xrpld/ledger/detail/ReadView.cpp
+src/xrpld/ledger/detail/PaymentSandbox.cpp
+src/xrpld/ledger/detail/ApplyStateTable.cpp
+src/xrpld/ledger/detail/ApplyView.cpp
+src/xrpld/ledger/View.h
+src/xrpld/app/tx/detail/OfferStream.cpp
+src/xrpld/app/tx/detail/BookTip.cpp
+src/xrpld/app/tx/detail/Offer.h
+src/xrpld/app/hook/detail/HookAPI.cpp
+src/xrpld/app/misc/CanonicalTXSet.cpp
+src/libxrpl/protocol/IOUAmount.cpp
+src/libxrpl/protocol/Quality.cpp
+src/libxrpl/protocol/Rules.cpp
+src/libxrpl/basics/Number.cpp
+include/xrpl/basics/Number.h
+include/xrpl/protocol/XRPAmount.h

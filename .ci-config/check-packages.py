@@ -4,6 +4,9 @@
 Usage: check-packages.py <directory>
 
 Also the order of packages.txt: every own dependency of a .nuspec stands earlier and is waited for.
+And the engine files of Xrpl.Engine.Shared.props, which Xrpl and Xahau both compile: once one of
+them differs from the last release tag, neither package may keep a version that nuget.org has.
+This needs git with the release tags, and nuget.org.
 
 For each package: exactly the dependencies listed here, per target group, at the versions its
 project names (own packages: their PackageVersion); the README, the licence, and the assembly
@@ -11,8 +14,13 @@ with its XML documentation per target. Xahau.xml holds no member of Xrpl.*: thos
 the engine, internal in Xahau, and Xahau.csproj takes them out. A dependency that appears or disappears has to be changed
 here by hand, on purpose: Xrpl and Xahau must never come to reference each other.
 """
+import json
 import pathlib
+import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -55,6 +63,67 @@ def projects():
     return result
 
 
+# The packages that compile the shared engine files.
+ENGINE_PACKAGES = ["Xrpl", "Xahau"]
+
+SHARED_LIST = "Xrpl.Engine.Shared.props"
+
+
+def git(*arguments):
+    return subprocess.run(["git", "-C", str(ROOT), *arguments], check=True, capture_output=True,
+                          encoding="utf-8").stdout
+
+
+def shared_files(props):
+    """The paths of SharedEngineFile, from the root of the repository."""
+    prefix = "$(MSBuildThisFileDirectory)"
+    return {item.get("Include").removeprefix(prefix) for item in ET.fromstring(props).iter("SharedEngineFile")}
+
+
+def is_published(package, version):
+    """An answer other than "these versions" or "no such package" stops the run."""
+    url = f"https://api.nuget.org/v3-flatcontainer/{package.lower()}/index.json"
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:
+                return version.lower() in json.load(response)["versions"]
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return False
+            if error.code < 500 or attempt == 3:
+                raise
+        except urllib.error.URLError:
+            if attempt == 3:
+                raise
+        time.sleep(5)
+
+
+def check_shared_engine(own):
+    """A shared file changes both packages, so neither may keep a published version after it."""
+    published = [p for p in ENGINE_PACKAGES if is_published(p, own[p])]
+    if not published:
+        return []
+    tags = git("tag", "-l", "v*", "--sort=-v:refname").split()
+    if not tags:
+        return ["no release tag in this checkout: the shared engine files cannot be compared with the last release"]
+    tag = tags[0]
+
+    now = shared_files((ROOT / SHARED_LIST).read_text(encoding="utf-8-sig"))
+    if not now:
+        return [f"{SHARED_LIST} lists no SharedEngineFile"]
+    # A release from before the list has none to compare.
+    then = now
+    if git("ls-tree", "--name-only", tag, "--", SHARED_LIST).strip():
+        then = shared_files(git("show", f"{tag}:{SHARED_LIST}"))
+    changed = set(git("diff", "--name-only", "--no-renames", tag, "--", *sorted(now | then)).split())
+    # A file that enters or leaves the list changes what Xahau holds, even if its text does not.
+    changed |= now ^ then
+    if not changed:
+        return []
+    return [f"{package} {own[package]} is on nuget.org, but {len(changed)} shared engine files differ from {tag}, "
+            f"e.g. {min(changed)}: raise its PackageVersion" for package in published]
+
+
 def main(directory):
     errors = []
     listed = projects()
@@ -63,6 +132,7 @@ def main(directory):
     if set(all_projects) != set(EXPECTED):
         errors.append(f"packages.txt and check-packages.py differ: {sorted(set(all_projects) ^ set(EXPECTED))}")
     own = {package: normalize(p.findtext(".//PackageVersion")) for package, p in all_projects.items()}
+    errors += check_shared_engine(own)
 
     expected_files = {f"{package}.{version}.nupkg" for package, version in own.items()}
     found_files = {path.name for path in pathlib.Path(directory).glob("*.nupkg")}

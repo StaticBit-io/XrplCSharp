@@ -29,6 +29,13 @@ mkdir "$work/packed" "$work/feed" "$work/apps"
 bash .ci-config/pack-packages.sh "$work/packed" "$@"
 "$python" -I .ci-config/check-packages.py "$work/packed"
 
+# The engine files that a project which imports the list compiles from outside its directory.
+shared=$(sed -n 's/.*<SharedEngineFile Include="$(MSBuildThisFileDirectory)\([^"]*\)".*/\1/p' Xrpl.Engine.Shared.props)
+if [ -z "$shared" ]; then
+    echo "::error::no SharedEngineFile in Xrpl.Engine.Shared.props"
+    exit 1
+fi
+
 echo "== Local feed"
 declare -A versions
 core_is_new=false
@@ -59,8 +66,13 @@ while read -r id project _ <&3; do
         echo "$id $version: on nuget.org, the release skips it"
         # A warning only: not every change in a project's directory has to reach its users.
         if [ -n "$release_tag" ]; then
+            sources=("$(dirname "$project")")
+            if grep -q 'Xrpl\.Engine\.Shared\.props' "$project"; then
+                mapfile -t linked <<< "$shared"
+                sources+=(Xrpl.Engine.Shared.props "${linked[@]%$'\r'}")
+            fi
             changed=0
-            git diff --quiet "$release_tag" -- "$(dirname "$project")" || changed=$?
+            git diff --quiet "$release_tag" -- "${sources[@]}" || changed=$?
             case $changed in
                 0) ;;
                 1) echo "::warning::$id $version is on nuget.org, but its sources differ from $release_tag: the release will not publish the change" ;;
