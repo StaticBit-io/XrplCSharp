@@ -1,7 +1,13 @@
+#nullable disable
 namespace Xrpl.Amounts
 {
     /// <summary>What an amount holds, which decides how rippled's <c>STAmount</c> rounds it.</summary>
-    public enum AmountKind
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    enum AmountKind
     {
         /// <summary>XRP, a whole number of drops.</summary>
         Xrp,

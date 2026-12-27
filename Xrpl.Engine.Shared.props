@@ -1,0 +1,50 @@
+<Project>
+  <!--
+    The engine of Xrpl.Amounts, which Xahau compiles as well. A file of Xrpl/Amounts stands in one of the two lists,
+    or a test of Tests/Xahau.Engine.Tests fails. A change of a shared file is a change of both packages.
+  -->
+  <ItemGroup>
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/AmountKind.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/AmountRangeException.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/AmmBookLiquidity.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/AmmOfferMath.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/AmmSwap.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/BookCrossingStep.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/DexAssets.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/DexSnapshot.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/DexView.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/FlowOffer.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/FlowSteps.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/FlowTrace.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/LedgerChanges.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/OfferCreateCrossing.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/PaymentFlow.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/QualityFunction.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/RippleCalc.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/SnapshotRoll.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/StepMath.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/StrandBuilder.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/StrandFlow.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/LedgerAmountGrid.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/OfferCrossing.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/XrplAmount.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/XrplAmountMath.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/XrplQuality.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Sugar/LedgerRules.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Sugar/AmmFormulas.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Sugar/AssetRounding.cs" />
+  </ItemGroup>
+
+  <!-- Files of Xrpl/Amounts that name its client or its models, and are compiled into Xrpl alone. -->
+  <ItemGroup>
+    <XrplOnlyEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/DexIds.cs" />
+    <XrplOnlyEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/DexSnapshotLoader.cs" />
+    <XrplOnlyEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/OfferCreateCrossing.Models.cs" />
+    <XrplOnlyEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/PaymentFlow.Models.cs" />
+    <XrplOnlyEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Paths/BookIndex.cs" />
+    <XrplOnlyEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Paths/PathFinding.cs" />
+    <XrplOnlyEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Paths/Pathfinder.cs" />
+    <XrplOnlyEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Paths/PathfindingSource.cs" />
+    <XrplOnlyEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/XrplAmount.Currency.cs" />
+  </ItemGroup>
+</Project>

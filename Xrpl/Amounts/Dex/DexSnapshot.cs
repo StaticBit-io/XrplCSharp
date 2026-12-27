@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -35,7 +36,12 @@ namespace Xrpl.Amounts
     /// that index for every later one against the same instance.
     /// </para>
     /// </remarks>
-    public sealed partial class DexSnapshot
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed partial class DexSnapshot
     {
         /// <summary>
         /// The close time of the ledger before the one the transaction lands in, in seconds since
@@ -207,7 +213,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An account as the crossing reads it: its XRP, its reserve and, for an issuer, its settings.</summary>
-    public sealed class DexAccount
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexAccount
     {
         /// <summary>The account's address.</summary>
         public string Address { get; init; }
@@ -265,7 +276,12 @@ namespace Xrpl.Amounts
     /// named by the currency's issuer in <see cref="Balance"/>. Each side's settings are given
     /// for that side; the <c>Peer</c> properties belong to the other account.
     /// </summary>
-    public sealed class DexTrustLine
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexTrustLine
     {
         /// <summary>The account the line is described from.</summary>
         public string Account { get; init; }
@@ -327,7 +343,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An MPT issuance (<c>MPTokenIssuance</c>) as the engine reads it.</summary>
-    public sealed class DexMptIssuance
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexMptIssuance
     {
         /// <summary>The issuance's <c>MPTokenIssuanceID</c>, 48 hex digits.</summary>
         public string MptIssuanceId { get; init; }
@@ -361,7 +382,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An account's holding of an MPT (<c>MPToken</c>).</summary>
-    public sealed class DexMptHolding
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexMptHolding
     {
         /// <summary>The holder.</summary>
         public string Account { get; init; }
@@ -380,7 +406,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An offer in a book.</summary>
-    public sealed class DexOffer
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexOffer
     {
         /// <summary>The offer's ledger index.</summary>
         public string Index { get; init; }
@@ -433,7 +464,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>A book: the asset its offers ask for and the asset they give, in a domain or the open book.</summary>
-    public sealed class DexBook
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexBook
     {
         /// <summary>What the book's offers ask for.</summary>
         public IssuedCurrency TakerPays { get; init; }
@@ -455,7 +491,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>A permissioned domain: its owner, and the credentials that make an account a member.</summary>
-    public sealed class DexDomain
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexDomain
     {
         /// <summary>The domain's ledger index (<c>DomainID</c>).</summary>
         public string DomainId { get; init; }
@@ -468,7 +509,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>A kind of credential: who issues it and its type.</summary>
-    public sealed class DexCredentialType
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexCredentialType
     {
         /// <summary>The credential's issuer.</summary>
         public string Issuer { get; init; }
@@ -478,7 +524,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>A credential an account holds.</summary>
-    public sealed class DexCredential
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexCredential
     {
         /// <summary>The account the credential is about.</summary>
         public string Subject { get; init; }
@@ -497,7 +548,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An AMM pool as the payment engine reads it.</summary>
-    public sealed class DexAmmPool
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexAmmPool
     {
         /// <summary>The AMM's account.</summary>
         public string Account { get; init; }

@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Globalization;
 
@@ -15,7 +16,12 @@ namespace Xrpl.Amounts
     /// A lower encoded value is a better quality: the taker gets more for less. The comparison
     /// operators follow rippled's: <c>a &lt; b</c> means <c>a</c> is the worse quality.
     /// </remarks>
-    public readonly struct XrplQuality : IEquatable<XrplQuality>, IComparable<XrplQuality>
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    readonly struct XrplQuality : IEquatable<XrplQuality>, IComparable<XrplQuality>
     {
         /// <summary>A quality from its 64-bit encoding.</summary>
         public XrplQuality(ulong value)

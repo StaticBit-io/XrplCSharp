@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Numerics;
 
@@ -27,7 +28,12 @@ namespace Xrpl.Amounts
     /// legacy <see cref="MulRound"/> asked to round down may round an issued currency to nearest.
     /// </para>
     /// </remarks>
-    public static class XrplAmountMath
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    static class XrplAmountMath
     {
         private const ulong TenTo14 = 100_000_000_000_000;
         private const ulong TenTo14Minus1 = TenTo14 - 1;

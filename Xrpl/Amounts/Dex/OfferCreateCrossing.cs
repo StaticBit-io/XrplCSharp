@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
 
@@ -28,7 +29,12 @@ namespace Xrpl.Amounts
         Hybrid = 0x00100000,
     }
 
-    public static partial class OfferCreateCrossing
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    static partial class OfferCreateCrossing
     {
         private const int MaxTickSize = 16;
 
@@ -615,7 +621,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>What an <c>OfferCreate</c> would do, as <see cref="OfferCreateCrossing"/> computes it.</summary>
-    public sealed class OfferCrossingResult
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class OfferCrossingResult
     {
         internal OfferCrossingResult(
             string engineResult,
@@ -749,7 +760,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>A trust line the transaction created or deleted.</summary>
-    public sealed class TrustLineChange
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class TrustLineChange
     {
         internal TrustLineChange(string account, string peer, string currency, bool created)
         {
@@ -776,7 +792,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An MPToken the transaction created: an account paid an MPT it held none of.</summary>
-    public sealed class MpTokenChange
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class MpTokenChange
     {
         internal MpTokenChange(string account, string mptIssuanceId)
         {
@@ -792,7 +813,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>How one account's balance of one asset moved.</summary>
-    public sealed class BalanceChange
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class BalanceChange
     {
         internal BalanceChange(string account, XrplAmount change)
         {
@@ -808,7 +834,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An offer after the crossing.</summary>
-    public sealed class OfferChange
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class OfferChange
     {
         internal OfferChange(
             string index,
@@ -854,7 +885,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An AMM pool's balances after the crossing.</summary>
-    public sealed class AmmPoolChange
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class AmmPoolChange
     {
         internal AmmPoolChange(string account, XrplAmount balance, XrplAmount balance2)
         {
