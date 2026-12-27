@@ -848,11 +848,11 @@ internal static class Program
     /// <summary>About half of what the inputs give: below, a part of the engine is no longer reached.</summary>
     private static readonly (string Name, int Floor)[] ReachFloors =
     {
-        ("a pool", 900), ("two pools", 260), ("passes on a second strand", 3200), ("an MPT trade", 300), ("a success in a domain", 1),
-        ("lines: cut short by a line", 1), ("chains: cut short by a line", 1), ("chains: a redeeming step with QualityOut", 1),
-        ("a payment with the tag required of it", 1), ("an offer of an issuer taken", 1), ("an offer of an MPT issuer taken", 1),
-        ("a payment to oneself", 1), ("a deep frozen line written back", 1), ("thirty passes or more with a pool", 1),
-        ("path searches that find a path", 130), ("path searches outside a transaction that find one", 1),
+        ("a pool", 1000), ("two pools", 250), ("passes on a second strand", 3200), ("an MPT trade", 400), ("a success in a domain", 700),
+        ("lines: cut short by a line", 270), ("chains: cut short by a line", 180), ("chains: a redeeming step with QualityOut", 110),
+        ("a payment with the tag required of it", 45), ("an offer of an issuer taken", 190), ("an offer of an MPT issuer taken", 55),
+        ("a payment to oneself", 130), ("a deep frozen line written back", 135), ("thirty passes or more with a pool", 70),
+        ("path searches that find a path", 130), ("path searches outside a transaction that find one", 90),
     };
 
     private static void Reach(string kind, HashSet<string> reached, Dictionary<string, string> fields, SortedDictionary<string, int> reach)
@@ -887,13 +887,13 @@ internal static class Program
 
     /// <summary>
     /// What each book at a limit shows when the limit is what stops it: the offers the first
-    /// transaction takes.
+    /// transaction takes, out of 1,100, 1,015 and 1,600 in one book and 1,710 in two strands.
     /// </summary>
     private static readonly (string Id, int Least, int Most)[] LimitsShown =
     {
-        ("limit-consume", 1, 100_000), ("limit-consume-expired", 1, 100_000), ("limit-consume-expired-payment", 1, 100_000),
-        ("limit-consider", 1, 100_000), ("limit-consider-strands-0", 1, 100_000), ("limit-consider-strands-1", 1, 100_000),
-        ("limit-consider-strands-2", 1, 100_000),
+        ("limit-consume", 1000, 1000), ("limit-consume-expired", 5, 5), ("limit-consume-expired-payment", 5, 5),
+        ("limit-consider", 750, 750), ("limit-consider-strands-0", 7, 7), ("limit-consider-strands-1", 5, 5),
+        ("limit-consider-strands-2", 4, 4),
     };
 
     private static int Counts(string results)
@@ -1276,7 +1276,7 @@ internal static class Program
             // A call that takes a large book whole runs for seconds. Its allocation does not vary
             // from call to call, so it is not repeated 301 times.
             // Above a second the call just made is warm-up enough.
-            (int warm, int measured) = first.Elapsed.TotalMilliseconds > 1000 ? (0, 3)
+            (int warm, int measured) = first.Elapsed.TotalMilliseconds > 1000 ? (0, 1)
                 : first.Elapsed.TotalMilliseconds > 20 ? (1, 3)
                 : (200, 101);
             for (int i = 0; i < warm; i++)

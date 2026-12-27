@@ -852,6 +852,36 @@ internal static partial class Worlds
             }
         }
 
+        // A pool that holds an MPT whose issuance asks for authorization: the pool's own account is let
+        // through for another reason than a holder is.
+        if (world.Chance(50))
+        {
+            foreach ((Asset pays, Asset gets, _) in books.Take(2))
+            {
+                AddPool(world, pays, gets, world.Between(10_000, 1_000_000, 0));
+                for (int at = 0; at < world.Issuances.Count; at++)
+                {
+                    DexMptIssuance old = world.Issuances[at];
+                    if (old.MptIssuanceId != gets.Currency.MptIssuanceId || old.RequireAuth)
+                        continue;
+
+                    world.Issuances[at] = new DexMptIssuance
+                    {
+                        MptIssuanceId = old.MptIssuanceId,
+                        Issuer = old.Issuer,
+                        OutstandingAmount = old.OutstandingAmount,
+                        MaximumAmount = old.MaximumAmount,
+                        TransferFee = old.TransferFee,
+                        CanTrade = old.CanTrade,
+                        CanTransfer = old.CanTransfer,
+                        Locked = old.Locked,
+                        RequireAuth = true,
+                        DomainId = old.DomainId,
+                    };
+                }
+            }
+        }
+
         return transactions;
     }
 
