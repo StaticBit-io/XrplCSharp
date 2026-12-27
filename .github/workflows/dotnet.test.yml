@@ -8,9 +8,9 @@ env:
 
 on:
   push:
-    branches: [ dev, release ]
+    branches: [ dev, release, feat/xahau-quoting ]
   pull_request:
-    branches: [ dev, release ]
+    branches: [ dev, release, feat/xahau-quoting ]
   merge_group:
   workflow_dispatch:
 
@@ -138,7 +138,7 @@ jobs:
     # It skips PRs into dev - the queue re-runs it on the merge result - and the push to dev
     # that follows a queued merge, which is the commit the queue has just tested.
     if: >-
-      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     # Three runners, each with its own stand: MSTest runs one class at a time per core, and
     # one runner took the suite past 25 minutes. .ci-config/integration-shards.txt assigns
@@ -235,7 +235,7 @@ jobs:
     # The Xahau package against a standalone xahaud, under the same conditions as
     # integration-shard. It is a job of its own because the shards run Xrpl.Tests only.
     if: >-
-      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
 
@@ -305,7 +305,7 @@ jobs:
     # merge queue, the PRs into release and the push that publishes do; nuget.release.yml waits
     # for this run. Nothing is pushed anywhere and no key is used.
     if: >-
-      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
 
@@ -328,22 +328,77 @@ jobs:
     - name: Release dry run
       run: bash .ci-config/release-dry-run.sh
 
+  engine-compare:
+    # The engine of Xrpl.Amounts built here against that of the published package of
+    # .ci-config/engine-reference.txt: the same generated inputs, every result field, allocation
+    # and, when the engine's files change, time. See .ci-config/compare-engines.sh.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+    # With the history: the files the change touches decide whether time is measured.
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: compare-nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: compare-nuget-${{ runner.os }}-
+    - name: Does the change touch the engine
+      id: engine
+      env:
+        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      run: |
+        set -euo pipefail
+        time=0
+        if [ -n "$BASE" ]; then
+          changed=$(git diff --name-only "$BASE"...HEAD -- Xrpl/Amounts Xrpl/Sugar/LedgerRules.cs Xrpl/Sugar/AmmFormulas.cs \
+            Xrpl/Sugar/AssetRounding.cs Base/Xrpl.BinaryCodec/Numbers)
+          if [ -n "$changed" ]; then
+            printf 'Files of the engine that change:\n%s\n' "$changed"
+            time=1
+          fi
+        fi
+        echo "time=$time" >> "$GITHUB_OUTPUT"
+    - name: Compare the engines
+      run: bash .ci-config/compare-engines.sh
+      env:
+        ENGINE_COMPARE_DIR: ${{ runner.temp }}/engine-compare
+        ENGINE_COMPARE_TIME: ${{ steps.engine.outputs.time }}
+    - name: Keep the differences
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: engine-differences
+        path: ${{ runner.temp }}/engine-compare/actual-differences.jsonl
+        if-no-files-found: ignore
+
   integration:
-    # The required check the branch rules name: green when every shard, the Xahau job and the
-    # release dry run are. It skips exactly when they do, and a skipped required check counts as
-    # satisfied.
-    needs: [integration-shard, integration-xahau, release-dry-run]
+    # The required check the branch rules name: green when every shard, the Xahau job, the engine
+    # comparison and the release dry run are. It skips exactly when the shards do, and a skipped
+    # required check counts as satisfied.
+    needs: [integration-shard, integration-xahau, release-dry-run, engine-compare]
     if: >-
       always() &&
-      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     steps:
-    - name: All shards, the Xahau job and the release dry run passed
+    - name: All shards, the Xahau job, the engine comparison and the release dry run passed
       run: |
         echo "integration-shard: ${{ needs.integration-shard.result }}"
         echo "integration-xahau: ${{ needs.integration-xahau.result }}"
         test "${{ needs.integration-shard.result }}" = "success"
         test "${{ needs.integration-xahau.result }}" = "success"
+        # Skipped on a push, where the pull request or the merge queue has compared already.
+        echo "engine-compare: ${{ needs.engine-compare.result }}"
+        test "${{ needs.engine-compare.result }}" = "success" || test "${{ needs.engine-compare.result }}" = "skipped"
         echo "release-dry-run: ${{ needs.release-dry-run.result }}"
         test "${{ needs.release-dry-run.result }}" = "success"

@@ -1,0 +1,858 @@
+// Runs one build of the engine of Xrpl.Amounts over generated ledgers and writes what came out, so that two builds
+// can be compared. .ci-config/compare-engines.sh makes both builds, outside the repository, and does the rest.
+//   EngineCompare run <seed> <cases> <results.tsv> [--threads n]
+//   EngineCompare counts <results.tsv>
+//   EngineCompare compare <reference.tsv> <new.tsv> <expected.jsonl> [--write <actual.jsonl>]
+//   EngineCompare alloc <results.tsv>
+//   EngineCompare alloc-limits <reference.tsv> <new.tsv>
+//   EngineCompare bench <times.tsv>
+//   EngineCompare time-limits <reference,...> <new,...> <reference again,...>
+// The program uses public API only: it is built against the published package too.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Xrpl.Amounts;
+using Xrpl.BinaryCodec.Numbers;
+using Xrpl.Models.Transactions;
+using Xrpl.Sugar;
+
+using static Xrpl.Models.Common.Common;
+
+namespace EngineCompare;
+
+internal static class Program
+{
+    private const char Separator = '\u001f';
+
+    private static int Main(string[] args)
+    {
+        CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        switch (args.Length == 0 ? "" : args[0])
+        {
+            case "run":
+                int threads = args.Length > 5 && args[4] == "--threads" ? int.Parse(args[5], CultureInfo.InvariantCulture) : 1;
+                Run(int.Parse(args[1], CultureInfo.InvariantCulture), int.Parse(args[2], CultureInfo.InvariantCulture), args[3], threads);
+                return 0;
+            case "counts":
+                return Counts(args[1]);
+            case "compare":
+                return Compare(args[1], args[2], args[3], args.Length > 5 && args[4] == "--write" ? args[5] : null);
+            case "alloc":
+                Alloc(args[1]);
+                return 0;
+            case "alloc-limits":
+                return AllocLimits(args[1], args[2]);
+            case "bench":
+                Bench(args[1]);
+                return 0;
+            case "time-limits":
+                return TimeLimits(args[1].Split(','), args[2].Split(','), args[3].Split(','));
+            default:
+                Console.Error.WriteLine("EngineCompare run|counts|compare|alloc|alloc-limits|bench|time-limits, see Program.cs");
+                return 2;
+        }
+    }
+
+    // ---- run ----
+
+    private static void Run(int seed, int cases, string output, int threads)
+    {
+        Type engine = typeof(PaymentFlow);
+        Console.WriteLine($"{engine.Assembly.Location}: {engine.Assembly.GetName().Version}, {new FileInfo(engine.Assembly.Location).Length} bytes");
+
+        Random master = new Random(seed);
+        int[] caseSeeds = Seeds(master, cases);
+        int[] mathSeeds = Seeds(master, cases * 5);
+        int[] pathSeeds = Seeds(master, cases / 40);
+        Stopwatch watch = Stopwatch.StartNew();
+        using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
+        Lines(writer, cases, threads, i => Case(i, cases, caseSeeds[i]));
+        Lines(writer, mathSeeds.Length, threads, i => Arithmetic(i, mathSeeds[i]));
+
+        // Path finding runs on the ledgers of the payment class, which starts after 45 % of the cases.
+        int firstPay = Enumerable.Range(0, cases).FirstOrDefault(i => Worlds.ClassOf(i, cases) == "pay");
+        Lines(writer, pathSeeds.Length, threads, i => Path(i, firstPay + i * 10, cases, caseSeeds[firstPay + i * 10], pathSeeds[i]));
+        Console.WriteLine($"{cases} cases, {mathSeeds.Length} calls of the arithmetic, {pathSeeds.Length} path searches in {watch.Elapsed.TotalSeconds:F0} s");
+    }
+
+    private static int[] Seeds(Random master, int count)
+    {
+        int[] seeds = new int[count];
+        for (int i = 0; i < count; i++)
+            seeds[i] = master.Next();
+        return seeds;
+    }
+
+    private static void Lines(StreamWriter writer, int count, int threads, Func<int, string> line)
+    {
+        const int Block = 256;
+        string[] block = new string[Block];
+        for (int start = 0; start < count; start += Block)
+        {
+            int size = Math.Min(Block, count - start);
+            Parallel.For(0, size, new ParallelOptions { MaxDegreeOfParallelism = threads }, i => block[i] = line(start + i));
+            for (int i = 0; i < size; i++)
+                writer.WriteLine(block[i]);
+        }
+    }
+
+    private static string Line(string id, string input, List<string> fields) =>
+        id + "\t" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input))) + "\t" + string.Join(Separator, fields);
+
+    private static LedgerRules Rules(string name) => name switch
+    {
+        "none" => null,
+        "newest" => new LedgerRules { MPTokensV2 = true },
+
+        // XRPL mainnet on 2026-12-26.
+        "mainnet" => new LedgerRules { FixCleanup3_5_0 = false, LargeNumbers = false, LendingProtocolV1_1 = false },
+        _ => new LedgerRules
+        {
+            FixCleanup3_1_3 = false,
+            FixCleanup3_2_0 = false,
+            FixCleanup3_3_0 = false,
+            FixCleanup3_4_0 = false,
+            FixCleanup3_5_0 = false,
+            LargeNumbers = false,
+            FixAMMv1_1 = false,
+            FixAMMv1_2 = false,
+            FixAMMv1_3 = false,
+            MPTokensV2 = false,
+            FixReducedOffersV2 = false,
+            FixFillOrKill = false,
+            LendingProtocolV1_1 = false,
+        },
+    };
+
+    private static object Evaluate(DexSnapshot snapshot, object transaction, LedgerRules rules) => transaction switch
+    {
+        PlainOffer plain => OfferCreateCrossing.Cross(snapshot, plain.Account, plain.TakerPays, plain.TakerGets, plain.Fee, plain.Flags, rules),
+        OfferCreate offer => OfferCreateCrossing.Cross(snapshot, offer, rules),
+        Payment payment => PaymentFlow.Evaluate(snapshot, payment, rules),
+        _ => throw new InvalidOperationException("Not a transaction: " + transaction),
+    };
+
+    private static string Case(int number, int cases, int seed)
+    {
+        World world = Worlds.Make(number, cases, seed);
+        string input = Worlds.Describe(world);
+        LedgerRules rules = Rules(world.Rules);
+        List<string> fields = new List<string>();
+
+        DexSnapshot next = Transaction("1", world.Snapshot, world.First, rules, fields);
+        int before = fields.Count;
+        Transaction("2", next, world.Second, rules, fields);
+        if (!ReferenceEquals(next, world.Snapshot) && Alone(next, world.Second, rules) != Alone(world.Snapshot, world.Second, rules))
+            fields.Insert(before, "2.#differs=true");
+
+        return Line(world.Id, input, fields);
+    }
+
+    private static DexSnapshot Transaction(string name, DexSnapshot snapshot, object transaction, LedgerRules rules, List<string> fields)
+    {
+        object result;
+        try
+        {
+            result = Evaluate(snapshot, transaction, rules);
+        }
+        catch (Exception error)
+        {
+            fields.Add(name + ".throws=" + error.GetType().FullName);
+            return snapshot;
+        }
+
+        IReadOnlyList<OfferChange> offers = result is OfferCrossingResult crossing ? crossing.Offers : ((PaymentFlowResult)result).Offers;
+        int taken = offers.Count(o => !o.FilledTakerPays.IsZero || !o.FilledTakerGets.IsZero);
+        if (taken > 0)
+            fields.Add(name + ".#taken=" + taken.ToString(CultureInfo.InvariantCulture));
+        ResultText.Write(name, result, snapshot, fields);
+        try
+        {
+            return result is OfferCrossingResult offer ? offer.SnapshotAfter : ((PaymentFlowResult)result).SnapshotAfter;
+        }
+        catch (Exception)
+        {
+            // Already in the fields, as what reading the property throws.
+            return snapshot;
+        }
+    }
+
+    /// <summary>A result without the snapshot it leaves.</summary>
+    private static string Alone(DexSnapshot snapshot, object transaction, LedgerRules rules)
+    {
+        try
+        {
+            List<string> fields = new List<string>();
+            ResultText.Write("2", Evaluate(snapshot, transaction, rules), null, fields);
+            return string.Join(Separator, fields);
+        }
+        catch (Exception error)
+        {
+            return error.GetType().FullName;
+        }
+    }
+
+    // ---- arithmetic ----
+
+    private static readonly IssuedCurrency[] Assets =
+    {
+        new IssuedCurrency { Currency = "XRP" },
+        new IssuedCurrency { Currency = "USD", Issuer = Worlds.Address("gw1") },
+        new IssuedCurrency { Currency = "USD", Issuer = Worlds.Address("gw1") },
+        new IssuedCurrency { MptIssuanceId = "00000001A407AF5856CCF3C42619DAA925813FC955C72983" },
+    };
+
+    private static XrplAmount Number(Random random, IssuedCurrency asset, List<string> input)
+    {
+        string text;
+        bool negative = random.Next(12) == 0;
+        if (asset.Currency == "XRP" || asset.Currency == null)
+        {
+            long limit = asset.Currency == "XRP" ? 100_000_000_000_000_000 : long.MaxValue;
+            long magnitude = random.Next(10) == 0 ? random.NextInt64(limit) : random.NextInt64((long)Math.Pow(10, random.Next(1, 13)));
+            text = (negative ? "-" : "") + magnitude.ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            long mantissa = random.Next(4) == 0 ? random.Next(1, 20) : random.NextInt64(1, 10_000_000_000_000_000);
+            if (random.Next(10) == 0)
+                mantissa = 9_999_999_999_999_999 - random.Next(3);
+            int exponent = random.Next(20) == 0 ? random.Next(-96, 81) : random.Next(-20, 4);
+            if (random.Next(40) == 0)
+                mantissa = 0;
+            text = (negative ? "-" : "") + mantissa.ToString(CultureInfo.InvariantCulture) + "e" + exponent.ToString(CultureInfo.InvariantCulture);
+        }
+
+        input.Add(ResultText.Asset(asset) + " " + text);
+        return XrplAmount.Parse(asset, text);
+    }
+
+    private static string Arithmetic(int number, int seed)
+    {
+        Random random = new Random(seed);
+        List<string> input = new List<string>();
+        List<string> fields = new List<string>();
+        string ruleSet = Worlds.RuleSets[number % Worlds.RuleSets.Length];
+        LedgerRules rules = Rules(ruleSet);
+
+        // MulRatio and the step functions built on it have no rule to vary, and weigh most in the engine.
+        int kind = random.Next(24);
+        input.Add(ruleSet + " " + kind.ToString(CultureInfo.InvariantCulture));
+        try
+        {
+            Call(random, kind, rules, input, fields);
+        }
+        catch (Exception error)
+        {
+            fields.Add("r.throws=" + error.GetType().FullName);
+        }
+
+        return Line("math-" + number.ToString("D6", CultureInfo.InvariantCulture), string.Join("\n", input), fields);
+    }
+
+    private static void Call(Random random, int kind, LedgerRules rules, List<string> input, List<string> fields)
+    {
+        IssuedCurrency asset = Assets[random.Next(Assets.Length)];
+        IssuedCurrency other = Assets[random.Next(Assets.Length)];
+        IssuedCurrency into = Assets[random.Next(Assets.Length)];
+        void Write(string name, object value) => ResultText.Write(name, value, null, fields);
+        void Pair(string name, (XrplAmount In, XrplAmount Out) pair)
+        {
+            Write(name + ".In", pair.In);
+            Write(name + ".Out", pair.Out);
+        }
+
+        XrplAmount A() => Number(random, asset, input);
+        XrplAmount B() => Number(random, other, input);
+        XrplQuality Price() => XrplQuality.FromAmounts(Positive(A()), Positive(B()), rules);
+        bool Flag()
+        {
+            bool flag = random.Next(2) == 0;
+            input.Add(flag ? "up" : "down");
+            return flag;
+        }
+
+        uint Ratio()
+        {
+            uint ratio = random.Next(3) == 0 ? OfferCrossing.QualityOne : (uint)random.Next(1, 2_100_000_000);
+            input.Add(ratio.ToString(CultureInfo.InvariantCulture));
+            return ratio;
+        }
+
+        switch (kind)
+        {
+            case 0:
+                Write("r", XrplAmountMath.Add(A(), Number(random, asset, input), rules));
+                break;
+            case 1:
+                Write("r", XrplAmountMath.Subtract(A(), Number(random, asset, input), rules));
+                break;
+            case 2:
+            {
+                XrplAmount amount = A();
+                long mantissa = random.NextInt64(1, 1_000_000_000_000);
+                NumberRounding rounding = (NumberRounding)random.Next(4);
+                input.Add(mantissa.ToString(CultureInfo.InvariantCulture) + " " + rounding);
+                Write("r", XrplAmountMath.Multiply(amount, new XrplNumber(mantissa, -random.Next(6, 13)), rounding, rules));
+                break;
+            }
+
+            case 3:
+                Write("r", XrplAmountMath.Multiply(A(), B(), into, rules));
+                break;
+            case 4:
+                Write("r", XrplAmountMath.Divide(A(), B(), into, rules));
+                break;
+            case 5:
+                Write("r", XrplAmountMath.MulRound(A(), B(), into, Flag(), rules));
+                break;
+            case 6:
+                Write("r", XrplAmountMath.MulRoundStrict(A(), B(), into, Flag(), rules));
+                break;
+            case 7:
+                Write("r", XrplAmountMath.DivRound(A(), B(), into, Flag(), rules));
+                break;
+            case 8:
+                Write("r", XrplAmountMath.DivRoundStrict(A(), B(), into, Flag(), rules));
+                break;
+            case 9:
+                Write("r", Price());
+                break;
+            case 10:
+            {
+                XrplAmount @in = Positive(A()), @out = Positive(B());
+                Pair("r", XrplQuality.FromAmounts(@in, @out, rules).CeilIn(@in, @out, Positive(Number(random, asset, input)), rules));
+                break;
+            }
+
+            case 11:
+            {
+                XrplAmount @in = Positive(A()), @out = Positive(B());
+                Pair("r", Price().CeilInStrict(@in, @out, Positive(Number(random, asset, input)), Flag(), rules));
+                break;
+            }
+
+            case 12:
+            {
+                XrplAmount @in = Positive(A()), @out = Positive(B());
+                Pair("r", XrplQuality.FromAmounts(@in, @out, rules).CeilOut(@in, @out, Positive(Number(random, other, input)), rules));
+                break;
+            }
+
+            case 13:
+            {
+                XrplAmount @in = Positive(A()), @out = Positive(B());
+                Pair("r", Price().CeilOutStrict(@in, @out, Positive(Number(random, other, input)), Flag(), rules));
+                break;
+            }
+
+            case 14:
+            {
+                XrplQuality price = Price();
+                int digits = random.Next(3, 17);
+                input.Add(digits.ToString(CultureInfo.InvariantCulture));
+                Write("r", price.Round(digits));
+                Write("rate", price.Rate);
+                break;
+            }
+
+            case 15:
+                Write("r", XrplQuality.WithinRelativeDistance(Price(), Price(), new XrplNumber(1, -random.Next(0, 9)), rules));
+                break;
+            case 16:
+            case 17:
+            case 18:
+            case 19:
+                Write("r", OfferCrossing.MulRatio(A(), Ratio(), Ratio(), Flag(), rules));
+                break;
+            case 20:
+            {
+                XrplAmount @in = Positive(A()), @out = Positive(B());
+                XrplQuality price = XrplQuality.FromAmounts(@in, @out, rules);
+                XrplAmount funds = Positive(Number(random, other, input));
+                OfferStep funded = OfferCrossing.Fund(price, @in, @out, funds, Ratio(), Ratio(), rules);
+                Write("funded", funded);
+                Write("in", OfferCrossing.LimitStepIn(funded, Positive(Number(random, asset, input)), rules));
+                Write("out", OfferCrossing.LimitStepOut(funded, Positive(Number(random, other, input)), rules));
+                Write("cross", OfferCrossing.Cross(funded, Positive(Number(random, other, input)), Positive(Number(random, asset, input)), rules));
+                break;
+            }
+
+            case 21:
+                Write("r", OfferCrossing.PassesQualityLimit(Positive(A()), Positive(B()), Price(), Flag(), rules));
+                break;
+            default:
+            {
+                decimal value = random.Next(3) == 0
+                    ? random.NextInt64(1, 1_000_000_000_000) / 1_000_000_000_000_000m
+                    : random.NextInt64(1, long.MaxValue) / (decimal)Math.Pow(10, random.Next(0, 24));
+                if (random.Next(5) == 0)
+                    value = -value;
+                bool xrp = random.Next(2) == 0;
+                input.Add(value.ToString(CultureInfo.InvariantCulture) + " " + xrp);
+                Write("down", LedgerAmountGrid.RoundDown(value, xrp));
+                Write("up", LedgerAmountGrid.RoundUp(value, xrp));
+                Write("step", LedgerAmountGrid.Step(value, xrp));
+                Write("below", LedgerAmountGrid.IsBelowSmallest(value, xrp));
+                break;
+            }
+        }
+    }
+
+    private static XrplAmount Positive(XrplAmount amount) => amount.IsNegative ? -amount : amount;
+
+    // ---- paths ----
+
+    private static string Path(int number, int caseNumber, int cases, int caseSeed, int seed)
+    {
+        World world = Worlds.Make(caseNumber, cases, caseSeed);
+        Random random = new Random(seed);
+        Payment payment = (Payment)world.First;
+        XrplAmount amount = payment.Amount.ToXrplAmount();
+        bool everything = random.Next(5) == 0;
+        List<IssuedCurrency> sources = new List<IssuedCurrency>();
+        if (payment.SendMax != null && random.Next(2) == 0)
+            sources.Add(new IssuedCurrency { Currency = payment.SendMax.CurrencyCode });
+        PathFindRequest request = new PathFindRequest
+        {
+            SourceAccount = payment.Account,
+            DestinationAccount = payment.Destination,
+            DestinationAmount = everything ? XrplAmount.Parse(amount.Asset, "-1") : amount,
+            SendMax = everything ? payment.SendMax?.ToXrplAmount() : null,
+            SourceCurrencies = sources,
+            DomainId = payment.DomainID,
+        };
+        string input = Worlds.Describe(world) + "\n" + everything + " " + sources.Count;
+        List<string> fields = new List<string>();
+        try
+        {
+            PathFindResult result = PathFinding.FindAsync(PathfindingSource.FromSnapshot(world.Snapshot), request, Rules(world.Rules))
+                .GetAwaiter().GetResult();
+            ResultText.Write("r", result, null, fields);
+        }
+        catch (Exception error)
+        {
+            fields.Add("r.throws=" + error.GetType().FullName);
+        }
+
+        return Line("path-" + number.ToString("D4", CultureInfo.InvariantCulture), input, fields);
+    }
+
+    // ---- counts ----
+
+    private static IEnumerable<(string Id, string Hash, string Fields)> Read(string path)
+    {
+        foreach (string line in File.ReadLines(path))
+        {
+            string[] parts = line.Split('\t');
+            yield return (parts[0], parts[1], parts[2]);
+        }
+    }
+
+    private static Dictionary<string, string> Fields(string text)
+    {
+        Dictionary<string, string> fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string field in text.Split(Separator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            int equals = field.IndexOf('=', StringComparison.Ordinal);
+            fields.Add(field[..equals], field[(equals + 1)..]);
+        }
+
+        return fields;
+    }
+
+    private static readonly (string Code, int Floor)[] CodeFloors =
+    {
+        ("tesSUCCESS", 8000), ("tecKILLED", 50), ("tecUNFUNDED_OFFER", 50), ("tecINSUF_RESERVE_OFFER", 50), ("tecPATH_PARTIAL", 50),
+        ("tecPATH_DRY", 50), ("tecFROZEN", 50), ("tecNO_AUTH", 50), ("tecEXPIRED", 50), ("tecUNFUNDED_PAYMENT", 50),
+        ("tecNO_PERMISSION", 50), ("tecNO_DST_INSUF_XRP", 50),
+    };
+
+    private static int Counts(string results)
+    {
+        SortedDictionary<string, int> classes = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        SortedDictionary<string, int> first = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        SortedDictionary<string, int> second = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        SortedDictionary<string, int> reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        SortedDictionary<string, int> other = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        static void Add(SortedDictionary<string, int> counts, string key) => counts[key] = counts.GetValueOrDefault(key) + 1;
+        int several = 0, differs = 0;
+        foreach ((string id, _, string text) in Read(results))
+        {
+            string kind = id[..id.IndexOf('-', StringComparison.Ordinal)];
+            Add(classes, kind);
+            Dictionary<string, string> fields = Fields(text);
+            if (kind is "math" or "path")
+            {
+                if (fields.ContainsKey("r.throws"))
+                    Add(other, kind + " that throw");
+                continue;
+            }
+
+            Add(first, fields.GetValueOrDefault("1.EngineResult") ?? "throws " + fields.GetValueOrDefault("1.throws"));
+            Add(second, fields.GetValueOrDefault("2.EngineResult") ?? "throws " + fields.GetValueOrDefault("2.throws"));
+            foreach (string reason in fields.Where(f => f.Key.StartsWith("1.Offers[", StringComparison.Ordinal) || f.Key.StartsWith("2.Offers[", StringComparison.Ordinal))
+                         .Where(f => f.Key.EndsWith("].Reason", StringComparison.Ordinal)).Select(f => f.Value).Distinct())
+            {
+                Add(reasons, reason);
+            }
+
+            if (fields.TryGetValue("1.#taken", out string taken) && int.Parse(taken, CultureInfo.InvariantCulture) >= 2)
+                several++;
+            if (fields.ContainsKey("2.#differs"))
+                differs++;
+        }
+
+        static void Print(string title, SortedDictionary<string, int> counts)
+        {
+            Console.WriteLine(title);
+            foreach (KeyValuePair<string, int> pair in counts)
+                Console.WriteLine($"  {pair.Key,-40} {pair.Value,8}");
+        }
+
+        Print("Cases by class", classes);
+        Print("Cases by the code of the first transaction", first);
+        Print("Cases by the code of the second transaction", second);
+        Print("Cases by removal reason", reasons);
+        Print("Other", other);
+        Console.WriteLine($"Two or more offers taken by the first transaction: {several}");
+        Console.WriteLine($"Second transaction differs from itself on the first snapshot: {differs}");
+
+        List<string> missed = new List<string>();
+        foreach ((string code, int floor) in CodeFloors)
+        {
+            if (first.GetValueOrDefault(code) < floor)
+                missed.Add($"{code}: {first.GetValueOrDefault(code)} of {floor}");
+        }
+
+        foreach (string reason in Enum.GetNames<OfferRemovalReason>())
+        {
+            if (reasons.GetValueOrDefault(reason) < 50)
+                missed.Add($"{reason}: {reasons.GetValueOrDefault(reason)} of 50");
+        }
+
+        if (several < 4000)
+            missed.Add($"two or more offers in one crossing: {several} of 4000");
+        if (differs < 2000)
+            missed.Add($"a second transaction that differs: {differs} of 2000");
+
+        foreach (string miss in missed)
+            Console.WriteLine("BELOW THE FLOOR " + miss);
+        return missed.Count == 0 ? 0 : 1;
+    }
+
+    // ---- compare ----
+
+    private sealed record Expected(string Reason, SortedDictionary<string, string[]> Fields);
+
+    private static SortedDictionary<string, string[]> Differences(string before, string after)
+    {
+        Dictionary<string, string> old = Fields(before), now = Fields(after);
+        SortedDictionary<string, string[]> differences = new SortedDictionary<string, string[]>(StringComparer.Ordinal);
+        foreach (string path in old.Keys.Union(now.Keys))
+        {
+            string left = old.GetValueOrDefault(path), right = now.GetValueOrDefault(path);
+            if (left != right)
+                differences.Add(path, new[] { left, right });
+        }
+
+        return differences;
+    }
+
+    private static string Show(string[] values) => (values[0] ?? "absent") + " -> " + (values[1] ?? "absent");
+
+    private static int Compare(string reference, string current, string list, string actual)
+    {
+        Dictionary<string, Expected> expected = new Dictionary<string, Expected>(StringComparer.Ordinal);
+        List<string> errors = new List<string>();
+        foreach (string line in File.ReadLines(list).Where(l => l.Length != 0))
+        {
+            using JsonDocument entry = JsonDocument.Parse(line);
+            string id = entry.RootElement.GetProperty("id").GetString();
+            string reason = entry.RootElement.GetProperty("reason").GetString();
+            SortedDictionary<string, string[]> fields = new SortedDictionary<string, string[]>(StringComparer.Ordinal);
+            foreach (JsonProperty field in entry.RootElement.GetProperty("fields").EnumerateObject())
+                fields.Add(field.Name, field.Value.EnumerateArray().Select(v => v.GetString()).ToArray());
+            if (string.IsNullOrWhiteSpace(reason) || reason == "TODO")
+                errors.Add($"{id}: the entry in the list has no reason");
+            if (!expected.TryAdd(id, new Expected(reason, fields)))
+                errors.Add($"{id}: in the list twice");
+        }
+
+        using StreamWriter writer = actual == null ? null : new StreamWriter(actual) { NewLine = "\n" };
+        int cases = 0, differing = 0;
+        HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+        using IEnumerator<(string Id, string Hash, string Fields)> left = Read(reference).GetEnumerator();
+        using IEnumerator<(string Id, string Hash, string Fields)> right = Read(current).GetEnumerator();
+        while (true)
+        {
+            bool more = left.MoveNext();
+            if (more != right.MoveNext())
+            {
+                errors.Add("the two files have different numbers of cases");
+                break;
+            }
+
+            if (!more)
+                break;
+
+            cases++;
+            string id = left.Current.Id;
+            if (id != right.Current.Id || left.Current.Hash != right.Current.Hash)
+            {
+                errors.Add($"{id}: the two builds were given different inputs");
+                continue;
+            }
+
+            seen.Add(id);
+            bool listed = expected.TryGetValue(id, out Expected entry);
+            if (left.Current.Fields == right.Current.Fields)
+            {
+                if (listed)
+                    errors.Add($"{id}: in the list, but no longer differs");
+                continue;
+            }
+
+            differing++;
+            SortedDictionary<string, string[]> found = Differences(left.Current.Fields, right.Current.Fields);
+            writer?.WriteLine(JsonSerializer.Serialize(new { id, reason = entry?.Reason ?? "TODO", fields = found }));
+            if (!listed)
+            {
+                errors.Add($"{id}: differs and is not in the list, {found.Count} fields\n" +
+                    string.Join("\n", found.Take(5).Select(f => $"      {f.Key}: {Show(f.Value)}")));
+                continue;
+            }
+
+            List<string> wrong = new List<string>();
+            foreach (string path in found.Keys.Union(entry.Fields.Keys))
+            {
+                if (!entry.Fields.TryGetValue(path, out string[] listedValues))
+                    wrong.Add($"      {path}: not in the entry, {Show(found[path])}");
+                else if (!found.TryGetValue(path, out string[] values))
+                    wrong.Add($"      {path}: in the entry, but does not differ");
+                else if (!values.SequenceEqual(listedValues))
+                    wrong.Add($"      {path}: {Show(values)}, the entry has {Show(listedValues)}");
+            }
+
+            if (wrong.Count != 0)
+                errors.Add($"{id}: in the list, but differs otherwise, {wrong.Count} fields\n" + string.Join("\n", wrong.Take(5)));
+        }
+
+        errors.AddRange(expected.Keys.Where(id => !seen.Contains(id)).Select(id => $"{id}: in the list, but there is no such case"));
+        Console.WriteLine($"{cases} cases, {differing} differ, {expected.Count} in the list of expected differences, {errors.Count} errors");
+        foreach (string error in errors.Take(25))
+            Console.WriteLine("ERROR " + error);
+        if (errors.Count > 25)
+        {
+            Console.WriteLine($"... and {errors.Count - 25} more, of these classes: " + string.Join(", ",
+                errors.GroupBy(e => e.Split(new[] { '-', ':' })[0]).Select(g => $"{g.Key} {g.Count()}")));
+        }
+
+        return errors.Count == 0 ? 0 : 1;
+    }
+
+    // ---- memory and time ----
+
+    private sealed record Cell(string Name, DexSnapshot Snapshot, object Transaction);
+
+    private static IEnumerable<Cell> Matrix()
+    {
+        foreach (int size in new[] { 10, 100, 1000 })
+        {
+            foreach (bool onePrice in new[] { true, false })
+            {
+                (DexSnapshot snapshot, OfferCreate whole, Payment pay, _, _) = Worlds.Sized(size, onePrice);
+                string name = size.ToString(CultureInfo.InvariantCulture) + (onePrice ? "/one-price" : "/own-price");
+                yield return new Cell("offer/" + name, snapshot, whole);
+                yield return new Cell("payment/" + name, snapshot, pay);
+            }
+        }
+    }
+
+    private static DexSnapshot Fresh(DexSnapshot s) => new DexSnapshot
+    {
+        ParentCloseTime = s.ParentCloseTime,
+        LedgerSequence = s.LedgerSequence,
+        ReserveBase = s.ReserveBase,
+        ReserveIncrement = s.ReserveIncrement,
+        Accounts = s.Accounts,
+        TrustLines = s.TrustLines,
+        Offers = s.Offers,
+    };
+
+    private static DexSnapshot After(object result) =>
+        result is OfferCrossingResult offer ? offer.SnapshotAfter : ((PaymentFlowResult)result).SnapshotAfter;
+
+    /// <summary>The three things measured of a cell, each as what to prepare and what to measure.</summary>
+    private static IEnumerable<(string Name, Func<object> Prepare, Action<object> Measured)> Calls(Cell cell)
+    {
+        yield return (cell.Name + "/warm", () => cell.Snapshot, s => Evaluate((DexSnapshot)s, cell.Transaction, null));
+        yield return (cell.Name + "/fresh", () => Fresh(cell.Snapshot), s => Evaluate((DexSnapshot)s, cell.Transaction, null));
+        yield return (cell.Name + "/after", () => Evaluate(cell.Snapshot, cell.Transaction, null), r => After(r));
+    }
+
+    private static void Alloc(string output)
+    {
+        using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
+        foreach (Cell cell in Matrix())
+        {
+            object check = Evaluate(cell.Snapshot, cell.Transaction, null);
+            string code = check is OfferCrossingResult o ? o.EngineResult : ((PaymentFlowResult)check).EngineResult;
+            if (code != "tesSUCCESS")
+                throw new InvalidOperationException($"{cell.Name} measures nothing: {code}");
+
+            foreach ((string name, Func<object> prepare, Action<object> measured) in Calls(cell))
+            {
+                for (int i = 0; i < 200; i++)
+                    measured(prepare());
+
+                long[] samples = new long[101];
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    object prepared = prepare();
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    measured(prepared);
+                    samples[i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                }
+
+                Array.Sort(samples);
+                writer.WriteLine($"allocated\t{name}\t{samples[samples.Length / 2].ToString(CultureInfo.InvariantCulture)}");
+            }
+        }
+
+        foreach (int size in new[] { 10, 100, 1000 })
+        {
+            foreach (bool onePrice in new[] { true, false })
+            {
+                (DexSnapshot snapshot, _, _, OfferCreate little, Payment littlePay) = Worlds.Sized(size, onePrice);
+                foreach ((string kind, object transaction) in new (string, object)[] { ("offer", little), ("payment", littlePay) })
+                {
+                    Retain(snapshot, transaction);
+                    long[] samples = { Retain(snapshot, transaction), Retain(snapshot, transaction), Retain(snapshot, transaction) };
+                    Array.Sort(samples);
+                    writer.WriteLine($"retained\t{kind}/{size}{(onePrice ? "/one-price" : "/own-price")}\t{samples[1].ToString(CultureInfo.InvariantCulture)}");
+                }
+            }
+        }
+    }
+
+    /// <summary>The managed heap that 100 snapshots, each left by a transaction on the one before, hold.</summary>
+    private static long Retain(DexSnapshot snapshot, object transaction)
+    {
+        // A copy of its own, indexed before the measurement starts.
+        DexSnapshot start = Fresh(snapshot);
+        Evaluate(start, transaction, null);
+        DexSnapshot[] kept = new DexSnapshot[100];
+        long before = Heap();
+        DexSnapshot last = start;
+        for (int i = 0; i < kept.Length; i++)
+        {
+            last = After(Evaluate(last, transaction, null));
+            kept[i] = last;
+        }
+
+        long held = Heap() - before;
+        if (ReferenceEquals(kept[0], start))
+            throw new InvalidOperationException("The transaction measures nothing: it is not applied.");
+        GC.KeepAlive(kept);
+        GC.KeepAlive(start);
+        return held;
+    }
+
+    private static long Heap()
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        return GC.GetTotalMemory(forceFullCollection: true);
+    }
+
+    private static Dictionary<string, double> Table(string path) => File.ReadLines(path)
+        .Select(line => line.Split('\t'))
+        .ToDictionary(parts => parts[0] + " " + parts[1], parts => double.Parse(parts[2], CultureInfo.InvariantCulture), StringComparer.Ordinal);
+
+    private static int AllocLimits(string reference, string current)
+    {
+        Dictionary<string, double> old = Table(reference), now = Table(current);
+        int over = 0;
+        Console.WriteLine($"{"bytes",-45} {"reference",12} {"new",12} {"more",10}");
+        foreach ((string name, double value) in old)
+        {
+            double limit = name.StartsWith("retained", StringComparison.Ordinal) ? 25_600 : 1_024;
+            double more = now[name] - value;
+            Console.WriteLine($"{name,-45} {value,12:F0} {now[name],12:F0} {more,10:F0}{(more > limit ? "  OVER THE LIMIT" : "")}");
+            if (more > limit)
+                over++;
+        }
+
+        return over == 0 ? 0 : 1;
+    }
+
+    private static void Bench(string output)
+    {
+        using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
+        foreach (Cell cell in Matrix())
+        {
+            foreach ((string name, Func<object> prepare, Action<object> measured) in Calls(cell))
+            {
+                for (int i = 0; i < 5; i++)
+                    measured(prepare());
+
+                List<double> samples = new List<double>();
+                GC.Collect();
+                Stopwatch total = Stopwatch.StartNew();
+                while (samples.Count < 7 || (total.ElapsedMilliseconds < 150 && samples.Count < 2000))
+                {
+                    object prepared = prepare();
+                    long start = Stopwatch.GetTimestamp();
+                    measured(prepared);
+                    samples.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000);
+                }
+
+                samples.Sort();
+                writer.WriteLine($"time\t{name}\t{samples[samples.Count / 2].ToString("F3", CultureInfo.InvariantCulture)}");
+            }
+        }
+    }
+
+    private static int TimeLimits(string[] first, string[] current, string[] again)
+    {
+        static Dictionary<string, double> Medians(string[] files)
+        {
+            List<Dictionary<string, double>> tables = files.Select(Table).ToList();
+            return tables[0].Keys.ToDictionary(name => name, name =>
+            {
+                double[] values = tables.Select(t => t[name]).OrderBy(v => v).ToArray();
+                return (values[(values.Length - 1) / 2] + values[values.Length / 2]) / 2;
+            });
+        }
+
+        Dictionary<string, double> a = Medians(first), b = Medians(current), c = Medians(again);
+        int over = 0;
+        Console.WriteLine($"{"microseconds",-45} {"reference",10} {"again",10} {"new",10} {"limit",10}");
+        foreach ((string name, double value) in a)
+        {
+            double reference = (value + c[name]) / 2;
+            double limit = Math.Max(reference * 0.05, 2 * Math.Abs(value - c[name]));
+            bool slower = b[name] - reference > limit;
+            Console.WriteLine($"{name,-45} {value,10:F1} {c[name],10:F1} {b[name],10:F1} {limit,10:F1}{(slower ? "  SLOWER" : "")}");
+            if (slower)
+                over++;
+        }
+
+        return over == 0 ? 0 : 1;
+    }
+}

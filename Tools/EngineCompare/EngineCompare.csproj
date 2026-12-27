@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The same program is built against two builds of Xrpl.Amounts, each in its own copy of this folder:
+       -p:PublishedXrpl=<version> takes the package from nuget.org, -p:EngineRoot=<checkout> takes the sources.
+       .ci-config/compare-engines.sh makes both and compares them. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <EngineRoot Condition="'$(EngineRoot)' == ''">$(MSBuildThisFileDirectory)../..</EngineRoot>
+    <!-- Allocation is measured, and it must not depend on which methods the runtime happened to recompile. -->
+    <TieredCompilation>false</TieredCompilation>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PublishedXrpl)' != ''">
+    <PackageReference Include="Xrpl" Version="[$(PublishedXrpl)]" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PublishedXrpl)' == ''">
+    <ProjectReference Include="$(EngineRoot)/Xrpl/Xrpl.csproj" />
+  </ItemGroup>
+
+</Project>
