@@ -226,6 +226,28 @@ public sealed class XahauAmount : IEquatable<XahauAmount>
     /// <summary>Whether two amounts differ.</summary>
     public static bool operator !=(XahauAmount? left, XahauAmount? right) => !Equals(left, right);
 
+    /// <summary>Whether the left amount is below the right one. Only amounts of one asset have an order.</summary>
+    /// <exception cref="ArgumentNullException">One of the two is null: there is no amount to compare with.</exception>
+    /// <exception cref="ArgumentException">The two are amounts of different assets.</exception>
+    public static bool operator <(XahauAmount left, XahauAmount right) => Compare(left, right) < 0;
+
+    /// <summary>Whether the left amount is above the right one. Only amounts of one asset have an order.</summary>
+    /// <exception cref="ArgumentNullException">One of the two is null: there is no amount to compare with.</exception>
+    /// <exception cref="ArgumentException">The two are amounts of different assets.</exception>
+    public static bool operator >(XahauAmount left, XahauAmount right) => Compare(left, right) > 0;
+
+    /// <summary>Whether the left amount is not above the right one. Only amounts of one asset have an order.</summary>
+    /// <exception cref="ArgumentNullException">One of the two is null: there is no amount to compare with.</exception>
+    /// <exception cref="ArgumentException">The two are amounts of different assets.</exception>
+    public static bool operator <=(XahauAmount left, XahauAmount right) => Compare(left, right) <= 0;
+
+    /// <summary>Whether the left amount is not below the right one. Only amounts of one asset have an order.</summary>
+    /// <exception cref="ArgumentNullException">One of the two is null: there is no amount to compare with.</exception>
+    /// <exception cref="ArgumentException">The two are amounts of different assets.</exception>
+    public static bool operator >=(XahauAmount left, XahauAmount right) => Compare(left, right) >= 0;
+
+    private static int Compare(XahauAmount left, XahauAmount right) => throw new NotImplementedException();
+
     /// <summary>The number and what it counts, with the texts as they are.</summary>
     public override string ToString() => IsNative ? $"{Value} drops of XAH" : $"{Value} {Currency}/{Issuer}";
 }
