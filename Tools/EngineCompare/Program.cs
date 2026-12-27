@@ -242,6 +242,11 @@ internal static class Program
         if (derived && !ReferenceEquals(next, world.Snapshot))
             Without("2.without", next, world.Second, rules, random, fields);
 
+        // Counted for the classes that are about limits of lines only; elsewhere it would repeat what the
+        // delivered amount says in a listed difference.
+        if (!world.Id.StartsWith("lines-", StringComparison.Ordinal) && !world.Id.StartsWith("chains-", StringComparison.Ordinal))
+            fields.RemoveAll(f => f.Contains(".#short=", StringComparison.Ordinal));
+
         return Line(world.Id, input, fields, world.Tags());
     }
 
