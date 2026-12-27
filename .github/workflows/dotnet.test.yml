@@ -335,7 +335,7 @@ jobs:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     # Twelve minutes without time; ten rounds of it need more.
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
     # With the history: the files the change touches decide whether time is measured.
@@ -368,12 +368,6 @@ jobs:
           fi
         fi
         echo "time=$time" >> "$GITHUB_OUTPUT"
-    - name: Attribute the differences (throwaway)
-      run: bash .ci-config/attribute.sh
-    - uses: actions/upload-artifact@v4
-      with:
-        name: attribution
-        path: ${{ runner.temp }}/attr/out/attribution.tsv
     - name: Compare the engines
       run: bash .ci-config/compare-engines.sh
       env:
