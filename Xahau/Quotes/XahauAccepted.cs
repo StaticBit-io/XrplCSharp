@@ -21,13 +21,13 @@ public sealed record XahauAccepted
 
     internal string Account { get; }
 
-    /// <summary>Its hook can refuse the transaction, which costs the fee.</summary>
+    /// <summary>The hook of this account can refuse the transaction, which costs the fee.</summary>
     /// <param name="account">The account of the hook: a classic address, or an X-address, whose tag does not count.</param>
     /// <exception cref="System.ArgumentNullException">It is null.</exception>
     /// <exception cref="System.ArgumentException">It is not the address of an account.</exception>
     public static XahauAccepted RefusalBy(string account) => For(XahauReservationKind.HookCanRefuse, account);
 
-    /// <summary>Its hook can change its reserve, so that amounts and result can differ.</summary>
+    /// <summary>The hook of this account can change its reserve, so that amounts and result can differ.</summary>
     /// <param name="account">The account of the hook: a classic address, or an X-address, whose tag does not count.</param>
     /// <exception cref="System.ArgumentNullException">It is null.</exception>
     /// <exception cref="System.ArgumentException">It is not the address of an account.</exception>

@@ -15,7 +15,7 @@ public static partial class XahauQuoting
     /// <param name="client">The client.</param>
     /// <param name="offer">The transaction, with <c>Fee</c> and <c>Sequence</c> or <c>TicketSequence</c>.</param>
     /// <param name="options">The ledger and the limits; null for the defaults.</param>
-    /// <param name="cancellationToken">Gives up.</param>
+    /// <param name="cancellationToken">Ends the call early.</param>
     /// <exception cref="ArgumentNullException">The client or a transaction is null.</exception>
     /// <exception cref="ArgumentException">
     /// A <c>Fee</c> is missing, or both <c>Sequence</c> and <c>TicketSequence</c>, or
@@ -30,7 +30,7 @@ public static partial class XahauQuoting
     /// </exception>
     /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
-    /// <exception cref="OperationCanceledException">The caller gave up.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static Task<XahauOfferQuote> QuoteAsync(this IXahauClient client, OfferCreate offer,
         XahauMarketOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -42,7 +42,7 @@ public static partial class XahauQuoting
     /// <param name="client">The client.</param>
     /// <param name="payment">The transaction, with <c>Fee</c> and <c>Sequence</c> or <c>TicketSequence</c>.</param>
     /// <param name="options">The ledger and the limits; null for the defaults.</param>
-    /// <param name="cancellationToken">Gives up.</param>
+    /// <param name="cancellationToken">Ends the call early.</param>
     /// <exception cref="ArgumentNullException">The client or a transaction is null.</exception>
     /// <exception cref="ArgumentException">
     /// A <c>Fee</c> is missing, or both <c>Sequence</c> and <c>TicketSequence</c>, or
@@ -57,7 +57,7 @@ public static partial class XahauQuoting
     /// </exception>
     /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
-    /// <exception cref="OperationCanceledException">The caller gave up.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static Task<XahauPaymentQuote> QuoteAsync(this IXahauClient client, Payment payment,
         XahauMarketOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -74,7 +74,7 @@ public static partial class XahauQuoting
     /// <param name="client">The client.</param>
     /// <param name="transactions">The transactions, in the order in which the ledger is to take them.</param>
     /// <param name="options">The ledger and the limits; null for the defaults.</param>
-    /// <param name="cancellationToken">Gives up.</param>
+    /// <param name="cancellationToken">Ends the call early.</param>
     /// <exception cref="ArgumentNullException">The client or a transaction is null.</exception>
     /// <exception cref="ArgumentException">
     /// A <c>Fee</c> is missing, or both <c>Sequence</c> and <c>TicketSequence</c>, or
@@ -89,7 +89,7 @@ public static partial class XahauQuoting
     /// </exception>
     /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
-    /// <exception cref="OperationCanceledException">The caller gave up.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static Task<IReadOnlyList<XahauQuote>> QuoteAsync(this IXahauClient client, IReadOnlyList<XahauTransaction> transactions,
         XahauMarketOptions? options = null, CancellationToken cancellationToken = default)
     {

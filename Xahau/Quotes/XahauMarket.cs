@@ -27,7 +27,7 @@ public sealed class XahauMarket
     /// <param name="client">The client.</param>
     /// <param name="transactions">The transactions that are going to be quoted.</param>
     /// <param name="options">The ledger and the limits; null for the defaults.</param>
-    /// <param name="cancellationToken">Gives up.</param>
+    /// <param name="cancellationToken">Ends the call early.</param>
     /// <exception cref="ArgumentNullException">The client or the list is null.</exception>
     /// <exception cref="ArgumentException">
     /// The list is empty or has another type than an offer or a payment, or
@@ -41,7 +41,7 @@ public sealed class XahauMarket
     /// </exception>
     /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
-    /// <exception cref="OperationCanceledException">The caller gave up.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
     public static Task<XahauMarket> LoadAsync(IXahauClient client, IReadOnlyList<XahauTransaction> transactions,
         XahauMarketOptions? options = null, CancellationToken cancellationToken = default)
     {
@@ -59,7 +59,7 @@ public sealed class XahauMarket
     public XahauMarketRules Rules { get; }
 
     /// <summary>
-    /// The transactions quoted since <see cref="Base"/>, in their order. Not empty: this state is in no ledger.
+    /// The transactions quoted since <see cref="Base"/>, in their order. When it is not empty, this state is in no ledger.
     /// </summary>
     public IReadOnlyList<XahauTransaction> Applied { get; }
 

@@ -95,7 +95,7 @@ public sealed class XahauMarket
     public uint ForLedger { get; }
     /// The amendments of Base, which decide about ForLedger.
     public XahauMarketRules Rules { get; }
-    /// The transactions quoted since Base, in their order. Not empty: this state is in no ledger.
+    /// The transactions quoted since Base, in their order. When it is not empty, this state is in no ledger.
     public IReadOnlyList<XahauTransaction> Applied { get; }
     /// The next Sequence of a loaded account, counting Applied. ArgumentException for an account that was not loaded.
     public uint NextSequence(string account);
@@ -231,9 +231,9 @@ public sealed record XahauReservation
 /// StateNotExact: they cannot be accepted.
 public sealed record XahauAccepted
 {
-    /// Its hook can refuse the transaction, which costs the fee. A classic address or an X-address.
+    /// The hook of this account can refuse the transaction, which costs the fee. A classic address or an X-address.
     public static XahauAccepted RefusalBy(string account);
-    /// Its hook can change its reserve, so that amounts and result can differ.
+    /// The hook of this account can change its reserve, so that amounts and result can differ.
     public static XahauAccepted ReserveChangeBy(string account);
 }
 
