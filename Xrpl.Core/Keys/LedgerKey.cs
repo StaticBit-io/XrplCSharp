@@ -151,8 +151,8 @@ namespace Xrpl.Core
             FromKeyPair(publicKey, privateKey, mustMatch: true);
 
         /// <summary>
-        /// <see cref="FromKeyPair(string, string)"/> without the comparison, for <c>XrplWallet</c>: its public fields can be set
-        /// to a pair that does not match. For the client libraries; an application has no use for it.
+        /// <see cref="FromKeyPair(string, string)"/> without the comparison, for <c>XrplWallet</c>, which compares the two keys
+        /// itself when the wallet is made. For the client libraries; an application has no use for it.
         /// </summary>
         /// <param name="publicKey">The public key, hex: 33 bytes. Anybody can read it from the result.</param>
         /// <param name="privateKey">The private key, hex.</param>
