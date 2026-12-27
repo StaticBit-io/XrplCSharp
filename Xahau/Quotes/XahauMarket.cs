@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Xahau.Client;
+using Xahau.Models.Common;
+using Xahau.Models.Transactions;
+
+namespace Xahau.Quotes;
+
+/// <summary>
+/// The state of accounts, lines and offers at one validated ledger. Immutable; quotes on it may run side by side.
+/// </summary>
+/// <remarks>It is the state of that ledger and does not follow the network: load again for each ledger.</remarks>
+public sealed class XahauMarket
+{
+    internal XahauMarket(XahauMarketLedger ledger, XahauMarketRules rules, IEnumerable<XahauTransaction> applied)
+    {
+        Base = ledger;
+        Rules = rules;
+        Applied = applied.ToList().AsReadOnly();
+    }
+
+    /// <summary>Loads what the transactions can touch. They need neither Fee nor a number yet. Only offers and payments.</summary>
+    /// <param name="client">The client.</param>
+    /// <param name="transactions">The transactions that are going to be quoted.</param>
+    /// <param name="options">The ledger and the limits; null for the defaults.</param>
+    /// <param name="cancellationToken">Ends the call early.</param>
+    /// <exception cref="ArgumentNullException">The client or the list is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The list is empty or has another type than an offer or a payment, or
+    /// <see cref="XahauMarketOptions.MaxBookDepth"/> is below <see cref="XahauMarketOptions.BookDepth"/>.
+    /// </exception>
+    /// <exception cref="XahauQuoteUnsupportedException">
+    /// The amendments of the ledger need behaviour that the library does not have.
+    /// </exception>
+    /// <exception cref="XahauMarketLoadException">
+    /// An answer was about another ledger or object than asked, or about a ledger that is not validated.
+    /// </exception>
+    /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
+    /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    public static Task<XahauMarket> LoadAsync(IXahauClient client, IReadOnlyList<XahauTransaction> transactions,
+        XahauMarketOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        options?.CheckDepths();
+        throw new NotImplementedException();
+    }
+
+    /// <summary>The validated ledger that was loaded, also on a market that follows a quote.</summary>
+    public XahauMarketLedger Base { get; }
+
+    /// <summary>The ledger that quotes on this market are about: the one after <see cref="Base"/>.</summary>
+    public uint ForLedger => Base.Index + 1;
+
+    /// <summary>The amendments of <see cref="Base"/>, which decide about <see cref="ForLedger"/>.</summary>
+    public XahauMarketRules Rules { get; }
+
+    /// <summary>
+    /// The transactions quoted since <see cref="Base"/>, in their order. When it is not empty, this state is in no ledger.
+    /// </summary>
+    public IReadOnlyList<XahauTransaction> Applied { get; }
+
+    /// <summary>
+    /// The next <c>Sequence</c> of a loaded account, counting <see cref="Applied"/>. It does not know of transactions
+    /// that are on their way to the network.
+    /// </summary>
+    /// <param name="account">The address.</param>
+    /// <exception cref="ArgumentException">The account was not loaded.</exception>
+    public uint NextSequence(string account) => throw new NotImplementedException();
+
+    /// <summary>
+    /// What the account holds, locked amounts included; zero without a line; null when it was not loaded. It is
+    /// <b>not what can be spent</b>: reserve, locks and freezes are not taken off.
+    /// </summary>
+    /// <param name="account">The address.</param>
+    /// <param name="asset">XAH or a token.</param>
+    public XahauAmount? BalanceOf(string account, XahauIssue asset) => throw new NotImplementedException();
+
+    /// <summary>The price at which the ledger would order this offer, tick size included.</summary>
+    /// <param name="offer">The offer.</param>
+    /// <exception cref="InvalidOperationException">An issuer, and so its tick size, is not known.</exception>
+    public XahauQuality QualityOf(OfferCreate offer) => throw new NotImplementedException();
+
+    /// <summary>
+    /// The largest <c>TakerGets</c> of an offer that takes no more than <paramref name="total"/> from its sender,
+    /// transfer fees included, however often it is taken in part. At the transfer rate of <see cref="Base"/>: a later
+    /// change of the rate is not covered. XAH as it is. <b>Changing <c>TakerGets</c> alone changes the price</b> unless
+    /// <c>TakerPays</c> is changed in proportion; for a price limit use the smaller of this and your own
+    /// <c>TakerGets</c>.
+    /// </summary>
+    /// <param name="total">The most that may leave the sender.</param>
+    /// <exception cref="ArgumentNullException">The total is null.</exception>
+    /// <exception cref="ArgumentException">The total is negative.</exception>
+    /// <exception cref="InvalidOperationException">The issuer of the token, and so its transfer rate, was not loaded.</exception>
+    public XahauAmount LargestTakerGets(XahauAmount total) => throw new NotImplementedException();
+
+    /// <summary>What an offer would do in <see cref="ForLedger"/>.</summary>
+    /// <param name="offer">The transaction, with <c>Fee</c> and <c>Sequence</c> or <c>TicketSequence</c>.</param>
+    /// <exception cref="ArgumentNullException">The transaction is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// It has no <c>Fee</c>, or neither <c>Sequence</c> nor <c>TicketSequence</c>.
+    /// </exception>
+    /// <exception cref="Xahau.Wallet.XahauTransactionException">The wallet would not sign it.</exception>
+    /// <exception cref="XahauQuoteUnsupportedException">
+    /// The library cannot say what it would do: it has an <c>AccountTxnID</c>, may be too large for a ledger, or is
+    /// beyond the engine.
+    /// </exception>
+    public XahauOfferQuote Quote(OfferCreate offer) => throw new NotImplementedException();
+
+    /// <summary>What a payment would do in <see cref="ForLedger"/>.</summary>
+    /// <param name="payment">The transaction, with <c>Fee</c> and <c>Sequence</c> or <c>TicketSequence</c>.</param>
+    /// <exception cref="ArgumentNullException">The transaction is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// It has no <c>Fee</c>, or neither <c>Sequence</c> nor <c>TicketSequence</c>.
+    /// </exception>
+    /// <exception cref="Xahau.Wallet.XahauTransactionException">The wallet would not sign it.</exception>
+    /// <exception cref="XahauQuoteUnsupportedException">
+    /// The library cannot say what it would do: it has an <c>AccountTxnID</c>, may be too large for a ledger, or is
+    /// beyond the engine.
+    /// </exception>
+    public XahauPaymentQuote Quote(Payment payment) => throw new NotImplementedException();
+
+    /// <summary>What an offer or a payment would do in <see cref="ForLedger"/>.</summary>
+    /// <param name="transaction">An <see cref="OfferCreate"/> or a <see cref="Payment"/>.</param>
+    /// <exception cref="ArgumentNullException">The transaction is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// It has no <c>Fee</c>, or neither <c>Sequence</c> nor <c>TicketSequence</c>, or it is no offer or payment.
+    /// </exception>
+    /// <exception cref="Xahau.Wallet.XahauTransactionException">The wallet would not sign it.</exception>
+    /// <exception cref="XahauQuoteUnsupportedException">
+    /// The library cannot say what it would do: it has an <c>AccountTxnID</c>, may be too large for a ledger, or is
+    /// beyond the engine.
+    /// </exception>
+    public XahauQuote Quote(XahauTransaction transaction) => throw new NotImplementedException();
+}
