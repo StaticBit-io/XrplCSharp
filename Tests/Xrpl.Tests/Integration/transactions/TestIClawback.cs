@@ -383,7 +383,8 @@ public class TestIClawback
         try
         {
             var autofilled = await client.Autofill(clawback);
-            var res = await client.SubmitAndWait(autofilled, walletIssuer, true);
+            // With fail_hard the tem of the node is final at once; without it the wait goes on to LastLedgerSequence.
+            var res = await client.SubmitAndWait(autofilled, walletIssuer, true, failHard: true);
             var result = res.Meta?.TransactionResult;
 
             Assert.AreNotEqual("tesSUCCESS", result, 
