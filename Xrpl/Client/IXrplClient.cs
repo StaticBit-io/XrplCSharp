@@ -1305,7 +1305,7 @@ namespace Xrpl.Client
             CancellationToken cancellationToken)
         {
             // Begun before the transaction is filled in, see TransactionsInFlight.
-            using TransactionsInFlight.Call call = TransactionsInFlight.Of(this).Begin();
+            using TransactionsInFlight.Call call = TransactionsInFlight.Of(this).Begin(tx);
             bool isSignedByTheCall = SubmitSugar.IsSignedByTheCall(tx);
 
             // In the caller's object, where the fields it fills in have always been visible.

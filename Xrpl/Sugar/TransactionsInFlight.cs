@@ -46,13 +46,17 @@ internal sealed class TransactionsInFlight
     internal static TransactionsInFlight Of(IXrplClient client) => Clients.GetValue(client, _ => new TransactionsInFlight());
 
     /// <summary>A call that is going to send a transaction begins.</summary>
-    internal Call Begin()
+    /// <param name="transaction">
+    /// The dictionary of the caller, before the call fills it in; null for a call that has only bytes. A call that is refused
+    /// leaves no numbers in it, see <see cref="FilledInByTheCall"/>.
+    /// </param>
+    internal Call Begin(Dictionary<string, object>? transaction = null)
     {
         lock (_lock)
         {
             long began = ++_clock;
             _running.Add(began);
-            return new Call(this, began);
+            return new Call(this, began, FilledInByTheCall.Of(transaction));
         }
     }
 
@@ -95,13 +99,15 @@ internal sealed class TransactionsInFlight
     {
         private readonly TransactionsInFlight _known;
         private readonly long _began;
+        private readonly FilledInByTheCall? _filledIn;
         private string? _hash;
         private bool _isOver;
 
-        internal Call(TransactionsInFlight known, long began)
+        internal Call(TransactionsInFlight known, long began, FilledInByTheCall? filledIn)
         {
             _known = known;
             _began = began;
+            _filledIn = filledIn;
         }
 
         /// <summary>
@@ -118,7 +124,16 @@ internal sealed class TransactionsInFlight
         /// </exception>
         internal void Claim(string hash, bool mustBeNew)
         {
-            _known.Claim(hash, _began, mustBeNew);
+            try
+            {
+                _known.Claim(hash, _began, mustBeNew);
+            }
+            catch (DuplicateTransactionException)
+            {
+                _filledIn?.TakeBack();
+                throw;
+            }
+
             _hash = hash;
         }
 

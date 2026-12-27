@@ -860,6 +860,9 @@ public class TestUSubmitOutcome
 
         private int _submitted;
 
+        /// <summary>Whether the account's <c>Sequence</c> goes up with every submitted transaction.</summary>
+        public bool SequenceAdvances { get; set; }
+
         /// <summary>The preliminary result of every submission.</summary>
         public string EngineResult { get; set; } = "tesSUCCESS";
 
@@ -903,13 +906,14 @@ public class TestUSubmitOutcome
             {
                 case "account_info":
                     int call = Interlocked.Increment(ref _asked) - 1;
+                    int sequence = SequenceAdvances ? 23 + Volatile.Read(ref _submitted) : 23;
                     // The node of the test reads on only when this returns, so the answer waits elsewhere.
                     _ = Task.Run(async () =>
                     {
                         if (call < _gates.Count)
                             await _gates[call].Task;
                         await session.AnswerAsync(
-                            request, "{\"account_data\":{\"Account\":\"rG1QQv2nh2gr7RCZ1P8YYcBUKCCN633jCn\",\"Balance\":\"1000000000\",\"Flags\":0,\"LedgerEntryType\":\"AccountRoot\",\"OwnerCount\":0,\"Sequence\":23},\"ledger_current_index\":101}");
+                            request, $"{{\"account_data\":{{\"Account\":\"rG1QQv2nh2gr7RCZ1P8YYcBUKCCN633jCn\",\"Balance\":\"1000000000\",\"Flags\":0,\"LedgerEntryType\":\"AccountRoot\",\"OwnerCount\":0,\"Sequence\":{sequence}}},\"account_flags\":{{\"disableMasterKey\":false}},\"ledger_current_index\":101}}");
                     });
                     return Task.CompletedTask;
                 case "server_info":
@@ -1183,6 +1187,145 @@ public class TestUSubmitOutcome
             .WaitAsync(Observed<string>.Limit);
 
         Assert.IsTrue(summary.Validated);
+        await client.Disconnect();
+    }
+
+    private static readonly XrplWallet Other = XrplWallet.FromSeed("sEdTM1uX8pu2do5XvTnutH6HsouMaM2");
+
+    private static Task SubmitWith(XrplClient client, string method, Dictionary<string, object> transaction) => method switch
+    {
+        "SubmitAndWait" => client.SubmitAndWait(transaction, Payer),
+        "Submit" => SubmitSugar.Submit(client, transaction, wallet: Payer),
+        "client.Submit" => client.Submit(transaction, Payer),
+        "SubmitMulti" => client.SubmitMulti(transaction, new[] { Payer }),
+        "SubmitAndWaitSponsored" => client.SubmitAndWaitSponsored(transaction, Payer, Other),
+        "SubmitMultiBatch" => client.SubmitMultiBatch(transaction, new[] { Payer, Other }),
+        _ => throw new ArgumentOutOfRangeException(nameof(method), method, null),
+    };
+
+    /// <summary>A payment, sponsored where the method takes only that, and with a field of the autofill that the caller sets.</summary>
+    private static Dictionary<string, object> PaymentFor(string method)
+    {
+        Dictionary<string, object> payment = Payment();
+        payment["Fee"] = "15";
+        if (method == "SubmitAndWaitSponsored")
+        {
+            payment["Sponsor"] = Other.ClassicAddress;
+            payment["SponsorFlags"] = 1u;
+        }
+
+        return payment;
+    }
+
+    /// <summary>
+    /// The refusal advises to call again. A dictionary that kept the numbers of the refused call made the first payment once
+    /// more, and that was reported as a second success.
+    /// </summary>
+    [TestMethod]
+    [DataRow("SubmitAndWait")]
+    [DataRow("Submit")]
+    [DataRow("client.Submit")]
+    [DataRow("SubmitMulti")]
+    [DataRow("SubmitAndWaitSponsored")]
+    public async Task TheSameDictionaryAfterARefusalMakesASecondPayment(string method)
+    {
+        using PayingNode node = new PayingNode(held: 2) { SequenceAdvances = true };
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> refused = PaymentFor(method);
+
+        Task first = SubmitWith(client, method, PaymentFor(method));
+        await node.AskedAsync(1);
+        Task second = SubmitWith(client, method, refused);
+        await node.AskedAsync(2);
+        node.Let(0);
+        await first.WaitAsync(Observed<string>.Limit);
+        node.Let(1);
+        await Assert.ThrowsExactlyAsync<DuplicateTransactionException>(() => second.WaitAsync(Observed<string>.Limit));
+
+        await SubmitWith(client, method, refused).WaitAsync(Observed<string>.Limit);
+
+        string[] blobs = await node.SubmittedAsync();
+        Assert.HasCount(2, blobs);
+        Assert.AreEqual(2, blobs.Distinct().Count(), "The second payment has to be a transaction of its own.");
+        Assert.AreEqual("15", refused["Fee"], "What the caller set stays.");
+        await client.Disconnect();
+    }
+
+    private static Dictionary<string, object> Inner(XrplWallet account) => new Dictionary<string, object>
+    {
+        ["TransactionType"] = "Payment",
+        ["Account"] = account.ClassicAddress,
+        ["Destination"] = PayTo,
+        ["Amount"] = "1",
+    };
+
+    /// <summary>The numbers of a Batch are also those of its inner transactions.</summary>
+    [TestMethod]
+    public async Task ARefusedBatchLeavesNoNumbersInTheDictionary()
+    {
+        using PayingNode node = new PayingNode(held: 2) { SequenceAdvances = true };
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> own = Inner(Payer);
+        Dictionary<string, object> theirs = Inner(Other);
+        List<Dictionary<string, object>> wrappers = new List<Dictionary<string, object>>
+        {
+            new Dictionary<string, object> { ["RawTransaction"] = own },
+            new Dictionary<string, object> { ["RawTransaction"] = theirs },
+        };
+
+        static Dictionary<string, object> Batch(List<Dictionary<string, object>> raw) => new Dictionary<string, object>
+        {
+            ["TransactionType"] = "Batch",
+            ["Account"] = Payer.ClassicAddress,
+            ["Flags"] = 65536u,
+            ["RawTransactions"] = raw,
+        };
+
+        Dictionary<string, object> refused = Batch(wrappers);
+        Task first = SubmitWith(client, "SubmitMultiBatch", Batch(new List<Dictionary<string, object>>
+        {
+            new Dictionary<string, object> { ["RawTransaction"] = Inner(Payer) },
+            new Dictionary<string, object> { ["RawTransaction"] = Inner(Other) },
+        }));
+        await node.AskedAsync(1);
+        Task second = SubmitWith(client, "SubmitMultiBatch", refused);
+        await node.AskedAsync(2);
+        node.Let(0);
+        node.Let(1);
+        try
+        {
+            await Task.WhenAll(first, second).WaitAsync(Observed<string>.Limit);
+        }
+        catch (DuplicateTransactionException)
+        {
+            // Which of the two it is, is read below.
+        }
+
+        Assert.IsTrue(second.IsFaulted && first.IsCompletedSuccessfully, $"{first.Exception} {second.Exception}");
+        CollectionAssert.AreEquivalent(new[] { "TransactionType", "Account", "Flags", "RawTransactions" }, refused.Keys);
+        Assert.AreSame(wrappers, refused["RawTransactions"]);
+        Assert.AreSame(own, wrappers[0]["RawTransaction"]);
+        Assert.AreSame(theirs, wrappers[1]["RawTransaction"]);
+        await client.Disconnect();
+    }
+
+    /// <summary>
+    /// A dictionary keeps the numbers of its first submission: submitted again it is the same transaction, which the ledger
+    /// applies once, though both calls report a success. A second payment needs a fresh one.
+    /// </summary>
+    [TestMethod]
+    public async Task OneDictionarySubmittedTwiceIsOneTransaction()
+    {
+        using PayingNode node = new PayingNode(held: 0) { SequenceAdvances = true };
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> payment = Payment();
+
+        await client.SubmitAndWait(payment, Payer).WaitAsync(Observed<string>.Limit);
+        await client.SubmitAndWait(payment, Payer).WaitAsync(Observed<string>.Limit);
+
+        string[] blobs = await node.SubmittedAsync();
+        Assert.HasCount(2, blobs);
+        Assert.AreEqual(1, blobs.Distinct().Count());
         await client.Disconnect();
     }
 }

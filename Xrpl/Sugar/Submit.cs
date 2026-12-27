@@ -62,7 +62,7 @@ public static class SubmitSugar
         CancellationToken cancellationToken = default
     )
     {
-        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin(transaction);
         return await client.SignAndSubmit(call, IsSignedByTheCall(transaction), transaction, autofill, failHard, wallet, cancellationToken);
     }
 
@@ -167,7 +167,7 @@ public static class SubmitSugar
         bool failHard = false,
         CancellationToken cancellationToken = default)
     {
-        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin(transaction);
         bool isSignedByTheCall = IsSignedByTheCall(transaction);
         var (signedTx, tx) = await client.GetSignedTx(transaction, autofill, wallet, cancellationToken);
         var lastLedger = GetLastLedgerSequence(tx);
@@ -633,7 +633,7 @@ public static class SubmitSugar
         ForeignNetwork.ThrowIfForeign(tx);
         client.ThrowIfKnownForeign();
 
-        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin(tx);
         bool isSignedByTheCall = IsSignedByTheCall(tx);
         var xrplWallets = wallets as XrplWallet[] ?? wallets.ToArray();
         if (autofill)
@@ -671,7 +671,7 @@ public static class SubmitSugar
         bool failHard = false,
         CancellationToken cancellationToken = default)
     {
-        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin(txJson);
         bool isSignedByTheCall = IsSignedByTheCall(txJson);
         var walletList = wallets as IList<XrplWallet> ?? wallets.ToList();
         if (walletList.Count == 0)
@@ -1345,7 +1345,7 @@ public static class SubmitSugar
         ForeignNetwork.ThrowIfForeign(transaction);
         client.ThrowIfKnownForeign();
 
-        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin(transaction);
         var tx = transaction;
         if (autofill)
         {
