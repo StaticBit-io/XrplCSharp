@@ -372,7 +372,7 @@ jobs:
       run: bash .ci-config/compare-engines.sh
       env:
         ENGINE_COMPARE_DIR: ${{ runner.temp }}/engine-compare
-        ENGINE_COMPARE_TIME: '0'
+        ENGINE_COMPARE_TIME: ${{ steps.engine.outputs.time }}
     - name: Keep the differences
       if: failure()
       uses: actions/upload-artifact@v4
