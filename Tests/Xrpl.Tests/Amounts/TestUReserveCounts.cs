@@ -9,6 +9,7 @@ using Xrpl.Amounts;
 using Xrpl.Models.Common;
 using Xrpl.Models.Transactions;
 using Xrpl.Sugar;
+using Xrpl.Utils;
 using Xrpl.Utils.Hashes;
 using Xrpl.Wallet;
 
@@ -316,6 +317,40 @@ public class TestUReserveCounts
         payment.SendMax = Drops(Increment).ToCurrency();
 
         PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, payment);
+
+        Assert.AreEqual("tecEXPIRED", result.EngineResult);
+        Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter));
+        Assert.AreEqual(0, result.SnapshotAfter.Credentials.Count);
+    }
+
+    /// <summary>
+    /// An MPT moves directly before MPTokensV2 and through the payment engine with it; both delete
+    /// the expired credential the payment presents.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void TecExpiredDeletesTheCredentialAnMptPaymentPresents(bool mptV2)
+    {
+        string id = ParseMPTID.GenerateMPTokenIssuanceID(1, Gw);
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = Now,
+            ReserveBase = Base,
+            ReserveIncrement = Increment,
+            Accounts = new[] { Account(Gw), Account(Alice, Above(3), 2), Account(Bob) },
+            MptIssuances = new[] { new DexMptIssuance { MptIssuanceId = id, Issuer = Gw, OutstandingAmount = 1000, CanTransfer = true } },
+            MptHoldings = new[]
+            {
+                new DexMptHolding { Account = Alice, MptIssuanceId = id, Amount = 1000 },
+                new DexMptHolding { Account = Bob, MptIssuanceId = id },
+            },
+            Credentials = new[] { Credential(Alice, Other, Now - 1) },
+        };
+        Payment payment = Presenting(Other);
+        payment.Amount = XrplAmount.Parse(new IssuedCurrency { MptIssuanceId = id }, "100").ToCurrency();
+
+        PaymentFlowResult result = PaymentFlow.Evaluate(snapshot, payment, new LedgerRules { MPTokensV2 = mptV2 });
 
         Assert.AreEqual("tecEXPIRED", result.EngineResult);
         Assert.AreEqual(1u, OwnerCount(result.SnapshotAfter));
