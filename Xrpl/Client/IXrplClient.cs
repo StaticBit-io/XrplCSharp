@@ -167,8 +167,9 @@ namespace Xrpl.Client
         /// </code>
         /// <para>
         /// <b>A handler must not wait for something that the caller of <c>Connect</c> or <c>ChangeServer</c> holds</b>, such as a semaphore
-        /// around both. Such a call waits for the handler of its failed attempt, and then neither goes on: after an attempt that has
-        /// timed out until <see cref="Xrpl.Core.TransportOptions.ConnectionAcquisitionTimeout"/>, after a refused connection for good.
+        /// around both. Such a call waits for the handler of its failed attempt, and then neither goes on until the call ends with
+        /// <see cref="Xrpl.Core.TransportOptions.ConnectionAcquisitionTimeout"/> or with its token. The client does not dial again
+        /// before the handler of a refused connection has returned.
         /// </para>
         /// </remarks>
         event OnDisconnect OnDisconnect;

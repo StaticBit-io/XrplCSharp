@@ -1429,8 +1429,8 @@ public abstract partial class LedgerConnection
 
         Interlocked.Exchange(ref _connectHandlerFailures, value: 0);
 
-        await ConnectCoreAsync(generation, cancellationToken);
-        await WaitForConnectionFromAsync(takeover.Signal, CoreOptions.ConnectionAcquisitionTimeout, cancellationToken);
+        Task handlerOfRefusal = await OpenSocketAsync(generation, cancellationToken);
+        await WaitForConnectionAfterAsync(handlerOfRefusal, takeover.Signal, cancellationToken);
 
         // Connected - but a later ChangeServer that took over during the wait connected to its own
         // server, and this call's is not where the client is.
@@ -1684,7 +1684,8 @@ public abstract partial class LedgerConnection
     private async Task WaitForConnectionFromAsync(
         ReadySignal? signal,
         TimeSpan? timeout,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        DateTime? since = null)
     {
         // No fast path on IsConnected() here. The loop below answers the same question one lock
         // later and answers it with the rest of the state in hand, which is the whole difference:
@@ -1701,7 +1702,8 @@ public abstract partial class LedgerConnection
                 $"Timeout must be positive or Timeout.InfiniteTimeSpan, but was {waitTimeout.TotalSeconds:F1}s");
         }
 
-        var startTime = DateTime.UtcNow;
+        // A caller that has waited for something else first gives the moment its budget began.
+        var startTime = since ?? DateTime.UtcNow;
         var hasTimeout = waitTimeout != Timeout.InfiniteTimeSpan;
 
         // "Nothing is in progress" is a statement about the moment of the call and nothing else,
@@ -2034,9 +2036,10 @@ public abstract partial class LedgerConnection
             SessionEndReason.ConnectionLost,
             "Connect() replaced a connection that was no longer open. Subscriptions from the previous connection are no longer in effect.");
 
+        Task handlerOfRefusal = Task.CompletedTask;
         try
         {
-            await ConnectCoreAsync(takeover.Generation);
+            handlerOfRefusal = await OpenSocketAsync(takeover.Generation);
         }
         catch (OperationCanceledException)
         {
@@ -2047,7 +2050,35 @@ public abstract partial class LedgerConnection
             // propagates.
         }
 
-        await WaitForConnectionFromAsync(takeover.Signal, CoreOptions.ConnectionAcquisitionTimeout, cancellationToken);
+        await WaitForConnectionAfterAsync(handlerOfRefusal, takeover.Signal, cancellationToken);
+    }
+
+    /// <summary>
+    /// The end of <see cref="Connect"/> and <see cref="ChangeServer"/>: waits for the handler of a refused handshake and then
+    /// for the connection, both within one <c>ConnectionAcquisitionTimeout</c> and until the token of the caller.
+    /// </summary>
+    /// <remarks>
+    /// The handler is application code and may never return. Waiting for it ends the call only: the reconnect loop of a refused
+    /// attempt starts when the handler returns, as before.
+    /// </remarks>
+    private async Task WaitForConnectionAfterAsync(Task handlerOfRefusal, ReadySignal signal, CancellationToken cancellationToken)
+    {
+        TimeSpan limit = CoreOptions.ConnectionAcquisitionTimeout;
+        DateTime began = DateTime.UtcNow;
+        try
+        {
+            await handlerOfRefusal.WaitAsync(limit, cancellationToken);
+        }
+        catch (System.TimeoutException) when (!handlerOfRefusal.IsCompleted)
+        {
+            // The wait below says what became of the connection.
+        }
+        catch (OperationCanceledException) when (!handlerOfRefusal.IsCompleted)
+        {
+            // The same.
+        }
+
+        await WaitForConnectionFromAsync(signal, limit, cancellationToken, began);
     }
 
     /// <summary>
@@ -2075,7 +2106,16 @@ public abstract partial class LedgerConnection
     /// Cancels the attempt: the reconnect loop's and the fast reconnect's source, which a later
     /// takeover cancels.
     /// </param>
-    private async Task ConnectCoreAsync(long generation, CancellationToken ct = default)
+    private async Task ConnectCoreAsync(long generation, CancellationToken ct = default) =>
+        // Waited for, so that the next attempt does not begin while the handler of this one is at work.
+        await await OpenSocketAsync(generation, ct);
+
+    /// <summary>
+    /// <see cref="ConnectCoreAsync"/> without the wait for the handler of a refused handshake: returns the task of that handler,
+    /// completed when there is none.
+    /// </summary>
+    /// <inheritdoc cref="ConnectCoreAsync" path="/param"/>
+    private async Task<Task> OpenSocketAsync(long generation, CancellationToken ct = default)
     {
         WebSocketClient capturedSocket;
         await _connectLock.WaitAsync(ct);
@@ -2090,7 +2130,7 @@ public abstract partial class LedgerConnection
 
                 if (IsConnected())
                 {
-                    return;
+                    return Task.CompletedTask;
                 }
 
                 if (url == null)
@@ -2276,9 +2316,8 @@ public abstract partial class LedgerConnection
             _connectLock.Release();
         }
 
-        // Without the lock: an OnDisconnect handler may await a ChangeServer or a Connect(), and that needs it. Still waited
-        // for, so that the next attempt does not begin while the handler of this one is at work.
-        await capturedSocket.HandshakeFailureReported;
+        // Waited for without the lock: an OnDisconnect handler may await a ChangeServer or a Connect(), and that needs it.
+        return capturedSocket.HandshakeFailureReported;
     }
 
     /// <summary>

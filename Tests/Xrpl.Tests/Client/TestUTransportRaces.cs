@@ -242,6 +242,61 @@ namespace Xrpl.Tests.ClientLib
         }
 
         /// <summary>
+        /// A call whose attempt was refused waits for the handler of the failure, and no longer than its
+        /// <c>ConnectionAcquisitionTimeout</c> or its token. A handler that did not return used to hold it for ever.
+        /// </summary>
+        [TestMethod]
+        [DataRow("Connect", false, DisplayName = "Connect, the timeout")]
+        [DataRow("ChangeServer", false, DisplayName = "ChangeServer, the timeout")]
+        [DataRow("Connect", true, DisplayName = "Connect, the token")]
+        [DataRow("ChangeServer", true, DisplayName = "ChangeServer, the token")]
+        public async Task TestUFailedHandshake_TheCallDoesNotWaitForTheHandlerForEver(string way, bool cancelled)
+        {
+            string url = RefusingUrl();
+            Connection.ConnectionOptions options = Options();
+            options.ConnectionAttemptTimeout = TimeSpan.FromSeconds(3);
+            options.ConnectionAcquisitionTimeout = cancelled ? Observed<string>.Limit * 4 : TimeSpan.FromSeconds(3);
+            Connection connection = new Connection(url, options);
+            TaskCompletionSource release = NewGate();
+            Observed<int> entered = new Observed<int>();
+            connection.OnDisconnect += async (_, _) =>
+            {
+                entered.Add(1);
+                await release.Task;
+            };
+            using CancellationTokenSource cancel = new CancellationTokenSource();
+
+            Task call = way == "Connect" ? connection.Connect(cancel.Token) : connection.ChangeServer(url, cancellationToken: cancel.Token);
+            await entered.WaitAsync(_ => true);
+            if (cancelled)
+            {
+                cancel.Cancel();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => Within(call));
+            }
+            else
+            {
+                System.TimeoutException error = await Assert.ThrowsExactlyAsync<System.TimeoutException>(() => Within(call));
+                // Of the call, not of this test giving up on it.
+                Assert.Contains("Connection was not established", error.Message);
+            }
+
+            // The handler is still at work, and the client does not dial again beside it.
+            Assert.HasCount(1, entered.Items);
+            release.SetResult();
+            await entered.WaitAsync(_ => true, occurrence: 2);
+            await Within(connection.Disconnect());
+        }
+
+        private static string RefusingUrl()
+        {
+            using TcpListener refusing = new TcpListener(IPAddress.Loopback, 0);
+            refusing.Start();
+            string url = $"ws://127.0.0.1:{((IPEndPoint)refusing.LocalEndpoint).Port}/";
+            refusing.Stop();
+            return url;
+        }
+
+        /// <summary>
         /// A handler of a failed attempt that takes its time is still waited for before the client dials again: the
         /// announcements of two attempts do not mix.
         /// </summary>
