@@ -75,6 +75,7 @@ XrplCSharp/
 ├── Tools/
 │   ├── GenerateEnums/              # Code generator for XRPL enums from rippled definitions (net10.0)
 │   ├── XahauProtocol/              # Writes and compares Xahau/Protocol from a node and the xahaud sources
+│   ├── XahauArithmetic/            # Vectors of the token arithmetic, made by the functions of xahaud in a container
 │   └── XahauVectors/  XahauXpop/   # Test vectors from mainnet; XPOPs for the stand
 │
 ├── DocFx/                           # Documentation generator config
@@ -167,6 +168,9 @@ Xrpl.BinaryCodec -> Xrpl.AddressCodec
   `bash .ci-config/xahau-release-watch.sh bump <release>` (needs `gh`, Docker, `dotnet`, `python3`, `curl`; leaves the stand
   up). It moves `Dockerfile.xahaud`, `Xahau/Protocol` and `xahau-genesis.json` together. The pull request names the
   watched sources of the node that differ between the two releases: read those against the rules.
+- **The arithmetic vectors** (`Tests/Xahau.Engine.Tests/Fixtures/arithmetic.txt.gz`) are not made again by that move. When one
+  of the files that `Tools/XahauArithmetic/run.sh` reads differs between the two commits, run it by hand (Docker) and set
+  `VectorsCommit` of `TestUArithmetic`.
 
 ## Shared payment engine
 

@@ -4,6 +4,9 @@
 #
 #   bash Tools/XahauArithmetic/run.sh
 #
+# Nothing makes the vectors again when the pin moves. When one of the files downloaded below differs at the new commit,
+# run this by hand and set VectorsCommit of Tests/Xahau.Engine.Tests/TestUArithmetic.cs to that commit.
+#
 #   XAHAUD_SOURCES      a git clone of xahaud that has the commit; without it the files are downloaded from GitHub.
 #   XAHAU_VECTOR_ROUNDS random rounds for each state of fixUniversalNumber; 2000, which the recorded file has.
 #
@@ -55,6 +58,10 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$mounted:/work" -e ROUNDS="$rounds" "$ima
 
 out="$repo/Tests/Xahau.Engine.Tests/Fixtures/arithmetic.txt.gz"
 mkdir -p "$(dirname "$out")"
-{ echo "# Made by Tools/XahauArithmetic/run.sh from xahaud $commit"; cat "$work/vectors.txt"; } | gzip -n -9 > "$out"
+{
+  echo "# Made by Tools/XahauArithmetic/run.sh from xahaud $commit"
+  grep '^#' "$work/vectors.txt"
+  grep -v '^#' "$work/vectors.txt"
+} | gzip -n -9 > "$out"
 grep '^#' "$work/vectors.txt"
 ls -l "$out"
