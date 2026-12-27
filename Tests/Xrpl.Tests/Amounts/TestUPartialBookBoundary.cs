@@ -8,6 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xrpl.Amounts;
 using Xrpl.Models.Common;
 using Xrpl.Models.Transactions;
+using Xrpl.Utils.Hashes;
 using Xrpl.Wallet;
 
 using static Xrpl.Models.Common.Common;
@@ -95,4 +96,219 @@ public class TestUPartialBookBoundary
         Assert.AreEqual(engineResult, result.EngineResult);
         Assert.IsTrue(result.NeedsDeeperBooks);
     }
+
+    private static readonly string DomainId = new string('A', 64);
+
+    private static OfferCrossingResult Buy(DexSnapshot snapshot, string dollars, long drops, string domain = null)
+    {
+        OfferCreate offer = Create(Bob, Dollars(dollars), Drops(drops), OfferCreateFlags.tfImmediateOrCancel);
+        offer.DomainID = domain;
+        return OfferCreateCrossing.Cross(snapshot, offer);
+    }
+
+    private static OfferCreate DomainBuy(string owner)
+    {
+        OfferCreate offer = Create(owner, Dollars("1"), Drops(2_000_000), OfferCreateFlags.tfImmediateOrCancel);
+        offer.DomainID = DomainId;
+        offer.Sequence = 11;
+        return offer;
+    }
+
+    private static DexBook Book(DexSnapshot snapshot) => snapshot.PartialBooks.Single(b => b.DomainId == null);
+
+    private static XrplQuality Price(long drops, string dollars) => XrplQuality.FromAmounts(Drops(drops), Dollars(dollars));
+
+    /// <summary>The market with its book read down to one XRP a dollar, stated.</summary>
+    private static DexSnapshot Stated(DexSnapshot market, params DexOffer[] more) =>
+        new DexSnapshot
+        {
+            ParentCloseTime = market.ParentCloseTime,
+            ReserveBase = market.ReserveBase,
+            ReserveIncrement = market.ReserveIncrement,
+            Accounts = market.Accounts,
+            TrustLines = market.TrustLines,
+            Offers = market.Offers.Concat(more).ToList(),
+            PartialBooks = new[] { new DexBook { TakerPays = Xrp, TakerGets = Usd, WorstReadQuality = Price(1_000_000, "1") } },
+        };
+
+    [TestMethod]
+    public void APaymentThatSeesThePlacedOfferAsksForDeeperBooks()
+    {
+        Payment payment = new Payment
+        {
+            Account = Bob,
+            Destination = Carol,
+            Amount = Dollars("3").ToCurrency(),
+            SendMax = Drops(6_000_000).ToCurrency(),
+            Flags = PaymentFlags.tfPartialPayment,
+            Fee = new Currency { Value = "10" },
+        };
+
+        Assert.IsTrue(PaymentFlow.Evaluate(AfterAlice(10_000_000), payment).NeedsDeeperBooks);
+    }
+
+    [TestMethod]
+    public void APlacedOfferOfTheBoundaryPriceStandsBehindTheUnreadPart()
+    {
+        DexSnapshot after = AfterAlice(5_000_000);
+
+        Assert.IsFalse(Buy(after, "0.5", 500_000).NeedsDeeperBooks);
+        Assert.IsTrue(Buy(after, "2", 2_000_000).NeedsDeeperBooks);
+    }
+
+    [TestMethod]
+    public void APlacedOfferOfABetterPriceStandsInFront()
+    {
+        DexSnapshot after = AfterAlice(4_500_000);
+
+        OfferCrossingResult within = Buy(after, "5", 4_500_000);
+
+        Assert.AreEqual("tesSUCCESS", within.EngineResult);
+        Assert.IsFalse(within.NeedsDeeperBooks);
+        Assert.IsTrue(Buy(after, "7", 7_000_000).NeedsDeeperBooks);
+    }
+
+    [TestMethod]
+    [DataRow(7_500_000L, true)]
+    [DataRow(4_500_000L, false)]
+    public void ASecondPlacedOfferIsMeasuredAgainstTheSameBoundary(long drops, bool behind)
+    {
+        OfferCreate second = Create(Alice, Drops(drops), Dollars("5"));
+        second.Sequence = 11;
+        DexSnapshot after = OfferCreateCrossing.Cross(AfterAlice(10_000_000), second).SnapshotAfter;
+
+        Assert.AreEqual(Price(1_000_000, "1").Value, Book(after).WorstReadQuality.Value.Value);
+        Assert.AreEqual(behind, Buy(after, "3", 6_000_000).NeedsDeeperBooks);
+    }
+
+    [TestMethod]
+    public void TheBoundaryIsNotComputedAgain()
+    {
+        DexSnapshot after = AfterAlice(10_000_000);
+        DexSnapshot rebuilt = new DexSnapshot
+        {
+            ParentCloseTime = after.ParentCloseTime,
+            ReserveBase = after.ReserveBase,
+            ReserveIncrement = after.ReserveIncrement,
+            Accounts = after.Accounts,
+            TrustLines = after.TrustLines,
+            Offers = after.Offers,
+            PartialBooks = after.PartialBooks,
+        };
+
+        Assert.AreEqual(Price(1_000_000, "1").Value, Book(after).WorstReadQuality.Value.Value);
+        Assert.IsTrue(Buy(rebuilt, "3", 6_000_000).NeedsDeeperBooks);
+    }
+
+    [TestMethod]
+    public void APartlyFilledPlacedOfferKeepsItsPlace()
+    {
+        DexSnapshot after = Buy(AfterAlice(4_500_000), "2", 1_800_000).SnapshotAfter;
+
+        DexOffer left = after.Offers.Single(o => o.Account == Alice);
+        Assert.AreEqual(Dollars("3"), left.TakerGets);
+        Assert.IsTrue(left.EnteredLater);
+    }
+
+    [TestMethod]
+    [DataRow(10_000_000L)]
+    [DataRow(5_000_000L)]
+    public void AnOfferReadForOfferSequenceStandsBehindAfterTecKilled(long drops)
+    {
+        // As the loader adds it: at the boundary price or worse, and not from the book.
+        DexOffer read = Offer(new string('2', 64), Alice, Drops(drops), Dollars("5"));
+        DexOffer resting = Offer(Hashes.HashOfferId(Alice, 5), Alice, Drops(drops), Dollars("5")).With(Drops(drops), Dollars("5"), enteredLater: true);
+        DexSnapshot market = Stated(Market(), resting);
+        OfferCreate kill = Create(Alice, Dollars("1"), Drops(1), OfferCreateFlags.tfFillOrKill);
+        kill.OfferSequence = 5;
+
+        OfferCrossingResult killed = OfferCreateCrossing.Cross(market, kill);
+
+        Assert.AreEqual(read.Quality.Value, resting.Quality.Value);
+        Assert.AreEqual("tecKILLED", killed.EngineResult);
+        Assert.IsFalse(killed.NeedsDeeperBooks);
+        Assert.IsTrue(Buy(killed.SnapshotAfter, "3", 6_000_000).NeedsDeeperBooks);
+    }
+
+    [TestMethod]
+    public void AnOfferInTwoBooksIsMeasuredInEach()
+    {
+        DexDomain domain = new DexDomain { DomainId = DomainId, Owner = Alice };
+        DexSnapshot market = Stated(Market());
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = market.ParentCloseTime,
+            ReserveBase = market.ReserveBase,
+            ReserveIncrement = market.ReserveIncrement,
+            Accounts = market.Accounts,
+            TrustLines = market.TrustLines,
+            Offers = market.Offers,
+            PartialBooks = market.PartialBooks,
+            Domains = new[] { domain },
+        };
+        OfferCreate hybrid = Create(Alice, Drops(10_000_000), Dollars("5"), OfferCreateFlags.tfHybrid);
+        hybrid.DomainID = DomainId;
+        DexSnapshot after = OfferCreateCrossing.Cross(snapshot, hybrid).SnapshotAfter;
+        OfferCrossingResult inDomain = OfferCreateCrossing.Cross(after, DomainBuy(domain.Owner));
+
+        Assert.AreEqual(2, after.Offers.Count);
+        Assert.IsTrue(Buy(after, "3", 6_000_000).NeedsDeeperBooks, "the open book is read in part");
+        Assert.IsFalse(inDomain.NeedsDeeperBooks, "the domain book is held whole");
+    }
+
+    [TestMethod]
+    public void APoolDoesNotHideAnOfferBehindTheUnreadPart()
+    {
+        string pool = XrplWallet.Generate().ClassicAddress;
+        DexSnapshot market = Stated(Market(), Offer(new string('2', 64), Alice, Drops(10_000_000), Dollars("5")));
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = market.ParentCloseTime,
+            ReserveBase = market.ReserveBase,
+            ReserveIncrement = market.ReserveIncrement,
+            Accounts = market.Accounts,
+            TrustLines = market.TrustLines,
+            // Without Carol's offer the walk meets the one behind at once.
+            Offers = market.Offers.Where(o => o.Account != Carol).ToList(),
+            PartialBooks = market.PartialBooks,
+            Pools = new[] { new DexAmmPool { Account = pool, Balance = Drops(1_000_000_000), Balance2 = Dollars("2000") } },
+        };
+
+        OfferCrossingResult result = Buy(snapshot, "1", 1_000_000);
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.IsTrue(result.NeedsDeeperBooks);
+    }
+
+    [TestMethod]
+    public void TheFlagIsInheritedByTheChain()
+    {
+        OfferCrossingResult first = Buy(Market(), "3", 6_000_000);
+
+        Assert.IsTrue(first.NeedsDeeperBooks);
+        OfferCreate next = Create(Alice, Drops(10_000_000), Dollars("5"));
+        Assert.IsTrue(OfferCreateCrossing.Cross(first.SnapshotAfter, next).NeedsDeeperBooks);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void APlacedOfferInABookTheLoaderNeverReadAsksForDeeperBooks(bool loaded)
+    {
+        DexSnapshot market = Market();
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = market.ParentCloseTime,
+            ReserveBase = market.ReserveBase,
+            ReserveIncrement = market.ReserveIncrement,
+            Accounts = market.Accounts,
+            TrustLines = market.TrustLines,
+            // The loader lists what it read; by hand, an unlisted book is empty.
+            ReadBooks = loaded ? Array.Empty<DexBook>() : null,
+        };
+        DexSnapshot after = OfferCreateCrossing.Cross(snapshot, Create(Alice, Drops(10_000_000), Dollars("5"))).SnapshotAfter;
+
+        Assert.AreEqual(loaded, Buy(after, "1", 2_000_000).NeedsDeeperBooks);
+    }
 }
+

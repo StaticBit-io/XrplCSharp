@@ -719,9 +719,11 @@ namespace Xrpl.Amounts
         public IReadOnlyList<MpTokenChange> MpTokens { get; }
 
         /// <summary>
-        /// Whether the engine walked past the last offer the snapshot read of a book it holds
-        /// only in part (<see cref="DexSnapshot.PartialBooks"/>): the node may cross offers the
-        /// snapshot does not have, so the result is exact only once the snapshot is read deeper.
+        /// Whether the engine saw past what the snapshot read of a book it holds only in part
+        /// (<see cref="DexSnapshot.PartialBooks"/>) - the end of the offers read, or an offer standing
+        /// behind the unread ones: the node may cross offers the snapshot does not have, so the
+        /// result is exact only once the snapshot is read deeper. It stays true for every later
+        /// result evaluated against this one's <see cref="SnapshotAfter"/>.
         /// </summary>
         public bool NeedsDeeperBooks { get; }
 

@@ -66,6 +66,18 @@ namespace Xrpl.Amounts
 
         private readonly IReadOnlyList<DexOffer> _offers = Array.Empty<DexOffer>();
 
+        /// <summary>
+        /// The books the loader read, so that a book it never read is told from an empty one; null
+        /// for a snapshot described by hand, whose unlisted books are empty.
+        /// </summary>
+        internal IReadOnlyList<DexBook> ReadBooks { get; init; }
+
+        /// <summary>
+        /// Whether a transaction before this snapshot walked past what was read of a book: what it
+        /// left behind is not to be relied on, so every later result says <c>NeedsDeeperBooks</c>.
+        /// </summary>
+        internal bool ReachedPartialBook { get; init; }
+
         /// <summary>The AMM pools on those books.</summary>
         public IReadOnlyList<DexAmmPool> Pools { get => _pools; init => _pools = Own(value); }
 
@@ -378,6 +390,28 @@ namespace Xrpl.Amounts
 
         /// <summary>Whether the domain offer is also in the open book (<c>lsfHybrid</c>).</summary>
         public bool Hybrid { get; init; }
+
+        /// <summary>
+        /// Whether the offer entered the snapshot after its books were read: placed by an evaluated
+        /// transaction, or read for <c>OfferSequence</c>. In a book read in part it stands behind the
+        /// unread offers of its own price.
+        /// </summary>
+        internal bool EnteredLater { get; init; }
+
+        /// <summary>A copy with another remainder, or marked as entered later.</summary>
+        internal DexOffer With(XrplAmount takerPays, XrplAmount takerGets, bool enteredLater) =>
+            new DexOffer
+            {
+                Index = Index,
+                Account = Account,
+                TakerPays = takerPays,
+                TakerGets = takerGets,
+                Quality = Quality,
+                Expiration = Expiration,
+                DomainId = DomainId,
+                Hybrid = Hybrid,
+                EnteredLater = enteredLater,
+            };
     }
 
     /// <summary>A book: the asset its offers ask for and the asset they give, in a domain or the open book.</summary>
@@ -391,6 +425,15 @@ namespace Xrpl.Amounts
 
         /// <summary>The permissioned domain of the book; null for the open book.</summary>
         public string DomainId { get; init; }
+
+        /// <summary>
+        /// The price down to which a book in <see cref="DexSnapshot.PartialBooks"/> was read: the
+        /// quality of the last offer read, so that every unread offer is at it or worse. A result
+        /// that sees a worse offer, or one of this price that entered the snapshot later, says
+        /// <c>NeedsDeeperBooks</c>. Null: the worst quality among the offers listed for the book
+        /// when the snapshot is first indexed. Snapshots derived from it keep the value.
+        /// </summary>
+        public XrplQuality? WorstReadQuality { get; init; }
     }
 
     /// <summary>A permissioned domain: its owner, and the credentials that make an account a member.</summary>

@@ -358,6 +358,7 @@ namespace Xrpl.Amounts
             HashSet<string> offerIndexes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<DexAmmPool> pools = new List<DexAmmPool>();
             List<DexBook> partialBooks = new List<DexBook>();
+            List<DexBook> readBooks = new List<DexBook>();
             // The owners of the offers each domain was read for: a hybrid offer in the open book
             // carries its domain too, and before fixCleanup3_3_0 the open book checks it.
             Dictionary<string, HashSet<string>> domainOwners = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
@@ -414,8 +415,20 @@ namespace Xrpl.Amounts
                     (bookOffers, partial, funds) = await BookAsync(client, plan.Taker, @in, @out, domainId, at, cancellationToken).ConfigureAwait(false);
                 foreach (DexOffer offer in bookOffers)
                     AddOffer(offer, funds);
+                readBooks.Add(new DexBook { TakerPays = @in, TakerGets = @out, DomainId = domainId });
+
+                // Taken from what the book itself returned: an offer read for OfferSequence may stand behind unread ones.
                 if (partial)
-                    partialBooks.Add(new DexBook { TakerPays = @in, TakerGets = @out, DomainId = domainId });
+                {
+                    XrplQuality? worst = null;
+                    foreach (DexOffer offer in bookOffers)
+                    {
+                        if (worst is not { } soFar || offer.Quality.Value > soFar.Value)
+                            worst = offer.Quality;
+                    }
+
+                    partialBooks.Add(new DexBook { TakerPays = @in, TakerGets = @out, DomainId = domainId, WorstReadQuality = worst });
+                }
 
                 // A pool serves the open book only.
                 if (domainId == null && await PoolAsync(client, @in, @out, at, cancellationToken).ConfigureAwait(false) is { } pool)
@@ -487,7 +500,8 @@ namespace Xrpl.Amounts
                 await OfferAsync(client, new LedgerEntryRequest { Offer = new OfferQuery { Account = request.Source, Seq = cancelSequence }, LedgerIndex = at }, cancellationToken)
                     .ConfigureAwait(false) is { } cancelled)
             {
-                AddOffer(cancelled);
+                // Dropped by AddOffer when a book already returned it.
+                AddOffer(cancelled.With(cancelled.TakerPays, cancelled.TakerGets, enteredLater: true));
             }
 
             List<DexDomain> domains = new List<DexDomain>();
@@ -653,6 +667,7 @@ namespace Xrpl.Amounts
                 Domains = domains,
                 Credentials = credentials,
                 PartialBooks = partialBooks,
+                ReadBooks = readBooks,
                 ApproximatedOwners = approximated,
             };
         }

@@ -134,7 +134,11 @@ namespace Xrpl.Amounts
         private readonly Dictionary<string, DexDomain> _domains;
         private readonly Dictionary<(string Subject, string Issuer, string Type), DexCredential> _credentials;
         private readonly Dictionary<string, DexCredential> _credentialsById;
-        private readonly HashSet<BookKey> _partialBooks;
+        // Each partly read book with the price it was read down to; a null price: nothing of it was read.
+        private readonly Dictionary<BookKey, DexBook> _partialBooks;
+
+        // The books read, whole or in part; null when the snapshot does not say.
+        private readonly HashSet<BookKey> _readBooks;
 
         /// <summary>The index of <paramref name="snapshot"/>, built on its first use and shared after.</summary>
         /// <exception cref="ArgumentException">The snapshot lists a trust line or an MPT holding twice, or a hybrid offer names no domain.</exception>
@@ -160,7 +164,7 @@ namespace Xrpl.Amounts
             _domains = new Dictionary<string, DexDomain>(StringComparer.Ordinal);
             _credentials = new Dictionary<(string Subject, string Issuer, string Type), DexCredential>();
             _credentialsById = new Dictionary<string, DexCredential>(StringComparer.OrdinalIgnoreCase);
-            _partialBooks = new HashSet<BookKey>();
+            _partialBooks = new Dictionary<BookKey, DexBook>();
 
             foreach (DexAccount account in snapshot.Accounts ?? Array.Empty<DexAccount>())
             {
@@ -240,7 +244,23 @@ namespace Xrpl.Amounts
             foreach (DexBook book in snapshot.PartialBooks ?? Array.Empty<DexBook>())
             {
                 if (book?.TakerPays != null && book.TakerGets != null)
-                    _partialBooks.Add(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId));
+                {
+                    BookKey key = BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId);
+                    _partialBooks[key] = book.WorstReadQuality != null ? book : ReadDownTo(book, WorstRead(key));
+                }
+            }
+
+            if (snapshot.ReadBooks != null)
+            {
+                _readBooks = new HashSet<BookKey>();
+                foreach (DexBook book in snapshot.ReadBooks)
+                    _readBooks.Add(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId));
+
+                foreach (DexOffer offer in _offers.Values)
+                {
+                    if (offer.EnteredLater)
+                        AddUnreadBooks(_partialBooks, offer);
+                }
             }
         }
 
@@ -373,8 +393,58 @@ namespace Xrpl.Amounts
                 }
             }
 
-            _partialBooks = parent._partialBooks;
+            _partialBooks = delta.PartialBooks ?? parent._partialBooks;
+            _readBooks = parent._readBooks;
         }
+
+        /// <summary>
+        /// The partly read books of the snapshot a transaction leaves: those of this one, and those
+        /// its placed offer enters that were never read; null when there is none of the latter.
+        /// </summary>
+        internal Dictionary<BookKey, DexBook> PartialBooksWith(DexOffer placed)
+        {
+            if (_readBooks == null || placed == null)
+                return null;
+
+            Dictionary<BookKey, DexBook> books = new Dictionary<BookKey, DexBook>(_partialBooks);
+            return AddUnreadBooks(books, placed) ? books : null;
+        }
+
+        private bool AddUnreadBooks(Dictionary<BookKey, DexBook> partial, DexOffer offer)
+        {
+            bool added = false;
+            foreach (BookKey book in BooksOf(offer))
+            {
+                if (_readBooks.Contains(book) || partial.ContainsKey(book))
+                    continue;
+
+                partial[book] = new DexBook
+                {
+                    TakerPays = offer.TakerPays.Asset,
+                    TakerGets = offer.TakerGets.Asset,
+                    DomainId = string.Equals(book.Domain, BookKey.DomainKey(null), StringComparison.Ordinal) ? null : offer.DomainId,
+                };
+                added = true;
+            }
+
+            return added;
+        }
+
+        /// <summary>The worst quality among the offers the book was read with; null when it has none.</summary>
+        private XrplQuality? WorstRead(BookKey book)
+        {
+            IReadOnlyList<DexOffer> offers = Book(book);
+            for (int i = offers.Count - 1; i >= 0; i--)
+            {
+                if (!offers[i].EnteredLater)
+                    return offers[i].Quality;
+            }
+
+            return null;
+        }
+
+        private static DexBook ReadDownTo(DexBook book, XrplQuality? quality) =>
+            new DexBook { TakerPays = book.TakerPays, TakerGets = book.TakerGets, DomainId = book.DomainId, WorstReadQuality = quality };
 
         /// <summary>
         /// The books an offer sits in. Crossing, the taker pays what the offer asks for and gets
@@ -512,7 +582,7 @@ namespace Xrpl.Amounts
         /// <summary>The credentials by ledger index, as a payment's <c>CredentialIDs</c> name them.</summary>
         internal IReadOnlyDictionary<string, DexCredential> CredentialsById => _credentialsById;
 
-        internal IReadOnlySet<BookKey> PartialBooks => _partialBooks;
+        internal IReadOnlyDictionary<BookKey, DexBook> PartialBooks => _partialBooks;
 
         /// <summary>The books that hold at least one offer.</summary>
         internal IEnumerable<BookKey> BookKeys => _books.Keys;
@@ -562,6 +632,9 @@ namespace Xrpl.Amounts
 
         /// <summary>The offer the transaction placed; null for none.</summary>
         internal DexOffer Placed { get; set; }
+
+        /// <summary>The partly read books of the new snapshot, when they differ from the last one's.</summary>
+        internal Dictionary<BookKey, DexBook> PartialBooks { get; set; }
 
         /// <summary>The expired credentials the transaction deleted.</summary>
         internal HashSet<DexCredential> RemovedCredentials { get; } = new HashSet<DexCredential>();
@@ -622,6 +695,7 @@ namespace Xrpl.Amounts
             FeePayer = feePayer ?? feeAccount;
             Fee = fee;
             Accounts = new DexAccounts(index.Accounts);
+            ReachedPartialBook = index.Snapshot.ReachedPartialBook;
         }
 
         internal DexIndex Index { get; }
@@ -686,9 +760,12 @@ namespace Xrpl.Amounts
         /// <summary>The credentials by ledger index, as a payment's <c>CredentialIDs</c> name them.</summary>
         internal IReadOnlyDictionary<string, DexCredential> CredentialsById => Index.CredentialsById;
 
-        internal IReadOnlySet<BookKey> PartialBooks => Index.PartialBooks;
+        internal IReadOnlyDictionary<BookKey, DexBook> PartialBooks => Index.PartialBooks;
 
-        /// <summary>Whether a book step ran out of offers in a book the snapshot holds only in part.</summary>
+        /// <summary>
+        /// Whether a book step saw past what was read of a book the snapshot holds only in part, here
+        /// or in a transaction before this snapshot.
+        /// </summary>
         internal bool ReachedPartialBook { get; set; }
 
         /// <summary>Whether the engine's passes are recorded in <see cref="Passes"/>: for the transaction evaluated, not for a path search's trial runs.</summary>

@@ -311,4 +311,44 @@ public class TestIReserveCrossing
         Assert.AreEqual("tecINSUF_RESERVE_OFFER", result.EngineResult);
         await AssertOwnerCount(market, result.SnapshotAfter, 1);
     }
+
+    [TestMethod]
+    public async Task AnOfferPlacedBehindTheUnreadPartOfABookIsReported()
+    {
+        XrplWallet[] w = await dex.Wallets(4);
+        XrplWallet gw = w[0], alice = w[1], other = w[2], bob = w[3];
+        IssuedCurrency usd = Iou("USD", gw);
+        await dex.Issuer(gw);
+        await dex.Trusts((alice, usd), (other, usd), (bob, usd));
+        await dex.Pays((gw, alice, Amount(usd, "100")), (gw, other, Amount(usd, "100")));
+        await dex.Offer(alice, Amount(usd, "1"), Drops(1_000_000));
+        await dex.Offer(other, Amount(usd, "10"), Drops(11_000_000));
+
+        // Read one offer deep: the one at 1.1 XRP stays unread.
+        DexSnapshot snapshot = await DexSnapshot.FromNodeAsync(client, bob.ClassicAddress, usd, Xrp, new DexSnapshotOptions { BookDepth = 1 });
+        LedgerRules rules = await LedgerRules.FromNodeAsync(client);
+        OfferCreate placed = await client.Autofill(new OfferCreate
+        {
+            Account = alice.ClassicAddress,
+            TakerPays = Drops(10_000_000).ToCurrency(),
+            TakerGets = Amount(usd, "5").ToCurrency(),
+        });
+        OfferCrossingResult first = OfferCreateCrossing.Cross(snapshot, placed, rules);
+        await client.SubmitAndWait(placed, alice, false);
+
+        OfferCreate buy = await client.Autofill(new OfferCreate
+        {
+            Account = bob.ClassicAddress,
+            TakerPays = Amount(usd, "3").ToCurrency(),
+            TakerGets = Drops(6_000_000).ToCurrency(),
+        });
+        OfferCrossingResult predicted = OfferCreateCrossing.Cross(first.SnapshotAfter, buy, rules);
+        long before = (await Account(bob)).Balance;
+        await client.SubmitAndWait(buy, bob, false);
+        long paid = before - (await Account(bob)).Balance - long.Parse(buy.Fee.Value, CultureInfo.InvariantCulture);
+
+        Assert.IsTrue(predicted.NeedsDeeperBooks);
+        Assert.AreEqual(3_200_000, paid, "1 USD at 1 XRP and 2 USD at 1.1");
+    }
 }
+

@@ -47,6 +47,7 @@ namespace Xrpl.Amounts
             CollectMpts(world, final, delta);
             foreach (DexCredential credential in final.RemovedCredentials)
                 delta.RemovedCredentials.Add(credential);
+            delta.PartialBooks = world.Index.PartialBooksWith(delta.Placed);
 
             DexSnapshot after = new DexSnapshot
             {
@@ -64,7 +65,10 @@ namespace Xrpl.Amounts
                 Credentials = delta.RemovedCredentials.Count == 0
                     ? before.Credentials
                     : before.Credentials.Where(credential => !delta.RemovedCredentials.Contains(credential)).ToList(),
-                PartialBooks = before.PartialBooks,
+                // With the price each was read down to, so that no later indexing computes it again.
+                PartialBooks = (delta.PartialBooks ?? world.Index.PartialBooks).Values.ToList(),
+                ReadBooks = before.ReadBooks,
+                ReachedPartialBook = world.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
             };
 
@@ -112,7 +116,9 @@ namespace Xrpl.Amounts
                 MptHoldings = before.MptHoldings,
                 Domains = before.Domains,
                 Credentials = before.Credentials,
-                PartialBooks = before.PartialBooks,
+                PartialBooks = index.PartialBooks.Values.ToList(),
+                ReadBooks = before.ReadBooks,
+                ReachedPartialBook = before.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
             };
 
@@ -226,17 +232,7 @@ namespace Xrpl.Amounts
                 XrplAmount takerGets = state.TakerGets.WithAsset(old.TakerGets.Asset);
                 if (takerPays != old.TakerPays || takerGets != old.TakerGets)
                 {
-                    delta.Offers[index] = new DexOffer
-                    {
-                        Index = old.Index,
-                        Account = old.Account,
-                        TakerPays = takerPays,
-                        TakerGets = takerGets,
-                        Quality = old.Quality,
-                        Expiration = old.Expiration,
-                        DomainId = old.DomainId,
-                        Hybrid = old.Hybrid,
-                    };
+                    delta.Offers[index] = old.With(takerPays, takerGets, old.EnteredLater);
                 }
             }
         }
@@ -265,6 +261,7 @@ namespace Xrpl.Amounts
                 Expiration = placed.Expiration,
                 DomainId = placed.DomainId,
                 Hybrid = placed.Hybrid,
+                EnteredLater = true,
             };
         }
 
