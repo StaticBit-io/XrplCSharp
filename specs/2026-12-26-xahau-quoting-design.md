@@ -1,7 +1,6 @@
 # Prices and payments for Xahau without asking the node
 
-Date: 2026-12-26. Status: **revision 4, reviewed twice and corrected by the trial of stage 0; five errors found while planning are corrected**
-(decisions 1 to 5 of `plans/2026-12-26-xahau-quoting.md`).
+Date: 2026-12-26. Status: **revision 5, after the trial of stage 0 and the review of the plan** (`plans/2026-12-26-xahau-quoting.md`).
 Base: `feat/xahau` at f6e1e8f3. Feature branch: `feat/xahau-quoting`. It follows section 17 of
 `2026-12-23-xahau-support-design.md`.
 Node: `xahaud` 2026.12.7-release+4453 (`22678ca`), the pin in `Xahau/Protocol/source.json`. The engine is a port of `rippled` 3.5.0.
@@ -22,6 +21,13 @@ File references are paths in the repository of `xahaud` unless they begin with `
 >   leaves out; only a `Sequence` differs. With the arithmetic of the XRP Ledger 80 are equal.
 > - The quality of 4,728 placed offers and 19 plans with 39 transactions on the stand are equal.
 > - A used ticket and a cancelled offer free their reserve **before** the crossing. The port counts them afterwards (section 7).
+
+> **What the review of the plan changed**
+> - No property of a quote is a limit. What a sale can cost is a forecast, and the limit goes into the transaction (section 6).
+> - A reservation is accepted for one account, and two kinds cannot be accepted at all (section 6).
+> - Everything that was asked for and is unknown takes the exactness away, and a book loaded in part keeps its boundary after a transaction (section 6).
+> - A transaction that may be too large for the ledger throws (section 7). Grants of hooks are a named limit (section 8).
+> - The records of the node's own tests are no longer a condition; more cases on the stand and a larger replay take their place (section 10).
 
 ## 1. What users get
 
@@ -124,42 +130,47 @@ A node can also have amendments preset in its configuration, which no ledger sho
 Namespace `Xahau.Quotes`. Amounts are `XahauAmount`, transactions the records that the wallet signs.
 
 ```csharp
+XahauMarket market = await XahauMarket.LoadAsync(client, [draft]);      // one validated ledger, its rules included
+draft = draft with { TakerGets = market.LargestTakerGets(limit) };      // the limit is in the transaction, transfer fees included
 OfferCreate offer = await client.Autofill(draft, options);              // Fee and Sequence decide about the result
-XahauMarket market = await XahauMarket.LoadAsync(client, [offer]);      // one validated ledger, its rules included
 XahauOfferQuote quote = market.Quote(offer).RequireSuccess();           // throws unless it is exact and tesSUCCESS
-
-if (quote.MostSpent <= limit)                                           // what is paid now and what the placed rest can cost later
-    await client.SubmitAndWait(quote.Transaction, wallet, submitOptions);
+await client.SubmitAndWait(quote.Transaction, wallet, submitOptions);
 ```
 
 | Type | Role |
 | --- | --- |
 | `XahauMarket` | an immutable state of accounts, lines and offers at one ledger. `LoadAsync` takes one or more transactions, so that a plan of several can be quoted, and a ledger, by default the last validated one |
 | `XahauOfferQuote`, `XahauPaymentQuote` | the result, for the transaction in `Transaction`: what was quoted is what has to be sent |
-| `XahauQuality` | the price of an offer as the ledger orders it |
+| `XahauQuality` | the price of an offer in one book as the ledger orders it. It belongs to the ordered pair of assets: a comparison with another book, the opposite one included, throws |
 
 **A quote has**
 
-- `EngineResult`, and `IsApplied`: whether the ledger takes the transaction (`tes`, `tec`) or not (`tem`, `tef`, `ter`).
-- `Spent` and `Received`, for offers and payments alike; `null` unless the result is `tesSUCCESS`. `Spent` is all that the sender pays, transfer fees included and
-  the `Fee` apart. For an offer `MostSpent` says what it can cost altogether when the rest that is placed is taken later, at the transfer rate of
-  this ledger: **`TakerGets` is no limit**, the transfer fee of the issuer comes on top.
+- `EngineResult`, and `IsApplied`: whether the ledger takes the transaction (`tes`, `tec`) or not (`tem`, `tef`, `ter`, `tel`).
+- `Spent` and `Received`, for offers and payments alike; `null` unless the result is `tesSUCCESS`. `Spent` is what leaves the balance of the sender, transfer fees included and
+  the `Fee` apart. For an offer `ForecastTotal` adds what the rest that is placed would cost if it were taken whole at the transfer rate of
+  this ledger. **It is a forecast and no limit:** against another counterparty the same offer costs another fee, and an issuer can change its rate.
+- **`TakerGets` is no limit either**, the transfer fee of the issuer comes on top. `XahauMarket.LargestTakerGets(total)` gives the largest one that keeps the
+  sender within `total` at the rate of this ledger, however often the offer is taken in part.
 - `Placed`: the rest in the book, or `null`. `IsFilled`: whether nothing was left. Neither has to do with exactness.
 - the consumed, changed and removed offers with the reason, and the final balances and lines, not only their differences.
 - **`Reservations`**: every reason why the ledger may differ, empty when there is none. `RequireExact()` returns the quote or throws
-  `XahauQuoteNotExactException` with the list; `RequireSuccess()` asks for `tesSUCCESS` too, and all examples use it. Both take reservations that the caller accepts: an
-  account with a hook of its own has `HookCanRefuse` on every quote, and what it risks there is a fee.
+  `XahauQuoteNotExactException` with the list; `RequireSuccess()` asks for `tesSUCCESS` too, and all examples use it. Both take what the caller accepts, **for one named account
+  each**: `XahauAccepted.RefusalBy(account)` and `ReserveChangeBy(account)`. An account with a hook of its own has `HookCanRefuse` on every quote, and what it risks there is
+  a fee; the hook of an unknown destination is another matter. `NotEnoughLoaded` and `StateNotExact` can never be accepted.
 - `UncertainAccounts`: whose XAH balance and owner count can end differently (section 8), and `AcceptedAmendments`. They are information and no reservation.
 
 | Reservation | When |
 | --- | --- |
-| `NotEnoughLoaded` | an account, a line or the end of a loaded book was reached whose absence was not proven. The result can then be anything, also another code; `EngineResult` is `null` and there are no amounts. `LoadedPart` has what the loaded part gives, for a program that shows it to a person |
+| `NotEnoughLoaded` | anything that was asked for, by the checks before the engine, by the engine or for the hooks, is neither there nor proven absent: an account, a line, a ticket, the offer to cancel, a preauthorization, a hook or its definition, or what lies behind the loaded part of a book. The result can then be anything, also another code; `EngineResult` is `null` and there are no amounts. `LoadedPart` has what the loaded part gives, for a program that shows it to a person |
 | `HookCanRefuse` | a hook of the sender or the destination listens to this transaction; with the accounts |
-| `HookCanChangeReserve` | such a hook, and the sender's XAH or the reserve for the offer decides about the result |
-| `StateNotExact` | the quote follows another one that a hook could refuse or change, also when the caller accepted that; or its result read the XAH balance or the owner count of an account that was uncertain there |
+| `HookCanChangeReserve` | such a hook, and a decision or an amount after it rests on the XAH or the owner count of its account. Whether they would change is not worked out |
+| `StateNotExact` | the quote follows another one that a hook could refuse or change, also when the caller accepted that; or its result, or whether its fee can be paid, rests on the XAH balance or the owner count of an account that was uncertain there |
 
 **`client.QuoteAsync(transactions)`** does it in one call, for one transaction or for a plan of several in one ledger: it loads, quotes one after the other, and loads more of the same
-ledger while `NotEnoughLoaded` stands and a limit is not reached.
+ledger while `NotEnoughLoaded` stands and a limit is not reached. A plan that succeeds in every step is still no promise that the ledger takes all of it: each step can land alone.
+
+**The boundary of a book.** What was loaded of a book ends at the quality of its last loaded offer. That boundary stays through every `After`. An offer that a plan places
+behind it, or at the same quality, is not the next one after the loaded part: what was not read stands before it, and a walk that gets there has `NotEnoughLoaded`.
 
 **What it needs from the transaction.** The rules of the wallet are checked first and throw as they do there. `Fee` and `Sequence` or `TicketSequence` have to be
 there when it is quoted, not when a market is loaded: the fee lowers what can be spent, the number makes the id of the offer. A missing one is an `ArgumentException` that names it. A
@@ -170,7 +181,9 @@ number that does not fit the state gives the result of the node: `tefPAST_SEQ`, 
 
 **The guide begins with what a quote is not.** It is about the ledger after the loaded one. Another transaction can come first, and a transaction with 20 ledgers to
 live can meet other books. Protection is in the transaction: for a payment `Amount` without `tfPartialPayment` and `SendMax`, which delivers all or
-nothing; for an offer its price, `tfFillOrKill` or `tfImmediateOrCancel`, and `TakerGets` lowered by the transfer rate when the total is limited.
+nothing; for an offer its price, `tfFillOrKill` or `tfImmediateOrCancel`, and `LargestTakerGets` when the total is limited.
+A bot has at most one order for one purpose on its way: as long as the outcome of a transaction is not final it does not send the next, whatever the new quote says. The guide has a sample that
+keeps the record of the submission across ledgers and restarts.
 
 `XahauAmount` gets an order for amounts of the same asset. A comparison with another asset or with `null` throws: `quote.Spent > limit` must not be `false` because there is no
 amount.
@@ -179,7 +192,8 @@ amount.
 
 - The hash of the ledger is resolved first and named in every request. An answer for another ledger, or for another object than asked, ends the load.
 - **An object is there, proven absent, or unknown.** `entryNotFound` for that ledger proves absence; an error, a limit or a missing answer does not. What
-  is proven absent gives the result of the node, a payment that makes an account for example. What is unknown gives `NotEnoughLoaded`.
+  is proven absent gives the result of the node, a payment that makes an account for example. An error ends the load with an exception; what the limits of the caller leave unread is
+  unknown and gives `NotEnoughLoaded`.
 - `book_offers` gives at most 100 offers. Beyond, the directory of the book is read, as `DexSnapshotLoader` does. Raw amounts and `BookDirectory` are used and
   never `taker_gets_funded`, which the node computes with other arithmetic.
 - A limit for requests at the same time and for the depth, 50 offers of a book by default, and cancellation. In the trial 8 of 142 transactions touched 20 or more offers, none 50.
@@ -202,10 +216,14 @@ hooks of the sender and the destination; the sequence or the ticket is used; the
 | Result | State |
 | --- | --- |
 | `tesSUCCESS` | everything the transaction did |
-| `tecKILLED`, `tecOVERSIZE` | fee and number are used, and up to 1,000 offers that were found unfunded or expired are removed (`Transactor.cpp:2420-2510`) |
+| `tecKILLED` | fee and number are used, and up to 1,000 offers that were found unfunded or expired are removed (`Transactor.cpp:2420-2510`) |
 | any other `tec` | fee and number are used, nothing else: an unfunded offer that was found stays |
-| `tem`, `tef`, `ter` | unchanged |
+| `tem`, `tef`, `ter`, `tel` | unchanged |
 | not known | there is no `After`: reading it throws |
+
+**Too large.** A transaction that changes more than 5,200 ledger objects gets `tecOVERSIZE` (`include/xrpl/protocol/Protocol.h:54`). Pages of directories count, which a market does not
+have, so the size cannot be told exactly. A quote computes an upper bound; above 5,200 it throws `XahauQuoteUnsupportedException`. That is at about 400 offers taken by one
+transaction; the largest in the trial took 43. `tecOVERSIZE` is never predicted.
 
 After **any** `tec` the offer that `OfferSequence` or `OfferID` names is still there: it is not cancelled. The guide says so, since a bot that replaces its offers would believe
 otherwise.
@@ -228,6 +246,9 @@ A hook cannot change amounts, paths or offers of the transaction. A hook of the 
 - **Hooks after the engine** belong to accounts whose balance on a trust line changed, and to the issuers of these lines. If they collect, the node takes their fee from their own XAH in the same
   transaction, and their state can change their owner count. An account can collect only with `lsfTshCollect`, which the market has read already; only then are its hooks read. If
   one listens and collects, the account is in `UncertainAccounts`. So is a sender or destination whose hook listens, since it can write state before the engine and once more after it.
+- **What is not looked at:** an account can grant the hook of another one the right to write its state (`HookGrants`). A hook of the sender or the destination can so change the owner count of a
+  third account, for example of an offer owner near its reserve, before the engine runs. Nobody can tell from the ledger whether a hook does this, and the documentation of a quote says so. When it
+  happens before the engine, `HookCanRefuse` stands, but it names the account of the hook and not the third one; after the engine nobody is named.
 - A quote gives the result without hooks and has the reservation. For certainty about one transaction there is `simulate`, which runs them; for the second of a plan
   there is nothing.
 
@@ -235,7 +256,8 @@ A hook cannot change amounts, paths or offers of the transaction. A hook of the 
 
 The library quotes the paths that a payment names, and default paths. Where they come from is up to the caller: `ripple_path_find` gives them, computed with
 other arithmetic than a transaction uses, so the quote and not the answer of the node is what the payment does. `client.QuotePathsAsync(payment)` does
-the two steps: it asks the node and quotes each alternative on one market.
+the two steps: it asks the node and quotes each alternative on one market. `BestFullDelivery` is the cheapest exact one that delivers the whole amount; partial deliveries are listed and
+not ranked, since which of them is best only the caller knows.
 
 A path finder of the library's own is a later feature. The present one calculates as outside a transaction, has the table of
 shapes of `rippled`, and the order of candidates in `xahaud` cannot be repeated for certain. Its files stay with `Xrpl`.
@@ -244,7 +266,7 @@ shapes of `rippled`, and the order of candidates in `xahaud` cannot be repeated 
 
 **Nothing changes for `Xrpl`**, at every pull request: its recorded vectors, unit and stand tests; package validation; a new program, on the pattern of
 `Tools/CodecCompare`, that runs the **engine** of the published package and of the new build on the same inputs and compares results, removed offers with
-their reasons and the state afterwards; at most 1 KiB more allocated for each call, and no growth with the number of offers. For time the two builds run in turn at least ten times; the limit is set above the
+their reasons and the state afterwards, against a pinned version, with a list of the exact differences that a correction made; at most 1 KiB more allocated for each call, and no growth with the number of offers. For time the two builds run in turn at least ten times; the limit is set above the
 noise that the published build has against itself.
 
 **Xahau equals the node:**
@@ -252,23 +274,27 @@ noise that the published build has against itself.
 | What | How | Finds |
 | --- | --- | --- |
 | Arithmetic | vectors from the functions of `xahaud`, with `fixUniversalNumber` off and on | a wrong digit in one operation |
-| Engine | the transactions of `Flow_test`, `Offer_test`, `CrossingLimits_test` and `ReducedOffer_test`. They run with the amendment **on** upstream, so a patched test build of the node runs them in both states and writes down all objects before and after each. Nothing is copied by hand; records under rules that section 5 refuses are dropped and counted. `PayStrand_test` and `TheoreticalQuality_test` call functions and send nothing: their cases stay with the unit tests of the engine | wrong order of operations, wrongly removed offers, codes |
-| Stand | predict, submit, compare offers, lines and final balances with the metadata: rounding, locks from both sides, transfer fees, bridges, tick size, flags, `OfferID`, deposit authorization, tickets, fee and reserve at the edge, `tecKILLED` and another `tec` with an unfunded offer and with an offer to cancel, the token `XRP`, two and three transactions in one ledger, hooks that accept, write state, refuse and collect | what the sources did not show |
+| Engine | the cases of `PayStrand_test` and `TheoreticalQuality_test`, which call functions, as unit tests; the scenarios of `CrossingLimits_test` and `ReducedOffer_test` on the stand, about 60 large cases, by hand, before a release and when the pin moves | wrong order of operations, wrongly removed offers, codes |
+| Stand | predict, submit, compare offers, lines and final balances with the metadata: rounding, locks from both sides, transfer fees, bridges, tick size, flags, `OfferID`, deposit authorization, tickets, fee and reserve at the edge, `tecKILLED` and another `tec` with an unfunded offer and with an offer to cancel, the token `XRP`, freezes, authorization and `NoRipple`, two and three transactions in one ledger, hooks that accept, write state, refuse and collect | what the sources did not show |
 | Mainnet, quality | `BookDirectory` of 5,000 placed offers | a wrong division |
-| Mainnet, replay | 1,000 transactions, see below | what nobody thought of |
+| Mainnet, replay | 3,000 transactions, see below | what nobody thought of |
 
 **The replay.** The state is that of the ledger before. A transaction counts only if no earlier one of its ledger touched an object **or a book directory that the market
-holds**; the first of a ledger always counts. It contains transactions that crossed, that were placed without crossing, and that failed with a `tec`. At least 50 each: several
+holds**; the first of a ledger always counts. It contains transactions that crossed, that were placed without crossing, and that failed with a `tec`. At least 100 each: several
 offers in one crossing, token against token, an unfunded offer removed, a payment through a book, a book of the token `XRP`; no account has more than 5%. Transactions that
 hooks emitted are left out and counted. **Transfer fees, tickets and locked balances are too rare on mainnet** (0, 0 and 1 of 142 in the trial) and are proven on the stand, which has
 a table for each of them. The rules are those of that ledger.
 
-The patched build takes hours and much memory; it is made once per pin, and its records are committed with the patch. If it proves too heavy, a larger stand table and a replay of 3,000 take its place.
+**Compared are the public members of a quote,** each with what the metadata say, among them what the sender spends and what each owner pays and receives; what metadata do not have, such as the
+reason of a removal, has a fixed value in its case. Transactions that no ledger takes are compared by their code and an unchanged state, and those with a hook by how they differ.
+
+**Optional.** A test build of the node that writes down what its own tests do would add whole transactions with `fixUniversalNumber` on, which neither stand nor mainnet has today. Until then that
+state is proven by the vectors, and by the use of the same code in `Xrpl`. Such a build takes hours; no stage waits for it.
 
 The replay runs by hand, at a considerate pace; a sample is recorded and runs in CI. At most 5% of its quotes may have a reservation: an engine that always refuses must not pass. **No difference is accepted** among quotes that call themselves exact. The classes that are
 left out are fixed before the run and not after it.
 
-**The proof is tested.** Rounding, transfer fee, expiry, a lost lock and a missing rollback are broken on purpose, one at a time, and the tests have to fail.
+**The proof is tested.** Rounding, transfer fee, expiry, a lost lock, a missing rollback, a forgotten boundary, an unknown object taken for an absent one and the amounts of the public quote are broken on purpose, one at a time, and the tests have to fail.
 
 The stand has `fixUniversalNumber` off, like mainnet; a test checks it.
 
@@ -284,11 +310,11 @@ These join `.ci-config/xahau-watched-sources.txt`, with full paths, at stage 1 a
 | --- | --- | --- |
 | 0 | Trial in copies that were thrown away | **done**, see the top |
 | 1 | The program that compares engines; then the split of `Xrpl` along the seams, and the links | nothing changed in `Xrpl` |
-| 2 | Rules and the table of amendments; the old arithmetic; debits for each layer | vectors equal |
-| 3 | Locks as a state of the line in every copy of it; native currency; `OfferID` | cases of the node equal |
+| 2 | Rules and the table of amendments; the old arithmetic | vectors equal |
+| 3 | Debits for each layer; locks; native currency; `OfferID`; what a result rested on | unit tests of each, `Xrpl` unchanged |
 | 4 | Loader and public API | stand equal, tickets, hooks and plans included |
 | 5 | Replay | section 10 |
-| 6 | Guide, `QuotePathsAsync`, the bot example, `CHANGES.md` | documentation compiled by CI |
+| 6 | Guide with compiled samples, `QuotePathsAsync`, `CHANGES.md` | documentation compiled by CI |
 
 Tests of the engine for Xahau live in a project that references `Xahau` alone, because the shared types have the same names in both libraries.
 
@@ -304,4 +330,5 @@ of Xahau itself.
 | An error that is the same in both nodes' comparison | stand and replay compare with the ledger, not with sources |
 | An amendment is enabled while a program runs | rules are part of each market; what the engine cannot do refuses |
 | `RequireExact` refuses so often that programs avoid it, for example in books of accounts with hooks | the replay counts how often each reservation stands; the limit is in section 10. In a first look at six books, owners with any hook were rare near the price and up to a fifth further down |
+| A bot sends the same order again while the first is on its way | the guide and its sample wait for a final outcome first; a stand test delays the inclusion |
 | AMM comes to Xahau | refused from the first ledger on; the code is in the shared files already, so it is a stage of its own |
