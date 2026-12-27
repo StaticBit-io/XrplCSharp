@@ -1645,8 +1645,9 @@ public abstract partial class LedgerConnection
                 return;
             }
 
-            // The node closed this connection for good; the close announces that, or has already.
-            if (IsClosedForGood(generation))
+            // The node closed this connection for good, or the client has given up on the OnConnected
+            // handler; that is announced there, or has been already.
+            if (HasEnded(generation))
             {
                 _isFastReconnectActive = false;
                 return;
@@ -2100,6 +2101,12 @@ public abstract partial class LedgerConnection
                 if (ws != null)
                 {
                     throw new XrplException("Websocket connection never cleaned up.");
+                }
+
+                // The client can have given up after the reconnect loop has decided on this attempt.
+                if (_connectHandlerGaveUp is not null)
+                {
+                    throw new OperationCanceledException("The client has given up connecting.");
                 }
 
                 capturedSocket = CreateWebSocket(url, CoreOptions);
@@ -3566,12 +3573,24 @@ public abstract partial class LedgerConnection
             // disconnect further down is handed the same value, so the two cannot drift; a
             // takeover landing in between replaces or clears it, which is correct, because then
             // this path no longer speaks for the connection.
+            //
+            // It also ends the reconnecting of this transition, see HasEndedLocked. So it is recorded only while
+            // no later session is there: a reconnect that was faster goes on, and nothing is announced.
+            bool givesUp;
             lock (_transitionLock)
             {
-                if (Owns(failedSession.Generation))
+                givesUp = Owns(failedSession.Generation) && IsNewestLocked(failedSession);
+                if (givesUp)
                 {
                     _connectHandlerGaveUp = gaveUp;
                 }
+            }
+
+            if (!givesUp)
+            {
+                failedSocket.Cancel();
+                failedSocket.Disconnect();
+                return;
             }
 
             SetConnectionState(
@@ -3942,7 +3961,7 @@ public abstract partial class LedgerConnection
                 return false;
             }
 
-            if (_closedForGoodGeneration == generation || !IsNewestLocked(lost))
+            if (HasEndedLocked(generation) || !IsNewestLocked(lost))
             {
                 return false;
             }
@@ -4061,7 +4080,7 @@ public abstract partial class LedgerConnection
                     break;
                 }
 
-                over = ShouldBeConnected() || _closedForGoodGeneration == generation;
+                over = ShouldBeConnected() || HasEndedLocked(generation);
                 if (over)
                 {
                     notNeeded = ReleaseReconnectLoopLocked(ownCts);
@@ -4182,7 +4201,7 @@ public abstract partial class LedgerConnection
                         break;
                     }
 
-                    done = ShouldBeConnected() || _closedForGoodGeneration == generation;
+                    done = ShouldBeConnected() || HasEndedLocked(generation);
                     if (done)
                     {
                         releasedBeforeAttempt = ReleaseReconnectLoopLocked(ownCts);
@@ -4235,7 +4254,7 @@ public abstract partial class LedgerConnection
                         break;
                     }
 
-                    settled = ShouldBeConnected() || _closedForGoodGeneration == generation;
+                    settled = ShouldBeConnected() || HasEndedLocked(generation);
                     if (settled)
                     {
                         released = ReleaseReconnectLoopLocked(ownCts);
