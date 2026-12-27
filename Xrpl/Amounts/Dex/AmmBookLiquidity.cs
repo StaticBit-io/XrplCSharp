@@ -274,7 +274,7 @@ namespace Xrpl.Amounts
         {
             if (_liquidity.MultiPath)
             {
-                return (rules ?? new LedgerRules()).CurrentFixReducedOffersV2
+                return (rules ?? LedgerRules.WhenNotGiven()).CurrentFixReducedOffersV2
                     ? _quality.CeilInStrict(amount.In, amount.Out, limit, roundUp, rules)
                     : _quality.CeilIn(amount.In, amount.Out, limit, rules);
             }
@@ -297,7 +297,7 @@ namespace Xrpl.Amounts
             if (consumedIn > In || consumedOut > Out)
                 return false;
 
-            NumberContext c = (rules ?? new LedgerRules()).Context;
+            NumberContext c = (rules ?? LedgerRules.WhenNotGiven()).Context;
             XrplNumber product = XrplNumber.Multiply(_balances.In.Value, _balances.Out.Value, c);
             XrplAmount newIn = StepMath.Add(_balances.In, consumedIn, rules);
             XrplAmount newOut = StepMath.Subtract(_balances.Out, consumedOut, rules);
@@ -308,7 +308,7 @@ namespace Xrpl.Amounts
         /// <summary><c>getQualityFunc</c>: constant on several strands, the pool's curve on one.</summary>
         internal QualityFunction QualityFunction(LedgerRules rules)
         {
-            NumberContext c = (rules ?? new LedgerRules()).Context;
+            NumberContext c = (rules ?? LedgerRules.WhenNotGiven()).Context;
             return _liquidity.MultiPath
                 ? Amounts.QualityFunction.ClobLike(_quality, c)
                 : Amounts.QualityFunction.Amm(_balances.In, _balances.Out, _liquidity.TradingFee, c);

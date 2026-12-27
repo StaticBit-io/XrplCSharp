@@ -79,7 +79,7 @@ namespace Xrpl.Amounts
             CeilIn(@in, @out, limit, roundUp: true, strict: false, rules);
 
         /// <summary>
-        /// <c>Quality::ceilInStrict</c>: <see cref="CeilIn"/> with <see cref="XrplAmountMath.DivRoundStrict"/>
+        /// <c>Quality::ceilInStrict</c>: <see cref="CeilIn(XrplAmount, XrplAmount, XrplAmount, LedgerRules)"/> with <see cref="XrplAmountMath.DivRoundStrict"/>
         /// in the requested direction.
         /// </summary>
         public (XrplAmount In, XrplAmount Out) CeilInStrict(XrplAmount @in, XrplAmount @out, XrplAmount limit, bool roundUp, LedgerRules rules = null) =>
@@ -94,7 +94,7 @@ namespace Xrpl.Amounts
             CeilOut(@in, @out, limit, roundUp: true, strict: false, rules);
 
         /// <summary>
-        /// <c>Quality::ceilOutStrict</c>: <see cref="CeilOut"/> with <see cref="XrplAmountMath.MulRoundStrict"/>
+        /// <c>Quality::ceilOutStrict</c>: <see cref="CeilOut(XrplAmount, XrplAmount, XrplAmount, LedgerRules)"/> with <see cref="XrplAmountMath.MulRoundStrict"/>
         /// in the requested direction.
         /// </summary>
         public (XrplAmount In, XrplAmount Out) CeilOutStrict(XrplAmount @in, XrplAmount @out, XrplAmount limit, bool roundUp, LedgerRules rules = null) =>
@@ -185,7 +185,7 @@ namespace Xrpl.Amounts
             {
                 resultIn = XrplAmountMath.MulRoundImpl(limit, rate, @in.Asset, @in.Kind, roundUp, strict, rules);
             }
-            catch (AmountRangeException) when (@in.Kind == AmountKind.Xrp && (rules ?? new LedgerRules()).CurrentFixCleanup3_5_0)
+            catch (AmountRangeException) when (@in.Kind == AmountKind.Xrp && (rules ?? LedgerRules.WhenNotGiven()).CurrentFixCleanup3_5_0)
             {
                 // tryMulRound: an XRP product past the ledger's range is larger than the offer's
                 // input, which the clamp below would return anyway. An arithmetic overflow still

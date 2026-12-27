@@ -179,7 +179,7 @@ namespace Xrpl.Amounts
             bool resultNegative = v1.IsNegative != v2.IsNegative;
             NumberContext c = Context(rules);
 
-            if (kind == AmountKind.Mpt && (rules ?? new LedgerRules()).MPTokensV2)
+            if (kind == AmountKind.Mpt && (rules ?? LedgerRules.WhenNotGiven()).MPTokensV2)
             {
                 NumberRounding mode = RoundMode(resultNegative, roundUp);
                 XrplNumber product = XrplNumber.Multiply(v1.Value, v2.Value, c.WithRounding(mode));
@@ -227,7 +227,7 @@ namespace Xrpl.Amounts
             // fixCleanup3_5_0 takes any MPT operand through Number, MPTokensV2 or not: the legacy
             // path overflows on large MPT amounts. Without it, an MPT result under MPTokensV2, as
             // rippled 3.4.1 has it.
-            LedgerRules current = rules ?? new LedgerRules();
+            LedgerRules current = rules ?? LedgerRules.WhenNotGiven();
             bool numberPath = current.CurrentFixCleanup3_5_0
                 ? AnyMpt(num, den, kind)
                 : kind == AmountKind.Mpt && current.MPTokensV2;
@@ -337,7 +337,7 @@ namespace Xrpl.Amounts
             roundUp ^ resultNegative ? NumberRounding.Upward : NumberRounding.Downward;
 
         /// <summary>The ledger's arithmetic under <paramref name="rules"/>, in its ambient mode (to nearest).</summary>
-        internal static NumberContext Context(LedgerRules rules) => (rules ?? new LedgerRules()).Context;
+        internal static NumberContext Context(LedgerRules rules) => (rules ?? LedgerRules.WhenNotGiven()).Context;
 
         /// <summary>
         /// <c>muldivRound</c>: <c>(a * b + rounding) / c</c> in 128 bits.

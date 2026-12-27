@@ -1,72 +1,78 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
-using Xrpl.Models.Common;
-using Xrpl.Models.Transactions;
 using Xrpl.Sugar;
 
 using static Xrpl.Models.Common.Common;
 
 namespace Xrpl.Amounts
 {
-    /// <summary>
-    /// A <c>Payment</c> computed locally against a <see cref="DexSnapshot"/>, the way rippled
-    /// 3.4.1 applies it: its paths turned into strands of trust lines, order books and AMM pools,
-    /// run by the payment engine with <c>SendMax</c>, <c>DeliverMin</c>, partial payment and the
-    /// limit quality, and the result the node would return.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Repeated are <c>Payment</c>'s checks (the <c>tem</c> codes of <c>preflight</c>, the
-    /// destination checks of <c>preclaim</c>, the credentials it presents, the permissioned
-    /// domain, deposit authorization by account or by credentials), <c>RippleCalc</c> and
-    /// <c>flow</c>: <c>toStrands</c> with its implied steps and loop checks, direct steps with
-    /// their qualities, limits, NoRipple and transfer fees, book steps - the domain's books for
-    /// a payment in a domain - and AMM pools, <c>StrandFlow</c>, and the trust lines a balance
-    /// back at zero releases or deletes. A direct XRP payment is checked against the reserve.
-    /// </para>
-    /// <para>
-    /// An MPT moves through <c>MPTEndpointStep</c>s and MPT books under <c>MPTokensV2</c>, and
-    /// directly, with its transfer fee, before it. Not covered: sponsored reserves, and vault
-    /// shares' underlying permissions. The paths come with the payment, as
-    /// <c>ripple_path_find</c> returns them or <see cref="PathFinding"/> finds them. A result is
-    /// exact only against the state it was given.
-    /// </para>
-    /// </remarks>
-    public static class PaymentFlow
+    public static partial class PaymentFlow
     {
         private const int MaxPathSize = 6;
         private const int MaxPathLength = 8;
         private const int MaxCredentials = 8;
 
-        /// <summary>What <paramref name="payment"/> would do against <paramref name="snapshot"/>.</summary>
-        /// <param name="snapshot">The ledger state; it must hold the sender, the accounts and lines on the paths, and the books they cross.</param>
-        /// <param name="payment">The payment, with its <c>Fee</c> set.</param>
-        /// <param name="rules">The amendments in force; the current rules when null.</param>
-        /// <exception cref="ArgumentException">The sender is not in the snapshot, or the snapshot lists a trust line twice.</exception>
-        public static PaymentFlowResult Evaluate(DexSnapshot snapshot, Payment payment, LedgerRules rules = null)
+        /// <summary>A <c>Payment</c>'s fields, as the engine reads them.</summary>
+        internal sealed class PaymentOrder
         {
-            if (snapshot == null)
-                throw new ArgumentNullException(nameof(snapshot));
-            if (payment == null)
-                throw new ArgumentNullException(nameof(payment));
-            if (payment.Amount == null || payment.Account == null || payment.Destination == null)
-                throw new ArgumentException("A payment needs Account, Destination and Amount.", nameof(payment));
+            internal string Account { get; init; }
 
-            rules ??= new LedgerRules();
+            internal string Destination { get; init; }
+
+            internal uint? DestinationTag { get; init; }
+
+            internal XrplAmount Amount { get; init; }
+
+            internal XrplAmount? SendMax { get; init; }
+
+            internal XrplAmount? DeliverMin { get; init; }
+
+            /// <summary><c>tfPartialPayment</c>.</summary>
+            internal bool PartialPayment { get; init; }
+
+            /// <summary><c>tfLimitQuality</c>.</summary>
+            internal bool LimitQuality { get; init; }
+
+            /// <summary>Whether the default path is taken: false under <c>tfNoDirectRipple</c>.</summary>
+            internal bool DefaultPaths { get; init; } = true;
+
+            /// <summary>The <c>Paths</c>; null or empty when the payment has none.</summary>
+            internal List<IReadOnlyList<PathElement>> Paths { get; init; }
+
+            internal ulong Fee { get; init; }
+
+            /// <summary>The delegate or fee sponsor who pays the fee; null for the account.</summary>
+            internal string FeePayer { get; init; }
+
+            internal uint? Sequence { get; init; }
+
+            internal uint? TicketSequence { get; init; }
+
+            internal string DomainID { get; init; }
+
+            /// <summary>The <c>CredentialIDs</c>; null when the payment has none, which is not the same as an empty list.</summary>
+            internal List<string> CredentialIDs { get; init; }
+        }
+
+        /// <summary>
+        /// A <c>Payment</c> given as plain values: what <c>Payment::preflight</c> and on do with
+        /// it, the same as for the transaction.
+        /// </summary>
+        internal static PaymentFlowResult Run(DexSnapshot snapshot, PaymentOrder payment, LedgerRules rules)
+        {
+            rules ??= LedgerRules.WhenNotGiven();
             string account = payment.Account;
             string destination = payment.Destination;
-            XrplAmount amount = Read(payment.Amount);
-            XrplAmount? sendMax = payment.SendMax == null ? null : Read(payment.SendMax);
-            XrplAmount? deliverMin = payment.DeliverMin == null ? null : Read(payment.DeliverMin);
-            PaymentFlags flags = payment.Flags ?? 0;
-            bool partialPayment = flags.HasFlag(PaymentFlags.tfPartialPayment);
-            bool limitQuality = flags.HasFlag(PaymentFlags.tfLimitQuality);
-            bool defaultPaths = !flags.HasFlag(PaymentFlags.tfNoDirectRipple);
-            List<IReadOnlyList<PathElement>> paths = Paths(payment.Paths);
+            XrplAmount amount = payment.Amount;
+            XrplAmount? sendMax = payment.SendMax;
+            XrplAmount? deliverMin = payment.DeliverMin;
+            bool partialPayment = payment.PartialPayment;
+            bool limitQuality = payment.LimitQuality;
+            bool defaultPaths = payment.DefaultPaths;
+            List<IReadOnlyList<PathElement>> paths = payment.Paths ?? new List<IReadOnlyList<PathElement>>();
             bool hasPaths = paths.Count > 0;
-            ulong fee = payment.Fee?.Value is { } feeText ? ulong.Parse(feeText, CultureInfo.InvariantCulture) : 0;
+            ulong fee = payment.Fee;
 
             // getMaxSourceAmount: SendMax, or the amount - an issued currency as the sender's own issue.
             XrplAmount maxSource = sendMax ?? (amount.Kind != AmountKind.Iou
@@ -78,7 +84,7 @@ namespace Xrpl.Amounts
             if (PreflightExtras(payment, rules) is { } malformedExtras)
                 return NotApplied(snapshot, malformedExtras);
 
-            DexWorld world = new DexWorld(snapshot, account, fee, payment.GetFeePayer())
+            DexWorld world = new DexWorld(snapshot, account, fee, payment.FeePayer)
             {
                 RecordPasses = true,
                 Sequence = payment.Sequence,
@@ -132,7 +138,7 @@ namespace Xrpl.Amounts
 
             return amount.Kind == AmountKind.Mpt
                 ? DirectMpt(world, view, payment, account, destination, destinationAccount, amount, maxSource, deliverMin, partialPayment)
-                : DirectXrp(world, view, payment, account, destination, destinationAccount, amount, fee, payment.GetFeePayer());
+                : DirectXrp(world, view, payment, account, destination, destinationAccount, amount, fee, world.FeePayer);
         }
 
         /// <summary>
@@ -150,7 +156,7 @@ namespace Xrpl.Amounts
         }
 
         /// <summary>A view of the ledger once <c>doApply</c> has deleted the expired credentials of a domain payment's two parties.</summary>
-        private static DexView WithoutExpiredCredentials(DexWorld world, Payment payment, LedgerRules rules)
+        private static DexView WithoutExpiredCredentials(DexWorld world, PaymentOrder payment, LedgerRules rules)
         {
             DexView view = new DexView(world, rules);
             if (!string.IsNullOrEmpty(payment.DomainID))
@@ -170,7 +176,7 @@ namespace Xrpl.Amounts
         private static PaymentFlowResult DirectMpt(
             DexWorld world,
             DexView view,
-            Payment payment,
+            PaymentOrder payment,
             string account,
             string destination,
             DexAccount destinationAccount,
@@ -295,7 +301,7 @@ namespace Xrpl.Amounts
         }
 
         /// <summary>The credential and domain fields' own malformations (<c>credentials::checkFields</c>).</summary>
-        private static string PreflightExtras(Payment payment, LedgerRules rules)
+        private static string PreflightExtras(PaymentOrder payment, LedgerRules rules)
         {
             if (rules.FixCleanup3_2_0 && payment.DomainID != null && payment.DomainID.Trim('0').Length == 0)
                 return "temMALFORMED";
@@ -462,7 +468,7 @@ namespace Xrpl.Amounts
         private static PaymentFlowResult Ripple(
             DexWorld world,
             DexView view,
-            Payment payment,
+            PaymentOrder payment,
             string account,
             string destination,
             DexAccount destinationAccount,
@@ -544,7 +550,7 @@ namespace Xrpl.Amounts
         private static PaymentFlowResult DirectXrp(
             DexWorld world,
             DexView view,
-            Payment payment,
+            PaymentOrder payment,
             string account,
             string destination,
             DexAccount destinationAccount,
@@ -639,24 +645,6 @@ namespace Xrpl.Amounts
 
         private static PaymentFlowResult NotApplied(DexSnapshot snapshot, string result) =>
             new PaymentFlowResult(result, false, null, null, LedgerChanges.Unchanged(snapshot));
-
-        private static XrplAmount Read(Currency amount) => amount.ToXrplAmount();
-
-        /// <summary>The payment's paths as path elements; XRP is the currency "XRP" without an issuer.</summary>
-        internal static List<IReadOnlyList<PathElement>> Paths(List<List<PathStep>> paths)
-        {
-            List<IReadOnlyList<PathElement>> result = new List<IReadOnlyList<PathElement>>();
-            foreach (List<PathStep> path in paths ?? new List<List<PathStep>>())
-            {
-                List<PathElement> elements = new List<PathElement>();
-                foreach (PathStep step in path ?? new List<PathStep>())
-                    elements.Add(new PathElement(step.Account, step.CurrencyCode, step.Issuer, step.MPTokenIssuanceID));
-
-                result.Add(elements);
-            }
-
-            return result;
-        }
     }
 
     /// <summary>What a <c>Payment</c> would do, as <see cref="PaymentFlow"/> computes it.</summary>
@@ -737,6 +725,7 @@ namespace Xrpl.Amounts
         /// <summary>The MPTokens the payment created: an offer owner's, paid an MPT it held none of.</summary>
         public IReadOnlyList<MpTokenChange> MpTokens { get; }
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// Whether the node may cross offers the snapshot does not have, so the result is not to be
         /// relied on. The engine saw past what was read of a book held in part
@@ -751,6 +740,7 @@ namespace Xrpl.Amounts
         /// turns to. Read a snapshot for this transaction from the present ledger, once the earlier
         /// ones are in it, and read deeper if the flag is still set.
         /// </remarks>
+#pragma warning restore CS1574
         public bool NeedsDeeperBooks { get; }
 
         /// <summary>

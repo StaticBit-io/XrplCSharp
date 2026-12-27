@@ -43,10 +43,12 @@ namespace Xrpl.Amounts
         /// </summary>
         public uint ParentCloseTime { get; init; }
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// The sequence of the ledger the snapshot was read at; 0 for one built by hand. A
         /// deeper read of the same books can be made at it with <see cref="DexSnapshotOptions.Ledger"/>.
         /// </summary>
+#pragma warning restore CS1574
         public uint LedgerSequence { get; init; }
 
         /// <summary>The account reserve, in drops.</summary>
@@ -136,12 +138,14 @@ namespace Xrpl.Amounts
 
         private readonly IReadOnlyList<DexBook> _partialBooks = Array.Empty<DexBook>();
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// The offer owners whose account and trust lines were not read but built from what
         /// <c>book_offers</c> reports of their funds (<see cref="DexSnapshotOptions.OwnerFundsFromBook"/>).
         /// A result that crosses their offers is exact as far as their funds go; see the option
         /// for what it leaves out.
         /// </summary>
+#pragma warning restore CS1574
         public IReadOnlyList<string> ApproximatedOwners { get => _approximatedOwners; init => _approximatedOwners = Own(value); }
 
         private readonly IReadOnlyList<string> _approximatedOwners = Array.Empty<string>();
