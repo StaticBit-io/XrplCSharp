@@ -18,6 +18,10 @@ namespace Xrpl.Models.Common
 
             public bool IsMpt() => !string.IsNullOrWhiteSpace(MptIssuanceId);
 
+            /// <summary>
+            /// The currency code as it is held: in the engine of this library 40 hex digits for a token, not the
+            /// readable name that the type of Xrpl gives.
+            /// </summary>
             public override string ToString() => IsMpt() ? $"MPT:{MptIssuanceId}" : Currency;
         }
     }

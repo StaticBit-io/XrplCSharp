@@ -168,6 +168,29 @@ Xrpl.BinaryCodec -> Xrpl.AddressCodec
   up). It moves `Dockerfile.xahaud`, `Xahau/Protocol` and `xahau-genesis.json` together. The pull request names the
   watched sources of the node that differ between the two releases: read those against the rules.
 
+## Shared payment engine
+
+`Xahau` compiles the files of the payment engine of `Xrpl.Amounts`, with `LedgerRules`, `AmmFormulas` and `AssetRounding`, as
+internal types. The files stay in `Xrpl/`; `Xahau.csproj` links them, and the two libraries do not reference each other.
+
+- **The list** is `Xrpl.Engine.Shared.props`: `SharedEngineFile` for the files of both libraries, `XrplOnlyEngineFile` for the
+  files of `Xrpl/Amounts` that name its client or its models. A new file of `Xrpl/Amounts` goes into one of the two, or a test of
+  `Tests/Xahau.Engine.Tests` fails; that project references `Xahau` alone and has the tests of the engine there.
+- **Rules of a shared file**: `#nullable disable`; no type of a client or a model but `Common.IssuedCurrency`; the only `#if`
+  is `XAHAU_ENGINE`, and only for the visibility of a type; new members for Xahau are `internal`. What differs between the
+  networks is a rule at run time or a seam with one implementation per library (`Common.IssuedCurrency`, `DexIds`).
+- **Citations**: a plain file name in a shared file means `rippled` (`engine-watch`). A file of `xahaud` is cited as
+  `xahaud: View.cpp:302`, and has to be in `.ci-config/xahau-watched-sources.txt` (`check-watched-sources.sh`): every file name
+  on a line that has the word `xahaud` counts, a name on the next line is not seen.
+- **Versions**: a change of a shared file is a change of `Xrpl` and of `Xahau`. `check-packages.py`, in the release dry run,
+  fails when the files differ from the last release tag while either version is on nuget.org. Nothing shows that before a
+  publication, so `test-release-checks.py` runs it and the dry run's comparison on a temporary repository in `build-and-lint`.
+- **`engine-compare`** (CI job, `.ci-config/compare-engines.sh`, `Tools/EngineCompare`) compares the engine of `Xrpl` built here
+  with the published package named in `.ci-config/engine-reference.txt` (version and SHA-512): results over generated ledgers,
+  allocation, and time when the engine's files change. The `engine` job of `release-watch.yml` moves the reference to a newer
+  published version. A result that differs on purpose is listed in
+  `.ci-config/engine-expected-differences.jsonl`. It does not run the engine of `Xahau`.
+
 ## Build & Test
 
 ### Prerequisites
@@ -262,7 +285,7 @@ Output goes to `docs/` directory. Published to GitHub Pages.
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `dotnet.test.yml` | Push/PR to `dev`, `release`; merge queue | Build and the check of watched sources, unit tests (`TestU`), package compatibility, integration tests (rippled shards, `integration-xahau`), release dry run. `integration` is green when the shards, `integration-xahau` and the dry run are |
+| `dotnet.test.yml` | Push/PR to `dev`, `release`; merge queue | Build, the check of watched sources and the self-test of the release checks, unit tests (`TestU`), package compatibility, integration tests (rippled shards, `integration-xahau`), release dry run. `integration` is green when the shards, `integration-xahau` and the dry run are |
 | `nuget.release.yml` | Push to `release` | Wait for `.NET CI` on the same commit to pass → Build Release → Pack → Publish to GitHub Packages + NuGet.org |
 | `docs.yml` | Push to `release` | DocFx → GitHub Pages |
 | `protocol-watch.yml` | Weekly cron (Mon 06:00 UTC); manual | Two watches in a matrix, each with its own tracking issue. `protocol-watch` diffs rippled develop's `*.macro` protocol files and flag/result headers against its baseline. `engine-watch` diffs the rippled sources `Xrpl.Amounts` is ported from (payment steps, offer stream, AMM helpers, `STAmount`/`IOUAmount`/`Number`, `Quality`, `PaymentSandbox`, the `OfferCreate` and `Payment` transactors and their helpers, the path finder and `Rules.cpp`), with its baseline starting at the ported release (`baseline_ref`, now `3.5.0`) so drift since that release is reported. Both comment on their issue when a watched file changes. A third job, `retired-rules`, runs `.ci-config/check-retired-rules.sh` against develop's `features.macro` and is red while an amendment `LedgerRules` reads is retired (`XRPL_RETIRE_*`) or unregistered. A retired amendment is always on in the node, though `feature` still reports the ledger's state, so the port must hardwire it on; an unregistered one is investigated first, since it may have been dropped unenabled or renamed (`Batch` became `BatchV1_1`). A fourth job, `rpc-methods`, runs `.ci-config/check-rpc-methods.sh`, which compares every method name in develop's `src/xrpld/rpc/MethodNames.h` with the SDK's `Command = "..."` values and is red while a method is neither implemented nor listed in `.ci-config/rpc-methods-ignore.txt` (`name  # category: reason`; categories `admin`, `signing`, `cli`, `deprecated`, `internal`, `covered`, `gap`), or while an entry there is stale. The diff watches only report what moves after their baseline, which is how `get_aggregate_price` went unnoticed; this compares the full lists. `MethodNames.h` and `handlers/Handlers.h` are also in the protocol-watch list. For Xahau: `xahau-protocol-watch` compares the files of `.ci-config/xahau-watched-sources.txt` between the pinned commit and `xahaud` `dev`, and `xahau-rpc-methods` is red while a method of `Handler.cpp` is neither implemented in `Xahau` nor listed in `xahau-rpc-methods-ignore.txt`. A run by hand takes `dry_run`, `xahaud_changed_file` and `xahaud_added_method` |
@@ -278,7 +301,8 @@ Integration tests do **not** run on PRs into `dev` — `dev` uses a GitHub merge
 1. Ensure all tests pass on `dev`
 2. Bump `<PackageVersion>` **only in the packages that actually changed** — not in all of them. The base packages (`Xrpl.AddressCodec`, `Xrpl.BinaryCodec`, `Xrpl.Keypairs`) are consumed via `ProjectReference`, so a `Xrpl` package built at a newer version keeps depending on the already published base packages at their existing version. Leaving an untouched package behind is correct, not an oversight. The exception is the dependency path: when a change in a base package must reach consumers of a package above it, every package between them moves too, since a package left at a published version keeps the dependencies it was published with (11.25.0.0 moved `Xrpl.AddressCodec` alone, and `Xrpl` users never received it). Check with `git diff --stat origin/release...origin/dev -- Base/ Xrpl.Core/` before deciding.
    `bash .ci-config/release-dry-run.sh` packs everything into a local feed and builds applications against it (`Xrpl` alone,
-   `Xahau` alone, both), publishing nothing; CI runs it too
+   `Xahau` alone, both), publishing nothing; CI runs it too.
+   A change of a shared engine file is one of `Xrpl` and of `Xahau`, see "Shared payment engine"
 3. Choose the bump from the nature of the change: patch for a bugfix with no contract change, minor otherwise
 4. Add the entry to `CHANGES.md`. Head it `## <version> <date>` with the full four-component version and the date as `dd/mm/yyyy` (`## 11.6.1.0 22/09/2026`) — step 6 matches on that heading and fails without it. **The entry records what changed, and that is all it is for**: name the types, members, files and tests that moved. Leave out what the old shape cost a consumer, compatibility essays, and lines stating what did *not* change, such as a package that kept its version. A breaking change is the exception worth spelling out — say what breaks and what the migration is
 5. Merge `dev` → `release`

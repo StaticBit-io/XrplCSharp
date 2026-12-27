@@ -394,7 +394,7 @@ namespace Xrpl.Amounts
         }
 
         /// <summary><c>OfferCreate::flowCross</c>: the crossing, and what is left of the offer after it.</summary>
-        private static (string Result, (XrplAmount In, XrplAmount Out) PlaceOffer, FlowResult Flow) FlowCross(
+        internal static (string Result, (XrplAmount In, XrplAmount Out) PlaceOffer, FlowResult Flow) FlowCross(
             DexView psb,
             DexView psbCancel,
             string account,

@@ -33,6 +33,9 @@ jobs:
     # A source of xahaud that the library cites and the watches do not list would change unseen.
     - name: Check that the cited sources of xahaud are watched
       run: bash .ci-config/check-watched-sources.sh
+    # The checks of the shared engine files act only after a publication: here they are shown to fail.
+    - name: Check that the release checks can fail
+      run: python3 .ci-config/test-release-checks.py
     - name: Use .NET ${{ env.DOTNET_VERSION }}
       uses: actions/setup-dotnet@v4
       with:

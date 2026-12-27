@@ -300,7 +300,7 @@ The stand has `fixUniversalNumber` off, like mainnet; a test checks it.
 
 ## 11. Watching the sources
 
-These join `.ci-config/xahau-watched-sources.txt`, with full paths, at stage 1 and not at the end: `src/xrpld/app/paths`, `src/xrpld/ledger/detail/View.cpp`, `ReadView.cpp`,
+These files join `.ci-config/xahau-watched-sources.txt`, with full paths and with their headers, at stage 1 and not at the end: the flow, its steps and the trust lines of `src/xrpld/app/paths` (not the AMM files), `src/xrpld/ledger/detail/View.cpp`, `ReadView.cpp`,
 `PaymentSandbox.cpp`, `src/libxrpl/protocol/IOUAmount.cpp`, `STAmount.cpp`, `Quality.cpp`, `Number`, `CreateOffer.cpp`, `OfferStream.cpp`, `BookTip.cpp`, `CanonicalTXSet.cpp`; `Transactor.cpp`,
 `Payment.cpp` and `applyHook.cpp` are there already. The check that a cited file is watched also reads the shared files.
 
