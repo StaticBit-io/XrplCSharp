@@ -72,8 +72,8 @@ namespace Xrpl.Amounts
                 throw new DivideByZeroException("division by zero");
 
             return amount.IsIntegral
-                ? MulRatioIntegral(amount, num, den, !roundUp)
-                : MulRatioIou(amount, num, den, !roundUp, XrplAmountMath.Context(rules).Rounding);
+                ? MulRatioIntegral(amount, num, den, roundUp)
+                : MulRatioIou(amount, num, den, roundUp, XrplAmountMath.Context(rules).Rounding);
         }
 
         /// <summary>
