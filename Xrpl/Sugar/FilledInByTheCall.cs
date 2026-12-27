@@ -6,12 +6,13 @@ using System.Linq;
 namespace Xrpl.Sugar;
 
 /// <summary>
-/// What a transaction in the caller's dictionary had before a call filled it in, so that a call that is refused can take back
-/// the numbers it wrote there.
+/// What a transaction in the caller's dictionary had before a call filled it in, so that a call that has certainly submitted
+/// nothing can take back the numbers it wrote there.
 /// </summary>
 /// <remarks>
-/// Those numbers are the ones of the other call's transaction. Left in the dictionary, a second try with it would make that
-/// very transaction again, find it in a ledger and report a success for a payment that was made once. Only the numbers that
+/// Left in the dictionary, a second try with it would make a transaction with the numbers of the first one. Another call can
+/// have been given the same ones meanwhile, as one that was refused as a duplicate has: the second try would then make that
+/// call's transaction again, find it in a ledger and report a success for a payment that was made once. Only the numbers that
 /// make a transaction one of its own are taken back: what else the autofill writes, such as a tag taken out of an X-address,
 /// belongs to what the caller asked for.
 /// </remarks>

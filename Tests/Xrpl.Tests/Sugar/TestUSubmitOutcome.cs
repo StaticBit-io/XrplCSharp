@@ -928,6 +928,14 @@ public class TestUSubmitOutcome
         /// <summary>Whether the account's <c>Sequence</c> goes up with every submitted transaction.</summary>
         public bool SequenceAdvances { get; set; }
 
+        /// <summary>The <c>ledger</c> request with this number, and <c>submit</c>, are never answered.</summary>
+        public int SilentLedger { get; set; } = -1;
+
+        public bool SilentSubmit { get; set; }
+
+        /// <summary>Set when a request that stays without an answer has arrived.</summary>
+        public TaskCompletionSource Unanswered { get; } = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
         /// <summary><c>server_info</c> is answered only when this has ended.</summary>
         public Task ServerInfoAfter { get; set; } = Task.CompletedTask;
 
@@ -994,8 +1002,18 @@ public class TestUSubmitOutcome
                     });
                     return Task.CompletedTask;
                 case "ledger":
-                    uint validated = ValidatedLedger(Interlocked.Increment(ref _ledgers) - 1);
+                    int read = Interlocked.Increment(ref _ledgers) - 1;
+                    if (read == SilentLedger)
+                    {
+                        Unanswered.TrySetResult();
+                        return Task.CompletedTask;
+                    }
+
+                    uint validated = ValidatedLedger(read);
                     return session.AnswerAsync(request, $"{{\"ledger\":{{\"closed\":true,\"ledger_index\":\"{validated}\"}},\"ledger_index\":{validated},\"validated\":true}}");
+                case "submit" when SilentSubmit:
+                    Unanswered.TrySetResult();
+                    return Task.CompletedTask;
                 case "submit":
                     return SubmitError(Interlocked.Increment(ref _submitted) - 1) is { } error
                         ? ErrorIsForwarded
@@ -1448,6 +1466,9 @@ public class TestUSubmitOutcome
         await Assert.ThrowsExactlyAsync<DuplicateTransactionException>(() => second.WaitAsync(Observed<string>.Limit));
 
         CollectionAssert.AreEquivalent(new[] { "TransactionType", "Account", "Flags", "RawTransactions" }, refused.Keys);
+        // The inner transactions that were numbered are the caller's again, with no number.
+        foreach (Dictionary<string, object> inner in new[] { own, theirs })
+            CollectionAssert.AreEquivalent(new[] { "TransactionType", "Account", "Destination", "Amount" }, inner.Keys);
         Assert.AreSame(wrappers, refused["RawTransactions"]);
         Assert.AreSame(own, wrappers[0]["RawTransaction"]);
         Assert.AreSame(theirs, wrappers[1]["RawTransaction"]);
@@ -1562,6 +1583,119 @@ public class TestUSubmitOutcome
 
         await Assert.ThrowsExactlyAsync<DuplicateTransactionException>(() => second.WaitAsync(Observed<string>.Limit));
         Assert.HasCount(1, await node.SubmittedAsync());
+        await client.Disconnect();
+    }
+
+    private static readonly string[] Numbers = { "Sequence", "Fee", "LastLedgerSequence" };
+
+    private static void AssertNumbersTakenBack(Dictionary<string, object> transaction)
+    {
+        Assert.IsFalse(transaction.ContainsKey("Sequence"), "Sequence");
+        Assert.IsFalse(transaction.ContainsKey("LastLedgerSequence"), "LastLedgerSequence");
+        Assert.AreEqual("15", transaction["Fee"], "What the caller set stays.");
+    }
+
+    /// <summary>A call that certainly submitted nothing leaves the dictionary as it was given.</summary>
+    [TestMethod]
+    [DataRow("SubmitAndWait")]
+    [DataRow("Submit")]
+    [DataRow("client.Submit")]
+    [DataRow("SubmitMulti")]
+    [DataRow("SubmitAndWaitSponsored")]
+    public async Task ARefusalOfTheNodeTakesTheNumbersBack(string method)
+    {
+        using PayingNode node = new PayingNode(held: 0) { SubmitError = _ => "noCurrent" };
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> payment = PaymentFor(method);
+
+        await Assert.ThrowsExactlyAsync<RippledException>(() => SubmitWith(client, method, payment).WaitAsync(Observed<string>.Limit));
+
+        AssertNumbersTakenBack(payment);
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    public async Task ACancellationBeforeTheSubmissionTakesTheNumbersBack()
+    {
+        // The first read of the ledger is the one of the autofill, the second the one before the submission.
+        using PayingNode node = new PayingNode(held: 0) { SilentLedger = 1 };
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> payment = PaymentFor("SubmitAndWait");
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+
+        Task call = client.SubmitAndWait(payment, Payer, cancellationToken: cancel.Token);
+        await node.Unanswered.Task.WaitAsync(Observed<string>.Limit);
+        cancel.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => call.WaitAsync(Observed<string>.Limit));
+
+        AssertNumbersTakenBack(payment);
+        await client.Disconnect();
+    }
+
+    /// <summary>A call that fails on its own before anything is sent; the opt-out of an expiry is the caller's.</summary>
+    [TestMethod]
+    public async Task AFailureBeforeTheSubmissionTakesTheNumbersBack()
+    {
+        using PayingNode node = new PayingNode(held: 0);
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> payment = PaymentFor("SubmitAndWait");
+        payment["LastLedgerSequence"] = 0u;
+
+        await Assert.ThrowsExactlyAsync<ValidationException>(() => client.SubmitAndWait(payment, Payer).WaitAsync(Observed<string>.Limit));
+
+        Assert.IsFalse(payment.ContainsKey("Sequence"));
+        Assert.AreEqual(0u, payment["LastLedgerSequence"]);
+        await client.Disconnect();
+    }
+
+    /// <summary>
+    /// What may be on the network keeps its numbers: submitted again with the same dictionary it is the same transaction,
+    /// which the ledger applies once.
+    /// </summary>
+    [TestMethod]
+    public async Task ACancellationAfterTheSubmissionLeavesTheNumbers()
+    {
+        using PayingNode node = new PayingNode(held: 0) { SilentSubmit = true };
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> payment = PaymentFor("SubmitAndWait");
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+
+        Task call = client.SubmitAndWait(payment, Payer, cancellationToken: cancel.Token);
+        await node.Unanswered.Task.WaitAsync(Observed<string>.Limit);
+        cancel.Cancel();
+        await Assert.ThrowsExactlyAsync<TransactionWaitCanceledException>(() => call.WaitAsync(Observed<string>.Limit));
+
+        Assert.IsTrue(Numbers.All(payment.ContainsKey));
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    [DataRow("SubmitAndWait", "timeout")]
+    [DataRow("Submit", "timeout")]
+    [DataRow("SubmitMulti", "requestError")]
+    public async Task AnErrorThatProvesNothingLeavesTheNumbers(string method, string error)
+    {
+        using PayingNode node = new PayingNode(held: 0) { SubmitError = _ => error };
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> payment = PaymentFor(method);
+
+        await Assert.ThrowsAsync<XrplException>(() => SubmitWith(client, method, payment).WaitAsync(Observed<string>.Limit));
+
+        Assert.IsTrue(Numbers.All(payment.ContainsKey));
+        await client.Disconnect();
+    }
+
+    /// <summary>No engine result is a proof that nothing was submitted: the node has processed the transaction.</summary>
+    [TestMethod]
+    public async Task AnEngineResultLeavesTheNumbers()
+    {
+        using PayingNode node = new PayingNode(held: 0) { EngineResult = "temBAD_AMOUNT", NotFound = int.MaxValue };
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> payment = PaymentFor("SubmitAndWait");
+
+        await Assert.ThrowsExactlyAsync<TransactionFailedException>(() => client.SubmitAndWait(payment, Payer).WaitAsync(Observed<string>.Limit));
+
+        Assert.IsTrue(Numbers.All(payment.ContainsKey));
         await client.Disconnect();
     }
 }

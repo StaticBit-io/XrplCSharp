@@ -54,8 +54,8 @@ internal sealed class TransactionsInFlight
 
     /// <summary>A call that is going to send a transaction begins.</summary>
     /// <param name="transaction">
-    /// The dictionary of the caller, before the call fills it in; null for a call that has only bytes. A call that is refused
-    /// leaves no numbers in it, see <see cref="FilledInByTheCall"/>.
+    /// The dictionary of the caller, before the call fills it in; null for a call that has only bytes. A call that submits
+    /// nothing leaves no numbers in it, see <see cref="FilledInByTheCall"/>.
     /// </param>
     internal Call Begin(Dictionary<string, object>? transaction = null)
     {
@@ -162,16 +162,7 @@ internal sealed class TransactionsInFlight
             uint? filledBefore = _filledIn?.FilledInLastLedgerSequence == true && lastLedger > AutofillSugar.LEDGER_OFFSET
                 ? lastLedger - AutofillSugar.LEDGER_OFFSET
                 : null;
-            try
-            {
-                _known.Claim(hash, _began, mustBeNew, lastLedger, ledgerBefore, filledBefore);
-            }
-            catch (DuplicateTransactionException)
-            {
-                _filledIn?.TakeBack();
-                throw;
-            }
-
+            _known.Claim(hash, _began, mustBeNew, lastLedger, ledgerBefore, filledBefore);
             _hash = hash;
         }
 
@@ -180,6 +171,10 @@ internal sealed class TransactionsInFlight
             if (_isOver)
                 return;
             _isOver = true;
+            // A call that has certainly submitted nothing, refused as a duplicate included, leaves no numbers behind. One
+            // that may have submitted keeps them: the same bytes on a second try are what keeps it from paying twice.
+            if (!MayBeSubmitted)
+                _filledIn?.TakeBack();
             _known.End(_began, _hash, MayBeSubmitted);
         }
     }

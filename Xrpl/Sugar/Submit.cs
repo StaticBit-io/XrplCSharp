@@ -52,6 +52,10 @@ public static class SubmitSugar
     /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
     /// </para>
     /// <para>
+    /// The call fills the numbers into the dictionary. A call that has certainly submitted nothing takes them out again; after
+    /// any other end they stay. Do not give one dictionary object to two calls at once.
+    /// </para>
+    /// <para>
     /// A <see cref="RippledException"/> does not say that nothing was submitted either. Behind a Clio server an error such as
     /// <c>timeout</c>, <c>requestError</c>, <c>invalidResponse</c> or <c>connectionError</c> can come after a rippled took the
     /// transaction. Only the errors that a node gives before it processes a transaction prove it, such as
@@ -136,6 +140,11 @@ public static class SubmitSugar
     /// reported as a success.
     /// </para>
     /// <para>
+    /// The call fills the numbers into the dictionary. A call that has certainly submitted nothing takes them out again; after
+    /// any other end they stay, and the same dictionary submitted again is the same transaction, which the ledger applies
+    /// once. Do not give one dictionary object to two calls at once.
+    /// </para>
+    /// <para>
     /// With <paramref name="failHard"/> a refusal is reported at once, as <see cref="TransactionFailedException"/>. That the
     /// transaction has failed holds only for one that was <b>not submitted before</b>. One that arrives signed, one whose
     /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already (a dictionary that was used before), or a request
@@ -176,6 +185,11 @@ public static class SubmitSugar
     /// used to report one success as theirs. Submit for one account one after the other, or give each transaction a ticket or
     /// something of its own, such as an <c>InvoiceID</c> or a memo; then the one that the ledger does not take is not
     /// reported as a success.
+    /// </para>
+    /// <para>
+    /// The call fills the numbers into the dictionary. A call that has certainly submitted nothing takes them out again; after
+    /// any other end they stay, and the same dictionary submitted again is the same transaction, which the ledger applies
+    /// once. Do not give one dictionary object to two calls at once.
     /// </para>
     /// <para>
     /// With <paramref name="failHard"/> a refusal is reported at once, as <see cref="TransactionFailedException"/>. That the

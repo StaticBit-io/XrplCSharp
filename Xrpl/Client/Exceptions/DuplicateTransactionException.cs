@@ -17,13 +17,13 @@ namespace Xrpl.Client.Exceptions;
 /// <see cref="MinLedger"/> of this exception.</description></item>
 /// <item><description><b>Wanted twice</b>: call again when the outcome of the other one is known, so that this one gets
 /// the next <c>Sequence</c>, or give each transaction a ticket. The refused call has taken out of its dictionary the
-/// <c>Sequence</c>, <c>Fee</c> and <c>LastLedgerSequence</c> that it filled in, so the same dictionary can be used
-/// for that.</description></item>
+/// <c>Sequence</c>, <c>Fee</c> and <c>LastLedgerSequence</c> that it filled in, as every call does that has certainly
+/// submitted nothing, so the same dictionary can be used for that.</description></item>
 /// </list>
 /// <para>
 /// <b>A dictionary that was submitted keeps the numbers of its first submission.</b> Submitted again, also after the first
 /// call has ended, it is the same transaction, which the ledger applies once, and both calls report its success. A second
-/// payment needs a fresh dictionary.
+/// payment needs a fresh dictionary. Do not give one dictionary object to two calls at once.
 /// </para>
 /// <para>
 /// <b>Also when the other call fails</b>: a node can have kept its transaction and still apply it. Do not make the payment
