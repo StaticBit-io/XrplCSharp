@@ -1,0 +1,71 @@
+# The files of the pinned release that ask for each amendment, as they were when its class was decided.
+# Read the places before a line is changed.
+AMM: src/libxrpl/protocol/AMMCore.cpp src/xrpld/app/hook/detail/applyHook.cpp
+BalanceRewards: src/xrpld/app/tx/detail/Transactor.cpp
+Clawback: src/xrpld/ledger/View.h
+Credentials: src/xrpld/app/tx/detail/Payment.cpp
+Cron: src/xrpld/app/hook/detail/applyHook.cpp src/xrpld/app/misc/detail/TxQ.cpp
+DID: src/xrpld/app/hook/detail/applyHook.cpp
+DeepFreeze: src/xrpld/app/tx/detail/InvariantCheck.cpp
+DeletableAccounts: src/xrpld/ledger/View.h src/xrpld/ledger/detail/View.cpp
+DepositAuth: src/xrpld/app/tx/detail/Payment.cpp
+DepositPreauth: src/xrpld/app/tx/detail/CreateOffer.cpp src/xrpld/app/tx/detail/Payment.cpp
+EscrowDestinationCancel: src/xrpld/app/hook/detail/applyHook.cpp
+ExtendedHookState: src/xrpld/app/hook/detail/HookAPI.cpp src/xrpld/app/hook/detail/applyHook.cpp
+Flow: src/xrpld/app/paths/RippleCalc.cpp
+FlowCross: src/xrpld/app/paths/detail/BookStep.cpp src/xrpld/app/tx/detail/CreateOffer.cpp
+FlowSortStrands: src/xrpld/app/paths/detail/StrandFlow.h
+HookAPISerializedType240: src/xrpld/app/hook/detail/HookAPI.cpp
+Hooks: src/xrpld/app/hook/detail/applyHook.cpp src/xrpld/app/misc/detail/TxQ.cpp src/xrpld/app/tx/detail/CreateOffer.cpp src/xrpld/app/tx/detail/Transactor.cpp src/xrpld/app/tx/detail/Transactor.h src/xrpld/app/tx/detail/apply.cpp
+HooksUpdate1: src/xrpld/app/hook/detail/applyHook.cpp
+IOUIssuerWeakTSH: src/xrpld/app/tx/detail/CreateOffer.cpp src/xrpld/app/tx/detail/Payment.cpp src/xrpld/app/tx/detail/Transactor.cpp
+IOURewardClaim: src/xrpld/app/tx/detail/Transactor.cpp
+ImmediateOfferKilled: src/xrpld/app/tx/detail/CreateOffer.cpp
+Import: src/xrpld/app/misc/detail/TxQ.cpp src/xrpld/app/tx/detail/InvariantCheck.cpp src/xrpld/app/tx/detail/Transactor.cpp
+InvariantsV1_1: src/xrpld/app/tx/detail/InvariantCheck.cpp
+JsonTx: src/xrpld/app/misc/detail/TxQ.cpp src/xrpld/app/tx/detail/Transactor.cpp src/xrpld/app/tx/detail/Transactor.h src/xrpld/app/tx/detail/apply.cpp
+MPTokensV1: src/xrpld/app/tx/detail/Payment.cpp
+NamedHooks: src/xrpld/app/tx/detail/Transactor.cpp
+NonFungibleTokensV1: src/libxrpl/protocol/Rules.cpp
+NonFungibleTokensV1_1: src/libxrpl/protocol/Rules.cpp
+OnChainManifests: src/xrpld/app/hook/detail/applyHook.cpp src/xrpld/app/misc/detail/TxQ.cpp src/xrpld/app/tx/detail/Transactor.cpp src/xrpld/app/tx/detail/apply.cpp
+OwnerPaysFee: src/xrpld/app/paths/RippleCalc.cpp
+PWALoader: src/xrpld/app/tx/detail/InvariantCheck.cpp
+PaychanAndEscrowForTokens: src/xrpld/app/tx/detail/InvariantCheck.cpp src/xrpld/ledger/View.h src/xrpld/ledger/detail/View.cpp
+PriceOracle: src/xrpld/app/hook/detail/applyHook.cpp
+RNG: src/xrpld/app/hook/detail/HookAPI.cpp
+RequireFullyCanonicalSig: src/xrpld/app/tx/detail/apply.cpp
+TicketBatch: src/xrpld/app/tx/detail/Transactor.cpp
+Touch: src/xrpld/app/tx/detail/Transactor.cpp
+XRPFees: src/xrpld/app/ledger/Ledger.cpp
+XahauGenesis: src/xrpld/app/ledger/Ledger.cpp src/xrpld/app/tx/detail/InvariantCheck.cpp src/xrpld/app/tx/detail/Payment.cpp src/xrpld/ledger/View.h
+ZeroB2M: src/xrpld/app/tx/detail/InvariantCheck.cpp
+fix1515: src/xrpld/app/paths/detail/BookStep.cpp
+fix1578: src/xrpld/app/tx/detail/CreateOffer.cpp
+fix1781: src/xrpld/app/paths/detail/XRPEndpointStep.cpp
+fix20260929: src/xrpld/app/hook/detail/HookAPI.cpp src/xrpld/app/tx/detail/Transactor.cpp
+fix20261005: src/xrpld/app/hook/detail/HookAPI.cpp src/xrpld/app/hook/detail/applyHook.cpp src/xrpld/app/tx/detail/Transactor.cpp
+fix240819: src/xrpld/app/tx/detail/Transactor.cpp
+fixCheckThreading: src/xrpld/ledger/detail/ApplyStateTable.cpp
+fixCronStacking: src/xrpld/app/misc/detail/TxQ.cpp
+fixFillOrKill: src/xrpld/app/paths/detail/StrandFlow.h
+fixFloatDivide: src/xrpld/app/hook/detail/HookAPI.cpp
+fixHookAPI20251128: src/xrpld/app/hook/detail/HookAPI.cpp src/xrpld/app/tx/detail/Transactor.cpp
+fixHookMap: src/xrpld/app/hook/detail/HookAPI.cpp
+fixIOULockedBalanceInvariant: src/xrpld/app/tx/detail/InvariantCheck.cpp
+fixInnerObjTemplate: src/libxrpl/protocol/STObject.cpp
+fixMasterKeyAsRegularKey: src/xrpld/app/tx/detail/Transactor.cpp
+fixNFTokenDirV1: src/libxrpl/protocol/Rules.cpp
+fixNFTokenNegOffer: src/libxrpl/protocol/Rules.cpp
+fixNFTokenPageLinks: src/xrpld/app/tx/detail/InvariantCheck.cpp
+fixPageCap: src/xrpld/ledger/detail/ApplyView.cpp
+fixPreviousTxnID: src/libxrpl/protocol/STLedgerEntry.cpp
+fixProvisionalDoubleThreading: src/xrpld/ledger/detail/ApplyStateTable.cpp
+fixQualityUpperBound: src/xrpld/app/paths/detail/DirectStep.cpp
+fixReducedOffersV1: src/xrpld/app/paths/detail/AMMOffer.cpp src/xrpld/app/tx/detail/CreateOffer.cpp src/xrpld/app/tx/detail/Offer.h src/xrpld/app/tx/detail/OfferStream.cpp
+fixReducedOffersV2: src/xrpld/app/paths/detail/AMMOffer.cpp src/xrpld/app/tx/detail/Offer.h
+fixRmSmallIncreasedQOffers: src/xrpld/app/tx/detail/OfferStream.cpp
+fixSTAmountCanonicalize: src/xrpld/app/misc/detail/TxQ.cpp src/xrpld/app/tx/detail/Transactor.cpp src/xrpld/app/tx/detail/apply.cpp
+fixTakerDryOfferRemoval: src/xrpld/app/tx/detail/CreateOffer.cpp
+fixUniversalNumber: src/libxrpl/protocol/AMMCore.cpp src/xrpld/app/misc/detail/TxQ.cpp src/xrpld/app/tx/detail/Transactor.cpp src/xrpld/app/tx/detail/apply.cpp
+fixXahauV3: src/xrpld/app/hook/detail/applyHook.cpp

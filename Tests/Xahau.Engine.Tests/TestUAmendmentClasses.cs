@@ -20,16 +20,17 @@ public class TestUAmendmentClasses
     /// </summary>
     private static readonly string[] ReasonedThoughNotAsked =
     {
-        "AMMClawback", "PermissionedDomains", "RNG", "TickSize", "XChainBridge", "XRPFees", "fix1373",
+        "AMMClawback", "PermissionedDomains", "TickSize", "XChainBridge", "fix1373",
     };
 
-    private sealed record Listed(string Name, string Id, bool Retired, IReadOnlyList<string> AskedIn);
+    private sealed record Listed(string Name, string Id, bool Supported, bool Retired, IReadOnlyList<string> AskedIn);
 
     private static IReadOnlyList<Listed> Json() =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "amendments.json")))!["amendments"]!.AsArray()
             .Select(a => new Listed(
                 a!["name"]!.GetValue<string>(),
                 a["id"]!.GetValue<string>(),
+                a["supported"]!.GetValue<bool>(),
                 a["retired"]!.GetValue<bool>(),
                 a["askedIn"]!.AsArray().Select(path => path!.GetValue<string>()).ToList()))
             .ToList();
@@ -62,20 +63,46 @@ public class TestUAmendmentClasses
                 + "\nXRPL_FEATURE(Unheard, Supported::no,  VoteBehavior::DefaultNo)\n"));
 
     [TestMethod]
-    public void TestUNamesIdsAndRetirement_AreThoseOfTheList()
+    public void TestUNamesIdsSupportAndRetirement_AreThoseOfTheList()
     {
-        string[] listed = Json().Select(a => $"{a.Name} {a.Id} {a.Retired}").Order(StringComparer.Ordinal).ToArray();
-        string[] classed = AmendmentClasses.All.Select(a => $"{a.Name} {a.Id} {a.Retired}").Order(StringComparer.Ordinal).ToArray();
+        string[] listed = Json().Select(a => $"{a.Name} {a.Id} {a.Supported} {a.Retired}")
+            .Order(StringComparer.Ordinal).ToArray();
+        string[] classed = AmendmentClasses.All.Select(a => $"{a.Name} {a.Id} {a.Supported} {a.Retired}")
+            .Order(StringComparer.Ordinal).ToArray();
 
         CollectionAssert.AreEqual(listed, classed, string.Join(", ", listed.Except(classed).Concat(classed.Except(listed))));
     }
+
+    [TestMethod]
+    public void TestUTheFilesThatAsk_AreThoseThatWereRead()
+    {
+        string[] reviewed = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "ReviewedAskedIn.txt"))
+            .Where(line => line.Length > 0 && !line.StartsWith('#'))
+            .ToArray();
+        string[] listed = Json().Where(a => a.AskedIn.Count > 0)
+            .Select(a => $"{a.Name}: {string.Join(' ', a.AskedIn)}")
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.AreEqual(
+            string.Empty,
+            string.Join(Environment.NewLine, listed.Except(reviewed).Select(l => "+ " + l)
+                .Concat(reviewed.Except(listed).Select(l => "- " + l))),
+            "The node asks elsewhere than it did: read the places, check the class, then correct ReviewedAskedIn.txt.");
+        CollectionAssert.AreEqual(listed, reviewed);
+    }
+
+    [TestMethod]
+    public void TestUNoUnsupportedAmendment_IsRetired()
+        => Assert.AreEqual(string.Empty, string.Join(", ", AmendmentClasses.All
+            .Where(a => a.Class == AmendmentClass.Unsupported && a.Retired).Select(a => a.Name)));
 
     [TestMethod]
     public void TestUTheAmendmentsOfTheNode_AreInTheTable()
     {
         foreach (XahauAmendment amendment in XahauSource.Current.Amendments)
         {
-            AmendmentEntry? entry = AmendmentClasses.Find(amendment.Id);
+            AmendmentEntry entry = AmendmentClasses.Find(amendment.Id);
             Assert.IsNotNull(entry, amendment.Name);
             Assert.AreEqual(amendment.Name, entry.Name);
             Assert.AreEqual(amendment.Retired, entry.Retired, amendment.Name);
