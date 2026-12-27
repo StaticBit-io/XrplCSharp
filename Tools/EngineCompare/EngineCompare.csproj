@@ -9,6 +9,7 @@
     <EngineRoot Condition="'$(EngineRoot)' == ''">$(MSBuildThisFileDirectory)../..</EngineRoot>
     <!-- Allocation is measured, and it must not depend on which methods the runtime happened to recompile. -->
     <TieredCompilation>false</TieredCompilation>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(PublishedXrpl)' != ''">

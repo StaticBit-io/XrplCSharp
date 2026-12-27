@@ -357,8 +357,6 @@ internal static class Worlds
     {
         /// <summary>The offers of the book, in the order of their price, best first.</summary>
         internal readonly List<Offering> Book = new List<Offering>();
-
-        internal string Domain;
     }
 
     private static int BookSize(Builder world)
@@ -400,7 +398,7 @@ internal static class Worlds
     /// </summary>
     private static Market Book(Builder world, Asset pays, Asset gets, int count, string domain = null)
     {
-        Market market = new Market { Domain = domain };
+        Market market = new Market();
         decimal ratio = gets.Value / pays.Value;
         bool onePrice = world.Chance(20);
         double markup = world.Chance(15) ? -0.01 : 0;

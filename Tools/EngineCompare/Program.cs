@@ -723,13 +723,11 @@ internal static class Program
 
     private static void Alloc(string output)
     {
-        List<Cell> cells = Matrix().ToList();
-        List<string>[] lines = new List<string>[cells.Count];
+        using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
 
-        // The count is that of the thread, so cells can be measured side by side.
-        Parallel.For(0, cells.Count, new ParallelOptions { MaxDegreeOfParallelism = 2 }, index =>
+        // One cell at a time: a collection that another thread causes moves this thread's count by kilobytes.
+        foreach (Cell cell in Matrix())
         {
-            Cell cell = cells[index];
             Stopwatch first = Stopwatch.StartNew();
             object check = Evaluate(cell.Snapshot, cell.Transaction, null);
             first.Stop();
@@ -747,18 +745,11 @@ internal static class Program
             for (int i = 0; i < measured; i++)
                 samples[i] = Round(cell, static () => GC.GetAllocatedBytesForCurrentThread());
 
-            lines[index] = new List<string>();
             for (int m = 0; m < Measures.Length; m++)
-            {
-                lines[index].Add($"allocated\t{cell.Name}/{Measures[m]}\t{Median(samples.Select(s => s[m])).ToString("F0", CultureInfo.InvariantCulture)}");
-            }
+                writer.WriteLine($"allocated\t{cell.Name}/{Measures[m]}\t{Median(samples.Select(s => s[m])).ToString("F0", CultureInfo.InvariantCulture)}");
 
             Console.WriteLine($"{cell.Name}: {first.Elapsed.TotalMilliseconds:F0} ms a call, {measured} measured");
-        });
-
-        using StreamWriter writer = new StreamWriter(output) { NewLine = "\n" };
-        foreach (string line in lines.SelectMany(l => l))
-            writer.WriteLine(line);
+        }
 
         foreach (int size in new[] { 10, 100, 1000 })
         {
