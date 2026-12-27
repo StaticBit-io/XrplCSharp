@@ -852,33 +852,28 @@ internal static partial class Worlds
             }
         }
 
-        // A pool that holds an MPT whose issuance asks for authorization: the pool's own account is let
-        // through for another reason than a holder is.
-        if (world.Chance(50))
+        // A pool that takes in an MPT whose issuance asks for authorization: the pool's own account is
+        // let through for another reason than a holder is.
+        if (world.Chance(60))
         {
-            foreach ((Asset pays, Asset gets, _) in books.Take(2))
+            foreach ((Asset pays, Asset gets) in world.Offers.Where(o => o.PaysAsset.IsMpt).Select(o => (o.PaysAsset, o.GetsAsset)).Distinct().Take(2).ToList())
             {
                 AddPool(world, pays, gets, world.Between(10_000, 1_000_000, 0));
-                for (int at = 0; at < world.Issuances.Count; at++)
+                int at = world.Issuances.FindIndex(i => i.MptIssuanceId == pays.Currency.MptIssuanceId);
+                DexMptIssuance old = world.Issuances[at];
+                world.Issuances[at] = new DexMptIssuance
                 {
-                    DexMptIssuance old = world.Issuances[at];
-                    if (old.MptIssuanceId != gets.Currency.MptIssuanceId || old.RequireAuth)
-                        continue;
-
-                    world.Issuances[at] = new DexMptIssuance
-                    {
-                        MptIssuanceId = old.MptIssuanceId,
-                        Issuer = old.Issuer,
-                        OutstandingAmount = old.OutstandingAmount,
-                        MaximumAmount = old.MaximumAmount,
-                        TransferFee = old.TransferFee,
-                        CanTrade = old.CanTrade,
-                        CanTransfer = old.CanTransfer,
-                        Locked = old.Locked,
-                        RequireAuth = true,
-                        DomainId = old.DomainId,
-                    };
-                }
+                    MptIssuanceId = old.MptIssuanceId,
+                    Issuer = old.Issuer,
+                    OutstandingAmount = old.OutstandingAmount,
+                    MaximumAmount = old.MaximumAmount,
+                    TransferFee = old.TransferFee,
+                    CanTrade = old.CanTrade,
+                    CanTransfer = old.CanTransfer,
+                    Locked = old.Locked,
+                    RequireAuth = true,
+                    DomainId = old.DomainId,
+                };
             }
         }
 
