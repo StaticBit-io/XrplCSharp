@@ -1355,6 +1355,31 @@ public class TestUSubmitOutcome
         await client.Disconnect();
     }
 
+    /// <summary>
+    /// A client that has not yet heard what its node is fills the transaction in and signs a copy of it: the numbers are in
+    /// the dictionary of the caller all the same, and have to come out of that one.
+    /// </summary>
+    [TestMethod]
+    public async Task ARefusedSubmissionToANodeNotYetAskedLeavesNoNumbersInTheDictionary()
+    {
+        using PayingNode node = new PayingNode(held: 2);
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> refused = Payment();
+
+        Assert.IsTrue(client.connection.HasNodeToAsk);
+        Task first = client.Submit(Payment(), Payer);
+        Assert.IsTrue(client.connection.HasNodeToAsk, "The second call has to take the same way as the first.");
+        Task second = client.Submit(refused, Payer);
+        await node.AskedAsync(2);
+        node.Let(0);
+        await first.WaitAsync(Observed<string>.Limit);
+        node.Let(1);
+        await Assert.ThrowsExactlyAsync<DuplicateTransactionException>(() => second.WaitAsync(Observed<string>.Limit));
+
+        CollectionAssert.AreEquivalent(new[] { "TransactionType", "Account", "Destination", "Amount" }, refused.Keys);
+        await client.Disconnect();
+    }
+
     private static Dictionary<string, object> Inner(XrplWallet account) => new Dictionary<string, object>
     {
         ["TransactionType"] = "Payment",
