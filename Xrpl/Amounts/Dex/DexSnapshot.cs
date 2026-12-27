@@ -185,7 +185,11 @@ namespace Xrpl.Amounts
         /// <summary>The account's XRP balance, in drops, before the transaction's fee.</summary>
         public ulong Balance { get; init; }
 
-        /// <summary>The objects the account owns (<c>OwnerCount</c>).</summary>
+        /// <summary>
+        /// The objects the account owns (<c>OwnerCount</c>), as the ledger holds them before the
+        /// transaction: the ticket it uses, the offer it cancels and the expired credentials it
+        /// deletes are still counted. The engine releases them itself.
+        /// </summary>
         public uint OwnerCount { get; init; }
 
         /// <summary>The account's next sequence number, which an <c>OfferSequence</c> must be below.</summary>
