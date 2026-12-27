@@ -37,12 +37,12 @@ namespace Xrpl.Amounts
             /// <summary>Whether the default path is taken: false under <c>tfNoDirectRipple</c>.</summary>
             internal bool DefaultPaths { get; init; } = true;
 
-            /// <summary>The <c>Paths</c>, empty when the payment has none.</summary>
-            internal List<IReadOnlyList<PathElement>> Paths { get; init; } = new List<IReadOnlyList<PathElement>>();
+            /// <summary>The <c>Paths</c>; null or empty when the payment has none.</summary>
+            internal List<IReadOnlyList<PathElement>> Paths { get; init; }
 
             internal ulong Fee { get; init; }
 
-            /// <summary>Who pays the fee: the delegate or fee sponsor, or the account.</summary>
+            /// <summary>The delegate or fee sponsor who pays the fee; null for the account.</summary>
             internal string FeePayer { get; init; }
 
             internal uint? Sequence { get; init; }
@@ -70,7 +70,7 @@ namespace Xrpl.Amounts
             bool partialPayment = payment.PartialPayment;
             bool limitQuality = payment.LimitQuality;
             bool defaultPaths = payment.DefaultPaths;
-            List<IReadOnlyList<PathElement>> paths = payment.Paths;
+            List<IReadOnlyList<PathElement>> paths = payment.Paths ?? new List<IReadOnlyList<PathElement>>();
             bool hasPaths = paths.Count > 0;
             ulong fee = payment.Fee;
 
@@ -138,7 +138,7 @@ namespace Xrpl.Amounts
 
             return amount.Kind == AmountKind.Mpt
                 ? DirectMpt(world, view, payment, account, destination, destinationAccount, amount, maxSource, deliverMin, partialPayment)
-                : DirectXrp(world, view, payment, account, destination, destinationAccount, amount, fee, payment.FeePayer);
+                : DirectXrp(world, view, payment, account, destination, destinationAccount, amount, fee, world.FeePayer);
         }
 
         /// <summary>

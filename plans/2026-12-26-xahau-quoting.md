@@ -374,7 +374,7 @@ EngineCompare bench <times.tsv>
 ```csharp
 partial class OfferCreateCrossing
 {
-    internal sealed class Order { /* Account, TakerPays, TakerGets, Fee, OfferOrderFlags Flags, Sequence, OfferSequence, TicketSequence, Expiration, DomainId */ }
+    internal sealed class Order { /* Account, TakerPays, TakerGets, Fee, FeePayer, OfferOrderFlags Flags, Sequence, OfferSequence, TicketSequence, Expiration, DomainId */ }
     internal static OfferCrossingResult Run(DexSnapshot snapshot, Order order, LedgerRules rules);
 }
 [Flags] internal enum OfferOrderFlags : uint { Passive = 0x00010000, ImmediateOrCancel = 0x00020000, FillOrKill = 0x00040000, Sell = 0x00080000, Hybrid = 0x00100000 }
@@ -389,8 +389,8 @@ partial class LedgerRules { internal static LedgerRules WhenNotGiven(); }   // n
 
 - [ ] **Step 1:** Members that name a client or a model move to the partial files: `FromCurrency`, `AssetOf`, `ToCurrency`; `FromNodeAsync`, `FromFeatures`; both `Cross`; `Evaluate`, `Paths`. The type documentation goes with them. `PathFinding.cs` keeps its call of `OutsideOfTransaction`.
 - [ ] **Step 2:** Every `?? new LedgerRules()` in the files that task 1.3 shares becomes `?? LedgerRules.WhenNotGiven()`, `rules ??=` too.
-- [ ] **Step 3:** `LedgerRules.WithMPTokensV2` uses `MemberwiseClone`. The test sets every property, public and internal, to a value that is not its default, and compares after `WithMPTokensV2`, `WithRounding` and `OutsideOfTransaction`.
-- [ ] **Step 4:** Nine `cref` in shared documentation name members that only `Xrpl` has. Each gets a `#pragma warning disable CS1574` of its own with the reason.
+- [ ] **Step 3:** `LedgerRules.WithMPTokensV2` uses a private copy constructor and an object initializer, since `MemberwiseClone` cannot be followed by setting an init-only property. The test sets every instance field to a value that is not its default, and compares after `WithMPTokensV2`, `WithRounding` and `OutsideOfTransaction`.
+- [ ] **Step 4:** Eleven `cref` in shared documentation name members that only `Xrpl` has. Each gets a `#pragma warning disable CS1574` of its own with the reason.
 - [ ] **Step 5:** Commit `refactor(amounts): take the client out of the engine`.
 
 **Gate:** **unit**, **compare** with no new entry in the list, the job `compatibility`, and strict API comparison (`Microsoft.DotNet.ApiCompat.Tool`, attributes and parameter names) of `Xrpl.dll` before and after: no difference. The XML documentation of public members is the same text.
@@ -403,7 +403,7 @@ partial class LedgerRules { internal static LedgerRules WhenNotGiven(); }   // n
 
 - [ ] **Step 1:** Shared are the files of `Xrpl/Amounts` but `DexSnapshotLoader.cs`, `Paths/*` and the partials of 1.2; and the three files of `Xrpl/Sugar`. Each begins with `#nullable disable`, and each public type in it has `#if XAHAU_ENGINE internal #else public #endif`. `Xahau.csproj` gets the constant and the `LangVersion` of `Xrpl`.
 - [ ] **Step 2:** `Common.IssuedCurrency` is an internal twin with the full name of the one in `Xrpl`: its settable properties, `IsXrp` and `IsMpt`. `DexIds.Offer` calls `LedgerIds.Offer`; the other two throw `NotSupportedException`.
-- [ ] **Step 3:** `LedgerRules.WhenNotGiven` throws `RulesNotGivenException`, internal, derived from `Exception` and from nothing else. `InvalidOperationException` would not do: the engine catches it, as the node does, and makes `tecINTERNAL` of it (`OfferCreateCrossing.cs:568`, `PaymentFlow.cs:486`, `RippleCalc.cs:101`, `AmmBookLiquidity.cs:144`).
+- [ ] **Step 3:** `LedgerRules.WhenNotGiven` throws `RulesNotGivenException`, internal, derived from `Exception` and from nothing else. `InvalidOperationException` would not do: the engine catches it, as the node does, and makes `tecINTERNAL` of it (`OfferCreateCrossing.cs:516`, `PaymentFlow.cs:520`, `RippleCalc.cs:101`, `AmmBookLiquidity.cs:144`).
 - [ ] **Step 4:** `Xahau.xml` is packed without the members of `Xrpl.*`, which nobody can call. `check-packages.py` fails on one that is left.
 - [ ] **Step 5:** Tests:
 
