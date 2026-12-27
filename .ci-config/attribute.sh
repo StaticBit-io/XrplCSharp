@@ -11,6 +11,7 @@ for stage in $stages; do
   mkdir -p "$dir/src" "$dir/program"
   cp "$repo"/Tools/EngineCompare/*.cs "$repo"/Tools/EngineCompare/*.csproj "$dir/program/"
   cp "$repo/nuget.config" "$dir/program/"
+  sed -i 's/new\[\] { 10, 100, 1000 }/new[] { 10, 100 }/' "$dir/program/Program.cs"
   if [ "$stage" = published ]; then
     arg=-p:PublishedXrpl=$(cut -d' ' -f1 "$repo/.ci-config/engine-reference.txt")
   else
@@ -18,9 +19,9 @@ for stage in $stages; do
     arg=-p:EngineRoot=$dir/src
   fi
   dotnet build "$dir/program/EngineCompare.csproj" -c Release -o "$dir/out" $arg -v:quiet > "$dir/build.log" || { cat "$dir/build.log"; exit 1; }
-  dotnet "$dir/out/EngineCompare.dll" run 20261226 20000 "$work/out/$n.tsv" --threads 8
+  dotnet "$dir/out/EngineCompare.dll" alloc "$dir/alloc.tsv" > /dev/null
+  echo "ALLOC stage $stage: $(grep -E '(offer/10/own-price/fresh|offer/100/own-price/fresh|offer/10/one-price/fresh|retained.offer/10/own)' "$dir/alloc.tsv" | cut -f2,3 | tr '\n\t' '  ')"
   rm -rf "$dir"
   echo "stage $n is $stage"
   n=$((n+1))
 done
-python3 "$repo/.ci-config/attribute.py" "$work/out"

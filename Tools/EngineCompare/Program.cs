@@ -622,7 +622,9 @@ internal static class Program
             SortedDictionary<string, string[]> Listed(string name)
             {
                 SortedDictionary<string, string[]> listed = new SortedDictionary<string, string[]>(StringComparer.Ordinal);
-                foreach (JsonProperty field in entry.RootElement.GetProperty(name).EnumerateObject())
+                if (!entry.RootElement.TryGetProperty(name, out JsonElement part))
+                    return listed;
+                foreach (JsonProperty field in part.EnumerateObject())
                     listed.Add(field.Name, field.Value.EnumerateArray().Select(v => v.GetString()).ToArray());
                 return listed;
             }

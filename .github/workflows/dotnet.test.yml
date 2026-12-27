@@ -370,10 +370,6 @@ jobs:
         echo "time=$time" >> "$GITHUB_OUTPUT"
     - name: Attribute the differences (throwaway)
       run: bash .ci-config/attribute.sh
-    - uses: actions/upload-artifact@v4
-      with:
-        name: attribution
-        path: ${{ runner.temp }}/attr/out/attribution.tsv
     - name: Compare the engines
       run: bash .ci-config/compare-engines.sh
       env:
