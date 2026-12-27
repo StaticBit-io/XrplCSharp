@@ -925,6 +925,9 @@ public class TestUSubmitOutcome
         /// <summary>Whether the account's <c>Sequence</c> goes up with every submitted transaction.</summary>
         public bool SequenceAdvances { get; set; }
 
+        /// <summary><c>server_info</c> is answered only when this has ended.</summary>
+        public Task ServerInfoAfter { get; set; } = Task.CompletedTask;
+
         /// <summary>The preliminary result of every submission.</summary>
         public string EngineResult { get; set; } = "tesSUCCESS";
 
@@ -979,8 +982,14 @@ public class TestUSubmitOutcome
                     });
                     return Task.CompletedTask;
                 case "server_info":
-                    return session.AnswerAsync(
-                        request, "{\"info\":{\"load_factor\":1,\"validated_ledger\":{\"base_fee_xrp\":0.00001,\"reserve_base_xrp\":1,\"reserve_inc_xrp\":0.2,\"seq\":100}}}");
+                    Task after = ServerInfoAfter;
+                    _ = Task.Run(async () =>
+                    {
+                        await after;
+                        await session.AnswerAsync(
+                            request, "{\"info\":{\"load_factor\":1,\"validated_ledger\":{\"base_fee_xrp\":0.00001,\"reserve_base_xrp\":1,\"reserve_inc_xrp\":0.2,\"seq\":100}}}");
+                    });
+                    return Task.CompletedTask;
                 case "ledger":
                     uint validated = ValidatedLedger(Interlocked.Increment(ref _ledgers) - 1);
                     return session.AnswerAsync(request, $"{{\"ledger\":{{\"closed\":true,\"ledger_index\":\"{validated}\"}},\"ledger_index\":{validated},\"validated\":true}}");
@@ -1365,11 +1374,20 @@ public class TestUSubmitOutcome
         using PayingNode node = new PayingNode(held: 2);
         XrplClient client = await ConnectedAsync(node);
         Dictionary<string, object> refused = Payment();
+        // Connect has asked the node of the first session; the one of the next has not been asked yet.
+        (await node.Node.SessionAsync(0)).Drop();
+        await node.Node.SessionAsync(1);
+        await client.GetLedgerIndex().WaitAsync(Observed<string>.Limit);
+
+        // Until both calls have started the node does not say what it is, or the second one could take the other way.
+        TaskCompletionSource bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        node.ServerInfoAfter = bothStarted.Task;
 
         Assert.IsTrue(client.connection.HasNodeToAsk);
         Task first = client.Submit(Payment(), Payer);
         Assert.IsTrue(client.connection.HasNodeToAsk, "The second call has to take the same way as the first.");
         Task second = client.Submit(refused, Payer);
+        bothStarted.SetResult();
         await node.AskedAsync(2);
         node.Let(0);
         await first.WaitAsync(Observed<string>.Limit);
