@@ -726,6 +726,13 @@ namespace Xrpl.Amounts
 
         internal DexAccounts Accounts { get; }
 
+        /// <summary>
+        /// The expired credentials each outer view deleted, with the account whose reserve that
+        /// released. Kept here, not in the view: a view is made for every offer crossed, and only the
+        /// few outer ones, which are never applied to another, delete credentials.
+        /// </summary>
+        internal List<(DexView View, DexCredential Credential, string Owner)> RemovedCredentials { get; } = new List<(DexView, DexCredential, string)>();
+
         internal IReadOnlyDictionary<LineKey, LineInfo> Lines => Index.Lines;
 
         internal IReadOnlyDictionary<string, DexOffer> Offers => Index.Offers;
@@ -1069,9 +1076,6 @@ namespace Xrpl.Amounts
         private readonly List<FillRecord> _fills = new List<FillRecord>();
         private readonly DexView _parent;
 
-        // Written on an outer view only, which is never applied to another.
-        private readonly List<(DexCredential Credential, string Owner)> _removedCredentials = new List<(DexCredential, string)>();
-
         internal DexView(DexWorld world, LedgerRules rules)
         {
             World = world;
@@ -1092,7 +1096,8 @@ namespace Xrpl.Amounts
         internal uint ParentCloseTime => World.Snapshot.ParentCloseTime;
 
         /// <summary>The expired credentials deleted in this view.</summary>
-        internal IEnumerable<DexCredential> RemovedCredentials => _removedCredentials.Select(removed => removed.Credential);
+        internal IEnumerable<DexCredential> RemovedCredentials =>
+            World.RemovedCredentials.Where(removed => removed.View == this).Select(removed => removed.Credential);
 
         /// <summary>
         /// <c>credentials::removeExpired</c> under <c>verifyValidDomain</c>: the expired credentials of
@@ -1130,11 +1135,11 @@ namespace Xrpl.Amounts
         /// <summary><c>credentials::deleteSLE</c> of an expired credential, outside any payment sandbox.</summary>
         private void RemoveIfExpired(DexCredential credential)
         {
-            if (credential == null || !World.Expired(credential) || _removedCredentials.Exists(removed => removed.Credential == credential))
+            if (credential == null || !World.Expired(credential) || RemovedCredentials.Contains(credential))
                 return;
 
             string owner = credential.Accepted ? credential.Subject : credential.Issuer;
-            _removedCredentials.Add((credential, owner));
+            World.RemovedCredentials.Add((this, credential, owner));
             AdjustOwnerCount(owner, -1);
             SettleOwnerCount(owner);
         }
@@ -1142,10 +1147,13 @@ namespace Xrpl.Amounts
         /// <summary>Takes the deletions back, for a result that keeps none of the transaction but offer removals (<c>tecKILLED</c>).</summary>
         internal void RestoreCredentials()
         {
-            foreach ((DexCredential _, string owner) in _removedCredentials)
-                AdjustOwnerCount(owner, 1);
+            foreach ((DexView view, DexCredential _, string owner) in World.RemovedCredentials)
+            {
+                if (view == this)
+                    AdjustOwnerCount(owner, 1);
+            }
 
-            _removedCredentials.Clear();
+            World.RemovedCredentials.RemoveAll(removed => removed.View == this);
         }
 
         /// <summary>Writes this layer's changes into its parent.</summary>
