@@ -1753,6 +1753,12 @@ namespace Xrpl.Amounts
             }
 
             long initial = World.Accounts.TryGetValue(account, out DexAccount dex) ? dex.OwnerCount : 0;
+
+            // Transactor::apply deletes the ticket before doApply, outside any payment sandbox: the
+            // reserve it held is free for everything the transaction does.
+            if (initial > 0 && World.TicketSequence != null && string.Equals(account, World.FeeAccount, StringComparison.Ordinal))
+                initial--;
+
             return new OwnerCounts { Actual = initial, Max = initial };
         }
 
@@ -1764,6 +1770,16 @@ namespace Xrpl.Amounts
             long next = Math.Max(0, counts.Actual + delta);
             counts.Max = Math.Max(counts.Max, Math.Max(counts.Actual, next));
             counts.Actual = next;
+        }
+
+        /// <summary>
+        /// Forgets the highest owner count of <paramref name="account"/>, after a change the node
+        /// makes outside a payment sandbox: only there does it remember one.
+        /// </summary>
+        internal void SettleOwnerCount(string account)
+        {
+            if (_counts.TryGetValue(account, out OwnerCounts counts))
+                counts.Max = counts.Actual;
         }
 
         /// <summary>The owner count the reserve is computed from during the transaction.</summary>

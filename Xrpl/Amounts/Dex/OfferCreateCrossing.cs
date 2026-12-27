@@ -301,6 +301,9 @@ namespace Xrpl.Amounts
                     string.Equals(existing.Account, account, StringComparison.Ordinal))
                 {
                     ledger.DeleteOffer(existing.Index, OfferRemovalReason.Cancelled);
+
+                    // OfferCreate::applyGuts cancels before the crossing's sandbox exists.
+                    ledger.SettleOwnerCount(account);
                 }
             }
 
