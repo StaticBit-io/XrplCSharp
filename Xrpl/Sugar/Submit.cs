@@ -189,8 +189,8 @@ public static class SubmitSugar
     /// <list type="bullet">
     /// <item><description>a <see cref="TransactionSummary"/>: validated with <c>tesSUCCESS</c>;</description></item>
     /// <item><description><see cref="TransactionFailedException"/>: applied with a <c>tec</c>
-    /// (<see cref="TransactionFailedException.ReachedLedger"/>), which is final, or refused by the node. A refusal with a
-    /// <c>tem</c> is reported at once, and without <paramref name="failHard"/> it is not proven final, see below;</description></item>
+    /// (<see cref="TransactionFailedException.ReachedLedger"/>), which is final, or refused by the node: with a <c>tem</c> that
+    /// no ledger can change, or with <c>fail_hard</c>, see below;</description></item>
     /// <item><description><see cref="TransactionExpiredException"/>: never applied, a replacement is safe;</description></item>
     /// <item><description><see cref="TransactionOutcomeUnknownException"/>: possibly applied, find out with
     /// <see cref="WaitForTransactionOutcome"/> before sending a replacement. Any failure of the submit
@@ -206,13 +206,14 @@ public static class SubmitSugar
     /// <c>Hash</c>, <c>LastLedgerSequence</c> and <c>MinLedger</c> resume the wait with
     /// <see cref="WaitForTransactionOutcome"/>.
     /// <para>
-    /// <b>A <c>tem</c> without <paramref name="failHard"/></b>: rippled up to 3.4.1 keeps the transaction and tries it again in
-    /// later ledgers, and any version passes it on while the node is not in full mode. Where the ledger decides about the
-    /// code (<c>temDISABLED</c>, <c>temBAD_PATH</c>), it can still be applied. The simplest is to submit with
-    /// <paramref name="failHard"/>: then the node neither keeps it nor passes it on. Otherwise note the validated ledger
-    /// (<c>GetLedgerIndex</c>) before the submission and set <c>LastLedgerSequence</c> yourself: the exception has neither. Before you
-    /// send a replacement, call <see cref="WaitForTransactionOutcome"/> with the two and the hash of the exception;
-    /// <see cref="TransactionExpiredException"/> is the proof.
+    /// <b>Breaking</b>: a <c>tem</c> is reported at once only when no ledger can change it, such as <c>temREDUNDANT</c> or
+    /// <c>temBAD_FEE</c>. Where the ledger or an amendment decides about the code (<c>temDISABLED</c>, <c>temBAD_PATH</c>,
+    /// <c>temMALFORMED</c>, <c>temBAD_AMOUNT</c> among them), the transaction can still be applied: rippled up to 3.4.1 keeps
+    /// it and tries it again in later ledgers, and any version passes it on while the node is not in full mode. The call waits
+    /// for the outcome up to the <c>LastLedgerSequence</c>: success if it is applied, otherwise
+    /// <see cref="TransactionExpiredException"/> (or <see cref="TransactionOutcomeUnknownException"/>), whose
+    /// <c>PreliminaryResult</c> is the code. <see cref="SubmitAndWait(IXrplClient, Dictionary{string, object}, XrplWallet, bool, bool, CancellationToken)"/>
+    /// with <paramref name="failHard"/>, under which the node keeps nothing, reports every <c>tem</c> at once.
     /// </para>
     /// <para>
     /// <b>Breaking</b>: with <paramref name="failHard"/> a refusal is <b>not</b> reported at once. It is about this submission
@@ -840,14 +841,66 @@ public static class SubmitSugar
     }
 
     /// <summary>
+    /// The <c>tem</c> codes that no ledger can change: every place of rippled 3.4.1 and 3.5.0 that answers with one of them
+    /// looks at the fields of the transaction only, or becomes stricter with an amendment, never weaker.
+    /// </summary>
+    /// <remarks>
+    /// Every other <c>tem</c>, one of a later version included, is taken to depend on the ledger:
+    /// <c>temBAD_PATH</c>, <c>temBAD_PATH_LOOP</c> and <c>temRIPPLE_EMPTY</c> come from the paths (<c>PaySteps.cpp</c> and the
+    /// steps); <c>temBAD_AMOUNT</c>, <c>temBAD_SEQUENCE</c>, <c>temBAD_OFFER</c>, <c>temBAD_EXPIRATION</c>,
+    /// <c>temBAD_SIGNER</c> and <c>temBAD_AMM_TOKENS</c> are answered by some places that read ledger objects
+    /// (<c>preclaim</c>, <c>checkSign</c>, <c>doApply</c>, <c>AMMDeposit::deposit</c>); <c>temDISABLED</c>, <c>temMALFORMED</c>,
+    /// <c>temINVALID</c>, <c>temINVALID_FLAG</c>, <c>temINVALID_INNER_BATCH</c>, <c>temBAD_SEND_XRP_PATHS</c>,
+    /// <c>temBAD_SEND_XRP_LIMIT</c> and <c>temBAD_SEND_XRP_NO_DIRECT</c> depend on amendments; <c>temBAD_SIGNATURE</c> is also
+    /// what a node answers for bytes that it once called malformed (<c>NetworkOPs.cpp</c>, the cache of bad transactions);
+    /// <c>temBAD_CIPHERTEXT</c> belongs to a feature that is still changing, and <c>temUNKNOWN</c> and <c>temUNCERTAIN</c>
+    /// are internal.
+    /// </remarks>
+    internal static readonly IReadOnlySet<string> TemOfEveryLedger = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "temARRAY_EMPTY", // the number of entries in an array of the transaction
+        "temARRAY_TOO_LARGE", // the same
+        "temBAD_CURRENCY", // the currency code XRP for a token
+        "temBAD_FEE", // a Fee that is not a legal amount of XRP, a trading fee over the maximum
+        "temBAD_ISSUER", // the issuer of an asset of the transaction
+        "temBAD_LIMIT", // the limit of a trust line, or of the gas of an escrow
+        "temBAD_MPT", // an MPT without an issuer
+        "temBAD_NFTOKEN_TRANSFER_FEE", // a transfer fee over the maximum
+        "temBAD_QUORUM", // a quorum that the weights cannot reach
+        "temBAD_REGKEY", // the account as its own regular key
+        "temBAD_SEND_XRP_MAX", // SendMax on a payment of XRP to XRP
+        "temBAD_SEND_XRP_PARTIAL", // a partial payment of XRP to XRP
+        "temBAD_SRC_ACCOUNT", // the zero account
+        "temBAD_TICK_SIZE", // a tick size out of range
+        "temBAD_TRANSFER_FEE", // the transfer fee of an MPT out of range
+        "temBAD_TRANSFER_RATE", // a transfer rate out of range
+        "temBAD_WEIGHT", // a signer without weight
+        "temCANNOT_PREAUTH_SELF", // the account preauthorizes itself
+        "temDST_IS_SRC", // the destination is the account
+        "temDST_NEEDED", // no destination or issuer
+        "temEMPTY_DID", // a DID without content
+        "temINVALID_ACCOUNT_ID", // the zero account as issuer or subject
+        "temINVALID_COUNT", // a number of tickets out of range
+        "temREDUNDANT", // a transaction that would do nothing, such as a payment to oneself
+        "temSEQ_AND_TICKET", // both a Sequence and a TicketSequence
+        "temXCHAIN_BAD_PROOF", // an attestation that does not verify
+        "temXCHAIN_BRIDGE_BAD_ISSUES", // the two assets of a bridge
+        "temXCHAIN_BRIDGE_BAD_MIN_ACCOUNT_CREATE_AMOUNT", // a field of a bridge
+        "temXCHAIN_BRIDGE_BAD_REWARD_AMOUNT", // a field of a bridge
+        "temXCHAIN_BRIDGE_NONDOOR_OWNER", // the account is no door of the bridge
+        "temXCHAIN_EQUAL_DOOR_ACCOUNTS", // one door on both sides
+    };
+
+    /// <summary>
     /// The core of reliable submission: polls until the transaction is in a validated ledger, or
     /// it is certain it never will be, or that cannot be told.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The provisional result of the submission is taken as final only for a <c>tem</c>. That is not proven: up to 3.4.1
-    /// rippled keeps such a transaction too and tries it again, and a node that is not in full mode relays it, so
-    /// where the ledger decides about the code it can still be applied. Under <c>fail_hard</c> neither happens.
+    /// The provisional result of the submission is taken as final for a <c>tem</c> that no ledger can change
+    /// (<see cref="TemOfEveryLedger"/>), and for any <c>tem</c> with <paramref name="refusalIsFinal"/>. Another one is waited
+    /// for: up to 3.4.1 rippled keeps such a transaction and tries it again, and a node that is not in full mode relays it, so
+    /// it can still be applied.
     /// Without <c>fail_hard</c> rippled holds a locally submitted transaction
     /// whatever its <c>ter</c>, <c>tef</c> or <c>tel</c>, retries it in later ledgers until its
     /// <c>LastLedgerSequence</c>, and relays it when it is not in full mode; a <c>tec</c> was
@@ -916,7 +969,8 @@ public static class SubmitSugar
         TimeSpan pollInterval,
         CancellationToken cancellationToken)
     {
-        if (submissionResult != null && submissionResult.StartsWith("tem", StringComparison.Ordinal))
+        if (submissionResult != null && submissionResult.StartsWith("tem", StringComparison.Ordinal)
+            && (refusalIsFinal || TemOfEveryLedger.Contains(submissionResult)))
         {
             throw new TransactionFailedException(
                 $"Final tx result is not success: {submissionResult}",

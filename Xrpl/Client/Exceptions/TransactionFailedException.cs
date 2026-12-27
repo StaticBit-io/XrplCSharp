@@ -16,12 +16,11 @@ namespace Xrpl.Client.Exceptions
     /// until the first transaction whose message contains the substring somewhere else.
     /// </para>
     /// <para>
-    /// A <c>tem</c> for a transaction that was submitted without <c>fail_hard</c> is what the node says now and no proof
-    /// that it is never applied: rippled up to 3.4.1 tries it again in later ledgers, and a node that is not in full mode
-    /// passes it on. With <c>fail_hard</c> it does neither. Otherwise, before you send a replacement, call
-    /// <c>WaitForTransactionOutcome</c> with <see cref="Hash"/>, the <c>LastLedgerSequence</c> of the transaction and a ledger that was
-    /// validated before the submission: it ends in a <see cref="TransactionExpiredException"/> when the transaction can no
-    /// longer be applied. This exception does not have the two numbers: set the one yourself and note the other before you submit.
+    /// <b>Breaking</b>: reliable submission reports a <c>tem</c> with this exception at once only when the transaction can
+    /// never be applied: no ledger can change the code, or <c>SubmitAndWait</c> has signed the transaction itself and
+    /// submitted it with <c>fail_hard</c>. A <c>tem</c> that the ledger decides is waited for, and ends in a
+    /// <see cref="TransactionExpiredException"/> with the code as its <c>PreliminaryResult</c> when no ledger took the
+    /// transaction.
     /// </para>
     /// <para>
     /// This derives from <see cref="RippleException"/> and keeps the message it always had, so a

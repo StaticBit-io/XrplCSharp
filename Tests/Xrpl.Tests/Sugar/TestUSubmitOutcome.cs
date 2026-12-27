@@ -152,19 +152,112 @@ public class TestUSubmitOutcome
         Assert.IsTrue(summary.Validated);
     }
 
+    /// <summary>Malformed in every ledger: no node can apply it later, so nothing is asked.</summary>
     [TestMethod]
-    public async Task TemFailsAtOnceWithoutALookup()
+    [DataRow("temARRAY_EMPTY")]
+    [DataRow("temARRAY_TOO_LARGE")]
+    [DataRow("temBAD_CURRENCY")]
+    [DataRow("temBAD_FEE")]
+    [DataRow("temBAD_ISSUER")]
+    [DataRow("temBAD_LIMIT")]
+    [DataRow("temBAD_MPT")]
+    [DataRow("temBAD_NFTOKEN_TRANSFER_FEE")]
+    [DataRow("temBAD_QUORUM")]
+    [DataRow("temBAD_REGKEY")]
+    [DataRow("temBAD_SEND_XRP_MAX")]
+    [DataRow("temBAD_SEND_XRP_PARTIAL")]
+    [DataRow("temBAD_SRC_ACCOUNT")]
+    [DataRow("temBAD_TICK_SIZE")]
+    [DataRow("temBAD_TRANSFER_FEE")]
+    [DataRow("temBAD_TRANSFER_RATE")]
+    [DataRow("temBAD_WEIGHT")]
+    [DataRow("temCANNOT_PREAUTH_SELF")]
+    [DataRow("temDST_IS_SRC")]
+    [DataRow("temDST_NEEDED")]
+    [DataRow("temEMPTY_DID")]
+    [DataRow("temINVALID_ACCOUNT_ID")]
+    [DataRow("temINVALID_COUNT")]
+    [DataRow("temREDUNDANT")]
+    [DataRow("temSEQ_AND_TICKET")]
+    [DataRow("temXCHAIN_BAD_PROOF")]
+    [DataRow("temXCHAIN_BRIDGE_BAD_ISSUES")]
+    [DataRow("temXCHAIN_BRIDGE_BAD_MIN_ACCOUNT_CREATE_AMOUNT")]
+    [DataRow("temXCHAIN_BRIDGE_BAD_REWARD_AMOUNT")]
+    [DataRow("temXCHAIN_BRIDGE_NONDOOR_OWNER")]
+    [DataRow("temXCHAIN_EQUAL_DOOR_ACCOUNTS")]
+    public async Task ATemThatNoLedgerCanChangeFailsAtOnceWithoutALookup(string submissionResult)
     {
         Script script = new Script();
 
-        TransactionFailedException error = await Assert.ThrowsExactlyAsync<TransactionFailedException>(() => script.Run("temBAD_AMOUNT"));
+        TransactionFailedException error = await Assert.ThrowsExactlyAsync<TransactionFailedException>(() => script.Run(submissionResult));
 
-        Assert.AreEqual("temBAD_AMOUNT", error.EngineResult);
+        Assert.AreEqual(submissionResult, error.EngineResult);
         Assert.IsFalse(error.ReachedLedger);
         Assert.IsEmpty(script.Calls);
     }
 
-    /// <summary>A provisional <c>tec</c> was applied to the open ledger: it is reported once validated, with its metadata.</summary>
+    /// <summary>
+    /// The same bytes can pass in a later ledger, with another amendment or state, and rippled up to 3.4.1 keeps the
+    /// transaction and tries it again: it is waited for.
+    /// </summary>
+    [TestMethod]
+    [DataRow("temBAD_AMM_TOKENS")]
+    [DataRow("temBAD_AMOUNT")]
+    [DataRow("temBAD_CIPHERTEXT")]
+    [DataRow("temBAD_EXPIRATION")]
+    [DataRow("temBAD_OFFER")]
+    [DataRow("temBAD_PATH")]
+    [DataRow("temBAD_PATH_LOOP")]
+    [DataRow("temBAD_SEND_XRP_LIMIT")]
+    [DataRow("temBAD_SEND_XRP_NO_DIRECT")]
+    [DataRow("temBAD_SEND_XRP_PATHS")]
+    [DataRow("temBAD_SEQUENCE")]
+    [DataRow("temBAD_SIGNATURE")]
+    [DataRow("temBAD_SIGNER")]
+    [DataRow("temDISABLED")]
+    [DataRow("temINVALID")]
+    [DataRow("temINVALID_FLAG")]
+    [DataRow("temINVALID_INNER_BATCH")]
+    [DataRow("temMALFORMED")]
+    [DataRow("temRIPPLE_EMPTY")]
+    [DataRow("temUNCERTAIN")]
+    [DataRow("temUNKNOWN")]
+    [DataRow("temA_CODE_OF_A_LATER_NODE")]
+    public async Task ATemThatTheLedgerDecidesIsWaitedFor(string submissionResult)
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: false).Validated(105)
+            .Found(validated: true);
+
+        TransactionSummary summary = await script.Run(submissionResult);
+
+        Assert.IsTrue(summary.Validated);
+    }
+
+    [TestMethod]
+    public async Task ATemThatTheLedgerDecidesAndThatNoLedgerTookExpires()
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .NotFound(searchedAll: true);
+
+        TransactionExpiredException expired =
+            await Assert.ThrowsExactlyAsync<TransactionExpiredException>(() => script.Run("temDISABLED"));
+
+        Assert.AreEqual("temDISABLED", expired.PreliminaryResult);
+    }
+
+    /// <summary>Under <c>fail_hard</c> the node does not keep it, and what the call has signed was never submitted before.</summary>
+    [TestMethod]
+    public async Task UnderFailHardATemOfWhatTheCallHasSignedFailsAtOnce()
+    {
+        Script script = new Script();
+
+        await Assert.ThrowsExactlyAsync<TransactionFailedException>(() => script.Run("temDISABLED", failHard: true));
+
+        Assert.IsEmpty(script.Calls);
+    }
+
     [TestMethod]
     public async Task ProvisionalTecWaitsForTheValidatedResult()
     {
@@ -1065,6 +1158,31 @@ public class TestUSubmitOutcome
             () => client.SubmitRequestAndWait(blob, failHard: true).WaitAsync(Observed<string>.Limit));
 
         Assert.AreEqual(0, node.Lookups);
+        await client.Disconnect();
+    }
+    [TestMethod]
+    public async Task ATemThatTheLedgerDecidesIsNoFailureOfSubmitAndWait()
+    {
+        using PayingNode node = new PayingNode(held: 0) { EngineResult = "temBAD_PATH", NotFound = 1 };
+        XrplClient client = await ConnectedAsync(node);
+
+        TransactionSummary summary = await client.SubmitAndWait(Payment(), Payer).WaitAsync(Observed<string>.Limit);
+
+        Assert.IsTrue(summary.Validated);
+        await client.Disconnect();
+    }
+
+    /// <summary>A blob of the caller under <c>fail_hard</c>: an earlier copy can have been taken by another node.</summary>
+    [TestMethod]
+    public async Task UnderFailHardATemThatTheLedgerDecidesIsWaitedForWithABlobOfTheCaller()
+    {
+        using PayingNode node = new PayingNode(held: 0) { EngineResult = "temDISABLED", NotFound = 1 };
+        XrplClient client = await ConnectedAsync(node);
+
+        TransactionSummary summary = await client.SubmitRequestAndWait(await SignedAsync(client), failHard: true)
+            .WaitAsync(Observed<string>.Limit);
+
+        Assert.IsTrue(summary.Validated);
         await client.Disconnect();
     }
 }
