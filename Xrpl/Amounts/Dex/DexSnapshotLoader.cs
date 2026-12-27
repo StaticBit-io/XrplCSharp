@@ -140,6 +140,7 @@ namespace Xrpl.Amounts
 
             LoadPlan plan = CrossingPlan(offer.Account, offer.TakerPays.ToXrplAmount().Asset, offer.TakerGets.ToXrplAmount().Asset, offer.DomainID);
             plan.CancelSequence = offer.OfferSequence;
+            plan.FeePayer = offer.GetFeePayer();
             return LoadAsync(client, plan, options, cancellationToken);
         }
 
@@ -189,6 +190,7 @@ namespace Xrpl.Amounts
                 AddDefaultPath = !(payment.Flags ?? 0).HasFlag(PaymentFlags.tfNoDirectRipple),
                 Taker = payment.Account,
                 CredentialIds = payment.CredentialIDs,
+                FeePayer = payment.GetFeePayer(),
             };
             plan.Paths.AddRange(PaymentFlow.Paths(payment.Paths));
             return LoadAsync(client, plan, options, cancellationToken);
@@ -207,6 +209,9 @@ namespace Xrpl.Amounts
             internal string Taker { get; init; }
 
             internal uint? CancelSequence { get; set; }
+
+            /// <summary>Who pays the fee; its balance is read too.</summary>
+            internal string FeePayer { get; set; }
 
             internal List<string> CredentialIds { get; init; }
 
@@ -286,6 +291,8 @@ namespace Xrpl.Amounts
             (ulong reserveBase, ulong reserveIncrement) = await ReservesAsync(client, at, cancellationToken).ConfigureAwait(false);
 
             HashSet<string> accounts = new HashSet<string>(StringComparer.Ordinal) { request.Source, request.Destination };
+            if (!string.IsNullOrEmpty(plan.FeePayer))
+                accounts.Add(plan.FeePayer);
             HashSet<(string A, string B, string Currency)> lines = new HashSet<(string, string, string)>();
             HashSet<string> issuances = new HashSet<string>(StringComparer.Ordinal);
             HashSet<(string Account, string Id)> mpTokens = new HashSet<(string, string)>();

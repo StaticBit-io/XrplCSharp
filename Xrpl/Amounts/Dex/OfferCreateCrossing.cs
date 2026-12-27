@@ -782,6 +782,11 @@ namespace Xrpl.Amounts
         /// records them - the same figures <c>BalanceChanges.GetBalanceChanges</c> reads from the
         /// metadata, both sides of each trust line included. Pools are in <see cref="Pools"/>.
         /// </summary>
+        /// <remarks>
+        /// The fee of a delegate or a fee sponsor moves only if the snapshot holds that account; the
+        /// loader reads it. A fee paid from a pre-funded sponsorship comes from the <c>Sponsorship</c>
+        /// entry, which the engine does not model: it is taken from the sponsor's account here.
+        /// </remarks>
         public IReadOnlyList<BalanceChange> BalanceChanges { get; }
 
         /// <summary>The trust lines the transaction created or deleted.</summary>

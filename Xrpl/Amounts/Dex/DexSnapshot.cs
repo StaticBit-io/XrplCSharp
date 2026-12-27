@@ -23,6 +23,13 @@ namespace Xrpl.Amounts
     /// <see cref="Credentials"/>; where a hybrid offer shares a quality with domain offers, the
     /// offers are listed in the order they were placed.
     /// <para>
+    /// A snapshot that came from a node, or from another result's <c>SnapshotAfter</c>, knows which
+    /// books were read and whether a result before it ran past them. A new snapshot put together from
+    /// the lists of such ones knows neither: list every book that was not read in
+    /// <see cref="PartialBooks"/>, without offers, and end a chain once a result has said
+    /// <c>NeedsDeeperBooks</c>.
+    /// </para>
+    /// <para>
     /// A snapshot keeps its own copy of each list it is given, so changing a list afterwards does
     /// not change the snapshot. The engine indexes a snapshot on its first evaluation and reuses
     /// that index for every later one against the same instance.
@@ -116,8 +123,15 @@ namespace Xrpl.Amounts
         /// <summary>
         /// The books whose offers the snapshot holds only in part: their first offers, the rest
         /// left unread. A result that walked past the last of them says so in its
-        /// <c>NeedsDeeperBooks</c>.
+        /// <c>NeedsDeeperBooks</c>. A book listed without offers is one of which nothing was read.
         /// </summary>
+        /// <remarks>
+        /// <c>SnapshotAfter</c> can list books this snapshot does not: those a placed offer entered
+        /// and the loader never read, with no <see cref="DexBook.WorstReadQuality"/>. An offer
+        /// listed by hand at exactly a stated <see cref="DexBook.WorstReadQuality"/> counts as read;
+        /// for one that may stand behind unread offers, state a boundary one step better
+        /// (a quality one less).
+        /// </remarks>
         public IReadOnlyList<DexBook> PartialBooks { get => _partialBooks; init => _partialBooks = Own(value); }
 
         private readonly IReadOnlyList<DexBook> _partialBooks = Array.Empty<DexBook>();
