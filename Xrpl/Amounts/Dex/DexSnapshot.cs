@@ -157,6 +157,20 @@ namespace Xrpl.Amounts
         private readonly IReadOnlyList<string> _approximatedOwners = Array.Empty<string>();
 
         /// <summary>
+        /// What escrows and payment channels lock on trust lines (<c>sfLockedBalance</c>), seen from each line's first
+        /// account with the sign of the balance: a positive amount is locked for that account, a negative one for the
+        /// other. A line without a lock has no entry. Null for the XRP Ledger, which locks nothing on a line. Offers and
+        /// payments never change a lock.
+        /// </summary>
+        internal IReadOnlyDictionary<LineKey, XrplAmount> Locks
+        {
+            get => _locks;
+            init => _locks = value == null ? null : new Dictionary<LineKey, XrplAmount>(value);
+        }
+
+        private readonly IReadOnlyDictionary<LineKey, XrplAmount> _locks;
+
+        /// <summary>
         /// An address to quote with before a wallet is connected: as the account of an
         /// <c>OfferCreate</c> or the source of a <c>Payment</c>, <c>FromNodeAsync</c> reads nothing
         /// for it and gives it unlimited funds of what it pays and room for what it receives.
