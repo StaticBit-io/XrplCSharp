@@ -1,6 +1,7 @@
 # Prices and payments for Xahau without asking the node
 
-Date: 2026-12-26. Status: **revision 4, reviewed twice and corrected by the trial of stage 0**.
+Date: 2026-12-26. Status: **revision 4, reviewed twice and corrected by the trial of stage 0; five errors found while planning are corrected**
+(decisions 1 to 5 of `plans/2026-12-26-xahau-quoting.md`).
 Base: `feat/xahau` at f6e1e8f3. Feature branch: `feat/xahau-quoting`. It follows section 17 of
 `2026-12-23-xahau-support-design.md`.
 Node: `xahaud` 2026.12.7-release+4453 (`22678ca`), the pin in `Xahau/Protocol/source.json`. The engine is a port of `rippled` 3.5.0.
@@ -100,9 +101,10 @@ week would get wrong prices on the day an amendment is enabled. The method `feat
 `XahauMarket.Rules` shows them, with the amendments that have a majority, so that a program can see a change coming.
 
 Three new rules of the engine: the arithmetic of amounts from before `fixUniversalNumber`; that locked balances are withheld (`PaychanAndEscrowForTokens`); and,
-together with the first, that the debits of a line are kept for each layer and added like the node adds them, since the order shows where digits are cut. The first is separate from the rounding of `Number`: the node cuts amounts and still rounds a `Number` to nearest. Under the rules of the XRP Ledger all are off.
+always on Xahau, that the debits of a line are kept for each layer and added like the node adds them, since the order shows where digits are cut or rounded. The first is separate from the rounding of `Number`: the node cuts amounts and still rounds a `Number` to nearest. Under the rules of the XRP Ledger all are off.
 
-The library has a table of every amendment of the pinned release, made from its sources and checked by a test against `source.json`:
+The library has a table of every amendment of the pinned release, made from its `features.macro`, since `source.json` lacks those that the release does not
+support, `AMM` among them. A test checks it against both:
 
 | Class | Example | What a market does |
 | --- | --- | --- |
@@ -154,7 +156,7 @@ if (quote.MostSpent <= limit)                                           // what 
 | `NotEnoughLoaded` | an account, a line or the end of a loaded book was reached whose absence was not proven. The result can then be anything, also another code; `EngineResult` is `null` and there are no amounts. `LoadedPart` has what the loaded part gives, for a program that shows it to a person |
 | `HookCanRefuse` | a hook of the sender or the destination listens to this transaction; with the accounts |
 | `HookCanChangeReserve` | such a hook, and the sender's XAH or the reserve for the offer decides about the result |
-| `StateNotExact` | the quote follows another one, and its result read the XAH balance or the owner count of an account that was uncertain there |
+| `StateNotExact` | the quote follows another one that a hook could refuse or change, also when the caller accepted that; or its result read the XAH balance or the owner count of an account that was uncertain there |
 
 **`client.QuoteAsync(transactions)`** does it in one call, for one transaction or for a plan of several in one ledger: it loads, quotes one after the other, and loads more of the same
 ledger while `NotEnoughLoaded` stands and a limit is not reached.
@@ -184,7 +186,8 @@ amount.
 
 ## 7. Before and after the engine
 
-**Before.** In this order, as in `Transactor.cpp`: `preclaim` on the untouched state; hooks of the sender and the destination; the sequence or the ticket; the fee; the engine.
+**Before.** In this order, as in `applySteps.cpp:141-176` and `Transactor.cpp`: whether number or ticket, `LastLedgerSequence` and fee are valid; `preclaim` on the untouched state;
+hooks of the sender and the destination; the sequence or the ticket is used; the fee is taken; the engine.
 
 - What `preclaim` refuses with a `tec` is decided before any hook runs, so that such a quote has no reservation about hooks, and before the ticket is used: an account that sells XAH,
   stands at its reserve and uses a ticket gets `tecUNFUNDED_OFFER`.
@@ -224,7 +227,7 @@ A hook cannot change amounts, paths or offers of the transaction. A hook of the 
 - Hooks that need a name in the transaction (`NamedHooks`, not enabled) count as listening, which is the safe side.
 - **Hooks after the engine** belong to accounts whose balance on a trust line changed, and to the issuers of these lines. If they collect, the node takes their fee from their own XAH in the same
   transaction, and their state can change their owner count. An account can collect only with `lsfTshCollect`, which the market has read already; only then are its hooks read. If
-  one listens and collects, the account is in `UncertainAccounts`.
+  one listens and collects, the account is in `UncertainAccounts`. So is a sender or destination whose hook listens, since it can write state before the engine and once more after it.
 - A quote gives the result without hooks and has the reservation. For certainty about one transaction there is `simulate`, which runs them; for the second of a plan
   there is nothing.
 
