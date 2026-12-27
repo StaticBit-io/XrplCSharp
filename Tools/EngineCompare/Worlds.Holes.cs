@@ -227,6 +227,8 @@ internal static partial class Worlds
         };
         foreach (object transaction in new[] { first, second })
             Vary(world, transaction);
+        if (world.Chance(30))
+            Malform(world, first);
         if (world.Chance(35))
             world.Of(Dest).DestTag = true;
         return (first, second);
@@ -262,6 +264,93 @@ internal static partial class Worlds
                 payment.Sequence = Sequence(payment.Sequence);
                 if (world.Chance(45))
                     payment.DestinationTag = world.Chance(25) ? 0u : (uint)world.Random.Next(1, 1000);
+                break;
+        }
+    }
+
+    /// <summary>A transaction with something that preflight refuses, or that stands at the edge of what it takes.</summary>
+    private static void Malform(Builder world, object transaction)
+    {
+        string zero = new string('0', 64);
+        string Credential(int i) => i == 0
+            ? Hashes.HashCredential(Taker, CredentialIssuer, CredentialType)
+            : Hashes.HashCredential(Taker, Address("issuer" + i.ToString(CultureInfo.InvariantCulture)), CredentialType);
+
+        if (transaction is OfferCreate offer)
+        {
+            switch (world.Random.Next(7))
+            {
+                case 0:
+                    offer.DomainID = world.Pick(zero, string.Empty, Domain);
+                    break;
+                case 1:
+                    offer.Flags = (offer.Flags ?? 0) | world.Pick(OfferCreateFlags.tfHybrid,
+                        OfferCreateFlags.tfImmediateOrCancel | OfferCreateFlags.tfFillOrKill);
+                    break;
+                case 2:
+                    offer.Expiration = RippleTime(0);
+                    break;
+                case 3:
+                    offer.OfferSequence = 0;
+                    break;
+                case 4:
+                    offer.TakerPays.Value = world.Pick("0", "-1");
+                    break;
+                case 5:
+                    offer.TakerGets.Value = world.Pick("0", "-1");
+                    break;
+                default:
+                    offer.TakerGets = offer.TakerPays;
+                    break;
+            }
+
+            return;
+        }
+
+        if (transaction is not Payment payment)
+            return;
+
+        switch (world.Random.Next(8))
+        {
+            case 0:
+                payment.CredentialIDs = world.Random.Next(5) switch
+                {
+                    0 => new List<string> { zero },
+                    1 => new List<string> { Credential(0), zero },
+                    2 => new List<string> { Credential(0), Credential(0) },
+                    3 => new List<string>(),
+                    _ => Enumerable.Range(0, world.Random.Next(8, 10)).Select(Credential).ToList(),
+                };
+                break;
+            case 1:
+                payment.DomainID = world.Pick(zero, string.Empty);
+                break;
+            case 2:
+                payment.Amount.Value = world.Pick("0", "-1");
+                break;
+            case 3:
+                payment.DeliverMin = new Currency
+                {
+                    CurrencyCode = payment.Amount.CurrencyCode,
+                    Issuer = payment.Amount.Issuer,
+                    MPTokenIssuanceID = payment.Amount.MPTokenIssuanceID,
+                    Value = world.Pick("0", "1", "999999999999"),
+                };
+                break;
+            case 4:
+                // More paths, or longer ones, than a transaction may carry.
+                PathStep step = Through(Usd);
+                int paths = world.Random.Next(1, 9), length = world.Random.Next(1, 11);
+                payment.Paths = Enumerable.Range(0, paths).Select(_ => Enumerable.Repeat(step, length).ToList()).ToList();
+                break;
+            case 5:
+                payment.Paths = new List<List<PathStep>> { new List<PathStep> { new PathStep() } };
+                break;
+            case 6:
+                payment.SendMax = world.Pick(payment.Amount, Xrp.Of(1).ToCurrency(), Usd.Of(-1).ToCurrency());
+                break;
+            default:
+                payment.Flags = (PaymentFlags)(world.Random.Next(8) << 16);
                 break;
         }
     }
