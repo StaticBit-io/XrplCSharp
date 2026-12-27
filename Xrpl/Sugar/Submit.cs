@@ -57,12 +57,14 @@ public static class SubmitSugar
     /// any other end they stay. Do not give one dictionary object to two calls at once.
     /// </para>
     /// <para>
-    /// A <see cref="RippledException"/> does not say that nothing was submitted either. Behind a Clio server an error such as
-    /// <c>timeout</c>, <c>requestError</c>, <c>invalidResponse</c> or <c>connectionError</c> can come after a rippled took the
-    /// transaction. Only the errors that a node gives before it processes a transaction prove it, such as
-    /// <c>invalidTransaction</c>, <c>tooBusy</c> or <c>noCurrent</c>, and of an answer that was <c>forwarded</c> only
-    /// <c>invalidTransaction</c>. After any other one wait for the outcome with <see cref="WaitForTransactionOutcome"/>:
-    /// only <see cref="TransactionExpiredException"/> allows a replacement.
+    /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/> with the cause inside, an error answer of the node included. Only
+    /// <c>invalidTransaction</c> and <c>invalidParams</c> (of an answer that was <c>forwarded</c> only
+    /// <c>invalidTransaction</c>) are a <see cref="RippledException"/>: nothing was submitted. Do not send another one after
+    /// an unknown outcome: wait for it with <see cref="WaitForTransactionOutcome"/> and the <c>Hash</c>,
+    /// <c>LastLedgerSequence</c> and <c>MinLedger</c> of the exception; only <see cref="TransactionExpiredException"/> allows
+    /// a replacement. <c>MinLedger</c> is 0 when the method knows no ledger from before the submission: the wait then finds the
+    /// transaction but cannot prove that it expired.
     /// </para>
     /// </remarks>
     /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
@@ -117,6 +119,10 @@ public static class SubmitSugar
         {
             call.MayBeSubmitted = false;
             throw;
+        }
+        catch (TransactionOutcomeUnknownException unknown) when (call.LedgerBefore is { } known)
+        {
+            throw SubmitFailed(unknown.Hash, unknown.LastLedgerSequence, known, unknown.InnerException);
         }
     }
 
@@ -249,12 +255,11 @@ public static class SubmitSugar
     /// <item><description><see cref="TransactionOutcomeUnknownException"/>: possibly applied, find out with
     /// <see cref="WaitForTransactionOutcome"/> before sending a replacement. Any failure of the submit
     /// request that does not prove the opposite ends here, with the cause inside, an error answer of the node included:
-    /// behind a Clio server <c>timeout</c>, <c>requestError</c>, <c>invalidResponse</c> or <c>connectionError</c> can come
-    /// after a rippled took the transaction;</description></item>
-    /// <item><description>an error answer that the node gives before it processes a transaction, such as
-    /// <c>invalidTransaction</c>, <c>tooBusy</c> or <c>noCurrent</c> (<see cref="RippledException"/>; of an answer that was
-    /// <c>forwarded</c> only <c>invalidTransaction</c>), or any failure before the request - autofill, signing, reading the
-    /// validated ledger: nothing was submitted;</description></item>
+    /// behind a Clio server <c>timeout</c>, <c>requestError</c> or <c>connectionError</c> can come after a rippled took the
+    /// transaction, and <c>tooBusy</c> or <c>noCurrent</c> of one server says nothing about one asked before it;</description></item>
+    /// <item><description>the error answer <c>invalidTransaction</c> or <c>invalidParams</c> (<see cref="RippledException"/>;
+    /// of an answer that was <c>forwarded</c> only <c>invalidTransaction</c>), or any failure before the request - autofill,
+    /// signing, reading the validated ledger: nothing was submitted;</description></item>
     /// <item><description><see cref="ForeignNetworkException"/>: the transaction or the node belongs to Xahau, and nothing
     /// was submitted. If the client finds itself on such a node after the submission, that is a
     /// <see cref="TransactionOutcomeUnknownException"/> with this one inside.</description></item>
@@ -435,15 +440,14 @@ public static class SubmitSugar
         {
             throw Canceled(ex, txHash, lastLedgerSequence, minLedger, preliminaryResult: null, cancellationToken);
         }
+        // Said already by the request, which knows no ledger: the same with the one read here.
+        catch (TransactionOutcomeUnknownException unknown)
+        {
+            throw SubmitFailed(txHash, lastLedgerSequence, minLedger, unknown.InnerException);
+        }
         catch (Exception ex) when (!WasNotSubmitted(ex))
         {
-            throw new TransactionOutcomeUnknownException(
-                $"Submitting transaction {txHash} failed after it may have reached the network: {ex.Message}",
-                txHash,
-                lastLedgerSequence,
-                minLedger,
-                preliminaryResult: null,
-                ex);
+            throw SubmitFailed(txHash, lastLedgerSequence, minLedger, ex);
         }
     }
 
@@ -464,34 +468,14 @@ public static class SubmitSugar
             cancellationToken);
 
     /// <summary>
-    /// The errors that come before the node processes a transaction it was given in <c>tx_blob</c>, with their places in
-    /// rippled 3.5.0 and in Clio 2.9.0. A name that is not here proves nothing.
+    /// The errors that depend on the bytes alone, which <c>submit</c> gives before it processes a transaction, with their
+    /// places in rippled 3.5.0 (<c>handlers/transaction/Submit.cpp</c>, processTransaction is :121). Every other error says
+    /// something about one server at one moment, and nothing about a server that a gateway asked before it.
     /// </summary>
     private static readonly HashSet<string> NotProcessed = new(StringComparer.Ordinal)
     {
-        // rippled, handlers/transaction/Submit.cpp, before processTransaction (:121).
-        "invalidParams", // Submit.cpp:70, a blob that is no hex; TransactionSign.cpp:958, a fail_hard that is no boolean
+        "invalidParams", // Submit.cpp:70, a blob that is no hex
         "invalidTransaction", // Submit.cpp:82, :98, :109
-
-        // rippled, before the handler of the command is called.
-        "slowDown", // ServerHandler.cpp:462; Clio RPCServerHandler.hpp:95 and :107
-        "missingCommand", // ServerHandler.cpp:480; Clio Factories.cpp:47
-        "invalid_API_version", // ServerHandler.cpp:480; Clio Factories.cpp:54
-        "forbidden", // ServerHandler.cpp:509
-        "tooBusy", // RPCHandler.cpp:123; Clio RPCServerHandler.hpp:118
-        "commandMissing", // RPCHandler.cpp:128
-        "unknownCmd", // RPCHandler.cpp:132 and :144
-        "noPermission", // RPCHandler.cpp:147; Clio RPCEngine.hpp:140
-        "notSupported", // RPCHandler.cpp:151
-        "amendmentBlocked", // Handler.h:144
-        "unlBlocked", // Handler.h:149
-        "noNetwork", // Handler.h:159
-        "notSynced", // Handler.h:161, :169, :181
-        "noCurrent", // Handler.h:168, :180
-        "noClosed", // Handler.h:188
-
-        // Clio, before it looks at the request.
-        "notReady", // RPCServerHandler.hpp:155
     };
 
     /// <summary>
@@ -509,9 +493,10 @@ public static class SubmitSugar
     /// <c>internalJson</c> after it was processed. A Clio server passes <c>submit</c> on: it writes the request to a rippled
     /// and then reads the answer (<c>ForwardingSource.cpp</c>), so <c>timeout</c>, <c>requestError</c> and
     /// <c>invalidResponse</c> can come after that rippled took the transaction, and it tries one rippled after the other
-    /// (<c>LoadBalancer.cpp</c>), so neither <c>connectionError</c> nor an error that the last one answered with says anything
-    /// about the ones before. Of an answer that was passed on (<c>forwarded</c>) only <c>invalidTransaction</c> counts: no
-    /// rippled takes such bytes.
+    /// (<c>LoadBalancer.cpp</c>), so neither <c>connectionError</c> nor an error that the last one answered with, such as
+    /// <c>tooBusy</c> or <c>noCurrent</c>, says anything about the ones before. Of an answer that was passed on
+    /// (<c>forwarded</c>) only <c>invalidTransaction</c> counts: such bytes are refused for what they are, though rippled
+    /// servers of different versions behind one Clio server can disagree about that.
     /// </para>
     /// </remarks>
     internal static bool WasNotSubmitted(Exception exception) =>
@@ -522,6 +507,37 @@ public static class SubmitSugar
                 response.Forwarded == true ? error == "invalidTransaction" : NotProcessed.Contains(error),
             _ => false,
         };
+
+    /// <summary>What a submit request that failed without a proof that nothing was submitted becomes.</summary>
+    private static TransactionOutcomeUnknownException SubmitFailed(
+        string txHash,
+        uint lastLedgerSequence,
+        uint minLedger,
+        Exception cause) =>
+        new TransactionOutcomeUnknownException(
+            $"Submitting transaction {txHash} failed after it may have reached the network: {cause.Message}",
+            txHash,
+            lastLedgerSequence,
+            minLedger,
+            preliminaryResult: null,
+            cause);
+
+    // Bytes with no signature have no hash, and nothing can apply them: their failure stays as it is.
+    private static bool TryIdentify(string signedTx, out string txHash, out uint lastLedgerSequence)
+    {
+        try
+        {
+            txHash = HashLedger.HashSignedTx(signedTx);
+            lastLedgerSequence = GetLastLedgerSequence(JsonNode.Parse(XrplBinaryCodec.Decode(signedTx).ToString())?.AsObject()) ?? 0;
+            return true;
+        }
+        catch (Exception)
+        {
+            txHash = null;
+            lastLedgerSequence = 0;
+            return false;
+        }
+    }
 
     private static Func<TxRequest, CancellationToken, Task<TransactionSummary>> Lookup(IXrplClient client) =>
         async (request, cancellationToken) =>
@@ -657,12 +673,14 @@ public static class SubmitSugar
     /// already. Wait for its outcome with <see cref="WaitForTransactionOutcome"/> before you send another one, or use
     /// <see cref="SubmitRequestAndWait"/>.
     /// <para>
-    /// A <see cref="RippledException"/> does not say that nothing was submitted either. Behind a Clio server an error such as
-    /// <c>timeout</c>, <c>requestError</c>, <c>invalidResponse</c> or <c>connectionError</c> can come after a rippled took the
-    /// transaction. Only the errors that a node gives before it processes a transaction prove it, such as
-    /// <c>invalidTransaction</c>, <c>tooBusy</c> or <c>noCurrent</c>, and of an answer that was <c>forwarded</c> only
-    /// <c>invalidTransaction</c>. After any other one wait for the outcome with <see cref="WaitForTransactionOutcome"/>:
-    /// only <see cref="TransactionExpiredException"/> allows a replacement.
+    /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/> with the cause inside, an error answer of the node included. Only
+    /// <c>invalidTransaction</c> and <c>invalidParams</c> (of an answer that was <c>forwarded</c> only
+    /// <c>invalidTransaction</c>) are a <see cref="RippledException"/>: nothing was submitted. Do not send another one after
+    /// an unknown outcome: wait for it with <see cref="WaitForTransactionOutcome"/> and the <c>Hash</c>,
+    /// <c>LastLedgerSequence</c> and <c>MinLedger</c> of the exception; only <see cref="TransactionExpiredException"/> allows
+    /// a replacement. <c>MinLedger</c> is 0 when the method knows no ledger from before the submission: the wait then finds the
+    /// transaction but cannot prove that it expired.
     /// </para>
     /// </remarks>
     /// <exception cref="ForeignNetworkException">The transaction or the node belongs to Xahau. Nothing was sent.</exception>
@@ -677,8 +695,17 @@ public static class SubmitSugar
             TxBlob = signedTxEncoded,
             FailHard = failHard,
         };
-        var response = await client.GRequest<Submit, SubmitRequest>(request, cancellationToken).Typed();
-        return response;
+        try
+        {
+            return await client.GRequest<Submit, SubmitRequest>(request, cancellationToken).Typed();
+        }
+        catch (Exception ex) when (!WasNotSubmitted(ex) && !IsCallerCancellation(ex, cancellationToken))
+        {
+            if (!TryIdentify(signedTxEncoded, out string txHash, out uint lastLedger))
+                throw;
+
+            throw SubmitFailed(txHash, lastLedger, minLedger: 0, ex);
+        }
     }
 
     private static string GetTxBlob(object signedTransaction)
@@ -714,8 +741,8 @@ public static class SubmitSugar
     /// has submitted nothing.
     /// </exception>
     /// <remarks>
-    /// An error answer to the submit request does not always say that nothing was submitted, see
-    /// <see cref="SubmitRequest"/>.
+    /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/>, see <see cref="SubmitRequest"/>.
     /// </remarks>
     public static async Task<Submit> SubmitMulti(
         this IXrplClient client,
@@ -746,8 +773,8 @@ public static class SubmitSugar
     /// has submitted nothing.
     /// </exception>
     /// <remarks>
-    /// An error answer to the submit request does not always say that nothing was submitted, see
-    /// <see cref="SubmitRequest"/>.
+    /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/>, see <see cref="SubmitRequest"/>.
     /// </remarks>
     public static async Task<Submit> SubmitMulti(
         this IXrplClient client,
@@ -796,8 +823,8 @@ public static class SubmitSugar
     /// has submitted nothing.
     /// </exception>
     /// <remarks>
-    /// An error answer to the submit request does not always say that nothing was submitted, see
-    /// <see cref="SubmitRequest"/>.
+    /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/>, see <see cref="SubmitRequest"/>.
     /// </remarks>
     public static async Task<Submit> SubmitMultiBatch(
         this IXrplClient client,
@@ -961,8 +988,8 @@ public static class SubmitSugar
     /// has submitted nothing.
     /// </exception>
     /// <remarks>
-    /// An error answer to the submit request does not always say that nothing was submitted, see
-    /// <see cref="SubmitRequest"/>.
+    /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/>, see <see cref="SubmitRequest"/>.
     /// </remarks>
     public static async Task<Submit> SubmitMultiBatch(
     this IXrplClient client,

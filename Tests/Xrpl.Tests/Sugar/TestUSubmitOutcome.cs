@@ -10,10 +10,12 @@ using System.Threading.Tasks;
 
 using Xrpl.Client;
 using Xrpl.Client.Exceptions;
+using Xrpl.Models.Common;
 using Xrpl.Models.Methods;
 using Xrpl.Models.Subscriptions;
 using Xrpl.Models.Transactions;
 using Xrpl.Sugar;
+using Xrpl.Utils.Hashes;
 using Xrpl.Tests;
 using Xrpl.Wallet;
 
@@ -1173,7 +1175,7 @@ public class TestUSubmitOutcome
     [TestMethod]
     public async Task APaymentWhoseEqualWasNeverSubmittedIsNotRefused()
     {
-        using PayingNode node = new PayingNode(held: 2) { SubmitError = call => call == 0 ? "noPermission" : null };
+        using PayingNode node = new PayingNode(held: 2) { SubmitError = call => call == 0 ? "invalidTransaction" : null };
         XrplClient client = await ConnectedAsync(node);
 
         Task<TransactionSummary> first = client.SubmitAndWait(Payment(), Payer);
@@ -1512,19 +1514,7 @@ public class TestUSubmitOutcome
     [DataRow("internalSubmit")]
     [DataRow("internalJson")]
     [DataRow("aNameOfALaterVersion")]
-    public async Task AnErrorThatProvesNothingLeavesTheOutcomeUnknown(string error)
-    {
-        TransactionOutcomeUnknownException unknown =
-            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => Submitting(Answer(error)));
-
-        Assert.AreEqual(Hash, unknown.Hash);
-        Assert.IsInstanceOfType<RippledException>(unknown.InnerException);
-    }
-
-    /// <summary>The refusals that come before the transaction is processed.</summary>
-    [TestMethod]
-    [DataRow("invalidTransaction")]
-    [DataRow("invalidParams")]
+    // What one server says about itself at one moment: nothing about a server that a gateway asked before it.
     [DataRow("tooBusy")]
     [DataRow("slowDown")]
     [DataRow("commandMissing")]
@@ -1541,7 +1531,20 @@ public class TestUSubmitOutcome
     [DataRow("noCurrent")]
     [DataRow("noClosed")]
     [DataRow("notReady")]
-    public async Task ARefusalBeforeProcessingProvesThatNothingWasSubmitted(string error)
+    public async Task AnErrorThatProvesNothingLeavesTheOutcomeUnknown(string error)
+    {
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => Submitting(Answer(error)));
+
+        Assert.AreEqual(Hash, unknown.Hash);
+        Assert.IsInstanceOfType<RippledException>(unknown.InnerException);
+    }
+
+    /// <summary>Only these two depend on the bytes alone.</summary>
+    [TestMethod]
+    [DataRow("invalidTransaction")]
+    [DataRow("invalidParams")]
+    public async Task ARefusalOfTheBytesProvesThatNothingWasSubmitted(string error)
     {
         RippledException refusal = await Assert.ThrowsExactlyAsync<RippledException>(() => Submitting(Answer(error)));
 
@@ -1604,7 +1607,7 @@ public class TestUSubmitOutcome
     [DataRow("SubmitAndWaitSponsored")]
     public async Task ARefusalOfTheNodeTakesTheNumbersBack(string method)
     {
-        using PayingNode node = new PayingNode(held: 0) { SubmitError = _ => "noCurrent" };
+        using PayingNode node = new PayingNode(held: 0) { SubmitError = _ => "invalidTransaction" };
         XrplClient client = await ConnectedAsync(node);
         Dictionary<string, object> payment = PaymentFor(method);
 
@@ -1696,6 +1699,68 @@ public class TestUSubmitOutcome
         await Assert.ThrowsExactlyAsync<TransactionFailedException>(() => client.SubmitAndWait(payment, Payer).WaitAsync(Observed<string>.Limit));
 
         Assert.IsTrue(Numbers.All(payment.ContainsKey));
+        await client.Disconnect();
+    }
+
+    private static Task SubmitWithoutWaitingAsync(XrplClient client, string method, string blob) => method switch
+    {
+        "typed Submit" => client.Submit(
+            new Payment { Account = Payer.ClassicAddress, Destination = PayTo, Amount = new Currency { Value = "1000000", CurrencyCode = "XRP" } },
+            Payer),
+        "SubmitRequest" => client.SubmitRequest(blob, failHard: false),
+        "SubmitMultiBatch" => SubmitWith(client, method, new Dictionary<string, object>
+        {
+            ["TransactionType"] = "Batch",
+            ["Account"] = Payer.ClassicAddress,
+            ["Flags"] = 65536u,
+            ["RawTransactions"] = new List<Dictionary<string, object>>
+            {
+                new Dictionary<string, object> { ["RawTransaction"] = Inner(Payer) },
+                new Dictionary<string, object> { ["RawTransaction"] = Inner(Other) },
+            },
+        }),
+        _ => SubmitWith(client, method, Payment()),
+    };
+
+    /// <summary>
+    /// A method that does not wait says "unknown" as well, and what it takes to find out: a caller who caught the error of the
+    /// node and paid again would pay twice, a typed request with the next <c>Sequence</c>.
+    /// </summary>
+    [TestMethod]
+    [DataRow("typed Submit", 100u)]
+    [DataRow("Submit", 100u)]
+    [DataRow("SubmitMulti", 100u)]
+    [DataRow("SubmitMultiBatch", 100u)]
+    [DataRow("SubmitRequest", 0u)]
+    public async Task AMethodThatDoesNotWaitSaysThatTheOutcomeIsUnknown(string method, uint minLedger)
+    {
+        using PayingNode node = new PayingNode(held: 0) { SubmitError = _ => "timeout" };
+        XrplClient client = await ConnectedAsync(node);
+        string blob = method == "SubmitRequest" ? await SignedAsync(client) : null;
+
+        TransactionOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
+            () => SubmitWithoutWaitingAsync(client, method, blob).WaitAsync(Observed<string>.Limit));
+
+        Assert.AreEqual(HashLedger.HashSignedTx((await node.SubmittedAsync()).Single()), unknown.Hash);
+        Assert.AreEqual(120u, unknown.LastLedgerSequence);
+        Assert.AreEqual(minLedger, unknown.MinLedger);
+        Assert.IsInstanceOfType<RippledException>(unknown.InnerException);
+        await client.Disconnect();
+    }
+
+    /// <summary>The waiting methods say it once, with the ledger they have read.</summary>
+    [TestMethod]
+    public async Task AWaitingMethodSaysThatTheOutcomeIsUnknownOnce()
+    {
+        using PayingNode node = new PayingNode(held: 0) { SubmitError = _ => "timeout" };
+        XrplClient client = await ConnectedAsync(node);
+        string blob = await SignedAsync(client);
+
+        TransactionOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
+            () => client.SubmitRequestAndWait(blob, failHard: false).WaitAsync(Observed<string>.Limit));
+
+        Assert.AreEqual(100u, unknown.MinLedger);
+        Assert.IsInstanceOfType<RippledException>(unknown.InnerException);
         await client.Disconnect();
     }
 }

@@ -521,9 +521,9 @@ namespace Xrpl.Client
         /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
         /// </para>
         /// <para>
-        /// A <see cref="Exceptions.RippledException"/> does not say that nothing was submitted: behind a Clio server an error
-        /// such as <c>timeout</c> or <c>connectionError</c> can come after a rippled took the transaction. See
-        /// <c>SubmitRequest</c> for the errors that prove it.
+        /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
+        /// <see cref="Exceptions.TransactionOutcomeUnknownException"/>, an error answer of the node included. Wait for it with
+        /// <c>WaitForTransactionOutcome</c> before you send another one; see <c>SubmitRequest</c>.
         /// </para>
         /// </remarks>
         /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
@@ -553,9 +553,9 @@ namespace Xrpl.Client
         /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
         /// </para>
         /// <para>
-        /// A <see cref="Exceptions.RippledException"/> does not say that nothing was submitted: behind a Clio server an error
-        /// such as <c>timeout</c> or <c>connectionError</c> can come after a rippled took the transaction. See
-        /// <c>SubmitRequest</c> for the errors that prove it.
+        /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
+        /// <see cref="Exceptions.TransactionOutcomeUnknownException"/>, an error answer of the node included. Wait for it with
+        /// <c>WaitForTransactionOutcome</c> before you send another one; see <c>SubmitRequest</c>.
         /// </para>
         /// </remarks>
         /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>

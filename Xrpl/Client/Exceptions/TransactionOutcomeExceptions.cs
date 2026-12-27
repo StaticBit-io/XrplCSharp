@@ -118,7 +118,8 @@ namespace Xrpl.Client.Exceptions
     /// <remarks>
     /// <para>
     /// Raised when submitting or waiting failed after the transaction could have reached the
-    /// network: the submit request failed other than by an error answer from the node, a lookup
+    /// network: the submit request failed without a proof that nothing was submitted (an error answer of the node is none,
+    /// except <c>invalidTransaction</c> and <c>invalidParams</c>), a lookup
     /// failed while waiting, or <see cref="LastLedgerSequence"/> passed while the server lacked part
     /// of the ledgers to search. The cause is in <see cref="Exception.InnerException"/> when there is one.
     /// </para>
@@ -135,10 +136,13 @@ namespace Xrpl.Client.Exceptions
         /// <summary>The transaction's hash.</summary>
         public string Hash { get; }
 
-        /// <summary>The transaction's <c>LastLedgerSequence</c>.</summary>
+        /// <summary>The transaction's <c>LastLedgerSequence</c>; 0 when it has none, and then it never expires.</summary>
         public uint LastLedgerSequence { get; }
 
-        /// <summary>The first ledger the transaction could be in: the one validated before it was submitted.</summary>
+        /// <summary>
+        /// The first ledger the transaction could be in: the one validated before it was submitted. 0 when a method that does
+        /// not wait knows none: <c>WaitForTransactionOutcome</c> then finds the transaction, but cannot prove that it expired.
+        /// </summary>
         public uint MinLedger { get; }
 
         /// <summary>The node's provisional answer to the submission, when one arrived.</summary>

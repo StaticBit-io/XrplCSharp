@@ -149,6 +149,12 @@ internal sealed class TransactionsInFlight
         /// </summary>
         internal bool MayBeSubmitted { get; set; }
 
+        /// <summary>
+        /// A ledger from before the submission of this call, known once it has claimed: one it has read, or the one the
+        /// autofill counted <c>LastLedgerSequence</c> from. Null when it knows none.
+        /// </summary>
+        internal uint? LedgerBefore { get; private set; }
+
         /// <summary>The call takes the transaction, before it is sent. Once for a call.</summary>
         /// <param name="hash">Its hash.</param>
         /// <param name="mustBeNew">Whether this call has made the bytes: then no call that overlaps it may have them.</param>
@@ -164,6 +170,7 @@ internal sealed class TransactionsInFlight
                 : null;
             _known.Claim(hash, _began, mustBeNew, lastLedger, ledgerBefore, filledBefore);
             _hash = hash;
+            LedgerBefore = ledgerBefore ?? filledBefore;
         }
 
         public void Dispose()
