@@ -246,7 +246,7 @@ public class TestIReserveCrossing
         XrplWallet owner = market.Gateway;
         string domain = await dex.Domain(owner, (owner, "OLD"), (owner, "KYC"));
         await dex.Trust(market.Sender, market.Usd);
-        uint expiration = await dex.LastCloseTime() + 60;
+        uint expiration = await dex.LastCloseTime() + 30;
         await dex.Credential(owner, market.Sender, "OLD", expiration);
         await dex.Credential(owner, market.Sender, "KYC");
         await dex.Offer(owner, Amount(market.Usd, "100"), Drops(100_000_000), domainId: domain);
