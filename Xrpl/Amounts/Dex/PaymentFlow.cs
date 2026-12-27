@@ -145,8 +145,7 @@ namespace Xrpl.Amounts
             if (result != "tecEXPIRED")
                 return Applied(world, new DexView(world, view.Rules), result, null, null);
 
-            view.RemovePresentedCredentials(credentialIds);
-            return Applied(world, view, result, null, null);
+            return Applied(world, new DexView(world, view.Rules), result, null, null);
         }
 
         /// <summary>A view of the ledger once <c>doApply</c> has deleted the expired credentials of a domain payment's two parties.</summary>
