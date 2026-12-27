@@ -134,6 +134,8 @@ internal static class Program
         },
     };
 
+    private static int _traced;
+
     private static object Evaluate(DexSnapshot snapshot, object transaction, LedgerRules rules) => transaction switch
     {
         PlainOffer plain => OfferCreateCrossing.Cross(snapshot, plain.Account, plain.TakerPays, plain.TakerGets, plain.Fee, plain.Flags, rules),
@@ -167,6 +169,8 @@ internal static class Program
         }
         catch (Exception error)
         {
+            if (Interlocked.Increment(ref _traced) < 12)
+                Console.WriteLine("TRACE " + error);
             fields.Add(name + ".throws=" + error.GetType().FullName);
             return snapshot;
         }
@@ -500,6 +504,10 @@ internal static class Program
             }
 
             Add(first, fields.GetValueOrDefault("1.EngineResult") ?? "throws " + fields.GetValueOrDefault("1.throws"));
+            if (fields.GetValueOrDefault("1.EngineResult") is null or "tecINTERNAL" or "tefEXCEPTION")
+                Add(other, "TRACE " + kind + " " + (fields.GetValueOrDefault("1.EngineResult") ?? "throws") + " " + id[..0]);
+            if (fields.GetValueOrDefault("1.EngineResult") is null or "tecINTERNAL" or "tefEXCEPTION" && other.Count < 40)
+                Console.WriteLine("TRACE " + id);
             Add(second, fields.GetValueOrDefault("2.EngineResult") ?? "throws " + fields.GetValueOrDefault("2.throws"));
             foreach (string reason in fields.Where(f => f.Key.StartsWith("1.Offers[", StringComparison.Ordinal) || f.Key.StartsWith("2.Offers[", StringComparison.Ordinal))
                          .Where(f => f.Key.EndsWith("].Reason", StringComparison.Ordinal)).Select(f => f.Value).Distinct())
@@ -713,6 +721,11 @@ internal static class Program
 
             foreach ((string name, Func<object> prepare, Action<object> measured) in Calls(cell))
             {
+                Stopwatch trace = Stopwatch.StartNew();
+                measured(prepare());
+                Console.WriteLine($"TRACE {name}: first {trace.Elapsed.TotalMilliseconds:F1} ms");
+                if (Environment.GetEnvironmentVariable("TRACE_ONLY") != null)
+                    continue;
                 for (int i = 0; i < 200; i++)
                     measured(prepare());
 

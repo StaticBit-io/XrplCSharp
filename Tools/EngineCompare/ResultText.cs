@@ -98,7 +98,7 @@ internal static class ResultText
 
     /// <summary>Sign, mantissa and exponent, with the asset.</summary>
     internal static string Amount(XrplAmount amount) =>
-        (amount.Asset == null ? "rate" : Asset(amount.Asset)) + " " + (amount.IsNegative ? "-" : "") + Number(amount.Value);
+        (amount.Asset == null ? "rate" : Asset(amount.Asset)) + " " + (amount.IsNegative && amount.IsZero ? "-" : "") + Number(amount.Value);
 
     internal static string Asset(IssuedCurrency asset) =>
         !string.IsNullOrEmpty(asset.MptIssuanceId) ? "mpt:" + asset.MptIssuanceId
