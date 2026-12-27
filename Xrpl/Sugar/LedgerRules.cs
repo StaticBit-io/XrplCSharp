@@ -8,9 +8,32 @@ namespace Xrpl.Sugar
     /// </summary>
     public sealed partial class LedgerRules
     {
-        // Fields, not auto-properties: WithMPTokensV2 sets them on a copy, which an init accessor cannot.
-        private bool _largeNumbers = true;
-        private bool _mpTokensV2;
+#pragma warning disable CS1591 // the constructor the compiler declared until the copy constructor was added
+        public LedgerRules()
+        {
+        }
+#pragma warning restore CS1591
+
+        /// <summary>A copy to change with an object initializer, which <c>MemberwiseClone</c> does not allow.</summary>
+        private LedgerRules(LedgerRules source)
+        {
+            FixCleanup3_1_3 = source.FixCleanup3_1_3;
+            FixCleanup3_2_0 = source.FixCleanup3_2_0;
+            FixCleanup3_3_0 = source.FixCleanup3_3_0;
+            FixCleanup3_4_0 = source.FixCleanup3_4_0;
+            FixCleanup3_5_0 = source.FixCleanup3_5_0;
+            FixCleanup3_5_0Known = source.FixCleanup3_5_0Known;
+            LargeNumbers = source.LargeNumbers;
+            FixAMMv1_1 = source.FixAMMv1_1;
+            FixAMMv1_2 = source.FixAMMv1_2;
+            FixAMMv1_3 = source.FixAMMv1_3;
+            MPTokensV2 = source.MPTokensV2;
+            FixReducedOffersV2 = source.FixReducedOffersV2;
+            FixFillOrKill = source.FixFillOrKill;
+            LendingProtocolV1_1 = source.LendingProtocolV1_1;
+            OutsideTransaction = source.OutsideTransaction;
+            AmbientRounding = source.AmbientRounding;
+        }
 
         /// <summary>
         /// Whether <c>fixCleanup3_2_0</c> is enabled: the rounded target state after a payment
@@ -63,7 +86,7 @@ namespace Xrpl.Sugar
         /// selects the scale on its own, as rippled's tests do through <c>setMantissaScale</c>.
         /// </summary>
 #pragma warning restore CS1574
-        public bool LargeNumbers { get => _largeNumbers; init => _largeNumbers = value; }
+        public bool LargeNumbers { get; init; } = true;
 
 #pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
@@ -101,7 +124,7 @@ namespace Xrpl.Sugar
         /// <c>Number</c> mantissa, which <see cref="FromNodeAsync"/> records in <see cref="LargeNumbers"/>.
         /// </summary>
 #pragma warning restore CS1574
-        public bool MPTokensV2 { get => _mpTokensV2; init => _mpTokensV2 = value; }
+        public bool MPTokensV2 { get; init; }
 
         /// <summary>
         /// Whether <c>fixReducedOffersV2</c> is enabled: an offer cut down to an input limit is
@@ -197,13 +220,7 @@ namespace Xrpl.Sugar
         /// These rules with <c>MPTokensV2</c> on, which also takes <c>Number</c> to its large
         /// scale: a node that runs the amendment as a <c>[features]</c> preset.
         /// </summary>
-        internal LedgerRules WithMPTokensV2()
-        {
-            LedgerRules copy = (LedgerRules)MemberwiseClone();
-            copy._largeNumbers = true;
-            copy._mpTokensV2 = true;
-            return copy;
-        }
+        internal LedgerRules WithMPTokensV2() => new LedgerRules(this) { LargeNumbers = true, MPTokensV2 = true };
 
         /// <summary>These rules with <paramref name="rounding"/> as the ambient mode, as a <c>Number::setround</c> scope sees them.</summary>
         internal LedgerRules WithRounding(NumberRounding rounding)
