@@ -749,69 +749,233 @@ public class TestUSubmitOutcome
         }
     }
 
+    private const string PayTo = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
+
     /// <summary>
-    /// What the remarks of <c>SubmitAndWait</c> warn of, kept here so that a change is made on purpose: two equal payments
-    /// that are filled in at once are one transaction, and both calls report its success.
+    /// A node that fills every payment of the account in with the same numbers and reports it validated. The first answers to
+    /// <c>account_info</c> can be held until the test lets them go.
     /// </summary>
-    [TestMethod]
-    public async Task TwoEqualPaymentsAtOnceAreOneTransaction()
+    private sealed class PayingNode : IDisposable
     {
-        TaskCompletionSource bothAsked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        int asked = 0;
-        using ScriptedNode node = new ScriptedNode((session, request) =>
+        private readonly List<TaskCompletionSource> _gates = new List<TaskCompletionSource>();
+        private int _asked;
+
+        public ScriptedNode Node { get; }
+
+        /// <summary>The answer to <c>submit</c>; an error by name when it is set.</summary>
+        public Func<int, string> SubmitError { get; set; } = _ => null;
+
+        private int _submitted;
+
+        /// <summary>How many of the first <c>account_info</c> requests wait for <see cref="Let"/>.</summary>
+        public PayingNode(int held)
+        {
+            for (int i = 0; i < held; i++)
+                _gates.Add(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            Node = new ScriptedNode(AnswerAsync);
+        }
+
+        public void Let(int call) => _gates[call].TrySetResult();
+
+        public async Task AskedAsync(int times)
+        {
+            using CancellationTokenSource limit = new CancellationTokenSource(Observed<string>.Limit);
+            while (Volatile.Read(ref _asked) < times)
+                await Task.Delay(10, limit.Token);
+        }
+
+        public async Task<string[]> SubmittedAsync() => (await Node.SessionAsync(0)).Requests.Items
+            .Where(request => request.Command == "submit")
+            .Select(request => JsonDocument.Parse(request.Text).RootElement.GetProperty("tx_blob").GetString())
+            .ToArray();
+
+        private Task AnswerAsync(NodeSession session, NodeRequest request)
         {
             switch (request.Command)
             {
                 case "account_info":
-                    return AnswerWhenBothHaveAskedAsync(session, request);
+                    int call = Interlocked.Increment(ref _asked) - 1;
+                    // The node of the test reads on only when this returns, so the answer waits elsewhere.
+                    _ = Task.Run(async () =>
+                    {
+                        if (call < _gates.Count)
+                            await _gates[call].Task;
+                        await session.AnswerAsync(
+                            request, "{\"account_data\":{\"Account\":\"rG1QQv2nh2gr7RCZ1P8YYcBUKCCN633jCn\",\"Balance\":\"1000000000\",\"Flags\":0,\"LedgerEntryType\":\"AccountRoot\",\"OwnerCount\":0,\"Sequence\":23},\"ledger_current_index\":101}");
+                    });
+                    return Task.CompletedTask;
                 case "server_info":
                     return session.AnswerAsync(
                         request, "{\"info\":{\"load_factor\":1,\"validated_ledger\":{\"base_fee_xrp\":0.00001,\"reserve_base_xrp\":1,\"reserve_inc_xrp\":0.2,\"seq\":100}}}");
                 case "ledger":
                     return session.AnswerAsync(request, "{\"ledger\":{\"closed\":true,\"ledger_index\":\"100\"},\"ledger_index\":100,\"validated\":true}");
                 case "submit":
-                    return session.AnswerAsync(request, "{\"engine_result\":\"tesSUCCESS\",\"engine_result_code\":0,\"engine_result_message\":\"applied\"}");
+                    return SubmitError(Interlocked.Increment(ref _submitted) - 1) is { } error
+                        ? session.FailAsync(request, error)
+                        : session.AnswerAsync(request, "{\"engine_result\":\"tesSUCCESS\",\"engine_result_code\":0,\"engine_result_message\":\"applied\"}");
                 default:
                     return session.AnswerAsync(request, "{\"validated\":true,\"ledger_index\":101,\"meta\":{\"TransactionResult\":\"tesSUCCESS\"}}");
             }
-        });
-        XrplClient client = new XrplClient(node.Url);
-        await client.Connect();
-        XrplWallet wallet = XrplWallet.FromSeed("sEdVJXQmtqNy1pp8uMqsqgxMGL9QdzP");
-
-        TransactionSummary[] outcomes = await Task.WhenAll(PayAsync(), PayAsync()).WaitAsync(Observed<string>.Limit);
-
-        Assert.IsTrue(Array.TrueForAll(outcomes, outcome => outcome.Validated == true));
-        string[] blobs = (await node.SessionAsync(0)).Requests.Items
-            .Where(request => request.Command == "submit")
-            .Select(request => JsonDocument.Parse(request.Text).RootElement.GetProperty("tx_blob").GetString())
-            .ToArray();
-        Assert.HasCount(2, blobs);
-        Assert.AreEqual(blobs[0], blobs[1]);
-        await client.Disconnect();
-
-        Task<TransactionSummary> PayAsync() => client.SubmitAndWait(
-            new Dictionary<string, object>
-            {
-                ["TransactionType"] = "Payment",
-                ["Account"] = wallet.ClassicAddress,
-                ["Destination"] = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",
-                ["Amount"] = "1000000",
-            },
-            wallet);
-
-        async Task AnswerWhenBothHaveAskedAsync(NodeSession session, NodeRequest request)
-        {
-            // The node of the test reads on only when this returns, so the answer waits elsewhere.
-            if (Interlocked.Increment(ref asked) == 2)
-                bothAsked.SetResult();
-            _ = Task.Run(async () =>
-            {
-                await bothAsked.Task;
-                await session.AnswerAsync(
-                    request, "{\"account_data\":{\"Account\":\"rG1QQv2nh2gr7RCZ1P8YYcBUKCCN633jCn\",\"Balance\":\"1000000000\",\"Flags\":0,\"LedgerEntryType\":\"AccountRoot\",\"OwnerCount\":0,\"Sequence\":23},\"ledger_current_index\":101}");
-            });
-            await Task.CompletedTask;
         }
+
+        public void Dispose() => Node.Dispose();
+    }
+
+    private static readonly XrplWallet Payer = XrplWallet.FromSeed("sEdVJXQmtqNy1pp8uMqsqgxMGL9QdzP");
+
+    private static Dictionary<string, object> Payment(string drops = "1000000") => new Dictionary<string, object>
+    {
+        ["TransactionType"] = "Payment",
+        ["Account"] = Payer.ClassicAddress,
+        ["Destination"] = PayTo,
+        ["Amount"] = drops,
+    };
+
+    private static async Task<XrplClient> ConnectedAsync(PayingNode node)
+    {
+        XrplClient client = new XrplClient(node.Node.Url);
+        await client.Connect();
+        return client;
+    }
+
+    /// <summary>One of two calls succeeds; the other one says that it submitted nothing.</summary>
+    private static async Task AssertOneRefusedAsync(PayingNode node, Task first, Task second)
+    {
+        try
+        {
+            await Task.WhenAll(first, second).WaitAsync(Observed<string>.Limit);
+        }
+        catch (XrplException)
+        {
+            // Which of the two is refused is read below.
+        }
+
+        Task[] calls = { first, second };
+        Assert.AreEqual(1, calls.Count(call => call.IsCompletedSuccessfully), "Exactly one call may report the payment as its own.");
+        Exception refusal = calls.Single(call => call.IsFaulted).Exception.InnerException;
+        Assert.AreEqual("DuplicateTransactionException", refusal.GetType().Name, refusal.ToString());
+        Assert.HasCount(1, await node.SubmittedAsync());
+    }
+
+    /// <summary>
+    /// Two equal payments that are filled in at once are one transaction, and both calls used to report its success.
+    /// </summary>
+    [TestMethod]
+    public async Task TwoEqualPaymentsAtOnce_TheSecondIsRefused()
+    {
+        using PayingNode node = new PayingNode(held: 2);
+        XrplClient client = await ConnectedAsync(node);
+
+        Task<TransactionSummary> first = client.SubmitAndWait(Payment(), Payer);
+        Task<TransactionSummary> second = client.SubmitAndWait(Payment(), Payer);
+        await node.AskedAsync(2);
+        node.Let(0);
+        node.Let(1);
+
+        await AssertOneRefusedAsync(node, first, second);
+        await client.Disconnect();
+    }
+
+    /// <summary>A call that is filled in while another one runs and signs when that one has ended overlaps it all the same.</summary>
+    [TestMethod]
+    public async Task AnEqualPaymentThatSignsAfterTheFirstHasEndedIsRefused()
+    {
+        using PayingNode node = new PayingNode(held: 2);
+        XrplClient client = await ConnectedAsync(node);
+
+        Task<TransactionSummary> first = client.SubmitAndWait(Payment(), Payer);
+        await node.AskedAsync(1);
+        Task<TransactionSummary> second = client.SubmitAndWait(Payment(), Payer);
+        await node.AskedAsync(2);
+        node.Let(0);
+        await first.WaitAsync(Observed<string>.Limit);
+        node.Let(1);
+
+        await AssertOneRefusedAsync(node, first, second);
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    public async Task TwoEqualPaymentsAtOnceWithoutAWait_TheSecondIsRefused()
+    {
+        using PayingNode node = new PayingNode(held: 2);
+        XrplClient client = await ConnectedAsync(node);
+
+        Task<Submit> first = client.Submit(Payment(), Payer);
+        Task<Submit> second = client.Submit(Payment(), Payer);
+        await node.AskedAsync(2);
+        node.Let(0);
+        node.Let(1);
+
+        await AssertOneRefusedAsync(node, first, second);
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    public async Task TwoDifferentPaymentsAtOnceBothSucceed()
+    {
+        using PayingNode node = new PayingNode(held: 2);
+        XrplClient client = await ConnectedAsync(node);
+
+        Task<TransactionSummary> first = client.SubmitAndWait(Payment(), Payer);
+        Task<TransactionSummary> second = client.SubmitAndWait(Payment("2000000"), Payer);
+        await node.AskedAsync(2);
+        node.Let(0);
+        node.Let(1);
+        await Task.WhenAll(first, second).WaitAsync(Observed<string>.Limit);
+
+        Assert.HasCount(2, await node.SubmittedAsync());
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    public async Task TheSameBytesAfterTheFirstHasEndedAreSubmittedAgain()
+    {
+        using PayingNode node = new PayingNode(held: 0);
+        XrplClient client = await ConnectedAsync(node);
+
+        await client.SubmitAndWait(Payment(), Payer).WaitAsync(Observed<string>.Limit);
+        await client.SubmitAndWait(Payment(), Payer).WaitAsync(Observed<string>.Limit);
+        await client.Submit(Payment(), Payer).WaitAsync(Observed<string>.Limit);
+
+        string[] blobs = await node.SubmittedAsync();
+        Assert.HasCount(3, blobs);
+        Assert.AreEqual(1, blobs.Distinct().Count());
+        await client.Disconnect();
+    }
+
+    /// <summary>Who submits bytes that he holds means that very transaction, however often.</summary>
+    [TestMethod]
+    public async Task ABlobOfTheCallerCanBeSubmittedTwiceAtOnce()
+    {
+        using PayingNode node = new PayingNode(held: 0);
+        XrplClient client = await ConnectedAsync(node);
+        var (blob, _) = await client.GetSignedTx(Payment(), autofill: true, Payer);
+
+        await Task.WhenAll(
+            client.SubmitRequestAndWait(blob, failHard: false),
+            client.SubmitRequestAndWait(blob, failHard: false)).WaitAsync(Observed<string>.Limit);
+
+        Assert.HasCount(2, await node.SubmittedAsync());
+        await client.Disconnect();
+    }
+
+    /// <summary>The node refuses the request of the first call, so that one has submitted nothing and the second may.</summary>
+    [TestMethod]
+    public async Task APaymentWhoseEqualWasNeverSubmittedIsNotRefused()
+    {
+        using PayingNode node = new PayingNode(held: 2) { SubmitError = call => call == 0 ? "noPermission" : null };
+        XrplClient client = await ConnectedAsync(node);
+
+        Task<TransactionSummary> first = client.SubmitAndWait(Payment(), Payer);
+        await node.AskedAsync(1);
+        Task<TransactionSummary> second = client.SubmitAndWait(Payment(), Payer);
+        await node.AskedAsync(2);
+        node.Let(0);
+        await Assert.ThrowsExactlyAsync<RippledException>(() => first.WaitAsync(Observed<string>.Limit));
+        node.Let(1);
+
+        Assert.IsTrue((await second.WaitAsync(Observed<string>.Limit)).Validated);
+        await client.Disconnect();
     }
 }

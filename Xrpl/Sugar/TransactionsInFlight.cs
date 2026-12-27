@@ -1,0 +1,133 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
+
+using Xrpl.Client;
+using Xrpl.Client.Exceptions;
+
+namespace Xrpl.Sugar;
+
+/// <summary>
+/// The transactions that the calls of a client are sending. It is how a call that has made the same bytes as another one that
+/// runs at the same time is told from one that sends them again on purpose.
+/// </summary>
+/// <remarks>
+/// <para>
+/// A call begins (<see cref="Begin"/>) before the transaction is filled in, because two calls that overlap can be given the same
+/// numbers even when one of them signs only after the other has ended. So a hash that may have been submitted is remembered
+/// until every call that began before its own call ended is over, and no longer: a call that begins afterwards is not compared
+/// with it.
+/// </para>
+/// <para>All members can be used from several threads.</para>
+/// </remarks>
+internal sealed class TransactionsInFlight
+{
+    // Beside the client and not in it: the calls are extensions of any IXrplClient. An entry goes with its client.
+    private static readonly ConditionalWeakTable<IXrplClient, TransactionsInFlight> Clients = new();
+
+    private readonly object _lock = new();
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+
+    // The moments at which the calls that are not over have begun.
+    private readonly SortedSet<long> _running = new();
+    private long _clock;
+
+    private sealed class Entry
+    {
+        /// <summary>How many calls have the transaction and are not over yet.</summary>
+        internal int Holders { get; set; }
+
+        /// <summary>When the last call that may have submitted it was over; 0 for none.</summary>
+        internal long SubmittedUntil { get; set; }
+    }
+
+    internal static TransactionsInFlight Of(IXrplClient client) => Clients.GetValue(client, _ => new TransactionsInFlight());
+
+    /// <summary>A call that is going to send a transaction begins.</summary>
+    internal Call Begin()
+    {
+        lock (_lock)
+        {
+            long began = ++_clock;
+            _running.Add(began);
+            return new Call(this, began);
+        }
+    }
+
+    private void Claim(string hash, long began, bool mustBeNew)
+    {
+        lock (_lock)
+        {
+            if (!_entries.TryGetValue(hash, out Entry? entry))
+                _entries.Add(hash, entry = new Entry());
+            else if (mustBeNew && (entry.Holders > 0 || entry.SubmittedUntil > began))
+                throw new DuplicateTransactionException(hash);
+            entry.Holders++;
+        }
+    }
+
+    private void End(long began, string? hash, bool mayBeSubmitted)
+    {
+        lock (_lock)
+        {
+            _running.Remove(began);
+            if (hash is not null)
+            {
+                Entry entry = _entries[hash];
+                entry.Holders--;
+                if (mayBeSubmitted)
+                    entry.SubmittedUntil = ++_clock;
+            }
+
+            long oldest = _running.Count == 0 ? long.MaxValue : _running.Min;
+            foreach (string over in _entries.Where(known => known.Value.Holders == 0 && known.Value.SubmittedUntil < oldest)
+                         .Select(known => known.Key).ToArray())
+            {
+                _entries.Remove(over);
+            }
+        }
+    }
+
+    /// <summary>One call. The transaction it has claimed is not free before it is disposed.</summary>
+    internal sealed class Call : IDisposable
+    {
+        private readonly TransactionsInFlight _known;
+        private readonly long _began;
+        private string? _hash;
+        private bool _isOver;
+
+        internal Call(TransactionsInFlight known, long began)
+        {
+            _known = known;
+            _began = began;
+        }
+
+        /// <summary>
+        /// Whether this call may have submitted the transaction. It is set before the request is sent, and taken back only with
+        /// a proof that nothing was submitted.
+        /// </summary>
+        internal bool MayBeSubmitted { get; set; }
+
+        /// <summary>The call takes the transaction, before it is sent. Once for a call.</summary>
+        /// <param name="hash">Its hash.</param>
+        /// <param name="mustBeNew">Whether this call has made the bytes: then no call that overlaps it may have them.</param>
+        /// <exception cref="DuplicateTransactionException">
+        /// It must be new, and a call that overlaps this one is sending it or may have submitted it.
+        /// </exception>
+        internal void Claim(string hash, bool mustBeNew)
+        {
+            _known.Claim(hash, _began, mustBeNew);
+            _hash = hash;
+        }
+
+        public void Dispose()
+        {
+            if (_isOver)
+                return;
+            _isOver = true;
+            _known.End(_began, _hash, MayBeSubmitted);
+        }
+    }
+}

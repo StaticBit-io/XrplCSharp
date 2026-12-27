@@ -47,7 +47,12 @@ public static class SubmitSugar
     /// <remarks>
     /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
     /// already. Look it up by its hash before you send another one, or use <see cref="SubmitRequestAndWait"/>.
+    /// <para>
+    /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
+    /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
+    /// </para>
     /// </remarks>
+    /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
     public static async Task<Submit> Submit(
         this IXrplClient client,
         Dictionary<string, object> transaction,
@@ -57,8 +62,49 @@ public static class SubmitSugar
         CancellationToken cancellationToken = default
     )
     {
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        return await client.SignAndSubmit(call, IsSignedByTheCall(transaction), transaction, autofill, failHard, wallet, cancellationToken);
+    }
+
+    /// <summary>
+    /// The body of <see cref="Submit(IXrplClient, Dictionary{string, object}, bool, bool, XrplWallet, CancellationToken)"/>,
+    /// for a caller that has begun the call before it filled the transaction in itself.
+    /// </summary>
+    internal static async Task<Submit> SignAndSubmit(
+        this IXrplClient client,
+        TransactionsInFlight.Call call,
+        bool isSignedByTheCall,
+        Dictionary<string, object> transaction,
+        bool autofill,
+        bool failHard,
+        XrplWallet wallet,
+        CancellationToken cancellationToken)
+    {
         var (signedTx, _) = await client.GetSignedTx(transaction, autofill, wallet, cancellationToken);
-        return await SubmitRequest(client, signedTx, failHard, cancellationToken);
+        call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: isSignedByTheCall);
+        return await Send(call, () => SubmitRequest(client, signedTx, failHard, cancellationToken));
+    }
+
+    /// <summary>
+    /// Whether the bytes of the transaction are made by the call it was given to: it brings no signature of its own. Then
+    /// another call that runs at the same time and arrives at the same bytes wants another payment.
+    /// </summary>
+    internal static bool IsSignedByTheCall(Dictionary<string, object> transaction) =>
+        transaction is null || !HasMainSignature(transaction);
+
+    /// <summary>Sends the submit request of a call, and records whether the transaction may be on the network.</summary>
+    private static async Task<Submit> Send(TransactionsInFlight.Call call, Func<Task<Submit>> submit)
+    {
+        call.MayBeSubmitted = true;
+        try
+        {
+            return await submit();
+        }
+        catch (Exception ex) when (WasNotSubmitted(ex))
+        {
+            call.MayBeSubmitted = false;
+            throw;
+        }
     }
 
     /// <summary>
@@ -75,10 +121,12 @@ public static class SubmitSugar
     /// <remarks>
     /// <para>The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.</para>
     /// <para>
-    /// Two equal transactions that are filled in at the same time are <b>one</b>: they get the same <c>Sequence</c>, <c>Fee</c> and
-    /// <c>LastLedgerSequence</c>, and with them the same bytes. The ledger applies them once, and both calls report that success as
-    /// theirs. Submit for one account one after the other, or give each transaction a ticket or something of its own, such
-    /// as an <c>InvoiceID</c> or a memo; then the one that the ledger does not take is not reported as a success.
+    /// <b>Breaking</b>: two equal transactions that are filled in at the same time are <b>one</b>: they get the same
+    /// <c>Sequence</c>, <c>Fee</c> and <c>LastLedgerSequence</c>, and with them the same bytes, which the ledger applies once.
+    /// The second call of this client is refused with <see cref="DuplicateTransactionException"/> and submits nothing; both
+    /// used to report one success as theirs. Submit for one account one after the other, or give each transaction a ticket or
+    /// something of its own, such as an <c>InvoiceID</c> or a memo; then the one that the ledger does not take is not
+    /// reported as a success.
     /// </para>
     /// </remarks>
     public static Task<TransactionSummary> SubmitAndWait(
@@ -103,10 +151,12 @@ public static class SubmitSugar
     /// <remarks>
     /// <para>The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.</para>
     /// <para>
-    /// Two equal transactions that are filled in at the same time are <b>one</b>: they get the same <c>Sequence</c>, <c>Fee</c> and
-    /// <c>LastLedgerSequence</c>, and with them the same bytes. The ledger applies them once, and both calls report that success as
-    /// theirs. Submit for one account one after the other, or give each transaction a ticket or something of its own, such
-    /// as an <c>InvoiceID</c> or a memo; then the one that the ledger does not take is not reported as a success.
+    /// <b>Breaking</b>: two equal transactions that are filled in at the same time are <b>one</b>: they get the same
+    /// <c>Sequence</c>, <c>Fee</c> and <c>LastLedgerSequence</c>, and with them the same bytes, which the ledger applies once.
+    /// The second call of this client is refused with <see cref="DuplicateTransactionException"/> and submits nothing; both
+    /// used to report one success as theirs. Submit for one account one after the other, or give each transaction a ticket or
+    /// something of its own, such as an <c>InvoiceID</c> or a memo; then the one that the ledger does not take is not
+    /// reported as a success.
     /// </para>
     /// </remarks>
     public static async Task<TransactionSummary> SubmitAndWait(
@@ -117,6 +167,8 @@ public static class SubmitSugar
         bool failHard = false,
         CancellationToken cancellationToken = default)
     {
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        bool isSignedByTheCall = IsSignedByTheCall(transaction);
         var (signedTx, tx) = await client.GetSignedTx(transaction, autofill, wallet, cancellationToken);
         var lastLedger = GetLastLedgerSequence(tx);
         if (lastLedger == null)
@@ -125,7 +177,8 @@ public static class SubmitSugar
                 "Transaction must contain a LastLedgerSequence value for reliable submission.");
         }
 
-        return await SubmitSignedAndWait(client, signedTx, lastLedger.Value, failHard, cancellationToken);
+        call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: isSignedByTheCall);
+        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, failHard, cancellationToken);
     }
 
     /// <summary>
@@ -181,7 +234,11 @@ public static class SubmitSugar
                 "Transaction must contain a LastLedgerSequence value for reliable submission.");
         }
 
-        return await SubmitSignedAndWait(client, signedTx, lastLedger.Value, failHard, cancellationToken);
+        // Bytes of the caller: who sends them twice means that very transaction. They are claimed all the same, so that a
+        // call that signs the same ones at the same time is refused.
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        call.Claim(HashLedger.HashSignedTx(signedTx), mustBeNew: false);
+        return await SubmitSignedAndWait(client, call, signedTx, lastLedger.Value, failHard, cancellationToken);
     }
 
     /// <summary>
@@ -227,6 +284,7 @@ public static class SubmitSugar
 
     private static async Task<TransactionSummary> SubmitSignedAndWait(
         IXrplClient client,
+        TransactionsInFlight.Call call,
         string signedTx,
         uint lastLedger,
         bool failHard,
@@ -242,7 +300,7 @@ public static class SubmitSugar
         uint minLedger = await client.GetLedgerIndex(cancellationToken);
 
         Submit response = await SubmitTracked(
-            token => client.SubmitRequest(signedTx, failHard, token),
+            token => Send(call, () => client.SubmitRequest(signedTx, failHard, token)),
             txHash,
             lastLedger,
             minLedger,
@@ -504,6 +562,10 @@ public static class SubmitSugar
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <param name="tx">transaction for submit</param>
     /// <returns></returns>
+    /// <exception cref="DuplicateTransactionException">
+    /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
+    /// has submitted nothing.
+    /// </exception>
     public static async Task<Submit> SubmitMulti(
         this IXrplClient client,
         ITransactionRequest tx,
@@ -528,6 +590,10 @@ public static class SubmitSugar
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <param name="tx">transaction for submit</param>
     /// <returns></returns>
+    /// <exception cref="DuplicateTransactionException">
+    /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
+    /// has submitted nothing.
+    /// </exception>
     public static async Task<Submit> SubmitMulti(
         this IXrplClient client,
         Dictionary<string, object> tx,
@@ -544,6 +610,8 @@ public static class SubmitSugar
         ForeignNetwork.ThrowIfForeign(tx);
         client.ThrowIfKnownForeign();
 
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        bool isSignedByTheCall = IsSignedByTheCall(tx);
         var xrplWallets = wallets as XrplWallet[] ?? wallets.ToArray();
         if (autofill)
         {
@@ -554,7 +622,8 @@ public static class SubmitSugar
         var combined = Signer.Multisign(signed);
         var txRes = XrplBinaryCodec.Decode(combined);
 
-        var response = await client.SubmitRequest(combined, failHard: failHard, cancellationToken: cancellationToken);
+        call.Claim(HashLedger.HashSignedTx(combined), mustBeNew: isSignedByTheCall);
+        var response = await Send(call, () => client.SubmitRequest(combined, failHard: failHard, cancellationToken: cancellationToken));
         return response;
     }
 
@@ -567,6 +636,10 @@ public static class SubmitSugar
     /// <param name="autofill">autofill transaction missed fields</param>
     /// <param name="txJson">transaction for submit</param>
     /// <returns></returns>
+    /// <exception cref="DuplicateTransactionException">
+    /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
+    /// has submitted nothing.
+    /// </exception>
     public static async Task<Submit> SubmitMultiBatch(
         this IXrplClient client,
         Dictionary<string, object> txJson,
@@ -575,6 +648,8 @@ public static class SubmitSugar
         bool failHard = false,
         CancellationToken cancellationToken = default)
     {
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
+        bool isSignedByTheCall = IsSignedByTheCall(txJson);
         var walletList = wallets as IList<XrplWallet> ?? wallets.ToList();
         if (walletList.Count == 0)
         {
@@ -684,7 +759,8 @@ public static class SubmitSugar
             if (!walletByAddr.TryGetValue(mainAcc, out var main))
                 throw new ValidationException($"Main account {mainAcc} not found in provided wallets");
             var final = main.Sign(JsonSerializer.Deserialize<Dictionary<string, object>>(combinedJson.ToJsonString(), XrplJsonOptions.Default));
-            var submit = await client.SubmitRequest(final.TxBlob, failHard, cancellationToken);
+            call.Claim(HashLedger.HashSignedTx(final.TxBlob), mustBeNew: isSignedByTheCall);
+            var submit = await Send(call, () => client.SubmitRequest(final.TxBlob, failHard, cancellationToken));
             //var txRes = XrplBinaryCodec.Decode(submit.TxBlob);
             return submit;
         }
@@ -706,7 +782,8 @@ public static class SubmitSugar
             var msCombined = Signer.Multisign(msBlobs);
             //var txRes = XrplBinaryCodec.Decode(msCombined);
 
-            var submit = await client.SubmitRequest(msCombined, failHard, cancellationToken);
+            call.Claim(HashLedger.HashSignedTx(msCombined), mustBeNew: isSignedByTheCall);
+            var submit = await Send(call, () => client.SubmitRequest(msCombined, failHard, cancellationToken));
             return submit;
         }
     }
@@ -720,6 +797,10 @@ public static class SubmitSugar
     /// <param name="autofill">autofill transaction missed fields</param>
     /// <param name="tx">transaction for submit</param>
     /// <returns></returns>
+    /// <exception cref="DuplicateTransactionException">
+    /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
+    /// has submitted nothing.
+    /// </exception>
     public static async Task<Submit> SubmitMultiBatch(
     this IXrplClient client,
     Batch tx,
@@ -1166,6 +1247,10 @@ public static class SubmitSugar
     /// <param name="sponsorWallet">The sponsor's wallet (must match tx.Sponsor).</param>
     /// <param name="autofill">If true, autofill the transaction.</param>
     /// <param name="failHard">If true, do not retry or relay on local failure.</param>
+    /// <exception cref="DuplicateTransactionException">
+    /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
+    /// has submitted nothing.
+    /// </exception>
     public static async Task<TransactionSummary> SubmitAndWaitSponsored(
         this IXrplClient client,
         Dictionary<string, object> transaction,
@@ -1183,6 +1268,7 @@ public static class SubmitSugar
         ForeignNetwork.ThrowIfForeign(transaction);
         client.ThrowIfKnownForeign();
 
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin();
         var tx = transaction;
         if (autofill)
         {
@@ -1196,6 +1282,7 @@ public static class SubmitSugar
         prepared.Remove("TxnSignature");
 
         var signed = SponsorSigningHelper.SignSponsored(prepared, sponseeWallet, sponsorWallet);
+        call.Claim(HashLedger.HashSignedTx(signed.TxBlob), mustBeNew: true);
         return await client.SubmitRequestAndWait(signed.TxBlob, failHard, cancellationToken);
     }
 
@@ -1203,6 +1290,10 @@ public static class SubmitSugar
     /// Submits a sponsored transaction with both keys available locally (the
     /// V1 flow in one call).
     /// </summary>
+    /// <exception cref="DuplicateTransactionException">
+    /// <b>Breaking</b>: another call of this client that runs at the same time is sending the very same transaction. This one
+    /// has submitted nothing.
+    /// </exception>
     public static Task<TransactionSummary> SubmitAndWaitSponsored(
         this IXrplClient client,
         ITransactionRequest transaction,

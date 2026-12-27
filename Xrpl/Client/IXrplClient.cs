@@ -501,7 +501,12 @@ namespace Xrpl.Client
         /// <remarks>
         /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
         /// already.
+        /// <para>
+        /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
+        /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
+        /// </para>
         /// </remarks>
+        /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
         Task<Submit> Submit(Dictionary<string, object> tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// Submits a transaction to the XRP Ledger for processing.
@@ -517,7 +522,12 @@ namespace Xrpl.Client
         /// <remarks>
         /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
         /// already.
+        /// <para>
+        /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
+        /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
+        /// </para>
         /// </remarks>
+        /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
         Task<Submit> Submit(ITransactionRequest tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// The tx method retrieves information on a single transaction, by its identifying hash, using
@@ -1285,6 +1295,10 @@ namespace Xrpl.Client
             bool failHard,
             CancellationToken cancellationToken)
         {
+            // Begun before the transaction is filled in, see TransactionsInFlight.
+            using TransactionsInFlight.Call call = TransactionsInFlight.Of(this).Begin();
+            bool isSignedByTheCall = SubmitSugar.IsSignedByTheCall(tx);
+
             // In the caller's object, where the fields it fills in have always been visible.
             if (autoFill && !SubmitSugar.HasAnySignature(tx))
             {
@@ -1309,7 +1323,7 @@ namespace Xrpl.Client
                 }
             }
 
-            return await this.Submit(tx, autofill: false, failHard, wallet, cancellationToken);
+            return await this.SignAndSubmit(call, isSignedByTheCall, tx, autofill: false, failHard, wallet, cancellationToken);
         }
 
         /// <inheritdoc />
