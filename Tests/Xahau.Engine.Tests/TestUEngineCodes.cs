@@ -87,9 +87,10 @@ public class TestUEngineCodes
         foreach (Action refused in new Action[] { () => EngineCodes.Of(payment), () => EngineCodes.Of(offer) })
         {
             string message = Assert.ThrowsExactly<XahauQuoteUnsupportedException>(refused).Message;
-            StringAssert.Contains(message, "tecINTERNAL");
-            StringAssert.Contains(message, "an account would keep less on a line than is locked on it");
-            StringAssert.Contains(message, "sell or take slightly less");
+            StringAssert.Contains(message, "a line would hold less than is locked on it");
+            StringAssert.Contains(message, "Sell or take slightly less");
+            // The node refuses it with tecINVARIANT_FAILED: tecINTERNAL is the code of the engine alone.
+            Assert.IsFalse(message.Contains("tecINTERNAL", StringComparison.Ordinal), message);
         }
     }
 
