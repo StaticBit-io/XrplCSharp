@@ -57,13 +57,22 @@ internal static class EngineOrders
         };
     }
 
+    // What is no X-address passes as it is: the rules of the wallet refuse what is no address at all.
     private static (string Address, uint? Tag) Classic(string address)
     {
-        if (!XrplAddressCodec.IsValidXAddress(address))
+        // As TransactionShape.Account: a classic address begins with "r" and is taken without decoding.
+        if (address.StartsWith('r'))
             return (address, null);
 
-        XrplAddressCodec.CodecAddress extended = XrplAddressCodec.XAddressToClassicAddress(address);
-        return (extended.ClassicAddress, extended.Tag);
+        try
+        {
+            XrplAddressCodec.CodecAddress extended = XrplAddressCodec.XAddressToClassicAddress(address);
+            return (extended.ClassicAddress, extended.Tag);
+        }
+        catch (Exception e) when (e is AddressCodecException or FormatException)
+        {
+            return (address, null);
+        }
     }
 
     private static ulong Drops(XahauAmount? fee)

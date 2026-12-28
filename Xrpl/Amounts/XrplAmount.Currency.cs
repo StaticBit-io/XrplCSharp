@@ -52,7 +52,7 @@ namespace Xrpl.Amounts
         /// <summary>Whether a token code is the one an offer may not use: that of the native currency.</summary>
         internal static bool IsReservedCode(string currency) => string.Equals(currency, "XRP", StringComparison.Ordinal);
 
-        /// <summary>The same for a payment, which the engine of the XRP Ledger does not look at.</summary>
+        /// <summary>The same for a payment. The node checks it there too, and this engine does not yet.</summary>
         internal static bool IsReservedCodeOfPayment(string currency) => false;
 
         /// <summary>The amount as the wire model, its value written the way rippled writes it.</summary>
