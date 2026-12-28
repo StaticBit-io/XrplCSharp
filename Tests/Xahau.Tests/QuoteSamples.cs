@@ -11,7 +11,7 @@ using Xahau.Wallet;
 
 namespace Xahau.Tests
 {
-    /// <summary>Not run here: they need a node with a market.</summary>
+    /// <summary>They need a node with a market: <c>TestIQuoteSamples</c> runs the first two on the stand.</summary>
     internal static class QuoteSamples
     {
         /// <summary>

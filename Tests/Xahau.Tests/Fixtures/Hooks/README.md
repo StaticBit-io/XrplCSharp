@@ -7,6 +7,7 @@ Small hooks for the integration tests. `HookFixtures` installs them.
 | `accept.wasm` | `accept.c` | Accepts every transaction. |
 | `reject.wasm` | `reject.wat` | Refuses every transaction with the text `refused by test hook`. |
 | `state.wasm` | `state.wat` | Writes one state entry per transaction. The key is the value of the transaction's hook parameter `K`, 1 to 32 bytes, and the entry holds the same bytes. A transaction without a usable `K` is refused. |
+| `count.wasm` | `count.wat` | Writes a new state entry for each transaction, under the id of that transaction. It reads no parameter, so it also writes where it runs after the engine. |
 | `emit.wasm` | `emit.wat` | Emits the transaction of the parameter `T`: its type and fields, to which `prepare` adds the rest. |
 | `foreign.wasm` | `foreign.wat` | Writes a state entry into the namespace of the account in the parameter `A`, which needs a grant. |
 | `big.wasm` | `big.wat` | Writes a state entry of as many bytes as the parameter `L` says. |
@@ -27,7 +28,7 @@ A transaction without the parameter of `emit`, `foreign`, `big`, `sto` or `divid
 ```bash
 docker run --rm -v "$PWD/Tests/Xahau.Tests/Fixtures/Hooks:/hooks" -w /hooks ubuntu:24.04 sh -ec '
   apt-get update && apt-get install -y wabt
-  for hook in reject state emit foreign big sto divide dice silent nested32 nested33; do
+  for hook in reject state count emit foreign big sto divide dice silent nested32 nested33; do
     wat2wasm $hook.wat -o $hook.wasm
   done'
 ```
@@ -38,6 +39,7 @@ The SHA-256 of the files:
 0e9b5af6e691fd29473e74112a18a18cc53f4a893aa8ce4e3f3da1d3b60625c6  accept.wasm
 bd2b2f012f7e2aba6d7fc3e0aafd32cffd4ef2b54f33592669ca4a3868d8b7ff  reject.wasm
 3cbd54b05fb3d7ac9bbacfc1cebb949d6b865946a62da574413bfcb86e5d86d2  state.wasm
+40f7e9cb236f0fc42bc4f13dc6856edb550f33a31ac36252a45dbde0c30a32cc  count.wasm
 d86fba5c090f4c93b6fabb865036cf01a2730fcb4cf6d38ede4e0618ec39ef5d  emit.wasm
 1ed4df5edfbb0cb27a336884406894a3fdc06cef37b4b7438fff093549ac9da7  foreign.wasm
 478ba7191a6359130e354595ea6b39b2aaf9631cfca511ecfb5ac8cfa4a604be  big.wasm

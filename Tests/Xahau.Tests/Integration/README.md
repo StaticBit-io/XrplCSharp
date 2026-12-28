@@ -60,7 +60,7 @@ Such a scene sets `Options = LargeBooks.Deep`, since a market reads 50 offers of
 
 ### Hooks
 
-`HookFixtures.InstallAsync` puts one of the hooks in `Fixtures/Hooks` on an account: `HookFixture.Accept`, `Reject` or `State`. See [their README](../Fixtures/Hooks/README.md) for what they do and how they are built.
+`HookFixtures.InstallAsync` puts one of the hooks in `Fixtures/Hooks` on an account, such as `HookFixture.Accept`, `Reject`, `State` or `Count`. See [their README](../Fixtures/Hooks/README.md) for what they do and how they are built. With several positions, or other triggers than all but `SetHook`, give it the operations of `HookFixtures.Create` or `HookOperation.Install`. The first account that creates a code decides the triggers of its `HookDefinition`, so a case that depends on them takes a code of its own with `HookFixture.RejectAs`.
 
 ### Proofs for Import
 

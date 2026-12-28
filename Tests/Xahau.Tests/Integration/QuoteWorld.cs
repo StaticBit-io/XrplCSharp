@@ -150,6 +150,26 @@ namespace Xahau.Tests.Integration
             return info["account_data"]!["Sequence"]!.GetValue<uint>();
         }
 
+        /// <summary>The reserve of an account of the stand that owns this many objects, in drops.</summary>
+        internal static long Reserve(uint ownerCount) => 1_000_000 + 200_000 * (long)ownerCount;
+
+        /// <summary>The number of objects that an account owns.</summary>
+        internal async Task<uint> OwnerCountAsync(Party party)
+            => (await XahauStand.AccountAsync(party.Address))["OwnerCount"]!.GetValue<uint>();
+
+        /// <summary>
+        /// Leaves an account with exactly this many drops, by a payment of the rest to another one. The fee of the payment
+        /// is counted in.
+        /// </summary>
+        internal async Task LeaveAsync(Party party, long drops, Party to)
+        {
+            JsonNode root = await XahauStand.AccountAsync(party.Address);
+            long balance = long.Parse(root["Balance"]!.GetValue<string>());
+            await DoAsync((party, Pay(party, to, Drops(balance - drops - QuoteStand.FeeDrops))));
+            Assert.AreEqual(
+                drops.ToString(), (await XahauStand.AccountAsync(party.Address))["Balance"]!.GetValue<string>());
+        }
+
         /// <summary>The id of an offer of an account.</summary>
         internal static string Id(Party owner, uint sequence) => LedgerIds.Offer(owner.Address, sequence);
 
