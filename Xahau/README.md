@@ -12,6 +12,11 @@ The network is always named: `XahauNetwork.Mainnet` (21337) or `XahauNetwork.Tes
 A first payment, the table of what is supported and what is not are in the
 [README of the repository](https://github.com/StaticBit-io/XrplCSharp#xahau).
 
+## Prices and payments
+
+`Xahau.Quotes` says what an offer or a payment will do before it is sent. Start with the
+[guide](https://staticbit-io.github.io/XrplCSharp/Xahau-Quotes-Guide.html).
+
 ## Before you send real money
 
 - A node's first answer is preliminary. Use `SubmitAndWait`, and store the record that `XahauSubmitOptions.RecordWith`

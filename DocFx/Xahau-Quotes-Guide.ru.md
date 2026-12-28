@@ -1,0 +1,633 @@
+# Котировки офферов и платежей в Xahau
+
+Котировка показывает, что сделает оффер или платёж, до его отправки: сколько будет уплачено и получено, какие офферы будут взяты, что встанет в стакан и какими станут балансы. Библиотека `Xahau` считает это на вашей стороне по одному валидированному леджеру, с арифметикой и правилами этого леджера. Ноду о результате она не спрашивает.
+
+Всё описанное здесь находится в пространстве имён `Xahau.Quotes`.
+
+| Тип | Что это |
+|-----|---------|
+| [`XahauMarket`](reference/Xahau.Quotes.XahauMarket.html) | Счета, линии и офферы в одном валидированном леджере. Не меняется и за сетью не следит |
+| [`XahauOfferQuote`](reference/Xahau.Quotes.XahauOfferQuote.html), [`XahauPaymentQuote`](reference/Xahau.Quotes.XahauPaymentQuote.html) | Что сделала бы одна транзакция |
+| [`XahauQuoting`](reference/Xahau.Quotes.XahauQuoting.html) | `QuoteAsync` загружает и котирует одним вызовом, `QuotePathsAsync` добавляет пути, найденные нодой |
+
+## Содержание
+
+- [Чем котировка не является](#чем-котировка-не-является)
+- [Три программы](#три-программы)
+- [Что держит сама транзакция](#что-держит-сама-транзакция)
+- [Один открытый ордер](#один-открытый-ордер)
+- [Оговорки](#оговорки)
+- [Планы из нескольких транзакций](#планы-из-нескольких-транзакций)
+- [Порядок внутри леджера](#порядок-внутри-леджера)
+- [Новый леджер — новый рынок](#новый-леджер--новый-рынок)
+- [Частичный успех](#частичный-успех)
+- [Пути](#пути)
+- [Амендменты](#амендменты)
+- [Гранты хуков](#гранты-хуков)
+- [Сколько запросов стоит котировка](#сколько-запросов-стоит-котировка)
+- [Исключения](#исключения)
+
+## Чем котировка не является
+
+**Котировка ничего не обещает и ни от чего не защищает.**
+
+- Она относится к леджеру, следующему за загруженным, — `ForLedger`. Чужая транзакция может пройти раньше вашей и забрать офферы, на которые котировка рассчитывала.
+- Транзакция действует до своего `LastLedgerSequence`, который `Autofill` ставит на 20 леджеров вперёд. Она может примениться не к тем стаканам, что были прокотированы.
+- Хуки не выполняются. Котировка сообщает, где хук может повлиять (см. [Оговорки](#оговорки)), но не что он сделает.
+- Котировка не проверяет, достаточна ли комиссия `Fee`, чтобы нода приняла транзакцию, и кто транзакцию подписывает.
+
+Отправителя защищают ограничения в самой транзакции. Сеть их соблюдает, что бы ни говорила котировка.
+
+Если котировке чего-то не хватает, она говорит об этом, а не угадывает. `Reservations` пуст, когда библиотеке неизвестна причина, по которой леджер может дать другое. `RequireExact()` возвращает котировку или выбрасывает исключение, а `RequireSuccess()` дополнительно требует `tesSUCCESS`. **Вызывайте `RequireSuccess()` перед отправкой.**
+
+## Три программы
+
+Программам ниже нужны эти имена:
+
+```text
+using Xahau.Client;               // XahauClient, XahauSubmitOptions, AutofillOptions
+using Xahau.Models.Common;        // XahauAmount
+using Xahau.Models.Transactions;  // OfferCreate, Payment
+using Xahau.Quotes;               // XahauMarket, котировки, QuoteAsync, QuotePathsAsync
+using Xahau.Wallet;               // XahauWallet
+using Xrpl.Core;                  // LedgerKey
+```
+
+Каждая программа получает `XahauSubmitOptions`. Для денег передавайте настройки, которые сохраняют запись до отправки, см. [Записи об отправленном](#записи-об-отправленном).
+
+### Покупка с ограничением на все расходы
+
+`draft` — ваш оффер без `Fee` и `Sequence`: `TakerPays` — что вы хотите получить, `TakerGets` — что отдаёте взамен. `atMyPrice(gets)` возвращает оффер по той же цене, отдающий столько, то есть `TakerPays` уменьшается пропорционально.
+
+```csharp
+internal static async Task BuyWithALimitAsync(
+    XahauClient client, XahauWallet wallet, OfferCreate draft, Func<XahauAmount, OfferCreate> atMyPrice,
+    XahauAmount limit, AutofillOptions options, XahauSubmitOptions submitOptions)
+{
+    XahauMarket market = await XahauMarket.LoadAsync(client, [draft]);
+    XahauAmount largest = market.LargestTakerGets(limit);
+    if (largest < draft.TakerGets)
+        draft = atMyPrice(largest);
+    OfferCreate offer = await client.Autofill(draft, options);
+    XahauOfferQuote quote = market.Quote(offer).RequireSuccess();
+    await client.SubmitAndWait(quote.Transaction, wallet, submitOptions);
+}
+```
+
+`market.Quote` по умолчанию читает 50 офферов стакана. Если этого мало, у котировки будет `NotEnoughLoaded`, и `RequireSuccess` выбросит исключение; `client.QuoteAsync(offer)` сам читает глубже.
+
+### Замена двух офферов в одном леджере
+
+`OfferSequence` отменяет старый оффер той же транзакцией, которая ставит новый. Это `Sequence` транзакции, поставившей старый оффер; `account_offers` показывает его как `seq`. Две транзакции получают соседние номера, обе котируются как план, и обе отправляются до того, как начнётся ожидание.
+
+```csharp
+internal static async Task ReplaceTwoOffersAsync(
+    IXahauClient client, XahauWallet wallet, OfferCreate newBid, OfferCreate newAsk, uint oldBid, uint oldAsk,
+    AutofillOptions options, XahauSubmitOptions submitOptions)
+{
+    OfferCreate bid = await client.Autofill(newBid with { OfferSequence = oldBid }, options);
+    OfferCreate ask = await client.Autofill(newAsk with { OfferSequence = oldAsk, Sequence = bid.Sequence + 1 }, options);
+    IReadOnlyList<XahauQuote> plan = await client.QuoteAsync([bid, ask]);
+    foreach (XahauQuote step in plan)
+        step.RequireSuccess();
+
+    List<XahauPendingTransaction> sent = [];
+    List<Exception> errors = [];
+    try
+    {
+        foreach (XahauQuote step in plan)
+            sent.Add((await client.Submit(step.Transaction, wallet, submitOptions)).Pending);
+    }
+    catch (Exception error)
+    {
+        // The steps after this one were not sent. This one was not either, unless its outcome is unknown.
+        if (error is XahauOutcomeUnknownException unknown)
+            sent.Add(unknown.Pending);
+        if (sent.Count < plan.Count)
+            errors.Add(error);
+    }
+
+    // What is on its way can land without the rest: find out about each before anything else is sent.
+    foreach (XahauPendingTransaction pending in sent)
+    {
+        try
+        {
+            await client.WaitForOutcome(pending);
+        }
+        catch (XahauSubmittedException error)
+        {
+            errors.Add(error);
+        }
+    }
+    if (errors.Count > 0)
+        throw new AggregateException("Not every step landed. Look at what the account has now.", errors);
+}
+```
+
+Каждый оффер может пройти без другого, см. [Планы из нескольких транзакций](#планы-из-нескольких-транзакций).
+
+Программа целиком вокруг этого подключается, разбирает то, что прошлый запуск оставил открытым, и строит два оффера:
+
+```csharp
+internal static async Task ReplaceMyOffersAsync(string seed, string issuer, uint oldBid, uint oldAsk)
+{
+    const string records = "xahau-quotes.pending";
+    using LedgerKey key = LedgerKey.FromSeed(seed);
+    XahauWallet wallet = new(key, XahauNetwork.Testnet);
+    await using XahauClient client = new("wss://xahau-test.net", XahauNetwork.Testnet);
+    await client.Connect();
+
+    // It throws while an outcome is open: then nothing new is sent.
+    XahauSubmitOptions submitOptions = RecordsIn(records);
+    await SettleAsync(client, records);
+
+    // An offer says what its owner gets (TakerPays) and what it gives for that (TakerGets).
+    XahauAmount tenUsd = XahauAmount.Issued("USD", issuer, "10");
+    OfferCreate bid = new() { Account = wallet.Account, TakerPays = tenUsd, TakerGets = XahauAmount.Xah(4m) };
+    OfferCreate ask = new() { Account = wallet.Account, TakerPays = XahauAmount.Xah(6m), TakerGets = tenUsd };
+
+    await ReplaceTwoOffersAsync(
+        client, wallet, bid, ask, oldBid, oldAsk, AutofillOptions.SignedBy(key), submitOptions);
+}
+```
+
+### Доставить точную сумму как можно дешевле
+
+`order` — платёж без `Paths`; `limit` — наибольшая сумма к уплате, в том токене и того эмитента, которыми платите.
+
+```csharp
+internal static async Task<XahauPathQuotes> DeliverForTheLeastAsync(
+    XahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
+    XahauSubmitOptions submitOptions)
+{
+    Payment payment = await client.Autofill(order with { SendMax = limit }, options);
+    XahauPathQuotes paths = await client.QuotePathsAsync(payment);
+    if (paths.BestFullDelivery is { } best)
+        await client.SubmitAndWait(best.Transaction, wallet, submitOptions);
+    return paths;
+}
+```
+
+Смотрите также `paths.Unquoted` и учитывайте, когда `BestFullDelivery` равен `null`, см. [Пути](#пути).
+
+### Записи об отправленном
+
+Программа может умереть между отправкой транзакции и получением её исхода. Узнать исход позже можно только по записи, сохранённой **до** отправки транзакции. `XahauSubmitOptions.RecordWith` задаёт шаг, который её сохраняет. Настройки ниже пишут по файлу на каждую транзакцию:
+
+```csharp
+internal static XahauSubmitOptions RecordsIn(string folder)
+{
+    Directory.CreateDirectory(folder);
+    return XahauSubmitOptions.RecordWith((pending, _) =>
+    {
+        Write(Path.Combine(folder, pending.Hash + ".json"), pending);
+        return Task.CompletedTask;
+    });
+}
+```
+
+Программы выше оставляют свои записи на диске. При запуске и перед повторной отправкой транзакции с той же целью разберите их. Запись удаляется только при окончательном исходе:
+
+```csharp
+internal static async Task SettleAsync(
+    IXahauClient client, string folder, CancellationToken cancellationToken = default)
+{
+    foreach (string file in Directory.GetFiles(folder, "*.json"))
+    {
+        XahauPendingTransaction pending = Read<XahauPendingTransaction>(file);
+        try
+        {
+            await client.WaitForOutcome(pending, cancellationToken);
+        }
+        catch (XahauTransactionFailedException failed)
+        {
+            Console.WriteLine(failed.Message);
+        }
+        catch (XahauTransactionExpiredException expired) when (!expired.SequenceWasUsed)
+        {
+            Console.WriteLine(expired.Message);
+        }
+        catch (XahauOutcomeUnknownException unknown)
+        {
+            // Unknown is not failed. Keep what the wait has learned, for the next one.
+            Write(file, unknown.Pending);
+            throw;
+        }
+        File.Delete(file);
+    }
+}
+```
+
+Неизвестный исход — не отказ: транзакция может уже быть в леджере или ещё туда попасть. Просроченная транзакция с `SequenceWasUsed`, равным `true`, тоже остаётся на диске: её номер занят другой транзакцией, и та могла уже сделать то же самое. Прежде чем удалить такой файл, посмотрите транзакции счёта.
+
+Обе программы используют два помощника. Файл пишется рядом со старым и переносится поверх него, поэтому наполовину записанным он не бывает:
+
+```csharp
+private static T Read<T>(string file)
+    => JsonSerializer.Deserialize<T>(File.ReadAllText(file))
+        ?? throw new InvalidOperationException($"{file} holds nothing. Find out what was sent before you remove it.");
+
+// Written beside and moved over: the file holds the old content or the new one, never a part of it.
+private static void Write<T>(string file, T content)
+{
+    using (FileStream next = new(file + ".new", FileMode.Create, FileAccess.Write))
+    {
+        JsonSerializer.Serialize(next, content);
+        next.Flush(flushToDisk: true);
+    }
+    File.Move(file + ".new", file, overwrite: true);
+}
+
+private static void Write<T>(string file, T content)
+{
+    using (FileStream next = new(file + ".new", FileMode.Create, FileAccess.Write))
+    {
+        JsonSerializer.Serialize(next, content);
+        next.Flush(flushToDisk: true);
+    }
+    File.Move(file + ".new", file, overwrite: true);
+}
+```
+
+## Что держит сама транзакция
+
+Это соблюдает сеть. Котировка этого не заменяет.
+
+| Что нужно | Что задать в транзакции |
+|-----------|-------------------------|
+| Платёж, который доставляет всё или ничего, не дороже заданного | `Amount` без `tfPartialPayment` и `SendMax` |
+| Ограничение цены оффера | `TakerPays` и `TakerGets`: по цене хуже их соотношения оффер не торгует |
+| Оффер целиком или ничего | `tfFillOrKill` |
+| Ничего не оставлять в стакане | `tfImmediateOrCancel` |
+| Ограничение всех расходов по офферу | `TakerGets` не больше `market.LargestTakerGets(total)`, а `TakerPays` пропорционально |
+| Только прокотированный леджер | `LastLedgerSequence = market.ForLedger`; не успевшая транзакция истекает без комиссии |
+
+**Один лишь `TakerGets` расходы не ограничивает.** Сверху берётся комиссия эмитента за перевод. `LargestTakerGets(total)` даёт наибольший `TakerGets`, при котором отправитель укладывается в `total`, сколько бы раз оффер ни брали частями, **по ставке за перевод из загруженного леджера**. Последующее изменение ставки не учтено. Изменение одного `TakerGets` меняет цену, поэтому меняйте вместе с ним `TakerPays`. Там, где включён `fixUniversalNumber`, леджер округляет баланс при каждом списании, поэтому множество частичных взятий с баланса, намного большего `total`, может стоить сверху по единице его шестнадцатого знака за каждое.
+
+**`ForecastTotal` ничего не держит.** Это `Spent` плюс то, во что обошёлся бы выставленный остаток, если бы его взяли целиком по сегодняшней ставке. С другим контрагентом тот же оффер стоит другой комиссии, а эмитент может изменить ставку.
+
+`Spent` — то, что уходит с баланса отправителя, с комиссиями за перевод и без `Fee`. Когда транзакция берёт собственный оффер отправителя, `Spent` и `Received` — то, что уплатила и получила транзакция в целом, как если бы оффер принадлежал другому.
+
+## Один открытый ордер
+
+Программа, которая заново котирует в каждом леджере, не должна отправлять второй ордер, пока первый в пути. Новая котировка не может знать о первом: его ещё нет ни в одном леджере.
+
+**Правило: пока исход ордера не окончательный, не отправляйте следующий, что бы ни говорила новая котировка.** Ордер, не применённый нодой через один леджер, не потерян.
+
+Образец покупает токен, пока не наберёт нужное количество. В его файле лежат остаток к покупке и запись об ордере, который в пути:
+
+```csharp
+internal sealed record OpenOrder(decimal Wanted, XahauPendingTransaction? Pending);
+```
+
+```csharp
+internal static async Task OneOpenOrderAsync(
+    IXahauClient client, XahauWallet wallet, XahauAmount wanted, decimal dropsPerUnit, string file,
+    Func<XahauSignature, XahauSubmitOptions, CancellationToken, Task> send, AutofillOptions options,
+    CancellationToken cancellationToken)
+{
+    // One process for the file: two would each see no order on its way.
+    using FileStream only = new(file + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    OpenOrder state = File.Exists(file) ? Read<OpenOrder>(file) : new OpenOrder(Number(wanted), null);
+    while (true)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (state.Pending is { } pending)
+        {
+            // An order is on its way: nothing is quoted or filled in until its outcome is final.
+            decimal bought = 0;
+            try
+            {
+                XahauTransactionOutcome outcome = await client.WaitForOutcome(pending, cancellationToken);
+                bought = Bought(outcome.Transaction, wallet.Account, wanted);
+            }
+            catch (XahauTransactionFailedException failed)
+            {
+                // Final: a tec result, or in no ledger for good. Nothing was bought.
+                Console.WriteLine(failed.Message);
+            }
+            catch (XahauTransactionExpiredException expired) when (!expired.SequenceWasUsed)
+            {
+                // Final: not applied, and never will be. With a used Sequence another transaction may have
+                // bought: that one is thrown on, and the record stays until a person has looked.
+                Console.WriteLine(expired.Message);
+            }
+            catch (XahauOutcomeUnknownException unknown)
+            {
+                // Unknown is not failed. Keep what the wait has learned, and ask again.
+                state = state with { Pending = unknown.Pending };
+                Write(file, state);
+                await Task.Delay(TimeSpan.FromSeconds(4), cancellationToken);
+                continue;
+            }
+            // One write says both what was bought and that the order is over.
+            state = new OpenOrder(Math.Max(0, state.Wanted - bought), null);
+            Write(file, state);
+        }
+
+        long drops = (long)decimal.Floor(state.Wanted * dropsPerUnit);
+        if (drops < 1)
+            return;
+        // Immediate or cancel: nothing stays in the book, so the outcome says all that the order buys.
+        OfferCreate draft = new()
+        {
+            Account = wallet.Account,
+            TakerPays = XahauAmount.Issued(wanted.Currency, wanted.Issuer!, SixteenDigits(state.Wanted)),
+            TakerGets = XahauAmount.Native(drops),
+            TypeFlags = OfferCreateFlags.tfImmediateOrCancel,
+        };
+        OfferCreate offer = await client.Autofill(draft, options, cancellationToken);
+        XahauOfferQuote quote = await client.QuoteAsync(offer, cancellationToken: cancellationToken);
+        try
+        {
+            quote.RequireSuccess();
+        }
+        catch (XrplException error) when (error is XahauQuoteNotExactException or XahauQuoteNotSuccessfulException)
+        {
+            // Not now: no fee is spent on an order that would buy nothing, or that nobody can foretell.
+            Console.WriteLine(error.Message);
+            await NextLedgerAsync(client, quote.ForLedger, cancellationToken);
+            continue;
+        }
+        if (Number(quote.Received!) == 0)
+        {
+            await NextLedgerAsync(client, quote.ForLedger, cancellationToken);
+            continue;
+        }
+
+        XahauSignature signed = wallet.Sign(quote.Transaction);
+        XahauSubmitOptions record = XahauSubmitOptions.RecordWith((sending, _) =>
+        {
+            // On the disk before anything is sent.
+            OpenOrder open = state with { Pending = sending };
+            Write(file, open);
+            state = open;
+            return Task.CompletedTask;
+        });
+        try
+        {
+            await send(signed, record, cancellationToken);
+        }
+        catch (XahauOutcomeUnknownException unknown)
+        {
+            // It may be on its way. The record is stored, and the next turn asks what became of it.
+            Console.WriteLine(unknown.Message);
+        }
+    }
+}
+```
+
+Кроме `Read` и `Write` выше, ему нужны такие помощники:
+
+```csharp
+internal static decimal Bought(XahauTransactionResponse transaction, string account, XahauAmount token)
+{
+    IReadOnlyList<AffectedNode> nodes = transaction.Meta?.AffectedNodes
+        ?? throw new InvalidOperationException("The metadata cannot be read, so what was bought is not known.");
+    XahauIssue asset = XahauIssue.Issued(token.Currency, token.Issuer!);
+    decimal bought = 0;
+    foreach (AffectedNode node in nodes.Where(node => node.LedgerEntryTypeName == "RippleState"))
+    {
+        LedgerEntryFields now = (node.Kind == AffectedNodeKind.Created ? node.NewFields : node.FinalFields)!;
+        XahauAmount low = now.Get<XahauAmount>("LowLimit")!;
+        XahauAmount high = now.Get<XahauAmount>("HighLimit")!;
+        // The balance of a line is as its low account sees it.
+        bool isLow = low.Issuer == account && high.Issuer == token.Issuer;
+        bool isHigh = high.Issuer == account && low.Issuer == token.Issuer;
+        if ((!isLow && !isHigh) || XahauIssue.Issued(low.Currency, token.Issuer!) != asset)
+            continue;
+
+        decimal after = now.Get<XahauAmount>("Balance") is { } held ? Number(held) : 0;
+        decimal before = node.Kind == AffectedNodeKind.Created ? 0
+            : node.PreviousFields?.Get<XahauAmount>("Balance") is { } was ? Number(was) : after;
+        bought += isLow ? after - before : before - after;
+    }
+    return bought;
+}
+```
+
+```csharp
+private static async Task NextLedgerAsync(IXahauClient client, uint index, CancellationToken cancellationToken)
+{
+    XahauResponse<LedgerResponse> last;
+    do
+    {
+        await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+        last = await client.Request<LedgerResponse>(
+            new LedgerRequest { Ledger = XahauLedgerSpecifier.Validated }, cancellationToken);
+    }
+    while (!(last.Result.LedgerIndex >= index));
+}
+
+private static decimal Number(XahauAmount amount)
+    => amount.TryGetDecimal(out decimal value)
+        ? value
+        : throw new InvalidOperationException($"{amount} does not fit into a decimal.");
+
+/// <summary>A number cut to the 16 significant digits of a token amount, never rounded up.</summary>
+private static string SixteenDigits(decimal value)
+{
+    decimal unit = 1m;
+    while (value / unit >= 10_000_000_000_000_000m)
+        unit *= 10;
+    while (unit > 0.0000000000000000000000000001m && value / unit < 1_000_000_000_000_000m)
+        unit /= 10;
+    return (decimal.Floor(value / unit) * unit).ToString("0.############################", CultureInfo.InvariantCulture);
+}
+
+private static string SixteenDigits(decimal value)
+{
+    decimal unit = 1m;
+    while (value / unit >= 10_000_000_000_000_000m)
+        unit *= 10;
+    while (unit > 0.0000000000000000000000000001m && value / unit < 1_000_000_000_000_000m)
+        unit /= 10;
+    return (decimal.Floor(value / unit) * unit).ToString("0.############################", CultureInfo.InvariantCulture);
+}
+```
+
+Вызывайте его с функцией, которая отправляет с переданными ей настройками:
+
+```text
+await OneOpenOrderAsync(
+    client, wallet, XahauAmount.Issued("USD", issuer, "100"), 500_000m, "buy-usd.json",
+    (signed, record, stop) => client.Submit(signed, record, stop),
+    AutofillOptions.SignedBy(key), cancellationToken);
+```
+
+Что происходит в каждом случае:
+
+| Ордер | Запись | Дальше |
+|-------|--------|--------|
+| Применён | Удаляется; купленное вычитается из остатка той же записью в файл | Новая котировка |
+| Окончательно не прошёл | Удаляется; ничего не куплено | Новая котировка |
+| Истёк, его `Sequence` не занят | Удаляется | Новая котировка |
+| Истёк, его `Sequence` занят | Остаётся; образец выбрасывает исключение | Сначала посмотрите счёт |
+| Исход неизвестен | Остаётся, с тем, что узнало ожидание | Спросить снова, ничего не отправлять |
+| Запись сделана, затем программа остановилась | Остаётся | Следующий запуск сначала спросит об исходе; если ордер не был отправлен, он истечёт после своего последнего леджера |
+
+- У ордера стоит `tfImmediateOrCancel`, поэтому в стакане от него ничего не остаётся и его исход говорит обо всём, что он купил. Ордер, лежащий в стакане, могут взять позже: программа, выставляющая такие офферы, должна следить и за ними.
+- Пока котировка говорит, что ничего не будет куплено, образец ничего не отправляет и комиссию не тратит.
+- Один файл — одна покупка. Когда файл уже есть, аргумент `wanted` не читается.
+- Отведите под такой цикл отдельный счёт. Транзакция другой программы займёт `Sequence` ордера, и цикл остановится на случае «Истёк, его `Sequence` занят».
+- Суммы образца держатся в `decimal`. Для суммы, которая в него не помещается, будет исключение.
+
+## Оговорки
+
+`quote.Reservations` перечисляет причины, по которым леджер может отличаться от котировки. У каждой есть `Kind`, счета, которых она касается, и `Detail` для журнала.
+
+| Вид | Когда | Можно ли принять |
+|-----|-------|------------------|
+| `HookCanRefuse` | Эту транзакцию слушает хук отправителя или получателя платежа | Да, `XahauAccepted.RefusalBy(account)` |
+| `HookCanChangeReserve` | Такой хук есть, и какое-то решение или сумма опирается на XAH или число объектов его счёта | Да, `XahauAccepted.ReserveChangeBy(account)` |
+| `StateNotExact` | Котировка следует за той, которую хук может отклонить или изменить, либо опирается на счёт, который хук мог изменить | Нет |
+| `NotEnoughLoaded` | Что-то из запрошенного не загружено и отсутствие его не доказано. `EngineResult` равен `null`, сумм нет | Нет |
+
+В будущей версии виды могут добавиться. Не игнорируйте незнакомый.
+
+Оговорка принимается для одного названного счёта:
+
+```text
+quote.RequireSuccess(XahauAccepted.RefusalBy(destination));
+```
+
+Что вы берёте на себя:
+
+- **`RefusalBy`**: хук может отклонить транзакцию с `tecHOOK_REJECTED`. Комиссия берётся, `Sequence` расходуется. Больше ничего не происходит.
+- **`ReserveChangeBy`**: хук может изменить, сколько XAH его счёт способен потратить, до выполнения транзакции. Результат и суммы могут отличаться от котировки в пределах ограничений транзакции: она может исполниться частично, не выставить остаток или закончиться `tec`. Эта оговорка приходит вместе с `HookCanRefuse`, поэтому принимать надо обе.
+
+**`StateNotExact` принять нельзя.** У счёта, чей хук слушает, `HookCanRefuse` стоит на каждой котировке, а на всех следующих котировках плана — `StateNotExact`. **Такой счёт отправляет одну транзакцию за леджер.**
+
+`UncertainAccounts` — сведения, а не оговорка: счета, чьи XAH и число объектов могут в итоге отличаться из-за хуков, например эмитент пересекаемого токена, хук которого берёт плату. `AcceptedAmendments` перечисляет амендменты, принятые вами по идентификатору.
+
+`LoadedPart` — то, что даёт загруженная часть, когда стоит `NotEnoughLoaded`. Можно показать человеку; действовать по нему нельзя.
+
+## Планы из нескольких транзакций
+
+`QuoteAsync` со списком котирует транзакции для **одного** леджера, каждую на состоянии после предыдущей. `quote.After` — это состояние; на нём можно котировать и самому. `RestsOn` называет транзакции, на которые опирается шаг.
+
+- Вызывайте `RequireSuccess` на **каждом** шаге. После неудачного шага план продолжается, а список обрывается на первой котировке без результата.
+- **План не атомарен.** Каждый шаг может пройти отдельно, даже когда все котировки успешны. Первый может пройти без второго. Второй может пройти после первого, закончившегося `tec`: тот тоже расходует свой номер.
+- `Autofill` номера не резервирует: второму задавайте `Sequence = first.Sequence + 1`.
+- **Отправляйте каждый шаг через `Submit`, затем по каждому вызывайте `WaitForOutcome`.** `SubmitAndWait` ждёт леджер, и вторая транзакция не успела бы в леджер, о котором план.
+- План загружается сразу для всех шагов. Транзакция, которая может не поместиться в один леджер, котировки не получает: `QuoteAsync` выбрасывает `XahauQuoteUnsupportedException` для всего плана и не отдаёт даже предыдущих шагов. Отказ, зависящий от объёма загруженного, как для оффера, которому не хватает резерва под остаток среди очень многих офферов, может случиться в плане и не случиться с той же транзакцией по отдельности.
+
+**Когда шаг в середине не отправился**, предыдущие всё ещё в пути. Программа выше дожидается их и затем выбрасывает исключение. Не запускайте тот же план снова как есть: прошедшие офферы теперь новые.
+
+1. Разберите записи.
+2. Прочитайте, что есть на счёте: офферы и балансы.
+3. Загрузите заново и котируйте только то, чего не хватает.
+
+Шаг, чей номер никем не израсходован, можно отправить снова с тем же `Sequence`. Шаг после пропуска в номерах ждёт недостающего и истекает, если пропуск ничем не заполнен.
+
+**После любого `tec` оффер, названный в `OfferSequence` или `OfferID`, остаётся на месте.** Он не отменён. Программа, заменяющая свои офферы, должна проверять результат каждого шага.
+
+## Порядок внутри леджера
+
+Порядок транзакций в леджере определяет нода. Выбрать его нельзя.
+
+- Транзакции **одного счёта** применяются по `Sequence`, затем транзакции с тикетами по номеру тикета. Раздавайте тикеты в порядке плана.
+- Порядок между **разными счетами** зависит от хеша и непредсказуем. План с несколькими отправителями ложится в задуманном порядке лишь иногда.
+- Транзакция с результатом `tec`, кроме `tecKILLED`, не фиксируется сразу: нода пробует её снова после остальных транзакций леджера. При одном отправителе и номерах `Sequence` порядок сохраняется. С тикетами или несколькими отправителями более поздний шаг может пройти раньше, и тогда ранний застанет другое состояние.
+- `tecKILLED` удаляет найденные им офферы без средств и просроченные. Любой другой `tec` берёт комиссию, расходует номер и больше ничего не меняет.
+
+Поэтому план с тикетами не может полагаться на свой порядок после `tec`.
+
+## Новый леджер — новый рынок
+
+Рынок — это один леджер. `ForLedger`, правила и время остаются такими, как в следующем леджере, в том числе на `After`. **Загружайте рынок заново для каждого нового леджера.** Программа, загрузившая его один раз и котирующая в цикле, получает котировки для уже закрытого леджера.
+
+`NextSequence` и `BalanceOf` отвечают о рынке, а не о сети: о транзакциях в пути они не знают. `BalanceOf` — это то, что есть на счёте, а не то, что он может потратить.
+
+## Частичный успех
+
+`tesSUCCESS` не означает, что произошло всё, и `RequireSuccess` такую котировку тоже пропускает.
+
+| Транзакция | Что смотреть | `false` означает |
+|------------|--------------|------------------|
+| Платёж с `tfPartialPayment` | `IsDeliveredInFull` | Дойдёт меньше `Amount`. `Received` — то, что дойдёт |
+| Оффер | `IsFilled` | Обменяно не всё, на что он был: остаток в стакане (`Placed`) или отброшен, например кончились средства, шаг цены округлил остаток до нуля или не хватило резерва, чтобы его выставить |
+
+Оффер, который только встал в стакан, тоже проходит: `Received` тогда равен нулю. После отправки частичного платежа читайте доставленную сумму из метаданных, а не `Amount`.
+
+## Пути
+
+Котировка идёт по путям, названным в платеже, и по пути по умолчанию. `client.QuotePathsAsync(payment)` спрашивает у ноды пути (`ripple_path_find`) и котирует платёж с каждым из них на одном рынке. Из ответа ноды берутся только пути: суммы в нём посчитаны не так, как их считает транзакция.
+
+- У платежа есть `Fee` и `Sequence` или `TicketSequence`, а `Paths` нет.
+- **Токену нужен `SendMax`**, если отправитель не его эмитент. Без него отправитель платит любыми своими токенами с этим кодом, чьими угодно, один к одному.
+- В `Quotes` сначала путь по умолчанию, далее порядок ноды. Это не рейтинг. Котировки — альтернативы: у них общие офферы и один номер, поэтому отправить можно только одну, и складывать их нельзя.
+- **Список неполон.** Нода перечисляет набор путей только тогда, когда средства отправителя доставляют всю сумму по нему вместе с путём по умолчанию, и под нагрузкой ищет меньше. С `tfNoRippleDirect` предложенный путь может рассчитывать на путь по умолчанию, который платёж запрещает.
+- **Смотрите `Unquoted`**: пути без котировки, с причиной. Один из них может быть лучше всех прокотированных.
+
+`BestFullDelivery` — котировка с наименьшим `Spent` среди тех, что без оговорок доставляют `Amount` полностью. Частичные доставки не выбираются никогда. Он равен `null`, когда:
+
+- ни одна котировка не доставляет всю сумму;
+- у отправителя или получателя есть слушающий хук: тогда оговорка стоит на каждом пути;
+- полные доставки платят токенами не одного эмитента, что допускает `SendMax` на имя самого отправителя, или какой-то путь берёт собственный оффер отправителя. Чтобы пути ранжировались, назовите эмитента в `SendMax`.
+
+Нода, которая не ищет пути или слишком занята, отклоняет поиск, и `QuotePathsAsync` выбрасывает исключение. Поиск не удаётся и тогда, когда заплатить не может ни один путь, например токеном на несуществующий счёт. `QuoteAsync` при этом котирует путь по умолчанию и называет код результата:
+
+```csharp
+internal static async Task<XahauPaymentQuote?> FindTheWayAsync(IXahauClient client, Payment payment)
+{
+    try
+    {
+        XahauPathQuotes paths = await client.QuotePathsAsync(payment);
+        // A way among these can be better than every quoted one.
+        foreach (XahauUnquotedPath way in paths.Unquoted)
+            Console.WriteLine($"A way without a quote: {way.Error.Message}");
+        return paths.BestFullDelivery;
+    }
+    catch (XahauNodeException refused)
+    {
+        Console.WriteLine($"No search for paths: {refused.Message}");
+        XahauPaymentQuote direct = (await client.QuoteAsync(payment)).RequireSuccess();
+        return direct.IsDeliveredInFull == true ? direct : null;
+    }
+}
+```
+
+## Амендменты
+
+Правила берутся из того же леджера, что и рынок, передать их снаружи нельзя. `market.Rules.Enabled` перечисляет их, а `market.Rules.Majorities` — те, что набрали большинство и включатся, если его удержат: по нему изменение видно заранее.
+
+Когда в леджере есть амендмент, чьё влияние на офферы и платежи библиотека посчитать не может, например `AMM`, `LoadAsync` выбрасывает `XahauQuoteUnsupportedException` со списком амендментов. Обновите библиотеку. За амендмент, неизвестный библиотеке или не поддерживаемый её релизом, ответственность можно взять на себя, указав его идентификатор в `XahauMarketOptions.AcceptedAmendments`. Котировка перечислит его в `AcceptedAmendments` и может оказаться неверной.
+
+**Частные ноды.** Амендменты могут быть предустановлены в конфигурации ноды. Ни один леджер их не показывает, поэтому библиотека их не видит, и её котировки могут расходиться с такой нодой.
+
+## Гранты хуков
+
+Счёт может выдать хуку другого счёта право писать в своё состояние (`HookGrants`). Такая запись меняет число объектов выдавшего счёта, а с ним и количество XAH, которое тот может потратить. По леджеру нельзя узнать, пользуется ли хук грантом, и **ни одна котировка выдавший счёт не называет**.
+
+- Хук отправителя или получателя выполняется до движка. В котировке стоит `HookCanRefuse` для счёта этого хука.
+- Хук, берущий плату, выполняется после движка. У следующего шага плана, опирающегося на выдавший счёт, может не быть ни одной оговорки.
+
+Если вы опираетесь на XAH счёта, который мог выдать грант, отправляйте по одной транзакции за леджер.
+
+## Сколько запросов стоит котировка
+
+Рынок запрашивает леджер, его амендменты и комиссии, а затем каждый объект, которого могут коснуться транзакции: счета, линии доверия, стаканы, тикеты, предварительные разрешения, хуки и их определения. Число запросов растёт с числом стаканов, до которых может дойти транзакция, и с числом офферов, которые она из них берёт, поскольку читаются и владелец каждого оффера, и его линии. Все запросы называют один и тот же леджер. `QuotePathsAsync` добавляет один `ripple_path_find`, а заполнение и отправка транзакции делают свои запросы.
+
+| Настройка `XahauMarketOptions` | По умолчанию | Смысл |
+|--------------------------------|--------------|-------|
+| `BookDepth` | 50 | Сколько офферов стакана читается сначала, до 400 |
+| `MaxBookDepth` | 400 | Как глубоко может зайти `QuoteAsync`, когда этого не хватило |
+| `MaxParallelRequests` | 4 | Запросов одновременно, до 16 |
+| `MaxRequests` | 5000 | Запросов всего. То, на что их не хватило, остаётся неизвестным, и у котировки будет `NotEnoughLoaded` |
+
+У публичной ноды учитывайте её ограничения частоты.
+
+## Исключения
+
+Все наследуют `XrplException`.
+
+| Исключение | Кто выбрасывает | Смысл |
+|------------|-----------------|-------|
+| `XahauQuoteNotExactException` | `RequireExact`, `RequireSuccess` | Осталась оговорка, которую вы не приняли |
+| `XahauQuoteNotSuccessfulException` | `RequireSuccess` | Результат не `tesSUCCESS` |
+| `XahauQuoteUnsupportedException` | `LoadAsync`, `Quote`, `QuoteAsync` | Библиотека не может сказать, что произойдёт: амендмент, `AccountTxnID` или транзакция, слишком большая для леджера |
+| `XahauMarketLoadException` | загрузка | Ответ был о другом леджере или объекте либо о невалидированном леджере |
+| `XahauNodeException` | загрузка | Нода отклонила запрос |
+
+Отсутствие `Fee` или одновременно `Sequence` и `TicketSequence` — это `ArgumentException`. Транзакция, которую кошелёк не подписал бы, — `XahauTransactionException`.

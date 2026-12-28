@@ -14,6 +14,8 @@
     <!-- TestUReadme compares the two. -->
     <None Include="..\..\README.md" Link="Readme\README.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="ReadmeSamples.cs" Link="Readme\ReadmeSamples.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\DocFx\Xahau-Quotes-Guide*.md" Link="Readme\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="QuoteSamples.cs" Link="Readme\QuoteSamples.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Vectors\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\.ci-config\Dockerfile.xahaud" Link="Dockerfile.xahaud" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\.ci-config\xahaud-validators.txt" Link="xahaud-validators.txt" CopyToOutputDirectory="PreserveNewest" />

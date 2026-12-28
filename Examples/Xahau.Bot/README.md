@@ -6,6 +6,8 @@ writes the hash of the payment into its state, and the bot reads the entry back.
 It shows how to keep a subscription over reconnects without losing anything, how to call a hook and read what it wrote, and how
 to act once for each event although the program can stop at any moment.
 
+The bot does not trade. A program that does starts with the [guide of quotes](../../DocFx/Xahau-Quotes-Guide.md).
+
 ## Set up
 
 Two accounts with test XAH (see the [wallet](../Xahau.Wallet/README.md#test-xah)): the **registry**, which gets the hook, and

@@ -361,6 +361,15 @@ For the main network use `XahauNetwork.Mainnet` and a node of it, such as `wss:/
 [wallet example](https://github.com/StaticBit-io/XrplCSharp/tree/release/Examples/Xahau.Wallet) also handles a damaged record
 and two processes at once.
 
+### Prices and payments
+
+`Xahau.Quotes` says what an offer or a payment will do before it is sent, from one validated ledger and with the rules of
+that ledger, without running hooks:
+[`QuoteAsync`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Quotes.XahauQuoting.html) for one transaction or a
+plan, `QuotePathsAsync` for the paths of a payment. A quote is no promise: what protects you are the limits in the
+transaction. The [guide](https://staticbit-io.github.io/XrplCSharp/Xahau-Quotes-Guide.html) has complete programs, among them one that
+never has more than one order on its way.
+
 ### What is supported
 
 | Area | Support |
@@ -371,6 +380,7 @@ and two processes at once.
 | Payments and accounts | `Payment`, `AccountSet`, `SetRegularKey`, `SignerListSet`, `TrustSet`, `DepositPreauth`, `TicketCreate`, `Clawback`, `Invoke`, `Remit`, `SetRemarks` |
 | Exchange and contracts | `OfferCreate`, `OfferCancel`, `Escrow*`, `PaymentChannel*`, `Check*`, `OracleSet`, `OracleDelete` |
 | Xahau | `SetHook`, `URIToken*`, `ClaimReward`, `CronSet`, `Import`, `SetManifest` (relayed, not signed) |
+| Quotes | what an offer or a payment does: result, amounts, offers, balances, plans of several transactions, paths that a node finds |
 | Signing | one key, regular key, several signers, external signer, X-addresses |
 | Hooks | install, update, delete, clear a namespace, trigger masks, hook and state ids |
 | Import | read an XPOP, say what an `Import` would do, sign and submit it |
@@ -397,8 +407,9 @@ and two processes at once.
 
 ### What is not supported
 
-- **Quoting and path finding in the library.** The engine of `Xrpl` follows the rules of `rippled`, not of `xahaud`. Ask a
-  node with `book_offers` or `ripple_path_find`.
+- **Path finding in the library.** `QuotePathsAsync` asks a node with `ripple_path_find` and computes what each of its
+  paths does.
+- **Quotes of other transactions** than `OfferCreate` and `Payment`, and what a hook would do.
 - **`url` subscriptions and `account_history_tx_stream`** have no model.
 - **Admin methods and the `catalogue_*` methods.** They need an administrator of the node.
 - **Trimming and native AOT.** The library uses reflection to read its tables and to write its classes.
