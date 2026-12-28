@@ -375,7 +375,11 @@ namespace Xahau.Tests.Integration
             HashSet<string> scene = new(StringComparer.OrdinalIgnoreCase);
             scene.UnionWith(start.State.Snapshot.Accounts.Select(account => LedgerIds.AccountRoot(account.Address)));
             scene.UnionWith(start.State.Snapshot.Offers.Select(offer => offer.Index));
-            scene.UnionWith(read.SelectMany(one => one.Meta!.AffectedNodes!).Select(node => node.LedgerIndex!));
+            // Not the fee settings: a payment that makes an account counts it there, as does every other one in the ledger,
+            // and no quote says anything of that count.
+            scene.UnionWith(read.SelectMany(one => one.Meta!.AffectedNodes!)
+                .Where(node => node.LedgerEntryTypeName != "FeeSettings")
+                .Select(node => node.LedgerIndex!));
 
             JsonObject answer = await XahauStand.CallAsync("ledger", new JsonObject
             {
