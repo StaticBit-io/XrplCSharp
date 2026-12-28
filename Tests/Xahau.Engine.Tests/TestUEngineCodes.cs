@@ -24,6 +24,7 @@ public class TestUEngineCodes
     private const string Gateway = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
     private const string Holder = "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe";
     private const string Other = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
+    private const string Second = "rDsbeomae4FXwgQTJp9Rs64Qg9vDiTCdBv";
     private const string UsdCode = "0000000000000000000000005553440000000000";
 
     private static readonly IssuedCurrency Native = new IssuedCurrency { Currency = "XRP" };
@@ -92,16 +93,47 @@ public class TestUEngineCodes
         }
     }
 
+    // A maker under a global freeze takes USD of the gateway and gives USD of a second issuer: as the issuer of its own
+    // two lines it has sent and received "USD", which its freeze forbids.
     [TestMethod]
     public void TestUFrozenFundsThatWouldMove_AreNamed()
     {
-        DexSnapshot snapshot = Holders(XrplAmount.Parse(Usd, "100"), null, frozenByHolder: true);
-
-        PaymentFlowResult result = PaymentFlow.Run(
-            snapshot,
-            new PaymentFlow.PaymentOrder
+        IssuedCurrency secondUsd = new IssuedCurrency { Currency = UsdCode, Issuer = Second };
+        XrplAmount ten = XrplAmount.Parse(Usd, "10");
+        XrplAmount otherTen = XrplAmount.Parse(secondUsd, "10");
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ReserveBase = 1_000_000,
+            ReserveIncrement = 200_000,
+            Accounts = new[] { Gateway, Second, Holder, Other }
+                .Select(a => new DexAccount { Address = a, Balance = 1_000_000_000, Sequence = 5, GlobalFreeze = a == Holder })
+                .ToList(),
+            TrustLines = new[]
             {
-                Account = Holder, Destination = Other, Amount = XrplAmount.Parse(Usd, "1"), Fee = 10, Sequence = 5,
+                new DexTrustLine { Account = Holder, Balance = XrplAmount.Zero(Usd), Limit = XrplAmount.Parse(Usd, "1000") },
+                new DexTrustLine { Account = Holder, Balance = XrplAmount.Parse(secondUsd, "20"), Limit = XrplAmount.Parse(secondUsd, "1000") },
+                new DexTrustLine { Account = Other, Balance = XrplAmount.Parse(Usd, "20"), Limit = XrplAmount.Parse(Usd, "1000") },
+                new DexTrustLine { Account = Other, Balance = XrplAmount.Zero(secondUsd), Limit = XrplAmount.Parse(secondUsd, "1000") },
+            },
+            Offers = new[]
+            {
+                new DexOffer
+                {
+                    Index = new string('A', 64),
+                    Account = Holder,
+                    TakerPays = ten,
+                    TakerGets = otherTen,
+                    Quality = XrplQuality.FromAmounts(ten, otherTen, Rules),
+                },
+            },
+        };
+
+        OfferCrossingResult result = OfferCreateCrossing.Run(
+            snapshot,
+            new OfferCreateCrossing.Order
+            {
+                Account = Other, TakerPays = otherTen, TakerGets = ten, Flags = OfferOrderFlags.ImmediateOrCancel,
+                Fee = 10, Sequence = 5,
             },
             Rules);
 
@@ -117,15 +149,13 @@ public class TestUEngineCodes
         StringAssert.Contains(message, "could not be computed");
     }
 
-    private static DexSnapshot Holders(XrplAmount balance, string locked, bool frozenByHolder = false)
+    private static DexSnapshot Holders(XrplAmount balance, string locked)
     {
         LineKey key = LineKey.Of(Holder, Gateway, UsdCode);
-        Dictionary<LineKey, XrplAmount> locks = locked == null
-            ? null
-            : new Dictionary<LineKey, XrplAmount>
-            {
-                [key] = key.IsFirst(Holder) ? XrplAmount.Parse(Usd, locked) : -XrplAmount.Parse(Usd, locked),
-            };
+        Dictionary<LineKey, XrplAmount> locks = new Dictionary<LineKey, XrplAmount>
+        {
+            [key] = key.IsFirst(Holder) ? XrplAmount.Parse(Usd, locked) : -XrplAmount.Parse(Usd, locked),
+        };
         XrplAmount limit = XrplAmount.Parse(Usd, "1000");
         XrplAmount pays = XrplAmount.Parse(Usd, "1000");
         XrplAmount gets = XrplAmount.Parse(Native, "2000000000");
@@ -138,7 +168,7 @@ public class TestUEngineCodes
                 .ToList(),
             TrustLines = new[]
             {
-                new DexTrustLine { Account = Holder, Balance = balance, Limit = limit, FrozenByAccount = frozenByHolder },
+                new DexTrustLine { Account = Holder, Balance = balance, Limit = limit },
                 new DexTrustLine { Account = Other, Balance = XrplAmount.Zero(Usd), Limit = limit },
             },
             // Buys the USD of whoever sells them, at more than the seller asks.

@@ -54,10 +54,17 @@ namespace Xrpl.Amounts
         /// <param name="newAccountSequence">What <see cref="NewAccountSequence"/> gives.</param>
         internal DexSnapshot(IReadOnlyDictionary<LineKey, XrplAmount> locks, uint? newAccountSequence = null)
         {
-            Locks = locks == null || locks is ReadOnlyDictionary<LineKey, XrplAmount>
-                ? locks
-                : new ReadOnlyDictionary<LineKey, XrplAmount>(new Dictionary<LineKey, XrplAmount>(locks));
+            Locks = locks == null || locks is OwnedLocks ? locks : new OwnedLocks(locks);
             NewAccountSequence = newAccountSequence;
+        }
+
+        /// <summary>The copy that a snapshot made of the locks it was given, which a derived snapshot shares.</summary>
+        private sealed class OwnedLocks : ReadOnlyDictionary<LineKey, XrplAmount>
+        {
+            internal OwnedLocks(IReadOnlyDictionary<LineKey, XrplAmount> locks)
+                : base(new Dictionary<LineKey, XrplAmount>(locks))
+            {
+            }
         }
 
         /// <summary>
