@@ -52,6 +52,12 @@ A plan with several senders lands in the planned order only now and then, becaus
 
 A class has to stay under five minutes: a case takes about half a minute.
 
+### Large books
+
+The classes with `[TestCategory("Large")]` (`TestIQuoteLarge*`) quote against books of up to 400 offers, the scenarios of `CrossingLimits_test.cpp` and `ReducedOffer_test.cpp` of the node. They are not part of the shards: the workflow `xahau-stand-large.yml` runs them, started by hand before each release and when the pin of the node moves, and compares the run with `.ci-config/xahau-large-expected-tests.txt`. A new large case raises the number there, not in `xahau-expected-tests.txt`. Run them against a local stand with `--filter "TestCategory=Large"`.
+
+Such a scene sets `Options = LargeBooks.Deep`, since a market reads 50 offers of a book unless told otherwise. A transaction that may change more than a ledger takes is given to `QuoteStand.AboveBoundAsync`, which asserts that the quote is refused and returns what the node made of it.
+
 ### Hooks
 
 `HookFixtures.InstallAsync` puts one of the hooks in `Fixtures/Hooks` on an account: `HookFixture.Accept`, `Reject` or `State`. See [their README](../Fixtures/Hooks/README.md) for what they do and how they are built.

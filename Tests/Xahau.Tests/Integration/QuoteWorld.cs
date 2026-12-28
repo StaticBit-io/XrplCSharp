@@ -99,6 +99,30 @@ namespace Xahau.Tests.Integration
                 ? await XahauStand.FundAsync(drops, account)
                 : await XahauStand.FundAsync(drops)])[0];
 
+        /// <summary>
+        /// Many new accounts funded with these drops each, all at once: for a book of many owners, where accounts made
+        /// ahead, as <see cref="AccountsAsync(int)"/> does, would be made twice over.
+        /// </summary>
+        internal async Task<Party[]> CrowdAsync(int count, ulong drops)
+        {
+            // A bound on the connections that are open at one time, not on what goes into a ledger.
+            using SemaphoreSlim gate = new(32);
+            return Keep(await Task.WhenAll(Enumerable.Range(0, count).Select(async _ =>
+            {
+                await gate.WaitAsync();
+                try
+                {
+                    return Replayed() is { } account
+                        ? await XahauStand.FundAsync(drops, account)
+                        : await XahauStand.FundAsync(drops);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            })));
+        }
+
         /// <summary>A new account that the ledger does not have.</summary>
         internal async Task<Party> UnfundedAsync()
             => Keep([Replayed() ?? await XahauStand.NewAccountAsync()])[0];

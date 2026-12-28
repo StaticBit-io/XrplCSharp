@@ -1,0 +1,197 @@
+using System;
+using System.Globalization;
+using System.Threading.Tasks;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using Xahau.Client;
+using Xahau.Models.Common;
+using Xahau.Models.Transactions;
+using Xahau.Quotes;
+
+using static Xahau.Tests.Integration.LargeBooks;
+using static Xahau.Tests.Integration.QuoteStand;
+using static Xahau.Tests.Integration.QuoteWorld;
+
+// The scenarios of ReducedOffer_test.cpp of the node, where a crossing leaves an offer whose price was rounded. These run
+// in the workflow xahau-stand-large.yml and not with the other stand tests.
+namespace Xahau.Tests.Integration
+{
+    [TestClass]
+    [TestCategory("Large")]
+    public class TestIQuoteLargeReducedOffers
+    {
+        private static decimal Number(string value)
+            => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture);
+
+        // testPartialCrossNewXrpIouQChange: the new offer is crossed and what is left of it placed, reduced. The sender of
+        // drops asks a little less than 1 USD by these amounts.
+        [TestMethod]
+        [DataRow("0.999998765432109")]
+        [DataRow("0.999997999999993")]
+        [DataRow("0.999997281718171")]
+        [DataRow("0.999996858407347")]
+        [DataRow("0.999995000000001")]
+        public async Task TestIQuoteLarge_ANewOfferIsPlacedReduced(string asked)
+        {
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            using QuoteWorld world = new(client);
+
+            await AppliedAsync(client, async () =>
+            {
+                Party issuer = await world.IssuerAsync();
+                Party[] parties = await world.AccountsAsync(2);
+                (Party maker, Party sender) = (parties[0], parties[1]);
+                await world.HoldAsync(issuer, "1", [maker], "USD");
+                await world.HoldAsync(issuer, "10", [sender], "USD");
+                string[] made = await OffersAsync(
+                    world, [(maker, Offer(maker, QuoteWorld.Usd(issuer, asked), Drops(999_999)))]);
+
+                return new QuoteScene(
+                    [(sender, Offer(sender, Drops(1_000_000), QuoteWorld.Usd(issuer, "1"), OfferCreateFlags.tfSell))],
+                    // What it gave and what it still offers are 1 in all.
+                    [Expect.Offer(false, QuoteWorld.Usd(issuer, "1"), (made[0], XahauOfferChange.Taken))],
+                    quotes => Assert.AreEqual(QuoteWorld.Usd(issuer, asked), quotes[0].Spent));
+            });
+        }
+
+        // testPartialCrossOldXrpIouQChange: an offer in the ledger is taken in part, and what is left of it is reduced.
+        [TestMethod]
+        [DataRow("0.999998765432109")]
+        [DataRow("0.999997999999993")]
+        [DataRow("0.999997281718171")]
+        [DataRow("0.999996858407347")]
+        [DataRow("0.999996000000001")]
+        public async Task TestIQuoteLarge_AnOldOfferIsLeftReduced(string asked)
+        {
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            using QuoteWorld world = new(client);
+
+            await AppliedAsync(client, async () =>
+            {
+                Party issuer = await world.IssuerAsync();
+                Party[] parties = await world.AccountsAsync(2);
+                (Party maker, Party sender) = (parties[0], parties[1]);
+                await world.HoldAsync(issuer, "10", [maker], "USD");
+                await world.HoldAsync(issuer, "1", [sender], "USD");
+                string[] made = await OffersAsync(
+                    world, [(maker, Offer(maker, Drops(1_000_000), QuoteWorld.Usd(issuer, "1")))]);
+                // A drop for each millionth of a USD, rounded up.
+                long drops = (long)Math.Ceiling(Number(asked) * 1_000_000);
+
+                return new QuoteScene(
+                    [(sender, Offer(sender, QuoteWorld.Usd(issuer, asked), Drops(999_999)))],
+                    [Expect.Offer(true, Drops(drops), (made[0], XahauOfferChange.TakenInPart))],
+                    quotes => Assert.AreEqual(Drops(drops), quotes[0].Spent));
+            });
+        }
+
+        // testUnderFundedXrpIouQChange: an offer of 2 drops for 1 USD whose owner holds less than 1 USD. It is taken for
+        // what its owner holds, or removed when what that costs, rounded up to a drop, is a worse price than its own.
+        [TestMethod]
+        [DataRow("0.4500000000000001")]
+        [DataRow("0.5000000000000001")]
+        [DataRow("0.5250000000000001")]
+        [DataRow("0.7499999999999999")]
+        [DataRow("0.9999999999999999")]
+        public async Task TestIQuoteLarge_AnUnderfundedOfferOfDropsDoesNotBlockTheBook(string held)
+        {
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            using QuoteWorld world = new(client);
+
+            await AppliedAsync(client, async () =>
+            {
+                Party issuer = await world.IssuerAsync();
+                Party[] parties = await world.AccountsAsync(2);
+                (Party maker, Party taker) = (parties[0], parties[1]);
+                await world.HoldAsync(issuer, held, [maker], "USD");
+                await world.HoldAsync(issuer, "1", [taker], "USD");
+                string[] made = await OffersAsync(
+                    world, [(maker, Offer(maker, Drops(2), QuoteWorld.Usd(issuer, "1")))]);
+
+                return new QuoteScene(
+                    [(taker, Offer(taker, QuoteWorld.Usd(issuer, "1"), Drops(2)))],
+                    [Underfunded(held, made[0])],
+                    quotes => Assert.AreEqual("tesSUCCESS", quotes[0].EngineResult));
+            });
+        }
+
+        // The node holds 1 USD for 2 drops against what is left of the owner's USD, rounded up to whole drops.
+        private static Expect Underfunded(string held, string offer)
+        {
+            decimal left = Number(held);
+            long drops = (long)Math.Ceiling(left * 2);
+            // At most as many drops for each USD as the offer asks: taken, and what is not there stays to be placed.
+            return drops <= left * 2
+                ? Expect.Offer(false, Drops(2), (offer, XahauOfferChange.Taken))
+                : Expect.Offer(false, Drops(2), (offer, XahauOfferChange.TooSmall));
+        }
+
+        // testUnderFundedIouIouQChange: the same between two tokens with amounts at the bottom of their range.
+        [TestMethod]
+        [DataRow(1)]
+        [DataRow(25)]
+        [DataRow(50)]
+        public async Task TestIQuoteLarge_AnUnderfundedOfferOfTinyAmountsDoesNotBlockTheBook(int units)
+        {
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            using QuoteWorld world = new(client);
+
+            await AppliedAsync(client, async () =>
+            {
+                Party issuer = await world.IssuerAsync();
+                Party[] parties = await world.AccountsAsync(2);
+                (Party maker, Party taker) = (parties[0], parties[1]);
+                string Tiny(int mantissa, int exponent) => $"{mantissa}e{exponent}";
+                XahauAmount eur = QuoteWorld.Eur(issuer, Tiny(2957, -76));
+                XahauAmount usd = QuoteWorld.Usd(issuer, Tiny(7109, -76));
+                await world.HoldAsync(issuer, Tiny(units, -81), [maker], "USD");
+                await world.HoldAsync(issuer, "100", [taker], "EUR");
+                await world.DoAsync((maker, Trust(maker, "EUR", issuer)), (taker, Trust(taker, "USD", issuer)));
+                string[] made = await OffersAsync(world, [(maker, Offer(maker, eur, usd))]);
+
+                return new QuoteScene(
+                    [(taker, Offer(taker, usd, eur))],
+                    [Expect.Offer(false, eur, (made[0], XahauOfferChange.Taken))],
+                    quotes => Assert.AreEqual("tesSUCCESS", quotes[0].EngineResult));
+            });
+        }
+
+        // testSellPartialCrossOldXrpIouQChange: a sale that takes a better offer whole and then a part of another, which is
+        // left reduced.
+        [TestMethod]
+        [DataRow("1")]
+        [DataRow("1.00000001")]
+        [DataRow("1.000000010000001")]
+        [DataRow("1.000000033000007")]
+        [DataRow("1.000000500000009")]
+        [DataRow("1.000000990000011")]
+        public async Task TestIQuoteLarge_ASaleLeavesTheOldOfferReduced(string sold)
+        {
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            using QuoteWorld world = new(client);
+
+            await AppliedAsync(client, async () =>
+            {
+                Party issuer = await world.IssuerAsync();
+                Party[] parties = await world.AccountsAsync(3);
+                (Party old, Party better, Party seller) = (parties[0], parties[1], parties[2]);
+                await world.HoldAsync(issuer, "1", [old, better], "USD");
+                await world.HoldAsync(issuer, "10", [seller], "USD");
+                string[] first = await OffersAsync(
+                    world, [(old, Offer(old, QuoteWorld.Usd(issuer, "2"), Drops(3_382_562)))]);
+                string[] second = await OffersAsync(
+                    world, [(better, Offer(better, QuoteWorld.Usd(issuer, "0.97086565812384"), Drops(1_642_020)))]);
+
+                return new QuoteScene(
+                    [(seller, Offer(seller, Drops(1_642_020), QuoteWorld.Usd(issuer, sold), OfferCreateFlags.tfSell))],
+                    [
+                        Expect.Offer(
+                            true, QuoteWorld.Usd(issuer, sold),
+                            (second[0], XahauOfferChange.Taken), (first[0], XahauOfferChange.TakenInPart)),
+                    ],
+                    quotes => Assert.AreEqual(QuoteWorld.Usd(issuer, sold), quotes[0].Spent));
+            });
+        }
+    }
+}
