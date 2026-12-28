@@ -10,6 +10,7 @@ using Xahau.Client;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
 using Xahau.Quotes;
+using Xahau.Quotes.Loading;
 using Xahau.Wallet;
 
 using static Xahau.Engine.Tests.QuoteWorld;
@@ -160,19 +161,30 @@ public class TestUQuotePaths
         }
     }
 
-    // The loader runs each alternative on the ledger as loaded, not one after the other: after the first the taker could
-    // not pay for the second, whose books would then not be asked for.
+    // The loader runs each alternative on the ledger as loaded, not one after the other: after the first the destination
+    // could take no more, and the books of the second would not be asked for. A deeper load would repair that, so what
+    // is looked at is the first load.
     [TestMethod]
     public async Task TestUTheAlternativesAreNotLoadedAsAPlan()
     {
-        ScriptedLedger ledger = With(Routes(), Direct(), OverEur());
-        ledger.Account(Taker, 12_000_000);
+        ScriptedLedger ledger = Routes();
+        // Room for one of the two payments.
+        ledger.Line(Other, Gateway, holderLimit: "10");
+        Payment order = Order(flags: PaymentFlags.tfNoRippleDirect);
+        Payment direct = order with { Paths = [[XahauPathStep.Create(null, "USD", Gateway)]] };
+        Payment overEur = order with
+        {
+            Paths = [[XahauPathStep.Create(null, "EUR", Gateway), XahauPathStep.Create(null, "USD", Gateway)]],
+        };
+        XahauMarketOptions options = new();
+        LedgerReader reader = await LedgerReader.OpenAsync(ledger.Client(), options, default);
 
-        XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(
-            Order(flags: PaymentFlags.tfNoRippleDirect), new XahauMarketOptions { MaxBookDepth = 50 });
+        MarketState state = await MarketLoader.LoadAsync(
+            reader, [direct, overEur], options, default, areAlternatives: true);
 
-        Assert.IsTrue(paths.Quotes.All(quote => quote.EngineResult == "tesSUCCESS"), PathsText(paths));
-        Assert.AreEqual(2, paths.Quotes.Count);
+        XahauMarket market = XahauMarket.Loaded(state, XahauNetwork.Testnet);
+        Assert.AreEqual("tesSUCCESS", market.Quote(direct).EngineResult);
+        Assert.AreEqual("tesSUCCESS", market.Quote(overEur).EngineResult);
     }
 
     private static string PathsText(XahauPathQuotes paths)
@@ -274,8 +286,9 @@ public class TestUQuotePaths
     public async Task TestUTheBooksOfTheAlternativesAreReadDeeper()
     {
         ScriptedLedger ledger = With(Routes(), Direct(), OverEur());
+        // Cheaper than the direct offer of 1000 USD, so that they stand before it: 8 of the 10 USD come from them.
         for (uint i = 0; i < 80; i++)
-            ledger.Offer(Maker, 200 + i, Drops(100_000), InUsd("0.1"));
+            ledger.Offer(Maker, 200 + i, Drops(90_000), InUsd("0.1"));
 
         XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(
             Order(flags: PaymentFlags.tfNoRippleDirect), new XahauMarketOptions { BookDepth = 10 });
