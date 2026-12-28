@@ -151,10 +151,8 @@ public abstract class XahauQuote
     /// <see cref="RequireSuccess"/> on each step of a plan.
     /// </summary>
     /// <exception cref="InvalidOperationException">The result is not known.</exception>
-    public XahauMarket After => EngineResult is null
-        ? throw new InvalidOperationException(
-            "Not enough was loaded to say what the transaction does, so there is no state after it.")
-        : _after ?? throw new NotImplementedException();
+    public XahauMarket After => _after ?? throw new InvalidOperationException(
+        "Not enough was loaded to say what the transaction does, so there is no state after it.");
 
     /// <summary>Whether the result is <c>tesSUCCESS</c>, the only one with amounts.</summary>
     private protected bool IsSuccess => EngineResult == "tesSUCCESS";
@@ -200,6 +198,7 @@ public abstract class XahauQuote
                 && Offers.Count == 0 && Accounts.Count == 0 && Lines.Count == 0 && UncertainAccounts.Count == 0
                 && _after is null),
             "A quote without a result says nothing about what would change.");
+        Require(isNotLoaded || _after is not null, "A known result has the state after it.");
         Require(isNotLoaded || LoadedPart is null, "A loaded part is given only when not enough was loaded.");
         Require(
             IsSuccess == (Spent is not null) && IsSuccess == (Received is not null),

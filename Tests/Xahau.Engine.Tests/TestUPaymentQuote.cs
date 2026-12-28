@@ -251,6 +251,32 @@ public class TestUPaymentQuote
         Assert.AreEqual(InUsd("6", Other), quote.Received);
     }
 
+    // Two lines of the sender change, by 1e15 and by 0.9 of its own USD: the sum has 17 digits and is cut to 16, not
+    // rounded.
+    [TestMethod]
+    public async Task TestUWhatIsSpentOverSeveralLinesIsSummedExactlyAndCutOnce()
+    {
+        ScriptedLedger ledger = Accounts();
+        List<IReadOnlyList<XahauPathStep>> paths = new();
+        foreach ((string hop, string limit) in new[] { (Maker, "1000000000000000"), (Fourth, "0.9") })
+        {
+            ledger.Account(hop);
+            ledger.Line(hop, Taker, holderLimit: "9000000000000000");
+            ledger.Line(Other, hop, holderLimit: limit);
+            paths.Add(new[] { XahauPathStep.Create(hop, null, null) });
+        }
+
+        XahauPaymentQuote quote = await QuoteAsync(
+            ledger,
+            Pay(
+                InUsd("2000000000000000", Other), InUsd("3000000000000000", Taker), flags: PaymentFlags.tfPartialPayment,
+                paths: paths.ToArray()));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.AreEqual(InUsd("-0.9", Fourth), LineOf(quote, Taker, Fourth).Balance);
+        Assert.AreEqual(InUsd("1000000000000000", Taker), quote.Spent);
+    }
+
     [TestMethod]
     public async Task TestUTheTokenXrpAsAStep()
     {
@@ -280,6 +306,7 @@ public class TestUPaymentQuote
     public async Task TestUAPaymentToOneselfInTwoAssets()
     {
         ScriptedLedger ledger = Market(offers: 2);
+        ledger.Line(Taker, Gateway);
 
         XahauPaymentQuote quote = await QuoteAsync(ledger, Pay(InUsd("2"), Drops(2_000_000), destination: Taker));
 
@@ -288,33 +315,41 @@ public class TestUPaymentQuote
         Assert.AreEqual(InUsd("2"), quote.Received);
     }
 
-    // The line of the sender shows the difference of what left and what came back, so Spent is the engine's total.
+    // Paid with any of its own USD for USD of one issuer: the balances of the sender in USD show the difference of what
+    // left and what came in, so Spent is the engine's total.
     [TestMethod]
     public async Task TestUAPaymentToOneselfInOneAsset()
     {
         ScriptedLedger ledger = Ledger();
         ledger.Account(Gateway);
+        ledger.Account(Fourth);
         ledger.Account(Taker);
-        ledger.Line(Taker, Gateway, "100");
-        ledger.Account(Maker, 100_000_000, owners: 2);
-        ledger.Line(Maker, Gateway, "0");
-        // Buys USD at 2 XAH each.
-        ledger.Offer(Maker, 100, InUsd("10"), Drops(20_000_000));
-        ledger.Account(Fourth, owners: 2);
-        ledger.Line(Fourth, Gateway, "100");
-        // Sells USD at 1 XAH each.
-        ledger.Offer(Fourth, 100, Drops(20_000_000), InUsd("20"));
+        ledger.Line(Taker, Fourth, "100");
+        ledger.Line(Taker, Gateway);
+        ledger.Account(Maker, owners: 2);
+        ledger.Line(Maker, Fourth);
+        // Buys the USD of the fourth at 2 XAH each.
+        ledger.Offer(Maker, 100, InUsd("10", Fourth), Drops(20_000_000));
+        ledger.Account(Other, owners: 2);
+        ledger.Line(Other, Gateway, "100");
+        // Sells USD of the gateway at 1 XAH each.
+        ledger.Offer(Other, 100, Drops(20_000_000), InUsd("20"));
 
         XahauPaymentQuote quote = await QuoteAsync(
             ledger,
             Pay(
-                InUsd("10"), InUsd("5"), destination: Taker,
-                paths: new[] { XahauPathStep.Create(null, "XAH", null), XahauPathStep.Create(null, "USD", Gateway) }));
+                InUsd("10"), InUsd("5", Taker), destination: Taker,
+                paths: new[]
+                {
+                    XahauPathStep.Create(Fourth, null, null), XahauPathStep.Create(null, "XAH", null),
+                    XahauPathStep.Create(null, "USD", Gateway),
+                }));
 
         Assert.AreEqual("tesSUCCESS", quote.EngineResult);
-        Assert.AreEqual(InUsd("5"), quote.Spent);
+        Assert.AreEqual(InUsd("5", Taker), quote.Spent);
         Assert.AreEqual(InUsd("10"), quote.Received);
-        Assert.AreEqual(InUsd("105"), LineOf(quote, Taker).Balance);
+        Assert.AreEqual(InUsd("10"), LineOf(quote, Taker).Balance);
+        Assert.AreEqual(InUsd("95", Fourth), LineOf(quote, Taker, Fourth).Balance);
     }
 
     // ----- what was not loaded is not answered -----

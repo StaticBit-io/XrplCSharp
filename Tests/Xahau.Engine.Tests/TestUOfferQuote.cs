@@ -119,10 +119,12 @@ public class TestUOfferQuote
     {
         ScriptedLedger ledger = Market();
         ledger.Remove(LedgerIds.AccountRoot(Taker));
-        // A code that looks like XAH: preflight refuses it (xahaud: CreateOffer.cpp:128-132).
+        // A code that looks like XAH.
         OfferCreate offer = Offer(XahauAmount.ReadToken("xah", Gateway, "1"), Drops(1_000_000));
+        XahauMarket market = await LoadAsync(ledger, Buy());
 
-        AssertRefused(await QuoteAsync(ledger, offer), "temBAD_CURRENCY");
+        // The rules of the wallet come before the ledger, as preflight does in the node.
+        Assert.ThrowsExactly<XahauTransactionException>(() => market.Quote(offer));
     }
 
     [TestMethod]
@@ -339,7 +341,7 @@ public class TestUOfferQuote
     {
         ScriptedLedger ledger = Market(offers: 0);
         ledger.Entry(LedgerIds.AccountRoot(Gateway))["TickSize"] = 3;
-        OfferCreate offer = Offer(InUsd("7"), Drops(1));
+        OfferCreate offer = Offer(InUsd("1.2345678"), Drops(1));
 
         XahauOfferQuote quote = await QuoteAsync(ledger, offer);
 
@@ -494,7 +496,7 @@ public class TestUOfferQuote
     {
         ScriptedLedger ledger = Market(offers: 0);
         ledger.Entry(LedgerIds.AccountRoot(Gateway))["TickSize"] = 5;
-        OfferCreate offer = Offer(InUsd("3"), Drops(1_000_000));
+        OfferCreate offer = Offer(InUsd("3"), Drops(7_000_000));
         XahauMarket market = await LoadAsync(ledger, offer);
 
         XahauOfferQuote quote = market.Quote(offer);
@@ -625,13 +627,14 @@ public class TestUOfferQuote
     [TestMethod]
     public async Task TestUAnOfferThatTakesTooManyOffersIsNotQuoted()
     {
-        ScriptedLedger small = Market(offers: 400);
+        XahauMarketOptions options = new() { BookDepth = 400 };
+        ScriptedLedger small = Market(offers: 400, takerDrops: 1_000_000_000);
         OfferCreate offer = Buy("400");
-        Assert.AreEqual("tesSUCCESS", (await QuoteAsync(small, offer)).EngineResult);
+        XahauMarket deep = await XahauMarket.LoadAsync(small.Client(), new[] { offer }, options);
+        Assert.AreEqual("tesSUCCESS", deep.Quote(offer).EngineResult);
 
         ScriptedLedger large = Bridge(250);
         OfferCreate bridged = Offer(InUsd("250"), InEur("250"));
-        XahauMarketOptions options = new() { BookDepth = 400 };
         XahauMarket market = await XahauMarket.LoadAsync(large.Client(), new[] { bridged }, options);
 
         Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(bridged));
@@ -649,6 +652,59 @@ public class TestUOfferQuote
         XahauMarket after = market.Quote(first).After;
 
         Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => after.Quote(second));
+    }
+
+    // The node counts what a failed run changed, the unfunded offers it removed included, which a quote does not see:
+    // with this many offers loaded a tec cannot be told from tecOVERSIZE.
+    [TestMethod]
+    public async Task TestUAFailureOverManyLoadedOffersIsNotQuoted()
+    {
+        ScriptedLedger ledger = Bridge(250);
+        OfferCreate offer = Offer(InUsd("250"), InEur("1"), flags: OfferCreateFlags.tfFillOrKill);
+        OfferCreate failing = Offer(Drops(1), InUsd("1"));
+        XahauMarket market = await XahauMarket.LoadAsync(
+            ledger.Client(), new[] { offer, failing }, new XahauMarketOptions { BookDepth = 400 });
+
+        Assert.AreEqual("tecKILLED", market.Quote(offer).EngineResult, "A tecKILLED counts its removals alone.");
+        // The taker has no USD to give.
+        Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(failing));
+    }
+
+    [TestMethod]
+    public async Task TestUAnOfferWhoseOwnerRunsOutSaysWhatItGave()
+    {
+        ScriptedLedger ledger = Ledger();
+        ledger.Account(Gateway);
+        ledger.Account(Taker);
+        ledger.Account(Maker, owners: 2);
+        ledger.Line(Maker, Gateway, "0.4");
+        ledger.Offer(Maker, 100, Drops(1_000_000), InUsd("1"));
+
+        XahauOfferQuote quote = await QuoteAsync(ledger, Buy("1"));
+
+        XahauQuotedOffer offer = quote.Offers.Single();
+        Assert.AreEqual(XahauOfferChange.Unfunded, offer.Change);
+        Assert.IsNull(offer.TakerPays);
+        Assert.AreEqual(InUsd("0.4"), offer.Paid);
+        Assert.AreEqual(Drops(400_000), offer.Received);
+    }
+
+    [TestMethod]
+    public async Task TestUAnUnknownHookOfAnAccountThatCollectsIsNotAnswered()
+    {
+        ScriptedLedger ledger = Market();
+        // The issuer collects (lsfTshCollect), so its hooks run when a line of its token changes.
+        ledger.Account(Gateway, flags: 0x02000000);
+        XahauMarket market = await LoadAsync(ledger, Buy());
+        Assert.AreEqual("tesSUCCESS", market.Quote(Buy()).EngineResult);
+
+        Dictionary<MarketNeed, Models.Ledger.XahauLedgerEntry> entries = market.State.Entries
+            .Where(pair => pair.Key != MarketNeed.Hook(Gateway))
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        MarketState without = new(market.State.Context, entries, market.State.Books, Array.Empty<MarketNeed>());
+        XahauMarket partial = new(market.Base, market.Rules, Array.Empty<XahauTransaction>(), Client.XahauNetwork.Testnet, without);
+
+        AssertNotLoaded(partial.Quote(Buy()));
     }
 
     // ----- what was not loaded is not answered -----
@@ -687,23 +743,19 @@ public class TestUOfferQuote
     public async Task TestUAnUnknownDefinitionOfAHookIsNotAnswered()
     {
         ScriptedLedger ledger = Market();
-        ledger.Hook(Taker, new string('B', 64));
+        string hash = new('B', 64);
+        ledger.Hook(Taker, hash);
         XahauMarket market = await LoadAsync(ledger, Buy());
         Assert.AreEqual("tesSUCCESS", market.Quote(Buy()).EngineResult);
 
-        for (int requests = 4; ; requests++)
-        {
-            XahauMarket partial = await XahauMarket.LoadAsync(
-                ledger.Client(), new[] { Buy() }, new XahauMarketOptions { MaxRequests = requests, MaxParallelRequests = 1 });
-            if (partial.State.Unknown.Count == 0)
-                break;
-            if (partial.State.Unknown.All(need => need.Kind == MarketNeedKind.HookDefinition))
-            {
-                AssertNotLoaded(partial.Quote(Buy()));
-                return;
-            }
-        }
-        Assert.Fail("No limit of requests leaves the definition alone unknown.");
+        // The same market as if the definition had not been read.
+        Dictionary<MarketNeed, Models.Ledger.XahauLedgerEntry> entries = market.State.Entries
+            .Where(pair => pair.Key != MarketNeed.HookDefinition(hash))
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        MarketState without = new(market.State.Context, entries, market.State.Books, Array.Empty<MarketNeed>());
+        XahauMarket partial = new(market.Base, market.Rules, Array.Empty<XahauTransaction>(), Client.XahauNetwork.Testnet, without);
+
+        AssertNotLoaded(partial.Quote(Buy()));
     }
 
     [TestMethod]

@@ -74,12 +74,16 @@ public class TestUMarketAfter
     [TestMethod]
     public async Task TestUAnyOtherTecUsesTheFeeAndTheNumberAlone()
     {
-        ScriptedLedger ledger = Market(offers: 0, takerDrops: 1_300_000);
-        ledger.Account(Fourth, owners: 2);
-        ledger.Offer(Fourth, 7, Drops(900_000), InUsd("1"));
+        // Two objects need 1,400,000 drops, which the taker does not have to place an offer of USD for XAH.
+        ScriptedLedger ledger = Ledger();
+        ledger.Account(Gateway);
         ledger.Account(Taker, 1_300_000, owners: 2);
+        ledger.Line(Taker, Gateway, "10");
         string old = ledger.Offer(Taker, 3, Drops(1_000_000), InEur("1"));
-        OfferCreate refused = Buy("1", 500_000) with { OfferSequence = 3 };
+        ledger.Account(Fourth, 1_000_000, owners: 2);
+        // Better than the price of the new offer, and its owner has no XAH to give.
+        ledger.Offer(Fourth, 7, InUsd("1"), Drops(2_000_000));
+        OfferCreate refused = Offer(Drops(1_000_000), InUsd("1")) with { OfferSequence = 3 };
         XahauOfferQuote quote = (await LoadAsync(ledger, refused)).Quote(refused);
         Assert.AreEqual("tecINSUF_RESERVE_OFFER", quote.EngineResult);
         Assert.AreEqual(0, quote.Offers.Count);
@@ -186,18 +190,20 @@ public class TestUMarketAfter
             Offer(Drops(500_000), InUsd("0.5"), account: Other, sequence: 7),
         };
 
-        ScriptedLedger chained = Start();
-        XahauMarket market = await LoadAsync(chained, plan);
-        ScriptedLedger kept = Start();
+        XahauMarket market = await LoadAsync(Start(), plan);
+        List<(XahauTransaction Transaction, XahauQuote Quote)> done = new();
 
         for (int step = 0; step < plan.Length; step++)
         {
             XahauQuote quote = market.Quote(plan[step]);
+            ScriptedLedger kept = Start();
+            foreach ((XahauTransaction transaction, XahauQuote before) in done)
+                Apply(kept, transaction, before);
             XahauQuote alone = (await LoadAsync(kept, plan[step])).Quote(plan[step]);
 
             Assert.AreEqual(Text(alone), Text(quote), $"step {step}");
             CollectionAssert.AreEqual(market.Applied.ToArray(), quote.RestsOn.ToArray());
-            Apply(kept, plan[step], quote);
+            done.Add((plan[step], quote));
             market = quote.After;
         }
     }

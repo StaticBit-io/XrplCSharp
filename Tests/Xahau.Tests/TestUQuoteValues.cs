@@ -4,10 +4,14 @@ using System.Linq;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using Xahau.Client;
+using Xahau.Engine;
 using Xahau.Models.Common;
+using Xahau.Models.Ledger;
 using Xahau.Models.Methods;
 using Xahau.Models.Transactions;
 using Xahau.Quotes;
+using Xahau.Quotes.Loading;
 
 using Xrpl.AddressCodec;
 
@@ -471,7 +475,10 @@ namespace Xahau.Tests
                 () => new XahauOfferQuote(Order(), success, One, null, null),
                 () => new XahauPaymentQuote(Transfer(), success with { Spent = null }, true),
                 () => new XahauPaymentQuote(Transfer(), success with { Received = null }, true),
-                () => new XahauPaymentQuote(Transfer(), success, null));
+                () => new XahauPaymentQuote(Transfer(), success, null),
+                // A known result is followed by a state.
+                () => Make(success with { After = null }),
+                () => Make(Values("temBAD_AMOUNT") with { After = null }));
 
             _ = new XahauOfferQuote(Order(), success, One, Placed(), false);
             _ = new XahauOfferQuote(Order(), success, One, null, true);
@@ -646,6 +653,7 @@ namespace Xahau.Tests
             Reservations = reservations,
             Spent = result == "tesSUCCESS" ? One : null,
             Received = result == "tesSUCCESS" ? One : null,
+            After = result is null ? null : Market(),
         };
 
         private static XahauOfferQuote Make(QuoteValues values) => values.EngineResult == "tesSUCCESS"
@@ -669,9 +677,21 @@ namespace Xahau.Tests
         private static XahauQuotedLine Line()
             => new(Gateway, Sender, "USD", null, XahauAmount.Issued("USD", Sender, "-1"));
 
-        private static XahauMarket Market() => new(
-            new XahauMarketLedger(9, Directory89, DateTimeOffset.UnixEpoch),
-            new XahauMarketRules(Array.Empty<XahauMarketAmendment>(), Array.Empty<XahauMarketAmendment>()),
-            Array.Empty<XahauTransaction>());
+        /// <summary>A market that holds nothing.</summary>
+        private static XahauMarket Market()
+        {
+            XahauMarketLedger ledger = new(9, Directory89, DateTimeOffset.UnixEpoch.AddYears(31));
+            XahauMarketRules rules = new(Array.Empty<XahauMarketAmendment>(), Array.Empty<XahauMarketAmendment>());
+            EngineRules engine = EngineRules.From(
+                AmendmentClasses.All.Where(entry => entry.Class == AmendmentClass.AssumedOn && !entry.Retired)
+                    .Select(entry => entry.Id).ToList(),
+                Array.Empty<string>());
+            MarketState state = new(
+                new MarketContext(ledger, rules, engine, 1, 1, Array.Empty<XahauTransaction>()),
+                new Dictionary<MarketNeed, XahauLedgerEntry?>(),
+                new Dictionary<MarketNeed, LoadedBook>(),
+                Array.Empty<MarketNeed>());
+            return new XahauMarket(ledger, rules, Array.Empty<XahauTransaction>(), XahauNetwork.Testnet, state);
+        }
     }
 }
