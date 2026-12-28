@@ -99,6 +99,17 @@ public static class SubmitSugar
                 unknown.LastLedgerSequence - AutofillSugar.LEDGER_OFFSET,
                 unknown.InnerException);
         }
+        catch (TransactionWaitCanceledException canceled)
+            when (!hadLastLedger && canceled.LastLedgerSequence > AutofillSugar.LEDGER_OFFSET)
+        {
+            throw Canceled(
+                (OperationCanceledException)canceled.InnerException,
+                canceled.Hash,
+                canceled.LastLedgerSequence,
+                canceled.LastLedgerSequence - AutofillSugar.LEDGER_OFFSET,
+                preliminaryResult: null,
+                cancellationToken);
+        }
     }
 
     /// <summary>
@@ -194,9 +205,10 @@ public static class SubmitSugar
     /// the opposite ends here, with the cause inside, an error answer of the node included: behind a Clio server
     /// <c>timeout</c>, <c>requestError</c> or <c>connectionError</c> can come after a rippled took the transaction, and
     /// <c>tooBusy</c> or <c>noCurrent</c> of one server says nothing about one asked before it;</description></item>
-    /// <item><description>the error answer <c>invalidTransaction</c> or <c>invalidParams</c> (<see cref="RippledException"/>;
-    /// of an answer that was <c>forwarded</c> only <c>invalidTransaction</c>), <see cref="RequestTooLargeException"/>, or any
-    /// failure before the submit request - autofill, signing, reading the validated ledger: nothing was submitted.</description></item>
+    /// <item><description>the error answer <c>invalidTransaction</c> or <c>invalidParams</c> that was not <c>forwarded</c>
+    /// (<see cref="RippledException"/>), <see cref="RequestTooLargeException"/>, <see cref="RequestRefusedException"/>,
+    /// <see cref="NotConnectingException"/>, or any failure before the submit request - autofill, signing, reading the
+    /// validated ledger: nothing was submitted.</description></item>
     /// </list>
     /// A cancelled <paramref name="cancellationToken"/> raises <see cref="OperationCanceledException"/>.
     /// Once the submit request is sent it is a <see cref="TransactionWaitCanceledException"/>, whose
@@ -235,7 +247,9 @@ public static class SubmitSugar
     /// <see cref="TransactionOutcomeUnknownException"/>. The outcomes are those of
     /// <see cref="SubmitRequestAndWait"/>. A <see cref="TransactionExpiredException"/> needs a
     /// server that holds every ledger from <paramref name="minLedger"/> to
-    /// <paramref name="lastLedgerSequence"/>.
+    /// <paramref name="lastLedgerSequence"/>. With <paramref name="lastLedgerSequence"/> 0 (no <c>LastLedgerSequence</c>) the
+    /// wait goes on for 20 validated ledgers and ends as unknown. With <paramref name="minLedger"/> 0 it finds the
+    /// transaction but never reports it expired.
     /// </remarks>
     /// <param name="client">A Client.</param>
     /// <param name="txHash">The transaction's hash.</param>
@@ -328,7 +342,10 @@ public static class SubmitSugar
         }
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
         {
-            throw Canceled(ex, txHash, lastLedgerSequence, minLedger, preliminaryResult: null, cancellationToken);
+            // Said already by the request, which knows no ledger: the same with the one read before it.
+            OperationCanceledException cancellation =
+                ex is TransactionWaitCanceledException { InnerException: OperationCanceledException original } ? original : ex;
+            throw Canceled(cancellation, txHash, lastLedgerSequence, minLedger, preliminaryResult: null, cancellationToken);
         }
         // Said already by the request, which knows no ledger: the same with the one read before it.
         catch (TransactionOutcomeUnknownException unknown)
@@ -373,8 +390,9 @@ public static class SubmitSugar
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Certain are the refusal of a message that is too large, which comes before the request is written, and an error answer
-    /// whose name is in <see cref="NotProcessed"/>. The connection rejects a request it already wrote to the socket with the
+    /// Certain are the refusals that come before the request is written (a message that is too large,
+    /// <see cref="RequestRefusedException"/>, <see cref="NotConnectingException"/>) and an error answer whose name is in
+    /// <see cref="NotProcessed"/>. The connection rejects a request it already wrote to the socket with the
     /// same types it uses for one it never sent - <see cref="DisconnectedException"/> on a close, the not-connected family when
     /// a reconnect gives up - so none of those tells the two apart.
     /// </para>
@@ -384,17 +402,16 @@ public static class SubmitSugar
     /// and then reads the answer (<c>ForwardingSource.cpp</c>), so <c>timeout</c>, <c>requestError</c> and
     /// <c>invalidResponse</c> can come after that rippled took the transaction, and it tries one rippled after the other
     /// (<c>LoadBalancer.cpp</c>), so neither <c>connectionError</c> nor an error that the last one answered with, such as
-    /// <c>tooBusy</c> or <c>noCurrent</c>, says anything about the ones before. Of an answer that was passed on
-    /// (<c>forwarded</c>) only <c>invalidTransaction</c> counts: such bytes are refused for what they are, though rippled
-    /// servers of different versions behind one Clio server can disagree about that.
+    /// <c>tooBusy</c> or <c>noCurrent</c>, says anything about the ones before. An answer that was passed on
+    /// (<c>forwarded</c>) proves nothing, whatever it says: rippled servers of different versions behind one Clio server can
+    /// disagree about the same bytes.
     /// </para>
     /// </remarks>
     internal static bool WasNotSubmitted(Exception exception) =>
         exception switch
         {
-            RequestTooLargeException => true,
-            RippledException { Response: { Error: { } error } response } =>
-                response.Forwarded == true ? error == "invalidTransaction" : NotProcessed.Contains(error),
+            RequestTooLargeException or RequestRefusedException or NotConnectingException => true,
+            RippledException { Response: { Error: { } error, Forwarded: not true } } => NotProcessed.Contains(error),
             _ => false,
         };
 
@@ -412,19 +429,37 @@ public static class SubmitSugar
             preliminaryResult: null,
             cause);
 
-    // Bytes with no signature have no hash, and nothing can apply them: their failure stays as it is.
+    // The hash is made of the bytes alone, so one that cannot be decoded here still has it. Only bytes that can be read and
+    // carry no signature are known to be nothing that a node can apply: their failure stays as it is, as does that of a text
+    // that is no hex.
     private static bool TryIdentify(string signedTx, out string txHash, out uint lastLedgerSequence)
     {
+        txHash = null;
+        lastLedgerSequence = 0;
+        JsonObject decoded = null;
         try
         {
+            decoded = JsonNode.Parse(XrplBinaryCodec.Decode(signedTx).ToString())?.AsObject();
+        }
+        catch (Exception)
+        {
+            // A node of a later version may read what this library does not.
+        }
+
+        try
+        {
+            if (decoded == null)
+            {
+                txHash = HashLedger.HashTransactionBytes(signedTx);
+                return true;
+            }
+
             txHash = HashLedger.HashSignedTx(signedTx);
-            lastLedgerSequence = GetLastLedgerSequence(JsonNode.Parse(XrplBinaryCodec.Decode(signedTx).ToString())?.AsObject()) ?? 0;
+            lastLedgerSequence = GetLastLedgerSequence(decoded) ?? 0;
             return true;
         }
         catch (Exception)
         {
-            txHash = null;
-            lastLedgerSequence = 0;
             return false;
         }
     }
@@ -495,20 +530,20 @@ public static class SubmitSugar
     /// <para>
     /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
     /// <see cref="TransactionOutcomeUnknownException"/> with the cause inside, an error answer of the node included. Only
-    /// <c>invalidTransaction</c> and <c>invalidParams</c> (of an answer that was <c>forwarded</c> only
-    /// <c>invalidTransaction</c>) are a <see cref="RippledException"/>: nothing was submitted.
+    /// <c>invalidTransaction</c> and <c>invalidParams</c> of an answer that was not <c>forwarded</c> are a
+    /// <see cref="RippledException"/>: nothing was submitted.
     /// </para>
     /// <para>
     /// After an unknown outcome do not send another transaction: wait for the outcome with
     /// <see cref="WaitForTransactionOutcome"/> and the <c>Hash</c>, <c>LastLedgerSequence</c> and <c>MinLedger</c> of the
     /// exception, or submit the same signed bytes again; only <see cref="TransactionExpiredException"/> allows a replacement.
     /// <c>MinLedger</c> is 0 when the method knows no ledger from before the submission: the wait then finds the transaction
-    /// but cannot prove that it expired. <c>LastLedgerSequence</c> is 0 when the bytes have none: such a transaction never
-    /// expires.
+    /// but cannot prove that it expired. <c>LastLedgerSequence</c> is 0 when the bytes have none, or cannot be decoded here:
+    /// the wait then never reports an expiry and ends as unknown.
     /// </para>
     /// <para>
-    /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been
-    /// written already.
+    /// A cancellation once the request may have been written is a <see cref="TransactionWaitCanceledException"/>, with what
+    /// the wait takes. One that comes earlier is a plain <see cref="OperationCanceledException"/>.
     /// </para>
     /// </remarks>
     /// <exception cref="TransactionOutcomeUnknownException">The transaction may or may not be applied.</exception>
@@ -522,11 +557,20 @@ public static class SubmitSugar
             TxBlob = signedTxEncoded,
             FailHard = failHard,
         };
+        // Cancelled before anything is written: a plain cancellation.
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
             return await client.GRequest<Submit, SubmitRequest>(request, cancellationToken).Typed();
         }
-        catch (Exception ex) when (!WasNotSubmitted(ex) && !IsCallerCancellation(ex, cancellationToken))
+        catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!TryIdentify(signedTxEncoded, out string txHash, out uint lastLedger))
+                throw;
+
+            throw Canceled(ex, txHash, lastLedger, minLedger: 0, preliminaryResult: null, cancellationToken);
+        }
+        catch (Exception ex) when (!WasNotSubmitted(ex))
         {
             if (!TryIdentify(signedTxEncoded, out string txHash, out uint lastLedger))
                 throw;
@@ -834,7 +878,8 @@ public static class SubmitSugar
     /// </para>
     /// <para>
     /// The lookup asks for the range <paramref name="minLedger"/> to
-    /// <paramref name="lastLedgerSequence"/>. Two answers <c>txnNotFound</c> in a row with
+    /// <paramref name="lastLedgerSequence"/>. Neither proof below is taken with either of the two 0, nor once a validated
+    /// ledger has been found to hold the transaction. Two answers <c>txnNotFound</c> in a row with
     /// <c>searched_all</c> true, over one connection (<paramref name="connectionInUse"/>), prove that the transaction is in
     /// none of those ledgers and that all of them are validated. One does not: the node looks for the transaction first and
     /// counts the ledgers after that (<c>getTransaction</c> in <c>Node.cpp</c>), so one that is saved in between is counted,
@@ -874,9 +919,17 @@ public static class SubmitSugar
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested && ex is not TransactionWaitCanceledException)
         {
             // Everything the wait does follows the submission: the transaction may be on the network.
-            throw Canceled(ex, txHash, lastLedgerSequence, minLedger, submissionResult, cancellationToken);
+            throw Canceled(ex, txHash, lastLedgerSequence, ResumableFrom(minLedger, submissionResult), submissionResult, cancellationToken);
         }
     }
+
+    /// <summary>
+    /// The <c>MinLedger</c> that an exception of the wait hands on. A wait that is resumed with it does not know the result of
+    /// the submission; when that result says an earlier copy may have been applied before <paramref name="minLedger"/>, no
+    /// first ledger is handed on, and without one no expiry is proven.
+    /// </summary>
+    private static uint ResumableFrom(uint minLedger, string submissionResult) =>
+        MayReportAnEarlierCopy(submissionResult) ? 0 : minLedger;
 
     private static async Task<TransactionSummary> PollForOutcome(
         Func<TxRequest, CancellationToken, Task<TransactionSummary>> lookup,
@@ -900,14 +953,20 @@ public static class SubmitSugar
         }
 
         bool notHeld = IsNeitherAppliedNorHeld(submissionResult, failHard);
-        bool rangeReadable = minLedger <= lastLedgerSequence && lastLedgerSequence - minLedger < MaxLedgersToRead;
+        // Zero stands for "none": no first ledger to search from, or a transaction that never expires.
+        bool canExpire = minLedger != 0 && lastLedgerSequence != 0;
+        bool rangeReadable = canExpire && minLedger <= lastLedgerSequence && lastLedgerSequence - minLedger < MaxLedgersToRead;
 
         // Ledgers below this one are proven not to hold the transaction; a validated ledger never
         // changes, so none of them is read twice.
         uint firstUnread = minLedger;
 
-        uint lastValidated = 0;
+        uint highestValidated = 0;
         int stalledPolls = 0;
+        uint? firstValidated = null;
+
+        // The validated ledger that was found to hold the transaction: from then on it cannot have expired.
+        uint? heldIn = null;
 
         // The connection of the last answer with searched_all, when that answer came over one.
         bool saidSearchedAll = false;
@@ -942,8 +1001,7 @@ public static class SubmitSugar
 
             // An answer counts towards the proof when one connection was in use before and after it, and counts with the one
             // before it when both used the same: the node behind another one can have missed another ledger.
-            bool searchedAllHere = searchedAll == true
-                && (connectionInUse == null || (askedOn != null && connectionInUse() == askedOn));
+            bool searchedAllHere = searchedAll == true && askedOn != null && connectionInUse() == askedOn;
             bool searchedAllAgain = searchedAllHere && saidSearchedAll && askedOn == searchedOn;
             saidSearchedAll = searchedAllHere;
             searchedOn = askedOn;
@@ -969,7 +1027,7 @@ public static class SubmitSugar
                     hash: txHash,
                     reachedLedger: false);
             }
-            else if (searchedAllAgain)
+            else if (searchedAllAgain && canExpire && heldIn == null)
             {
                 throw NeverApplied($"it is in none of ledgers {minLedger} to {lastLedgerSequence}, all of them validated (searched_all)", searchedAllProof: true);
             }
@@ -986,13 +1044,27 @@ public static class SubmitSugar
 
             // A server that keeps answering while its validated ledger stands still - a lost
             // validator quorum - would otherwise be polled for ever.
-            stalledPolls = validated == lastValidated ? stalledPolls + 1 : 0;
-            lastValidated = validated;
+            // Only a higher index is progress: nodes behind one address can take turns a ledger apart.
+            stalledPolls = validated > highestValidated ? 0 : stalledPolls + 1;
+            highestValidated = Math.Max(highestValidated, validated);
             if (stalledPolls >= ValidatedStallPollsBeforeUnknown)
             {
                 throw Unknown(
-                    $"The server's validated ledger has stayed at {validated} for {stalledPolls} polls while waiting for transaction {txHash}.",
+                    $"The server's validated ledger has stayed at {highestValidated} or below for {stalledPolls} polls while waiting for transaction {txHash}.",
                     null);
+            }
+
+            if (lastLedgerSequence == 0)
+            {
+                firstValidated ??= validated;
+                if (validated >= firstValidated + AutofillSugar.LEDGER_OFFSET)
+                {
+                    throw Unknown(
+                        $"Transaction {txHash} is not validated and has no LastLedgerSequence: it never expires and can still be applied.",
+                        null);
+                }
+
+                continue;
             }
 
             if (validated <= lastLedgerSequence)
@@ -1000,14 +1072,14 @@ public static class SubmitSugar
 
             // The next answer decides, for one request. The ledgers would take two each, which a public node answers with its
             // limits or by dropping the connection.
-            if (searchedAll == true && ++secondAnswersAwaited < ValidatedStallPollsBeforeUnknown)
+            if (searchedAllHere && heldIn == null && ++secondAnswersAwaited < ValidatedStallPollsBeforeUnknown)
                 continue;
 
             // A transaction found unvalidated counts too: a held one stays in the node's cache
             // after its LastLedgerSequence, reported unvalidated, though no ledger can take it.
-            bool? holds = null;
-            if (rangeReadable)
+            if (rangeReadable && heldIn == null)
             {
+                bool? holds = null;
                 try
                 {
                     while (firstUnread <= lastLedgerSequence)
@@ -1023,7 +1095,11 @@ public static class SubmitSugar
                     throw Unknown($"Reading ledger {firstUnread} while waiting for transaction {txHash} failed: {ex.Message}", ex);
                 }
 
-                if (firstUnread > lastLedgerSequence)
+                if (holds == true)
+                {
+                    heldIn = firstUnread;
+                }
+                else if (firstUnread > lastLedgerSequence)
                 {
                     throw NeverApplied(
                         $"it is in none of ledgers {minLedger} to {lastLedgerSequence}, each read validated",
@@ -1034,8 +1110,10 @@ public static class SubmitSugar
             if (validated > lastLedgerSequence + LedgersPastExpiryBeforeUnknown)
             {
                 throw Unknown(
-                    holds == true
-                        ? $"Validated ledger {firstUnread} holds transaction {txHash}, but looking it up does not return it."
+                    heldIn != null
+                        ? $"Validated ledger {heldIn} holds transaction {txHash}, but looking it up does not return it."
+                        : !canExpire
+                            ? $"Transaction {txHash} is not validated, and no ledger from before its submission is known, so that it expired cannot be proven."
                         : rangeReadable
                             ? $"Transaction {txHash} is not validated, and ledger {firstUnread}, between {minLedger} and its LastLedgerSequence {lastLedgerSequence}, is not available validated from the server."
                             : $"Transaction {txHash} is not validated, and ledgers {minLedger} to {lastLedgerSequence} are too many to read one by one.",
@@ -1065,7 +1143,7 @@ public static class SubmitSugar
                 message + $" Preliminary result: {submissionResult ?? "none"}.",
                 txHash,
                 lastLedgerSequence,
-                minLedger,
+                ResumableFrom(minLedger, submissionResult),
                 submissionResult,
                 inner);
     }
@@ -1095,7 +1173,7 @@ public static class SubmitSugar
     private static TxRequest LookupRequest(string txHash, uint minLedger, uint lastLedgerSequence)
     {
         TxRequest request = new TxRequest(txHash) { ApiVersion = 2 };
-        if (minLedger <= lastLedgerSequence && lastLedgerSequence - minLedger <= MaxLookupRange)
+        if (minLedger != 0 && minLedger <= lastLedgerSequence && lastLedgerSequence - minLedger <= MaxLookupRange)
         {
             request.MinLedger = minLedger;
             request.MaxLedger = lastLedgerSequence;

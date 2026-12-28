@@ -107,6 +107,26 @@ public class LedgerSettlingFacilitatorTests
 
     private static TransactionSummary NotSubmitted() => throw new AssertFailedException("submit was not expected");
 
+    /// <summary>
+    /// The node says that the sequence is used, possibly by an earlier settlement of this blob before the ledgers that are
+    /// searched: the facilitator resumes the wait, and that wait must not call the payment expired either.
+    /// </summary>
+    [TestMethod]
+    public async Task TestUAResumedWaitAfterAnEarlierCopyStaysUnknown()
+    {
+        using XrplTests.Xrpl.Sugar.TestUSubmitDoublePayment.FakeNode node = new()
+        {
+            EngineResult = "tefPAST_SEQ", NotFound = int.MaxValue, Later = 130, EarlyReads = 2,
+        };
+        XrplClient client = new(node.Url);
+        await client.Connect();
+
+        PaymentResponseEnvelope response = await new LedgerSettlingFacilitator(client).VerifyAndSettleAsync(Envelope());
+
+        Assert.AreEqual("settlement_unknown", response.ErrorReason);
+        await client.Disconnect();
+    }
+
     [TestMethod]
     public async Task TestUAValidatedSuccessSettles()
     {

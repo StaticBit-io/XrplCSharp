@@ -66,7 +66,7 @@ namespace Xrpl.Client.Exceptions
     }
 
     /// <summary>
-    /// The caller cancelled while waiting for a transaction that may already be on the network.
+    /// The caller cancelled while submitting or waiting for a transaction that may already be on the network.
     /// </summary>
     /// <remarks>
     /// An <see cref="OperationCanceledException"/>, so a <c>catch</c> of it and a check of
@@ -82,7 +82,10 @@ namespace Xrpl.Client.Exceptions
         /// <summary>The transaction's <c>LastLedgerSequence</c>.</summary>
         public uint LastLedgerSequence { get; }
 
-        /// <summary>The first ledger the transaction could be in: the one validated before it was submitted.</summary>
+        /// <summary>
+        /// The first ledger the transaction could be in: the one validated before it was submitted. 0 as for
+        /// <see cref="TransactionOutcomeUnknownException.MinLedger"/>.
+        /// </summary>
         public uint MinLedger { get; }
 
         /// <summary>The node's provisional answer to the submission, when one arrived.</summary>
@@ -119,8 +122,8 @@ namespace Xrpl.Client.Exceptions
     /// <para>
     /// Raised when submitting or waiting failed after the transaction could have reached the
     /// network: the submit request failed without a proof that nothing was submitted (only the error
-    /// answers <c>invalidTransaction</c> and <c>invalidParams</c> are one, of a forwarded answer only
-    /// <c>invalidTransaction</c>), a lookup failed while waiting, or <see cref="LastLedgerSequence"/>
+    /// answers <c>invalidTransaction</c> and <c>invalidParams</c> are one, and only when the answer was
+    /// not forwarded), a lookup failed while waiting, or <see cref="LastLedgerSequence"/>
     /// passed while the server lacked part of the ledgers to search. The cause is in
     /// <see cref="Exception.InnerException"/> when there is one.
     /// </para>
@@ -143,7 +146,8 @@ namespace Xrpl.Client.Exceptions
 
         /// <summary>
         /// The first ledger the transaction could be in: the one validated before it was submitted. 0 when a method that does
-        /// not wait knows none; a wait from 0 cannot prove that the transaction expired.
+        /// not wait knows none, or when the preliminary result says an earlier copy may have been applied before that ledger
+        /// (<c>tefPAST_SEQ</c>, <c>tefALREADY</c>, <c>tefNO_TICKET</c>); a wait from 0 never reports an expiry.
         /// </summary>
         public uint MinLedger { get; }
 

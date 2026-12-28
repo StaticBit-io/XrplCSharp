@@ -5,11 +5,13 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
+using Xrpl.BinaryCodec;
 using Xrpl.Client;
 using Xrpl.Client.Exceptions;
 using Xrpl.Models.Methods;
@@ -46,7 +48,7 @@ public class TestUSubmitDoublePayment
     private const string Destination = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
 
     /// <summary>A node whose answers to <c>submit</c>, <c>tx</c>, the ledger reads and <c>transaction_entry</c> the test sets.</summary>
-    private sealed class FakeNode : WebSocketTestServerBase
+    internal sealed class FakeNode : WebSocketTestServerBase
     {
         /// <summary>The error that <c>submit</c> answers with; a success when null.</summary>
         public string SubmitError { get; set; }
@@ -64,7 +66,10 @@ public class TestUSubmitDoublePayment
 
         public string TransactionResult { get; set; } = "tesSUCCESS";
 
-        /// <summary>The validated ledger from the second read on; the first one is <see cref="Validated"/>.</summary>
+        /// <summary>How many of the first reads of the validated ledger answer <see cref="Validated"/>.</summary>
+        public int EarlyReads { get; set; } = 1;
+
+        /// <summary>The validated ledger after <see cref="EarlyReads"/>.</summary>
         public uint Later { get; set; } = Validated;
 
         /// <summary>The error of <c>transaction_entry</c>; it finds the transaction when null.</summary>
@@ -95,7 +100,8 @@ public class TestUSubmitDoublePayment
                 if (text == null)
                     return;
 
-                JsonElement request = JsonDocument.Parse(text).RootElement.Clone();
+                using JsonDocument document = JsonDocument.Parse(text);
+                JsonElement request = document.RootElement.Clone();
                 Requests.Enqueue(request);
                 string answer = Answer(request);
                 if (answer == null)
@@ -125,7 +131,7 @@ public class TestUSubmitDoublePayment
                         return Result($"{{\"ledger\":{{\"closed\":true,\"ledger_index\":\"{index}\",\"ledger_hash\":\"{LedgerHash}\",\"transactions\":[]}},\"ledger_hash\":\"{LedgerHash}\",\"ledger_index\":{index},\"validated\":true}}");
                     }
 
-                    uint validated = Interlocked.Increment(ref _reads) == 1 ? Validated : Later;
+                    uint validated = Interlocked.Increment(ref _reads) <= EarlyReads ? Validated : Later;
                     return Result($"{{\"ledger\":{{\"closed\":true,\"ledger_index\":\"{validated}\"}},\"ledger_index\":{validated},\"validated\":true}}");
                 case "submit":
                     Submitted.TrySetResult();
@@ -208,10 +214,155 @@ public class TestUSubmitDoublePayment
         Assert.IsTrue(SubmitSugar.WasNotSubmitted(Answered(error)));
 
     [TestMethod]
-    public void APassedOnAnswerProvesItOnlyForBytesThatNoneTakes()
+    public void APassedOnAnswerProvesNothing()
     {
-        Assert.IsTrue(SubmitSugar.WasNotSubmitted(Answered("invalidTransaction", forwarded: true)));
+        // Rippled servers of different versions behind one gateway can disagree about the same bytes.
+        Assert.IsFalse(SubmitSugar.WasNotSubmitted(Answered("invalidTransaction", forwarded: true)));
         Assert.IsFalse(SubmitSugar.WasNotSubmitted(Answered("invalidParams", forwarded: true)));
+    }
+
+    [TestMethod]
+    public void ARequestRefusedBeforeItIsWrittenWasNotSubmitted()
+    {
+        Assert.IsTrue(SubmitSugar.WasNotSubmitted(new RequestRefusedException("refused")));
+        Assert.IsTrue(SubmitSugar.WasNotSubmitted(new NotConnectingException("no attempt")));
+        Assert.IsFalse(SubmitSugar.WasNotSubmitted(new NotConnectedException()));
+    }
+
+    [TestMethod]
+    public async Task ASubmitOfAClientThatNeverConnectedSaysSo()
+    {
+        XrplClient client = new XrplClient("ws://127.0.0.1:1");
+
+        await Assert.ThrowsExactlyAsync<NotConnectingException>(
+            () => client.SubmitRequest(Payer.Sign(Payment()).TxBlob, failHard: false).WaitAsync(Limit));
+    }
+
+    /// <summary>The hash of bytes that the node may read and this library cannot.</summary>
+    [TestMethod]
+    public async Task BytesThatCannotBeDecodedHereKeepTheUnknownOutcome()
+    {
+        const string blob = "FFFFFFFFFFFFFFFF";
+        using FakeNode node = new FakeNode { SubmitError = "timeout" };
+        XrplClient client = await ConnectedAsync(node);
+
+        TransactionOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
+            () => client.SubmitRequest(blob, failHard: false).WaitAsync(Limit));
+
+        byte[] prefixed = Convert.FromHexString("54584E00" + blob);
+        Assert.AreEqual(Convert.ToHexString(SHA512.HashData(prefixed), 0, 32), unknown.Hash);
+        Assert.AreEqual(0u, unknown.LastLedgerSequence);
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    public async Task BytesWithoutASignatureKeepTheErrorOfTheNode()
+    {
+        using FakeNode node = new FakeNode { SubmitError = "timeout" };
+        XrplClient client = await ConnectedAsync(node);
+        string unsigned = XrplBinaryCodec.Encode(Payment());
+
+        await Assert.ThrowsExactlyAsync<RippledException>(
+            () => client.SubmitRequest(unsigned, failHard: false).WaitAsync(Limit));
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    [DataRow("SubmitRequest", 0u)]
+    [DataRow("Submit", Validated)]
+    [DataRow("SubmitMulti", Validated)]
+    [DataRow("SubmitMultiBatch", Validated)]
+    public async Task ACancellationAfterTheRequestSaysWhatToWaitFor(string method, uint minLedger)
+    {
+        using FakeNode node = new FakeNode { SilentSubmit = true };
+        XrplClient client = await ConnectedAsync(node);
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+        string blob = method == "SubmitRequest" ? (await client.GetSignedTx(Payment(), autofill: true, Payer)).txBlob : null;
+
+        Task<Submit> call = method switch
+        {
+            "SubmitRequest" => client.SubmitRequest(blob, failHard: false, cancel.Token),
+            "Submit" => client.Submit(Payment(), Payer, cancellationToken: cancel.Token),
+            "SubmitMulti" => client.SubmitMulti(Payment(), new[] { Payer, Other }, cancellationToken: cancel.Token),
+            _ => client.SubmitMultiBatch(Batch(), new[] { Payer, Other }, cancellationToken: cancel.Token),
+        };
+        await node.Submitted.Task.WaitAsync(Limit);
+        cancel.Cancel();
+
+        TransactionWaitCanceledException canceled =
+            await Assert.ThrowsExactlyAsync<TransactionWaitCanceledException>(() => call.WaitAsync(Limit));
+
+        Assert.AreEqual(HashLedger.HashSignedTx(node.Blobs.Single()), canceled.Hash);
+        Assert.AreEqual(Autofilled, canceled.LastLedgerSequence);
+        Assert.AreEqual(minLedger, canceled.MinLedger);
+        Assert.AreEqual(cancel.Token, canceled.CancellationToken);
+        Assert.IsNotInstanceOfType<TransactionWaitCanceledException>(canceled.InnerException);
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    public async Task ACancellationBeforeTheRequestIsAPlainOne()
+    {
+        using FakeNode node = new FakeNode();
+        XrplClient client = await ConnectedAsync(node);
+        string blob = (await client.GetSignedTx(Payment(), autofill: true, Payer)).txBlob;
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+        cancel.Cancel();
+
+        try
+        {
+            await client.SubmitRequest(blob, failHard: false, cancel.Token).WaitAsync(Limit);
+            Assert.Fail("The cancelled call succeeded.");
+        }
+        catch (OperationCanceledException ex)
+        {
+            Assert.IsNotInstanceOfType<TransactionWaitCanceledException>(ex);
+        }
+
+        Assert.IsEmpty(node.Sent("submit"));
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    public async Task ACancelledSubmitAndWaitSaysItOnce()
+    {
+        using FakeNode node = new FakeNode { SilentSubmit = true };
+        XrplClient client = await ConnectedAsync(node);
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+
+        Task<TransactionSummary> call = client.SubmitAndWait(Payment(), Payer, cancellationToken: cancel.Token);
+        await node.Submitted.Task.WaitAsync(Limit);
+        cancel.Cancel();
+
+        TransactionWaitCanceledException canceled =
+            await Assert.ThrowsExactlyAsync<TransactionWaitCanceledException>(() => call.WaitAsync(Limit));
+
+        Assert.AreEqual(Validated, canceled.MinLedger);
+        Assert.IsNotInstanceOfType<TransactionWaitCanceledException>(canceled.InnerException);
+        await client.Disconnect();
+    }
+
+    /// <summary>
+    /// A result that may report an earlier copy is not carried by the exception's fields, so the first ledger is not either:
+    /// the resumed wait would call a payment expired that was settled before it.
+    /// </summary>
+    [TestMethod]
+    [DataRow("tefPAST_SEQ")]
+    [DataRow("tefALREADY")]
+    [DataRow("tefNO_TICKET")]
+    public async Task AResumedWaitAfterAnEarlierCopyNeverExpires(string result)
+    {
+        using FakeNode node = new FakeNode { EngineResult = result, NotFound = int.MaxValue, Later = 130, EarlyReads = 2 };
+        XrplClient client = await ConnectedAsync(node);
+
+        TransactionOutcomeUnknownException first = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
+            () => client.SubmitAndWait(Payment(), Payer).WaitAsync(Limit));
+        TransactionOutcomeUnknownException resumed = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
+            () => client.WaitForTransactionOutcome(first.Hash, first.LastLedgerSequence, first.MinLedger).WaitAsync(Limit));
+
+        Assert.AreEqual(0u, first.MinLedger);
+        Assert.AreEqual(0u, resumed.MinLedger);
+        await client.Disconnect();
     }
 
     [TestMethod]

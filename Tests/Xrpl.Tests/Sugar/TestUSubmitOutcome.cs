@@ -82,7 +82,7 @@ public class TestUSubmitOutcome
 
         public int LedgerReads(uint index) => Calls.FindAll(call => call == $"ledger {index}").Count;
 
-        public Task<TransactionSummary> Run(string submissionResult, bool failHard = false, uint minLedger = MinLedger, uint lastLedger = LastLedger, CancellationToken cancellationToken = default, Func<long?> connection = null) =>
+        public Task<TransactionSummary> Run(string submissionResult, bool failHard = false, uint minLedger = MinLedger, uint lastLedger = LastLedger, CancellationToken cancellationToken = default, Func<long?> connection = null, bool observed = true) =>
             SubmitSugar.WaitForFinalTransactionOutcome(
                 (request, _) =>
                 {
@@ -107,7 +107,7 @@ public class TestUSubmitOutcome
                 failHard,
                 TimeSpan.Zero,
                 cancellationToken,
-                connection);
+                connection ?? (observed ? () => 1 : null));
     }
 
     [TestMethod]
@@ -344,6 +344,74 @@ public class TestUSubmitOutcome
         TransactionSummary summary = await script.Run("tesSUCCESS", connection: () => reads.Dequeue() is var id && id < 0 ? null : id);
 
         Assert.IsTrue(summary.Validated);
+    }
+
+    /// <summary>A client that cannot tell its connection cannot say that two answers came over one.</summary>
+    [TestMethod]
+    public async Task WithoutAViewOfTheConnectionSearchedAllProvesNothing()
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .Found(validated: true);
+
+        Assert.IsTrue((await script.Run("tesSUCCESS", observed: false)).Validated);
+    }
+
+    /// <summary>
+    /// Zero stands for a transaction without a <c>LastLedgerSequence</c>: it never expires, so it is waited for a while and
+    /// then reported unknown.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, 0u)]
+    [DataRow(true, 0u)]
+    [DataRow(true, MinLedger)]
+    public async Task ATransactionWithoutALastLedgerNeverExpires(bool searchedAll, uint minLedger)
+    {
+        Script script = new Script();
+        for (uint poll = 0; poll <= 25; poll++)
+            script.NotFound(searchedAll).Validated(MinLedger + poll);
+
+        TransactionOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
+            () => script.Run(null, minLedger: minLedger, lastLedger: 0));
+
+        StringAssert.Contains(unknown.Message, "never expires");
+        Assert.HasCount(21, script.Requests, "Twenty ledgers past the first one read.");
+        Assert.IsNull(script.Requests[0].MinLedger);
+        Assert.IsFalse(script.Calls.Exists(call => call.StartsWith("ledger", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A validated ledger holds it: whatever is answered later, it has not expired.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ATransactionThatAValidatedLedgerHeldIsNeverExpired(bool searchedAll)
+    {
+        int reads = 0;
+        Script script = new Script()
+            .Ledger(110, () => reads++ == 0)
+            .NotFound(searchedAll: false).Validated(LastLedger + 1)
+            .NotFound(searchedAll).Validated(LastLedger + 2)
+            .NotFound(searchedAll).Validated(LastLedger + SubmitSugar.LedgersPastExpiryBeforeUnknown + 1);
+
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+
+        StringAssert.Contains(unknown.Message, "ledger 110 holds");
+    }
+
+    /// <summary>A validated ledger index that goes back and forth is no progress.</summary>
+    [TestMethod]
+    public async Task AValidatedLedgerThatGoesBackAndForthEndsUnknown()
+    {
+        Script script = new Script();
+        for (uint poll = 0; poll <= SubmitSugar.ValidatedStallPollsBeforeUnknown + 1; poll++)
+            script.NotFound(searchedAll: false).Validated(110 - (poll % 2));
+
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+
+        StringAssert.Contains(unknown.Message, "stayed at 110");
     }
 
     /// <summary>A client that is on a new connection at every poll gets no second answer: in the end the ledgers are read.</summary>

@@ -492,8 +492,9 @@ namespace Xrpl.Client
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
         /// <remarks>
         /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
-        /// <see cref="TransactionOutcomeUnknownException"/>, an error answer of the node included; only
-        /// <c>invalidTransaction</c> and <c>invalidParams</c> say that nothing was submitted. Wait for the outcome with
+        /// <see cref="TransactionOutcomeUnknownException"/>, an error answer of the node included; of the error answers only
+        /// <c>invalidTransaction</c> and <c>invalidParams</c> that were not <c>forwarded</c> say that nothing was submitted.
+        /// A cancellation once the request may have been written is a <see cref="TransactionWaitCanceledException"/>. Wait for the outcome with
         /// <c>WaitForTransactionOutcome</c>, or submit the same signed bytes again; only
         /// <see cref="TransactionExpiredException"/> allows a replacement. With <paramref name="failHard"/>, a refusal is about
         /// this submission only: a copy of the same signed bytes that was submitted before can still be applied.
@@ -512,8 +513,9 @@ namespace Xrpl.Client
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
         /// <remarks>
         /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
-        /// <see cref="TransactionOutcomeUnknownException"/>, an error answer of the node included; only
-        /// <c>invalidTransaction</c> and <c>invalidParams</c> say that nothing was submitted. Wait for the outcome with
+        /// <see cref="TransactionOutcomeUnknownException"/>, an error answer of the node included; of the error answers only
+        /// <c>invalidTransaction</c> and <c>invalidParams</c> that were not <c>forwarded</c> say that nothing was submitted.
+        /// A cancellation once the request may have been written is a <see cref="TransactionWaitCanceledException"/>. Wait for the outcome with
         /// <c>WaitForTransactionOutcome</c>, or submit the same signed bytes again; only
         /// <see cref="TransactionExpiredException"/> allows a replacement. With <paramref name="failHard"/>, a refusal is about
         /// this submission only: a copy of the same signed bytes that was submitted before can still be applied.
