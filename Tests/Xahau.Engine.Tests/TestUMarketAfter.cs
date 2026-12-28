@@ -99,6 +99,29 @@ public class TestUMarketAfter
     }
 
     [TestMethod]
+    public async Task TestUAPaymentThatEndsWithATecLeavesTheUnfundedOffer()
+    {
+        ScriptedLedger ledger = Market(offers: 1);
+        ledger.Account(Other, owners: 1);
+        ledger.Line(Other, Gateway, "0");
+        // Better than the price of the maker, and its owner has no USD to give.
+        ledger.Account(Fourth, owners: 2);
+        ledger.Offer(Fourth, 7, Drops(900_000), InUsd("1"));
+        // More than the books have, and no partial payment.
+        Payment refused = Pay(InUsd("5"), Drops(10_000_000));
+        XahauPaymentQuote quote = (await LoadAsync(ledger, refused)).Quote(refused);
+        Assert.AreEqual("tecPATH_PARTIAL", quote.EngineResult);
+        Assert.AreEqual(0, quote.Offers.Count);
+
+        XahauMarket after = quote.After;
+
+        Assert.AreEqual(Drops(99_999_990), after.BalanceOf(Taker, XahauIssue.Native));
+        Assert.AreEqual(6u, after.NextSequence(Taker));
+        Assert.AreEqual(2, after.State.Snapshot.Offers.Count, "The unfunded offer stays.");
+        Assert.AreEqual(2u, after.State.Snapshot.Accounts.Single(one => one.Address == Fourth).OwnerCount);
+    }
+
+    [TestMethod]
     [DataRow("tem")]
     [DataRow("tef")]
     [DataRow("ter")]

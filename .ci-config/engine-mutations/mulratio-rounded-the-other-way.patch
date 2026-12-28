@@ -1,0 +1,15 @@
+# A product with a ratio, such as a transfer rate, is rounded up where it is rounded down and the reverse.
+# Found by: TestUArithmetic.TestUVectors
+
+diff --git a/Xrpl/Amounts/OfferCrossing.cs b/Xrpl/Amounts/OfferCrossing.cs
+index dffe16e0..ab0966d3 100644
+--- a/Xrpl/Amounts/OfferCrossing.cs
++++ b/Xrpl/Amounts/OfferCrossing.cs
+@@ -77,6 +77,7 @@ public static XrplAmount MulRatio(XrplAmount amount, uint num, uint den, bool ro
+             if (den == 0)
+                 throw new DivideByZeroException("division by zero");
+ 
++            roundUp = !roundUp;
+             return amount.IsIntegral
+                 ? MulRatioIntegral(amount, num, den, roundUp)
+                 : MulRatioIou(amount, num, den, roundUp, (rules ?? LedgerRules.WhenNotGiven()).AmountRounding);

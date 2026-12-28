@@ -1,0 +1,15 @@
+# An account whose hooks were not loaded is taken for one without hooks.
+# Found by: TestUQuoteReservations.TestUWhatWasNotLoadedIsSaidAndNothingElse
+
+diff --git a/Xahau/Quotes/Loading/QuoteMapping.cs b/Xahau/Quotes/Loading/QuoteMapping.cs
+index 080e9530..14cf26f8 100644
+--- a/Xahau/Quotes/Loading/QuoteMapping.cs
++++ b/Xahau/Quotes/Loading/QuoteMapping.cs
+@@ -419,7 +419,6 @@ private static void Ask(MarketState state, MarketNeed need, List<MarketNeed> nee
+     private static void Hooks(MarketState state, string account, List<MarketNeed> needs)
+     {
+         MarketNeed hook = MarketNeed.Hook(account);
+-        Ask(state, hook, needs);
+         if (!state.IsKnown(hook))
+             return;
+         foreach (InstalledHook installed in state.Find<HookEntry>(hook).Value?.Hooks ?? [])
