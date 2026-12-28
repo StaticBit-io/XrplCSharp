@@ -90,6 +90,31 @@ namespace Xahau.Tests.Integration
             return Keep(await Task.WhenAll(chosen.Select(account => XahauStand.FundAsync(Balance, account))));
         }
 
+        /// <summary>A new account funded with these drops, for a case about what it holds of XAH.</summary>
+        internal async Task<Party> AccountWithAsync(ulong drops)
+            => Keep([Replayed() is { } account
+                ? await XahauStand.FundAsync(drops, account)
+                : await XahauStand.FundAsync(drops)])[0];
+
+        /// <summary>A new account that the ledger does not have.</summary>
+        internal async Task<Party> UnfundedAsync()
+            => Keep([Replayed() ?? await XahauStand.NewAccountAsync()])[0];
+
+        /// <summary>
+        /// A line of each holder for each currency of the issuer, with the value on it; the lines of all of them are made in
+        /// one ledger and filled in another.
+        /// </summary>
+        internal async Task HoldAsync(Party issuer, string value, Party[] holders, params string[] currencies)
+        {
+            await DoAsync(holders
+                .SelectMany(holder => currencies.Select(currency => (holder, Trust(holder, currency, issuer))))
+                .ToArray());
+            await DoAsync(holders
+                .SelectMany(holder => currencies.Select(
+                    currency => (issuer, (XahauTransaction)Pay(issuer, holder, Token(currency, issuer, value)))))
+                .ToArray());
+        }
+
         /// <summary>The <c>Sequence</c> that the next transaction of an account gets, and with it the id of its offer.</summary>
         internal async Task<uint> SequenceAsync(Party party)
         {

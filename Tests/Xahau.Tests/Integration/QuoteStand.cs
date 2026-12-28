@@ -508,9 +508,13 @@ namespace Xahau.Tests.Integration
                 else
                     Members(differences, $"After: line {key}", item, other);
             }
-            // Both read the lines of the same transactions, so a line of the ledger alone is one that the state has lost.
-            foreach (string key in loadedLines.Keys.Where(key => !stated.ContainsKey(key)))
-                differences.Add($"After: line {key} is in the ledger only");
+            // A line of the ledger alone between two accounts of the state is one that the state has lost. The new market
+            // reads books whole and with them the lines of owners that the plan only names by an offer.
+            foreach ((string key, JsonObject item) in loadedLines.Where(one => !stated.ContainsKey(one.Key)))
+            {
+                if (accounts.Contains(Text(item, "account")) && accounts.Contains(Text(item, "peer")))
+                    differences.Add($"After: line {key} is in the ledger only");
+            }
 
             // In the order of the list, which the engine takes offers of one price in.
             List<JsonObject> offers = expected["offers"]!.AsArray().Select(item => item!.AsObject()).ToList();
@@ -551,6 +555,8 @@ namespace Xahau.Tests.Integration
             return differences;
         }
 
+        private static bool IsZero(string json) => json is "null" or "\"0\"";
+
         private static Dictionary<string, JsonObject> Index(JsonObject state, string list, Func<JsonObject, string> key)
             => state[list]!.AsArray().Select(item => item!.AsObject()).ToDictionary(key);
 
@@ -562,6 +568,9 @@ namespace Xahau.Tests.Integration
             {
                 string one = value?.ToJsonString() ?? "null";
                 string other = loaded[member]?.ToJsonString() ?? "null";
+                // A limit of zero is written both ways (DexSnapshot.cs, DexTrustLine): a line that the run made has none.
+                if (member is "limit" or "peer_limit" && IsZero(one) && IsZero(other))
+                    continue;
                 if (one != other)
                     differences.Add($"{name} {member}: state {one}, ledger {other}");
             }

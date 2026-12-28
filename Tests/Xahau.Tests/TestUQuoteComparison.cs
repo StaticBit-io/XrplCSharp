@@ -353,6 +353,48 @@ namespace Xahau.Tests
             AssertEqualTo(new Parts().Offer(), Read(threaded));
         }
 
+        // Both assets on the one line between the sender and the gateway: its balance shows only the difference.
+        [TestMethod]
+        [DataRow("OfferCreate")]
+        [DataRow("Payment")]
+        public void TestUWhereOneLineCarriesBothAssetsTheDifferenceIsCompared(string type)
+        {
+            JsonObject response = type == "Payment" ? PaymentJson() : OfferJson();
+            if (type == "Payment")
+            {
+                response["Destination"] = Sender;
+                response["Amount"] = Token(Gateway, "10");
+                response["SendMax"] = Token(Gateway, "8");
+                response["meta"]!["delivered_amount"] = Token(Gateway, "10");
+            }
+            else
+            {
+                response["TakerPays"] = Token(Gateway, "10");
+                response["TakerGets"] = Token(Sender, "8");
+            }
+            JsonArray nodes = Nodes(response);
+            nodes.Clear();
+            nodes.Add(Modified("AccountRoot", "B1",
+                Root(Sender, "49999000", 2, 6), new JsonObject { ["Balance"] = "50000000", ["Sequence"] = 5 }));
+            nodes.Add(Line("ModifiedNode", "C1", Gateway, Sender, "-2", "0"));
+
+            Parts parts = new() { Placed = null };
+            parts.Accounts = [new(Sender, false, Xah(50_000_000), Xah(49_999_000), 2, 6)];
+            parts.Lines = [GatewayLine("0", "-2")];
+            parts.Offers = [];
+            string issuer = type == "Payment" ? Gateway : Sender;
+            XahauQuote Quote(string spent, string received, string spentIssuer)
+            {
+                parts.Spent = XahauAmount.Issued("USD", spentIssuer, spent);
+                parts.Received = Usd(received);
+                return type == "Payment" ? parts.Payment() : parts.Offer();
+            }
+
+            AssertEqualTo(Quote("8", "10", issuer), Read(response));
+            AssertDiffers(Quote("9", "10", issuer), Read(response), "Spent less Received");
+            AssertDiffers(Quote("8", "10", Maker), Read(response), "Spent asset");
+        }
+
         private static void AssertEqualTo(XahauQuote quote, XahauTransactionResponse response)
         {
             IReadOnlyList<string> differences = QuoteComparison.Differences(quote, response);

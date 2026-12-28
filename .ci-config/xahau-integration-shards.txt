@@ -9,8 +9,11 @@
 1 TestIEscrow
 1 TestIMarketLoader
 1 TestIOffers
+1 TestIQuoteBooks
 1 TestIQuoteDigits
 1 TestIQuoteFees
+1 TestIQuoteFreezesIssuerHigh
+1 TestIQuoteFreezesIssuerLow
 1 TestIQuoteHooks
 1 TestIQuoteLocksIssuerHigh
 1 TestIQuoteLocksIssuerLow

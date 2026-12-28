@@ -20,8 +20,9 @@ namespace Xahau.Tests
     /// <remarks>
     /// The values are worked out here, from the JSON of the metadata, with numbers of this class. Nothing of the code that
     /// makes a quote is called. Not compared, because the metadata do not have it: the reason of an offer's change,
-    /// <c>IsFilled</c> and <c>ForecastTotal</c>. Not derivable from balances: what an offer or a payment spends where one
-    /// line of the sender carries both of its assets.
+    /// <c>IsFilled</c> and <c>ForecastTotal</c>. Where one line of the sender can carry both assets of an offer, or of a
+    /// payment to oneself, the balances show only what left less what came back: that difference is compared, and the two
+    /// numbers themselves are for the case to say.
     /// </remarks>
     internal static class QuoteComparison
     {
@@ -178,6 +179,11 @@ namespace Xahau.Tests
                     // Its own token is on as many lines as it has holders, and any of them counts.
                     bool anyGets = gets.Issuer == sender;
                     bool anyPays = pays.Issuer == sender;
+                    if (gets.Currency == pays.Currency && (anyGets || anyPays))
+                    {
+                        Net(found, quote, gets, pays, ledger.Flow(sender, gets, anyIssuer: true, fee));
+                        break;
+                    }
                     Number spent = ledger.Flow(sender, gets, anyGets, fee);
                     Number received = ledger.Flow(sender, pays, anyPays, fee).Negated();
                     foreach (OfferChangeSeen one in own)
@@ -197,14 +203,6 @@ namespace Xahau.Tests
                     Assets assets = Assets.Of(source);
                     // Without a SendMax, or with one in the sender's own name, any of its tokens of the code pays.
                     bool any = payment.SendMax is null || assets.Issuer == sender;
-                    Number spent = ledger.Flow(sender, assets, any, fee);
-                    foreach (OfferChangeSeen one in own)
-                    {
-                        if (assets.Takes(one.Got!.Asset, any))
-                            spent = spent.Plus(one.Got.Value);
-                    }
-                    Same(found, "Spent", Asset(quote.Spent), new Held(assets, spent.Cut()));
-
                     XahauAmount? delivered = transaction.Meta!.DeliveredAmount?.Amount;
                     if (delivered is null)
                     {
@@ -214,12 +212,44 @@ namespace Xahau.Tests
                     Same(found, "Received", Asset(quote.Received), Asset(delivered));
                     bool isWhole = Number.Parse(delivered.Value).IsAtLeast(Number.Parse(payment.Amount!.Value));
                     Same(found, "IsDeliveredInFull", (quote as XahauPaymentQuote)?.IsDeliveredInFull, isWhole);
+
+                    Assets wanted = Assets.Of(payment.Amount!);
+                    if (payment.Destination == sender && assets.Issuer is not null && assets.Currency == wanted.Currency
+                        && (any || assets.Issuer == wanted.Issuer || wanted.Issuer == sender))
+                    {
+                        Net(found, quote, assets, wanted, ledger.Flow(sender, assets, anyIssuer: true, fee));
+                        break;
+                    }
+
+                    Number spent = ledger.Flow(sender, assets, any, fee);
+                    foreach (OfferChangeSeen one in own)
+                    {
+                        if (assets.Takes(one.Got!.Asset, any))
+                            spent = spent.Plus(one.Got.Value);
+                    }
+                    Same(found, "Spent", Asset(quote.Spent), new Held(assets, spent.Cut()));
                     break;
                 }
                 default:
                     found.Add($"a {transaction.TransactionType} is neither an offer nor a payment");
                     break;
             }
+        }
+
+        // One line for both assets: what the quote spends less what it gets is what the lines of the code have less.
+        private static void Net(List<string> found, XahauQuote quote, Assets given, Assets got, Number net)
+        {
+            Held? spent = Asset(quote.Spent);
+            Held? received = Asset(quote.Received);
+            if (spent is null || received is null)
+            {
+                found.Add("Spent and Received: the quote lacks one");
+                return;
+            }
+
+            Same(found, "Spent asset", spent.Asset, given);
+            Same(found, "Received asset", received.Asset, got);
+            Same(found, "Spent less Received", spent.Value.Minus(received.Value), net);
         }
 
         private static void Same<T>(List<string> found, string what, T quoted, T ledger)
