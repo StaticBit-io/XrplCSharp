@@ -170,10 +170,12 @@ internal sealed class ScriptedLedger
 
     /// <summary>An offer, at the end of the directory of its price.</summary>
     /// <returns>Its id.</returns>
-    internal string Offer(string owner, uint sequence, XahauAmount pays, XahauAmount gets, uint? expiration = null, bool inBook = true)
+    internal string Offer(
+        string owner, uint sequence, XahauAmount pays, XahauAmount gets, uint? expiration = null, bool inBook = true,
+        ulong? price = null)
     {
         EngineCurrency currency = new();
-        ulong quality = XrplQuality.FromAmounts(currency.In(pays), currency.In(gets), TestULayeredDebits.XahauRules()).Value;
+        ulong quality = price ?? XrplQuality.FromAmounts(currency.In(pays), currency.In(gets), TestULayeredDebits.XahauRules()).Value;
         string directory = LedgerIds.BookBase(pays.Currency, pays.Issuer, gets.Currency, gets.Issuer)
             + quality.ToString("X16", CultureInfo.InvariantCulture);
         string index = LedgerIds.Offer(owner, sequence);
@@ -197,6 +199,14 @@ internal sealed class ScriptedLedger
             list.Add(fields);
         }
         return index;
+    }
+
+    /// <summary>Takes an offer out of the ledger and out of its book.</summary>
+    internal void Cancel(string index)
+    {
+        Remove(index);
+        foreach (List<JsonObject> book in _books.Values)
+            book.RemoveAll(offer => string.Equals(offer["index"].GetValue<string>(), index, StringComparison.OrdinalIgnoreCase));
     }
 
     internal void Ticket(string account, uint number)
