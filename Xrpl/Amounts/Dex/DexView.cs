@@ -885,12 +885,17 @@ namespace Xrpl.Amounts
             return false;
         }
 
-        /// <summary>A walk came past what was read of <paramref name="book"/>, or to a book of which nothing was read.</summary>
+        /// <summary>
+        /// A walk came past what was read of <paramref name="book"/>, or to a book of which nothing was read. A book
+        /// with a price it was read down to is one read in part.
+        /// </summary>
         internal void PastWhatWasRead(DexBook book)
         {
             ReachedPartialBook = true;
             Trace?.Need(new DexNeed(
-                Index.NeverRead(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId)) ? DexNeedKind.Book : DexNeedKind.EndOfBook,
+                book.WorstReadQuality == null && Index.NeverRead(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId))
+                    ? DexNeedKind.Book
+                    : DexNeedKind.EndOfBook,
                 null,
                 null,
                 null,
@@ -1863,10 +1868,18 @@ namespace Xrpl.Amounts
             // The second account as the issuer: the first one sends when the balance falls. And the other way round.
             return Refused(key.Second, state.Second, change < 0) || Refused(key.First, state.First, change > 0);
 
+            // The account is asked for only where it issues what moved: the other account of a line holds, and its
+            // freeze decides nothing.
             bool Refused(string issuer, LineSide issuerSide, bool sends)
             {
-                bool globalFreeze = World.Accounts.TryGetValue(issuer, out DexAccount account) && account.GlobalFreeze;
-                return (globalFreeze || state.DeepFrozen || (sends && issuerSide.Freeze)) && SendsAndReceives(issuer, key.Currency, lines);
+                bool flagged = state.DeepFrozen || (sends && issuerSide.Freeze);
+
+                // The ordinary case, an account that is there and froze nothing, is answered without reading the lines.
+                if (!flagged && World.Index.Accounts.TryGetValue(issuer, out DexAccount known) && !known.GlobalFreeze)
+                    return false;
+
+                return SendsAndReceives(issuer, key.Currency, lines) &&
+                       (flagged || (World.Accounts.TryGetValue(issuer, out DexAccount account) && account.GlobalFreeze));
             }
         }
 

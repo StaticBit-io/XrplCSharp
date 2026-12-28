@@ -612,9 +612,9 @@ namespace Xrpl.Amounts
                 return Applied(world, new DexView(world, view.Rules), "tecNO_PERMISSION", null, null);
 
             // A payment of no more than the base reserve passes the deposit authorization of an account that holds no
-            // more than that: only then does the destination's balance decide.
-            if (world.Trace != null && destinationAccount.DepositAuth && amount.StMantissa <= snapshot.ReserveBase &&
-                !string.Equals(account, destination, StringComparison.Ordinal))
+            // more than that: only where the authorization would refuse does the destination's balance decide.
+            if (world.Trace != null && amount.StMantissa <= snapshot.ReserveBase &&
+                VerifyDepositPreauth(world, payment.CredentialIDs, account, destination, destinationAccount) != null)
             {
                 world.Trace.NativeRead(destination);
             }

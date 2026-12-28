@@ -10,6 +10,12 @@ BookCrossingStep..ctor -> DexIndex.NeverRead x1
 BookCrossingStep..ctor -> DexWorld.get_PartialBooks x1
 BookCrossingStep.Offers -> DexWorld.Book x1
 DexWorld.Book -> DexIndex.Book x1
+# The offers of a book are handed to the two walks, which say when they come past what was read.
+BookCrossingStep.Tip -> BookCrossingStep.Offers x1
+BookCrossingStep.ForEachOffer -> BookCrossingStep.Offers x1
+# The frozen-funds check passes over an account that is there and froze nothing; any other it asks for through the
+# lookup that records, once it knows that the account issues what moved.
+DexView.MovesFrozenFunds -> DexIndex.get_Accounts x1
 DexWorld.PastWhatWasRead -> DexIndex.NeverRead x1
 # The one lookup of an offer that a transaction names. It records what it does not find.
 DexWorld.TryGetNamedOffer -> DexWorld.get_Offers x1
@@ -41,6 +47,7 @@ DexView.XrpLiquid -> DexView.ReserveOwnerCount x1
 # A write, not a decision: the fee, a payment received, an object made or removed.
 DexView.AdjustOwnerCount -> DexView.Counts x1
 DexView.XrpForWrite -> DexView.ReadXrp x1
+DexView.Send -> DexView.XrpForWrite x2
 # The reserve for the offer to be placed: records the account beside the two readings.
 OfferCreateCrossing.Apply -> DexAccount.get_Balance x1
 OfferCreateCrossing.Apply -> DexView.OwnerCount x1

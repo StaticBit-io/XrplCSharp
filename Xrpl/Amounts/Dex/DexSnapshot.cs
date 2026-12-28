@@ -196,7 +196,10 @@ namespace Xrpl.Amounts
         /// </summary>
         internal uint? NewAccountSequence { get; }
 
-        /// <summary>What is proven absent from the ledger; null for a snapshot that does not say. Given to the constructor.</summary>
+        /// <summary>
+        /// What is proven absent from the ledger; null for a snapshot that does not say, of which a recorded evaluation
+        /// takes nothing for proven. Given to the constructor.
+        /// </summary>
         internal DexKnowledge Knowledge { get; }
 
         /// <summary>

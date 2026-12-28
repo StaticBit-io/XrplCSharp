@@ -774,6 +774,13 @@ How it loads:
 - `NewAccountSequence` is `EngineRules.NewAccountSequence` of the close time of `Base` and `Base.Index + 1`, given to the constructor of the snapshot.
 - Every token code from the ledger goes into the engine as 40 upper-case digits.
 
+**Left by task 3.3:**
+
+- An offer that a transaction names (`OfferSequence`, `OfferID`) and that is not among the offers read from its book gets `EnteredLater = true`: of the price of the boundary, or worse, it stands behind offers that were not read.
+- A book read in part always gets `WorstReadQuality`, the quality of the last offer read from the book, set explicitly. It is never left to be worked out from the listed offers.
+- The snapshot always gets a `DexKnowledge` and its `ReadBooks`; with a recorder a snapshot without knowledge proves nothing.
+- A line whose lock could not be read is not put into the snapshot, and the `DepositPreauth` of the destination is loaded by the loader: the engine asks for neither.
+
 ### Task 4.3: Quotes and `After`
 
 **Owns:** `Xahau/Quotes/XahauQuote.cs`, `XahauOfferQuote.cs`, `XahauPaymentQuote.cs`, `XahauMarket.cs`, `Loading/TransactionChecks.cs`, `Loading/QuoteMapping.cs`; `Tests/Xahau.Engine.Tests/TestUOfferQuote.cs`, `TestUPaymentQuote.cs`, `TestUMarketAfter.cs`.
@@ -826,6 +833,10 @@ How it loads:
 - [ ] **Step 8:** The documentation of `XahauQuote` names the limit of what is looked at: a hook to which another account has given a grant (`HookGrants`) can write state of that account and so change its owner count (`HookAPI.cpp:2160-2215`). Whose grants exist is not loaded. Commit `feat(xahau): say when a quote is not exact`.
 
 **Gate:** **unit**.
+
+**Left by task 3.3:**
+
+- A `tem` of the engine's preflight has no hook reservation either, as a refusal of `TransactionChecks` and of preclaim has none: no hook runs. A row for it in step 4. `RefusedInPreclaim` is `false` for such a result, so `IsApplied` and the code tell it.
 
 ### Task 4.5: Stand: the comparison, amounts and rules
 

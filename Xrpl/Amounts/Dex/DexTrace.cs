@@ -106,7 +106,8 @@ namespace Xrpl.Amounts
 
             foreach (LineKey line in madeLines)
             {
-                if (_lines.Contains(line))
+                // The set as it is by now: a line may be deleted and made in one step.
+                if ((lines ?? _lines).Contains(line))
                     (lines ??= new HashSet<LineKey>(_lines)).Remove(line);
             }
 
@@ -117,7 +118,7 @@ namespace Xrpl.Amounts
                     (offers ??= new HashSet<string>(_offers, _offers.Comparer)).Add(index);
             }
 
-            if (madeOffer != null && _offers.Contains(madeOffer))
+            if (madeOffer != null && (offers ?? _offers).Contains(madeOffer))
                 (offers ??= new HashSet<string>(_offers, _offers.Comparer)).Remove(madeOffer);
 
             return accounts == null && lines == null && offers == null
@@ -164,24 +165,27 @@ namespace Xrpl.Amounts
                 _nativeReads.Add((account, Stage));
         }
 
-        /// <summary>A lookup of an account found nothing. The empty address stands for XRP and is no account.</summary>
+        /// <summary>
+        /// A lookup of an account found nothing. The empty address stands for XRP and is no account. Without
+        /// knowledge nothing is proven absent, here and for lines and offers.
+        /// </summary>
         internal void MissedAccount(DexKnowledge knowledge, string address)
         {
-            if (knowledge != null && !string.IsNullOrEmpty(address) && !knowledge.IsAbsent(address))
+            if (!string.IsNullOrEmpty(address) && knowledge?.IsAbsent(address) != true)
                 Need(new DexNeed(DexNeedKind.Account, address, null, null, null));
         }
 
         /// <summary>A lookup of a trust line found nothing.</summary>
         internal void MissedLine(DexKnowledge knowledge, LineKey line)
         {
-            if (knowledge != null && !knowledge.IsAbsent(line))
+            if (knowledge?.IsAbsent(line) != true)
                 Need(new DexNeed(DexNeedKind.Line, line.First, line.Second, line.Currency, null));
         }
 
         /// <summary>A lookup of an offer by its ledger index found nothing.</summary>
         internal void MissedOffer(DexKnowledge knowledge, string index)
         {
-            if (knowledge != null && !knowledge.IsAbsentOffer(index))
+            if (knowledge?.IsAbsentOffer(index) != true)
                 Need(new DexNeed(DexNeedKind.Offer, index.ToUpperInvariant(), null, null, null));
         }
     }
