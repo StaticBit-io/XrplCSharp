@@ -75,19 +75,47 @@ namespace Xahau.Tests.Integration
         /// New funded accounts on one side of another: their ids are above its id, so that it is the low account of their
         /// lines, or below it.
         /// </summary>
-        internal async Task<Party[]> AccountsAsync(int count, Party other, bool above)
+        internal Task<Party[]> AccountsAsync(int count, Party other, bool above) => AccountsAsync(count, above, other);
+
+        /// <summary>The same on one side of each of several accounts.</summary>
+        internal async Task<Party[]> AccountsAsync(int count, bool above, params Party[] others)
         {
             List<TestAccount> chosen = new();
             while (chosen.Count < count)
             {
                 TestAccount account = Replayed() ?? await XahauStand.NewAccountAsync();
-                if (XrplCodec.DecodeAccountID(account.Address).AsSpan()
-                    .SequenceCompareTo(XrplCodec.DecodeAccountID(other.Address)) > 0 == above)
+                if (others.All(other => XrplCodec.DecodeAccountID(account.Address).AsSpan()
+                    .SequenceCompareTo(XrplCodec.DecodeAccountID(other.Address)) > 0 == above))
                 {
                     chosen.Add(account);
                 }
             }
             return Keep(await Task.WhenAll(chosen.Select(account => XahauStand.FundAsync(Balance, account))));
+        }
+
+        /// <summary>A new account funded with these drops, for a case about what it holds of XAH.</summary>
+        internal async Task<Party> AccountWithAsync(ulong drops)
+            => Keep([Replayed() is { } account
+                ? await XahauStand.FundAsync(drops, account)
+                : await XahauStand.FundAsync(drops)])[0];
+
+        /// <summary>A new account that the ledger does not have.</summary>
+        internal async Task<Party> UnfundedAsync()
+            => Keep([Replayed() ?? await XahauStand.NewAccountAsync()])[0];
+
+        /// <summary>
+        /// A line of each holder for each currency of the issuer, with the value on it; the lines of all of them are made in
+        /// one ledger and filled in another.
+        /// </summary>
+        internal async Task HoldAsync(Party issuer, string value, Party[] holders, params string[] currencies)
+        {
+            await DoAsync(holders
+                .SelectMany(holder => currencies.Select(currency => (holder, Trust(holder, currency, issuer))))
+                .ToArray());
+            await DoAsync(holders
+                .SelectMany(holder => currencies.Select(
+                    currency => (issuer, (XahauTransaction)Pay(issuer, holder, Token(currency, issuer, value)))))
+                .ToArray());
         }
 
         /// <summary>The <c>Sequence</c> that the next transaction of an account gets, and with it the id of its offer.</summary>
@@ -96,6 +124,26 @@ namespace Xahau.Tests.Integration
             JsonObject info = await XahauStand.CallAsync(
                 "account_info", new JsonObject { ["account"] = party.Address, ["ledger_index"] = "current" });
             return info["account_data"]!["Sequence"]!.GetValue<uint>();
+        }
+
+        /// <summary>The reserve of an account of the stand that owns this many objects, in drops.</summary>
+        internal static long Reserve(uint ownerCount) => 1_000_000 + 200_000 * (long)ownerCount;
+
+        /// <summary>The number of objects that an account owns.</summary>
+        internal async Task<uint> OwnerCountAsync(Party party)
+            => (await XahauStand.AccountAsync(party.Address))["OwnerCount"]!.GetValue<uint>();
+
+        /// <summary>
+        /// Leaves an account with exactly this many drops, by a payment of the rest to another one. The fee of the payment
+        /// is counted in.
+        /// </summary>
+        internal async Task LeaveAsync(Party party, long drops, Party to)
+        {
+            JsonNode root = await XahauStand.AccountAsync(party.Address);
+            long balance = long.Parse(root["Balance"]!.GetValue<string>());
+            await DoAsync((party, Pay(party, to, Drops(balance - drops - QuoteStand.FeeDrops))));
+            Assert.AreEqual(
+                drops.ToString(), (await XahauStand.AccountAsync(party.Address))["Balance"]!.GetValue<string>());
         }
 
         /// <summary>The id of an offer of an account.</summary>

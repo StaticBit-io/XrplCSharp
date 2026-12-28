@@ -31,7 +31,14 @@ namespace Xahau.Tests.Integration
     /// <param name="Touches">Asserts the rest of what the case says, about the quotes in the order of the plan.</param>
     internal sealed record QuoteScene(
         IReadOnlyList<(Party Sender, XahauTransaction Transaction)> Plan, IReadOnlyList<Expect> Expected,
-        Action<IReadOnlyList<XahauQuote>> Touches);
+        Action<IReadOnlyList<XahauQuote>> Touches)
+    {
+        /// <summary>
+        /// Changes a transaction of the plan by the close time of the parent of the ledger that is quoted, which only an
+        /// attempt knows, for a case about that edge.
+        /// </summary>
+        internal Func<XahauTransaction, uint, XahauTransaction>? AtParentClose { get; init; }
+    }
 
     /// <summary>
     /// What a quote says that the ledger cannot be held against: whether it is filled or delivers in full, the forecast,
@@ -100,9 +107,13 @@ namespace Xahau.Tests.Integration
         private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(100);
 
         /// <summary>Every transaction of the plan is in the ledger as its quote says.</summary>
+        /// <param name="client">The client.</param>
+        /// <param name="scene">The scene.</param>
+        /// <param name="ledger">What else the case asserts of the transactions as the ledger has them, in their order.</param>
         /// <returns>The quotes.</returns>
         internal static async Task<IReadOnlyList<XahauQuote>> AppliedAsync(
-            IXahauClient client, Func<Task<QuoteScene>> scene)
+            IXahauClient client, Func<Task<QuoteScene>> scene,
+            Action<IReadOnlyList<XahauTransactionResponse>>? ledger = null)
         {
             Run run = await RunAsync(client, scene, refusedLast: false);
             List<string> differences = Compare(run, run.Quotes.Count);
@@ -110,6 +121,7 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(0, differences.Count, Report(run, differences));
             AssertExpected(run);
             run.Scene.Touches(run.Quotes);
+            ledger?.Invoke(run.Read);
             return run.Quotes;
         }
 
@@ -135,19 +147,16 @@ namespace Xahau.Tests.Integration
         /// <summary>
         /// The ledger differs from the quote of the last transaction because of a hook. The members that differ are exactly
         /// those of <paramref name="members"/>, <paramref name="how"/> asserts how, and every other member is equal. The
-        /// transactions before the last are in the ledger as their quotes say.
+        /// transactions before the last are in the ledger as their quotes say. The last quote has a reservation of a hook,
+        /// or an uncertain account.
         /// </summary>
         /// <param name="client">The client.</param>
         /// <param name="scene">The scene.</param>
         /// <param name="members">The names that the lines of <see cref="QuoteComparison"/> begin with.</param>
         /// <param name="how">How the ledger differs.</param>
-        /// <param name="nobodyIsNamed">
-        /// The one case in which nothing announces the difference. Without it the last quote has to have a reservation of a
-        /// hook, or an uncertain account.
-        /// </param>
         internal static async Task HookDivergesAsync(
             IXahauClient client, Func<Task<QuoteScene>> scene, Func<XahauQuote, IReadOnlyList<string>> members,
-            Action<XahauQuote, XahauTransactionResponse> how, bool nobodyIsNamed = false)
+            Action<XahauQuote, XahauTransactionResponse> how)
         {
             Run run = await RunAsync(client, scene, refusedLast: false);
             List<string> differences = Compare(run, run.Quotes.Count - 1);
@@ -157,7 +166,7 @@ namespace Xahau.Tests.Integration
             XahauQuote last = run.Quotes[^1];
             bool isAnnounced = last.UncertainAccounts.Count > 0 || last.Reservations.Any(one =>
                 one.Kind is XahauReservationKind.HookCanRefuse or XahauReservationKind.HookCanChangeReserve);
-            Assert.AreEqual(!nobodyIsNamed, isAnnounced, "whether the quote warns\n" + Report(run, []));
+            Assert.IsTrue(isAnnounced, "The quote does not warn.\n" + Report(run, []));
             IReadOnlyList<string> diverged = QuoteComparison.Differences(last, run.Read[^1]);
             CollectionAssert.AreEquivalent(
                 members(last).ToList(),
@@ -229,12 +238,13 @@ namespace Xahau.Tests.Integration
                 await NextLedgerAsync();
                 XahauMarket start = await XahauMarket.LoadAsync(client, scene.Plan.Select(step => step.Transaction).ToList());
 
+                uint close = scene.AtParentClose is null ? 0 : await CloseTimeAsync(start.ForLedger - 1);
                 XahauMarket market = start;
                 List<XahauQuote> quotes = new();
                 List<XahauSignature> signed = new();
                 foreach ((Party sender, XahauTransaction draft) in scene.Plan)
                 {
-                    XahauTransaction filled = draft with
+                    XahauTransaction filled = (scene.AtParentClose?.Invoke(draft, close) ?? draft) with
                     {
                         Fee = draft.Fee ?? XahauAmount.Native(FeeDrops),
                         Sequence = draft.TicketSequence is null ? market.NextSequence(draft.Account) : 0u,
@@ -367,7 +377,11 @@ namespace Xahau.Tests.Integration
             HashSet<string> scene = new(StringComparer.OrdinalIgnoreCase);
             scene.UnionWith(start.State.Snapshot.Accounts.Select(account => LedgerIds.AccountRoot(account.Address)));
             scene.UnionWith(start.State.Snapshot.Offers.Select(offer => offer.Index));
-            scene.UnionWith(read.SelectMany(one => one.Meta!.AffectedNodes!).Select(node => node.LedgerIndex!));
+            // Not the fee settings: a payment that makes an account counts it there, as does every other one in the ledger,
+            // and no quote says anything of that count.
+            scene.UnionWith(read.SelectMany(one => one.Meta!.AffectedNodes!)
+                .Where(node => node.LedgerEntryTypeName != "FeeSettings")
+                .Select(node => node.LedgerIndex!));
 
             JsonObject answer = await XahauStand.CallAsync("ledger", new JsonObject
             {
@@ -386,6 +400,12 @@ namespace Xahau.Tests.Integration
                     return $"transaction {hash} of the same ledger touched the scene first";
             }
             return null;
+        }
+
+        private static async Task<uint> CloseTimeAsync(uint index)
+        {
+            JsonObject answer = await XahauStand.CallAsync("ledger", new JsonObject { ["ledger_index"] = index });
+            return answer["ledger"]!["close_time"]!.GetValue<uint>();
         }
 
         private static async Task<uint> ValidatedAsync()
@@ -504,13 +524,29 @@ namespace Xahau.Tests.Integration
             foreach ((string key, JsonObject item) in stated)
             {
                 if (!loadedLines.TryGetValue(key, out JsonObject? other))
+                {
                     differences.Add($"After: line {key} is not in the ledger");
-                else
-                    Members(differences, $"After: line {key}", item, other);
+                    continue;
+                }
+                Members(differences, $"After: line {key}", item, other);
             }
-            // Both read the lines of the same transactions, so a line of the ledger alone is one that the state has lost.
-            foreach (string key in loadedLines.Keys.Where(key => !stated.ContainsKey(key)))
-                differences.Add($"After: line {key} is in the ledger only");
+            // A line of the ledger alone is one that the state has lost when somebody has said something of it: the market
+            // before the plan or the state after it holds it, there or not there, or a transaction of the plan writes it.
+            // Of any other neither says anything. The probes ask for such lines and the plan does not, as for the sender of
+            // a transaction that preclaim refuses, or the owner of an offer that is named by its id and whose account the
+            // plan never read.
+            HashSet<string> written = run.Quotes.SelectMany(quote => quote.Lines)
+                .SelectMany(line => new[] { $"{line.Account} {line.Peer}", $"{line.Peer} {line.Account}" })
+                .ToHashSet(StringComparer.Ordinal);
+            foreach ((string key, JsonObject item) in loadedLines.Where(one => !stated.ContainsKey(one.Key)))
+            {
+                MarketNeed line = MarketNeed.Line(Text(item, "account"), Text(item, "peer"), Text(item, "currency"));
+                if (run.Start.State.IsKnown(line) || after.IsKnown(line)
+                    || written.Contains($"{Text(item, "account")} {Text(item, "peer")}"))
+                {
+                    differences.Add($"After: line {key} is in the ledger only");
+                }
+            }
 
             // In the order of the list, which the engine takes offers of one price in.
             List<JsonObject> offers = expected["offers"]!.AsArray().Select(item => item!.AsObject()).ToList();
@@ -551,6 +587,8 @@ namespace Xahau.Tests.Integration
             return differences;
         }
 
+        private static bool IsZero(string json) => json is "null" or "\"0\"";
+
         private static Dictionary<string, JsonObject> Index(JsonObject state, string list, Func<JsonObject, string> key)
             => state[list]!.AsArray().Select(item => item!.AsObject()).ToDictionary(key);
 
@@ -562,6 +600,9 @@ namespace Xahau.Tests.Integration
             {
                 string one = value?.ToJsonString() ?? "null";
                 string other = loaded[member]?.ToJsonString() ?? "null";
+                // A limit of zero is written both ways (DexSnapshot.cs, DexTrustLine): a line that the run made has none.
+                if (member is "limit" or "peer_limit" && IsZero(one) && IsZero(other))
+                    continue;
                 if (one != other)
                     differences.Add($"{name} {member}: state {one}, ledger {other}");
             }
