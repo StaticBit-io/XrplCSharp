@@ -372,8 +372,8 @@
      "effect": "Balances move and the channel closes; temBAD_SIGNATURE, temBAD_SIGNER, tecUNFUNDED_PAYMENT"}]},
   {"amendment": "PaychanAndEscrowForTokens", "applies": true, "reason": "", "operations": [
     {"name": "EscrowCreate, EscrowFinish and EscrowCancel of a token",
-     "succeeds": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_OfATokenLocksItOnTheTrustLine",
-     "refused": "Xahau.Tests.Integration.TestIEscrow.TestIEscrow_OfATokenLocksItOnTheTrustLine",
+     "succeeds": "Xahau.Tests.Integration.TestIEscrowTokens.TestIEscrow_OfATokenLocksItOnTheTrustLine",
+     "refused": "Xahau.Tests.Integration.TestIEscrowTokens.TestIEscrow_OfATokenLocksItOnTheTrustLine",
      "shows": "change",
      "effect": "RippleState.LockedBalance and LockCount; tecINSUFFICIENT_FUNDS, tecNO_LINE"},
     {"name": "PaymentChannelCreate, PaymentChannelFund and PaymentChannelClaim of a token",
