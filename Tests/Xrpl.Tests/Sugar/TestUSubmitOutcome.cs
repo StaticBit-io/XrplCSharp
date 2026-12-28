@@ -55,6 +55,12 @@ public class TestUSubmitOutcome
             return this;
         }
 
+        public Script LookupThrows(Func<Exception> exception)
+        {
+            _lookups.Enqueue(() => throw exception());
+            return this;
+        }
+
         public Script LookupThrows(Exception exception)
         {
             _lookups.Enqueue(() => throw exception);
@@ -398,6 +404,54 @@ public class TestUSubmitOutcome
             await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
 
         StringAssert.Contains(unknown.Message, "ledger 110 holds");
+    }
+
+    /// <summary>A resumed wait does not know that a ledger held it, so it gets no first ledger to prove an expiry from.</summary>
+    [TestMethod]
+    public async Task AfterAValidatedLedgerHeldItNoFirstLedgerIsHandedOn()
+    {
+        Script script = new Script()
+            .Ledger(110, () => true)
+            .NotFound(searchedAll: false).Validated(LastLedger + SubmitSugar.LedgersPastExpiryBeforeUnknown + 1);
+
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+
+        Assert.AreEqual(0u, unknown.MinLedger);
+    }
+
+    [TestMethod]
+    public async Task ACancellationAfterAValidatedLedgerHeldItHandsOnNoFirstLedger()
+    {
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+        Script script = new Script()
+            .Ledger(110, () => true)
+            .NotFound(searchedAll: false).Validated(LastLedger + 1)
+            .LookupThrows(() =>
+            {
+                cancel.Cancel();
+                return new OperationCanceledException(cancel.Token);
+            });
+
+        TransactionWaitCanceledException canceled = await Assert.ThrowsExactlyAsync<TransactionWaitCanceledException>(
+            () => script.Run("tesSUCCESS", cancellationToken: cancel.Token));
+
+        Assert.AreEqual(0u, canceled.MinLedger);
+    }
+
+    /// <summary>
+    /// rippled gives <c>searched_all</c> only to a request with a range, and none is asked for a window wider than 1000.
+    /// </summary>
+    [TestMethod]
+    public async Task SearchedAllWithoutAskedRangeProvesNothing()
+    {
+        uint lastLedger = MinLedger + 1001;
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(lastLedger)
+            .NotFound(searchedAll: true).Validated(lastLedger)
+            .Found(validated: true);
+
+        Assert.IsTrue((await script.Run("tesSUCCESS", lastLedger: lastLedger)).Validated);
     }
 
     /// <summary>A validated ledger index that goes back and forth is no progress.</summary>

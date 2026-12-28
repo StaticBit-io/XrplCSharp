@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +15,7 @@ using System.Threading.Tasks;
 using Xrpl.BinaryCodec;
 using Xrpl.Client;
 using Xrpl.Client.Exceptions;
+using Xrpl.Models.Ledger;
 using Xrpl.Models.Methods;
 using Xrpl.Models.Transactions;
 using Xrpl.Sugar;
@@ -66,7 +68,10 @@ public class TestUSubmitDoublePayment
 
         public string TransactionResult { get; set; } = "tesSUCCESS";
 
-        /// <summary>How many of the first reads of the validated ledger answer <see cref="Validated"/>.</summary>
+        /// <summary>What the first reads of the validated ledger answer.</summary>
+        public uint Early { get; set; } = Validated;
+
+        /// <summary>How many of the first reads of the validated ledger answer <see cref="Early"/>.</summary>
         public int EarlyReads { get; set; } = 1;
 
         /// <summary>The validated ledger after <see cref="EarlyReads"/>.</summary>
@@ -131,7 +136,7 @@ public class TestUSubmitDoublePayment
                         return Result($"{{\"ledger\":{{\"closed\":true,\"ledger_index\":\"{index}\",\"ledger_hash\":\"{LedgerHash}\",\"transactions\":[]}},\"ledger_hash\":\"{LedgerHash}\",\"ledger_index\":{index},\"validated\":true}}");
                     }
 
-                    uint validated = Interlocked.Increment(ref _reads) <= EarlyReads ? Validated : Later;
+                    uint validated = Interlocked.Increment(ref _reads) <= EarlyReads ? Early : Later;
                     return Result($"{{\"ledger\":{{\"closed\":true,\"ledger_index\":\"{validated}\"}},\"ledger_index\":{validated},\"validated\":true}}");
                 case "submit":
                     Submitted.TrySetResult();
@@ -186,6 +191,136 @@ public class TestUSubmitDoublePayment
             },
         }).ToList(),
     };
+
+    /// <summary>A payment that is signed with numbers of its own, so that no node is asked for them.</summary>
+    private static Dictionary<string, object> Numbered()
+    {
+        Dictionary<string, object> payment = Payment();
+        payment["Fee"] = "12";
+        payment["Sequence"] = 23u;
+        payment["LastLedgerSequence"] = Autofilled;
+        return payment;
+    }
+
+    private static Dictionary<string, object> Sponsored()
+    {
+        Dictionary<string, object> payment = Payment();
+        payment["Sponsor"] = Other.ClassicAddress;
+        payment["SponsorFlags"] = 1u;
+        return payment;
+    }
+
+    /// <summary>A client that cancels the token once the validated ledger has been answered.</summary>
+    public class CancelsAfterTheLedger : DispatchProxy
+    {
+        internal IXrplClient Client { get; set; }
+
+        internal CancellationTokenSource Cancel { get; set; }
+
+        protected override object Invoke(MethodInfo targetMethod, object[] args) =>
+            targetMethod.Name == nameof(IXrplClient.Ledger)
+                ? CancelAfterAsync((Task<XrplResponse<LOLedger>>)targetMethod.Invoke(Client, args))
+                : targetMethod.Invoke(Client, args);
+
+        private async Task<XrplResponse<LOLedger>> CancelAfterAsync(Task<XrplResponse<LOLedger>> answer)
+        {
+            XrplResponse<LOLedger> response = await answer;
+            Cancel.Cancel();
+            return response;
+        }
+    }
+
+    [TestMethod]
+    public async Task ACancellationBetweenTheLedgerAndTheRequestIsAPlainOne()
+    {
+        using FakeNode node = new FakeNode();
+        XrplClient client = await ConnectedAsync(node);
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+        IXrplClient proxy = DispatchProxy.Create<IXrplClient, CancelsAfterTheLedger>();
+        ((CancelsAfterTheLedger)proxy).Client = client;
+        ((CancelsAfterTheLedger)proxy).Cancel = cancel;
+
+        try
+        {
+            await proxy.SubmitRequestAndWait(Payer.Sign(Numbered()).TxBlob, failHard: false, cancel.Token).WaitAsync(Limit);
+            Assert.Fail("The cancelled call succeeded.");
+        }
+        catch (OperationCanceledException ex)
+        {
+            Assert.IsNotInstanceOfType<TransactionWaitCanceledException>(ex);
+        }
+
+        Assert.IsEmpty(node.Sent("submit"));
+        await client.Disconnect();
+    }
+
+    /// <summary>
+    /// Bytes of the caller can have been submitted before: applied in ledger 101, sent again at 105, and the answer is lost.
+    /// A wait that is resumed with ledger 105 would search from there and call the payment expired.
+    /// </summary>
+    [TestMethod]
+    [DataRow("SubmitRequestAndWait")]
+    [DataRow("SubmitAndWait")]
+    [DataRow("SubmitAndWaitSponsored")]
+    public async Task WithoutAResultBytesNotMadeByTheCallGetNoFirstLedger(string method)
+    {
+        using FakeNode node = new FakeNode { SubmitError = "timeout", NotFound = int.MaxValue, Early = 105, Later = 130 };
+        XrplClient client = await ConnectedAsync(node);
+        Dictionary<string, object> sponsored = Sponsored();
+        sponsored["Fee"] = "12";
+        sponsored["Sequence"] = 23u;
+        sponsored["LastLedgerSequence"] = Autofilled;
+
+        TransactionOutcomeUnknownException first = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => (method switch
+        {
+            "SubmitRequestAndWait" => client.SubmitRequestAndWait(Payer.Sign(Numbered()).TxBlob, failHard: false),
+            "SubmitAndWait" => client.SubmitAndWait(Numbered(), Payer),
+            _ => client.SubmitAndWaitSponsored(sponsored, Payer, Other, autofill: false),
+        }).WaitAsync(Limit));
+        TransactionOutcomeUnknownException resumed = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
+            () => client.WaitForTransactionOutcome(first.Hash, first.LastLedgerSequence, first.MinLedger).WaitAsync(Limit));
+
+        Assert.AreEqual(0u, first.MinLedger);
+        Assert.AreEqual(0u, resumed.MinLedger);
+        await client.Disconnect();
+    }
+
+    [TestMethod]
+    public async Task ACancelledSubmitRequestAndWaitHandsOnNoFirstLedger()
+    {
+        using FakeNode node = new FakeNode { SilentSubmit = true };
+        XrplClient client = await ConnectedAsync(node);
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+
+        Task<TransactionSummary> call = client.SubmitRequestAndWait(Payer.Sign(Numbered()).TxBlob, failHard: false, cancel.Token);
+        await node.Submitted.Task.WaitAsync(Limit);
+        cancel.Cancel();
+
+        TransactionWaitCanceledException canceled =
+            await Assert.ThrowsExactlyAsync<TransactionWaitCanceledException>(() => call.WaitAsync(Limit));
+
+        Assert.AreEqual(0u, canceled.MinLedger);
+        await client.Disconnect();
+    }
+
+    /// <summary>What the call has numbered and signed was not submitted before: it expires, also for a resumed wait.</summary>
+    [TestMethod]
+    [DataRow("SubmitAndWait")]
+    [DataRow("SubmitAndWaitSponsored")]
+    public async Task WhatTheCallHasNumberedCanStillBeProvenExpired(string method)
+    {
+        using FakeNode node = new FakeNode { SubmitError = "timeout", NotFound = int.MaxValue, EarlyReads = 2, Later = 130 };
+        XrplClient client = await ConnectedAsync(node);
+
+        TransactionOutcomeUnknownException first = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => (method == "SubmitAndWait"
+            ? client.SubmitAndWait(Payment(), Payer)
+            : client.SubmitAndWaitSponsored(Sponsored(), Payer, Other)).WaitAsync(Limit));
+
+        Assert.AreEqual(Validated, first.MinLedger);
+        await Assert.ThrowsExactlyAsync<TransactionExpiredException>(
+            () => client.WaitForTransactionOutcome(first.Hash, first.LastLedgerSequence, first.MinLedger).WaitAsync(Limit));
+        await client.Disconnect();
+    }
 
     private static Task<Submit> SubmitBy(IXrplClient client, string method) => method switch
     {

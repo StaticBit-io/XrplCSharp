@@ -178,6 +178,7 @@ public static class SubmitSugar
         bool failHard = false,
         CancellationToken cancellationToken = default)
     {
+        bool hadLastLedger = HasLastLedgerSequence(transaction);
         var (signedTx, tx) = await client.GetSignedTx(transaction, autofill, wallet, cancellationToken);
         var lastLedger = GetLastLedgerSequence(tx);
         if (lastLedger == null)
@@ -186,7 +187,7 @@ public static class SubmitSugar
                 "Transaction must contain a LastLedgerSequence value for reliable submission.");
         }
 
-        return await SubmitSignedAndWait(client, signedTx, lastLedger.Value, failHard, cancellationToken);
+        return await SubmitSignedAndWait(client, signedTx, lastLedger.Value, failHard, madeByTheCall: !hadLastLedger, cancellationToken);
     }
 
     /// <summary>
@@ -222,8 +223,25 @@ public static class SubmitSugar
     /// <c>LastLedgerSequence</c> and a ledger validated before the first submission, and replace the transaction only on
     /// <see cref="TransactionExpiredException"/>.
     /// </para>
+    /// <para>
+    /// The bytes can have been submitted before, so when the submit request ends without an answer the exception has
+    /// <c>MinLedger</c> 0, from which no expiry is proven; so it does when the preliminary result may report an earlier copy,
+    /// and once a validated ledger was found to hold the transaction. To be able to prove an expiry, note the validated ledger
+    /// (<c>GetLedgerIndex</c>) before the <b>first</b> submission of these bytes and give it to
+    /// <see cref="WaitForTransactionOutcome"/> yourself.
+    /// </para>
     /// </remarks>
-    public static async Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
+    public static Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default) =>
+        SubmitBlobAndWait(client, signedTransaction, failHard, madeByTheCall: false, cancellationToken);
+
+    /// <summary>The body of <see cref="SubmitRequestAndWait"/>.</summary>
+    /// <param name="madeByTheCall">Whether the calling method has numbered and signed the transaction itself.</param>
+    private static async Task<TransactionSummary> SubmitBlobAndWait(
+        IXrplClient client,
+        object signedTransaction,
+        bool failHard,
+        bool madeByTheCall,
+        CancellationToken cancellationToken)
     {
         var signedTx = GetTxBlob(signedTransaction);
         var decoded = XrplBinaryCodec.Decode(signedTx).ToString();
@@ -235,7 +253,7 @@ public static class SubmitSugar
                 "Transaction must contain a LastLedgerSequence value for reliable submission.");
         }
 
-        return await SubmitSignedAndWait(client, signedTx, lastLedger.Value, failHard, cancellationToken);
+        return await SubmitSignedAndWait(client, signedTx, lastLedger.Value, failHard, madeByTheCall, cancellationToken);
     }
 
     /// <summary>
@@ -250,6 +268,13 @@ public static class SubmitSugar
     /// <paramref name="lastLedgerSequence"/>. With <paramref name="lastLedgerSequence"/> 0 (no <c>LastLedgerSequence</c>) the
     /// wait goes on for 20 validated ledgers and ends as unknown. With <paramref name="minLedger"/> 0 it finds the
     /// transaction but never reports it expired.
+    /// <para>
+    /// The exceptions carry <c>MinLedger</c> 0 when no ledger from before the first submission is known: after a submission
+    /// without an answer of bytes that the method has not numbered and signed itself (<see cref="SubmitRequest"/>,
+    /// <see cref="SubmitRequestAndWait"/>, a transaction that came with its <c>LastLedgerSequence</c>), after a preliminary
+    /// result that may report an earlier copy, and once a validated ledger was found to hold the transaction. To be able to
+    /// prove an expiry, note the validated ledger before the <b>first</b> submission and give it here yourself.
+    /// </para>
     /// </remarks>
     /// <param name="client">A Client.</param>
     /// <param name="txHash">The transaction's hash.</param>
@@ -287,19 +312,27 @@ public static class SubmitSugar
         string signedTx,
         uint lastLedger,
         bool failHard,
+        bool madeByTheCall,
         CancellationToken cancellationToken)
     {
         string txHash = HashLedger.HashSignedTx(signedTx);
+        // Before anything is sent: a failure here still says that nothing was submitted.
+        Func<long?> connectionInUse = Connection(client);
 
         // Read before anything is sent, so a failure here still means nothing was submitted. The
         // transaction cannot be in this ledger or an earlier one, which bounds the search for it.
         uint minLedger = await client.GetLedgerIndex(cancellationToken);
 
+        // Not sent yet: a cancellation up to here is a plain one.
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Without an answer to the submission, bytes that the call has not made may have been applied before the ledger just
+        // read, so an exception hands on no first ledger.
         Submit response = await SubmitTracked(
             token => client.SubmitRequest(signedTx, failHard, token),
             txHash,
             lastLedger,
-            minLedger,
+            madeByTheCall ? minLedger : 0,
             cancellationToken);
 
         return await WaitForFinalTransactionOutcome(
@@ -313,7 +346,7 @@ public static class SubmitSugar
             failHard,
             TimeSpan.FromMilliseconds(LEDGER_CLOSE_TIME),
             cancellationToken,
-            Connection(client));
+            connectionInUse);
     }
 
     /// <summary>
@@ -910,26 +943,28 @@ public static class SubmitSugar
         CancellationToken cancellationToken,
         Func<long?> connectionInUse = null)
     {
+        bool held = false;
         try
         {
             return await PollForOutcome(
                 lookup, validatedLedgerIndex, ledgerHoldsTransaction, txHash, lastLedgerSequence, minLedger,
-                submissionResult, failHard, connectionInUse, pollInterval, cancellationToken);
+                submissionResult, failHard, connectionInUse, () => held = true, pollInterval, cancellationToken);
         }
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested && ex is not TransactionWaitCanceledException)
         {
             // Everything the wait does follows the submission: the transaction may be on the network.
-            throw Canceled(ex, txHash, lastLedgerSequence, ResumableFrom(minLedger, submissionResult), submissionResult, cancellationToken);
+            throw Canceled(ex, txHash, lastLedgerSequence, ResumableFrom(minLedger, submissionResult, held), submissionResult, cancellationToken);
         }
     }
 
     /// <summary>
     /// The <c>MinLedger</c> that an exception of the wait hands on. A wait that is resumed with it does not know the result of
     /// the submission; when that result says an earlier copy may have been applied before <paramref name="minLedger"/>, no
-    /// first ledger is handed on, and without one no expiry is proven.
+    /// first ledger is handed on, and without one no expiry is proven. The same once a validated ledger was found to hold the
+    /// transaction, which a resumed wait does not know either.
     /// </summary>
-    private static uint ResumableFrom(uint minLedger, string submissionResult) =>
-        MayReportAnEarlierCopy(submissionResult) ? 0 : minLedger;
+    private static uint ResumableFrom(uint minLedger, string submissionResult, bool held) =>
+        held || MayReportAnEarlierCopy(submissionResult) ? 0 : minLedger;
 
     private static async Task<TransactionSummary> PollForOutcome(
         Func<TxRequest, CancellationToken, Task<TransactionSummary>> lookup,
@@ -941,6 +976,7 @@ public static class SubmitSugar
         string submissionResult,
         bool failHard,
         Func<long?> connectionInUse,
+        Action onHeld,
         TimeSpan pollInterval,
         CancellationToken cancellationToken)
     {
@@ -986,9 +1022,10 @@ public static class SubmitSugar
             TransactionSummary found = null;
             bool? searchedAll = null;
             long? askedOn = connectionInUse?.Invoke();
+            TxRequest request = LookupRequest(txHash, minLedger, lastLedgerSequence);
             try
             {
-                found = await lookup(LookupRequest(txHash, minLedger, lastLedgerSequence), cancellationToken);
+                found = await lookup(request, cancellationToken);
             }
             catch (RippledException ex) when (ex.Response?.Error == XrplErrorCodes.TxnNotFound)
             {
@@ -1001,7 +1038,9 @@ public static class SubmitSugar
 
             // An answer counts towards the proof when one connection was in use before and after it, and counts with the one
             // before it when both used the same: the node behind another one can have missed another ledger.
-            bool searchedAllHere = searchedAll == true && askedOn != null && connectionInUse() == askedOn;
+            // Only a request with a range is answered about one.
+            bool searchedAllHere = searchedAll == true && request.MinLedger != null
+                && askedOn != null && connectionInUse() == askedOn;
             bool searchedAllAgain = searchedAllHere && saidSearchedAll && askedOn == searchedOn;
             saidSearchedAll = searchedAllHere;
             searchedOn = askedOn;
@@ -1098,6 +1137,7 @@ public static class SubmitSugar
                 if (holds == true)
                 {
                     heldIn = firstUnread;
+                    onHeld();
                 }
                 else if (firstUnread > lastLedgerSequence)
                 {
@@ -1143,7 +1183,7 @@ public static class SubmitSugar
                 message + $" Preliminary result: {submissionResult ?? "none"}.",
                 txHash,
                 lastLedgerSequence,
-                ResumableFrom(minLedger, submissionResult),
+                ResumableFrom(minLedger, submissionResult, heldIn != null),
                 submissionResult,
                 inner);
     }
@@ -1315,6 +1355,7 @@ public static class SubmitSugar
             throw new ValidationException("Both the sponsee and the sponsor wallets must be provided.");
         }
 
+        bool hadLastLedger = HasLastLedgerSequence(transaction);
         var tx = transaction;
         if (autofill)
         {
@@ -1328,7 +1369,7 @@ public static class SubmitSugar
         prepared.Remove("TxnSignature");
 
         var signed = SponsorSigningHelper.SignSponsored(prepared, sponseeWallet, sponsorWallet);
-        return await client.SubmitRequestAndWait(signed.TxBlob, failHard, cancellationToken);
+        return await SubmitBlobAndWait(client, signed.TxBlob, failHard, madeByTheCall: !hadLastLedger, cancellationToken);
     }
 
     /// <summary>

@@ -146,8 +146,10 @@ namespace Xrpl.Client.Exceptions
 
         /// <summary>
         /// The first ledger the transaction could be in: the one validated before it was submitted. 0 when a method that does
-        /// not wait knows none, or when the preliminary result says an earlier copy may have been applied before that ledger
-        /// (<c>tefPAST_SEQ</c>, <c>tefALREADY</c>, <c>tefNO_TICKET</c>); a wait from 0 never reports an expiry.
+        /// not wait knows none; when the submission had no answer and the method had not numbered and signed the transaction
+        /// itself; when the preliminary result says an earlier copy may have been applied before that ledger
+        /// (<c>tefPAST_SEQ</c>, <c>tefALREADY</c>, <c>tefNO_TICKET</c>); and once a validated ledger was found to hold the
+        /// transaction. A wait from 0 never reports an expiry.
         /// </summary>
         public uint MinLedger { get; }
 
