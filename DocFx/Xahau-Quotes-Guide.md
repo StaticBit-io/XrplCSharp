@@ -74,7 +74,7 @@ internal static async Task BuyWithALimitAsync(
 }
 ```
 
-`market.Quote` reads 50 offers of a book by default. When that is not enough the quote has `NotEnoughLoaded` and `RequireSuccess` throws; `client.QuoteAsync(offer)` reads deeper by itself.
+A market reads 50 offers of a book by default. When that is not enough for a transaction the quote has `NotEnoughLoaded` and `RequireSuccess` throws; `client.QuoteAsync(offer)` reads deeper by itself.
 
 ### Replace two offers in one ledger
 
@@ -520,8 +520,6 @@ What you take on yourself:
 
 A step whose number was never used can be sent again with the same `Sequence`. A step after a gap in the numbers waits for the missing one and expires if nothing fills it.
 
-**After any `tec` the offer that `OfferSequence` or `OfferID` names is still there.** It was not cancelled. A program that replaces its offers has to check the result of each step.
-
 ## The order inside a ledger
 
 The node decides the order of the transactions of a ledger. You cannot choose it.
@@ -532,6 +530,8 @@ The node decides the order of the transactions of a ledger. You cannot choose it
 - `tecKILLED` removes offers that it found unfunded or expired. Any other `tec` takes the fee and uses the number, and changes nothing else.
 
 So a plan with tickets cannot rely on its order after a `tec`.
+
+**After any `tec` the offer that `OfferSequence` or `OfferID` names is still there.** It was not cancelled. A program that replaces its offers has to check the result of each step.
 
 ## A new ledger, a new market
 
