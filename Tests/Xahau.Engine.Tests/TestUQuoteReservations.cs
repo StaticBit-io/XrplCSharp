@@ -30,6 +30,7 @@ public class TestUQuoteReservations
     private const uint Collect = 0x00000004;
     private const uint TshCollect = 0x02000000;
     private const uint DepositAuth = 0x01000000;
+    private const uint DefaultRipple = 0x00800000;
 
     // Zero means every type but SetHook; a mask that runs on nothing is made by the library.
     private static readonly string Everything = new('0', 64);
@@ -464,6 +465,80 @@ public class TestUQuoteReservations
         CollectionAssert.Contains(quote.UncertainAccounts.ToArray(), Fourth);
     }
 
+    // The node compares the lines a transaction wrote with its own view of them, in which a deleted line is not there
+    // any more, so that such a line names nobody (ApplyViewBase.cpp:201-204).
+    [TestMethod]
+    public async Task TestUADeletedLineNamesNobody()
+    {
+        ScriptedLedger ledger = Market(offers: 0);
+        SellerOfItsLastUsd(ledger);
+        ledger.Offer(Maker, 100, Drops(1_000_000), InUsd("1"));
+        Hooked(ledger, Maker, incoming: Everything, outgoing: Nothing, flags: Collect);
+        OfferCreate first = Buy();
+        OfferCreate second = Offer(Drops(1_000_000), InUsd("1"), account: Maker);
+        XahauMarket market = await LoadAsync(ledger, first, second);
+
+        XahauOfferQuote one = market.Quote(first);
+
+        Assert.AreEqual("tesSUCCESS", one.EngineResult);
+        Assert.IsNull(LineOf(one, Maker).Balance, "The line is deleted.");
+        Assert.AreEqual(0, one.UncertainAccounts.Count);
+        Assert.AreEqual(0, one.After.Quote(second).Reservations.Count);
+    }
+
+    [TestMethod]
+    public async Task TestUADeletedLineBesideAChangedOneLeavesTheAccountUncertain()
+    {
+        ScriptedLedger ledger = Market(offers: 0);
+        SellerOfItsLastUsd(ledger);
+        ledger.Line(Maker, Gateway, "0", currency: "EUR");
+        ledger.Line(Taker, Gateway, "5", currency: "EUR");
+        ledger.Offer(Maker, 100, InEur("1"), InUsd("1"));
+        Hooked(ledger, Maker, incoming: Everything, outgoing: Nothing, flags: Collect);
+
+        XahauOfferQuote quote = await QuoteAsync(ledger, Offer(InUsd("1"), InEur("1")));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.IsNull(LineOf(quote, Maker).Balance, "The line of the USD is deleted.");
+        CollectionAssert.AreEqual(new[] { Maker }, quote.UncertainAccounts.ToArray());
+    }
+
+    // ----- the reserve of a destination -----
+
+    // A payment of XAH of no more than the base reserve passes the deposit authorization of an account that holds no
+    // more than that: its balance decides (Payment.cpp, verifyDepositPreauth and the exception before it).
+    [TestMethod]
+    [DataRow(100_000_000, "tecNO_PERMISSION")]
+    [DataRow(900_000, "tesSUCCESS")]
+    public async Task TestUTheReserveOfAHookedDestinationCanDecideADirectPayment(int drops, string code)
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Account(Other, drops: drops, flags: DepositAuth);
+        Hooked(ledger, Other);
+
+        XahauPaymentQuote quote = await QuoteAsync(ledger, Pay(Drops(500_000)));
+
+        Assert.AreEqual(code, quote.EngineResult);
+        AssertReserved(quote, XahauReservationKind.HookCanRefuse, Other);
+        AssertReserved(quote, XahauReservationKind.HookCanChangeReserve, Other);
+    }
+
+    [TestMethod]
+    public async Task TestUTheReserveOfAHookedDestinationThatGivesXahInItsOwnOfferCounts()
+    {
+        ScriptedLedger ledger = Market(offers: 0);
+        ledger.Line(Taker, Gateway, "5");
+        ledger.Account(Other, owners: 2);
+        ledger.Line(Other, Gateway);
+        ledger.Offer(Other, 100, InUsd("1"), Drops(1_000_000));
+        Hooked(ledger, Other);
+
+        XahauPaymentQuote quote = await QuoteAsync(ledger, Pay(Drops(1_000_000), InUsd("1")));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        AssertReserved(quote, XahauReservationKind.HookCanChangeReserve, Other);
+    }
+
     // ----- a plan -----
 
     [TestMethod]
@@ -650,6 +725,13 @@ public class TestUQuoteReservations
     }
 
     // ----- helpers -----
+
+    // A maker that collects, whose line of USD is at its defaults and goes when the 1 USD in it is sold.
+    private static void SellerOfItsLastUsd(ScriptedLedger ledger)
+    {
+        ledger.Account(Maker, flags: TshCollect | DefaultRipple, owners: 3);
+        ledger.Line(Maker, Gateway, "1", holderLimit: "0");
+    }
 
     private static ScriptedLedger TwoTraders()
     {
