@@ -48,7 +48,7 @@ namespace Xrpl.Amounts
                 delta.RemovedCredentials.Add(credential);
             delta.PartialBooks = world.Index.PartialBooksWith(delta.Placed);
 
-            DexSnapshot after = new DexSnapshot
+            DexSnapshot after = new DexSnapshot(before.Locks)
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,
@@ -101,7 +101,7 @@ namespace Xrpl.Amounts
                 delta.Accounts[owner.Address] = WithState(owner, owner.Balance, owner.OwnerCount - 1, owner.Sequence);
             }
 
-            DexSnapshot after = new DexSnapshot
+            DexSnapshot after = new DexSnapshot(before.Locks)
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,

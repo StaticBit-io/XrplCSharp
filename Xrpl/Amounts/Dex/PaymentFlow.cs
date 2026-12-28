@@ -543,7 +543,9 @@ namespace Xrpl.Amounts
             if (result == "tesSUCCESS")
             {
                 flow.Sandbox.ApplyTo(view);
-                return Applied(world, view, result, delivered, flow.In);
+                return view.EndsAgainstLedgerChecks()
+                    ? Applied(world, new DexView(world, rules), "tecINTERNAL", null, null)
+                    : Applied(world, view, result, delivered, flow.In);
             }
 
             if (result.StartsWith("tec", StringComparison.Ordinal))

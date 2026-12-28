@@ -1,6 +1,7 @@
 #nullable disable
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 
 using static Xrpl.Models.Common.Common;
@@ -43,6 +44,25 @@ namespace Xrpl.Amounts
 #endif
     sealed partial class DexSnapshot
     {
+        /// <summary>A snapshot whose contents its properties give.</summary>
+        public DexSnapshot()
+        {
+        }
+
+        /// <summary>A snapshot of a ledger on whose trust lines balances are locked.</summary>
+        /// <param name="locks">What <see cref="Locks"/> gives; null for none.</param>
+        internal DexSnapshot(IReadOnlyDictionary<LineKey, XrplAmount> locks) =>
+            Locks = locks == null || locks is OwnedLocks ? locks : new OwnedLocks(locks);
+
+        /// <summary>The copy that a snapshot made of the locks it was given, which a derived snapshot shares.</summary>
+        private sealed class OwnedLocks : ReadOnlyDictionary<LineKey, XrplAmount>
+        {
+            internal OwnedLocks(IReadOnlyDictionary<LineKey, XrplAmount> locks)
+                : base(new Dictionary<LineKey, XrplAmount>(locks))
+            {
+            }
+        }
+
         /// <summary>
         /// The close time of the ledger before the one the transaction lands in, in seconds since
         /// the Ripple epoch. An offer whose <c>Expiration</c> is not after it is removed, not crossed.
@@ -155,6 +175,14 @@ namespace Xrpl.Amounts
         public IReadOnlyList<string> ApproximatedOwners { get => _approximatedOwners; init => _approximatedOwners = Own(value); }
 
         private readonly IReadOnlyList<string> _approximatedOwners = Array.Empty<string>();
+
+        /// <summary>
+        /// What escrows and payment channels lock on trust lines (<c>sfLockedBalance</c>), seen from each line's first
+        /// account with the sign of the balance: a positive amount is locked for that account, a negative one for the
+        /// other. A line without a lock has no entry. Null for the XRP Ledger, which locks nothing on a line. Offers and
+        /// payments never change a lock. Given to the constructor.
+        /// </summary>
+        internal IReadOnlyDictionary<LineKey, XrplAmount> Locks { get; }
 
         /// <summary>
         /// An address to quote with before a wallet is connected: as the account of an
