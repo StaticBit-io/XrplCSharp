@@ -58,8 +58,8 @@ public sealed class DuplicateTransactionException : XrplException
     public uint LastLedgerSequence { get; }
 
     /// <summary>
-    /// A ledger that was validated before the transaction was first submitted, or 0 when this call knows of none: both calls
-    /// only submit, without waiting, and the <c>LastLedgerSequence</c> was in the transaction already. With 0,
+    /// A ledger that was validated before the transaction was first submitted, or 0 when this call knows of none: neither of
+    /// the two calls has set the <c>LastLedgerSequence</c> itself. With 0,
     /// <c>WaitForTransactionOutcome</c> finds a transaction that is applied, but cannot prove that it expired: it ends as
     /// unknown.
     /// </summary>

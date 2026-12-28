@@ -514,8 +514,8 @@ namespace Xrpl.Client
         /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
         /// <remarks>
-        /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
-        /// already.
+        /// <b>Breaking</b>: a cancellation once the request may have been written is a
+        /// <see cref="Exceptions.TransactionWaitCanceledException"/>: the transaction can be on the network.
         /// <para>
         /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
         /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
@@ -546,8 +546,8 @@ namespace Xrpl.Client
         /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
         /// <remarks>
-        /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been written
-        /// already.
+        /// <b>Breaking</b>: a cancellation once the request may have been written is a
+        /// <see cref="Exceptions.TransactionWaitCanceledException"/>: the transaction can be on the network.
         /// <para>
         /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
         /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.

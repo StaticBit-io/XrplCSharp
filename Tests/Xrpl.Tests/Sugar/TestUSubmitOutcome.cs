@@ -52,9 +52,15 @@ public class TestUSubmitOutcome
             return this;
         }
 
-        public Script NotFound(bool? searchedAll, long? session = null)
+        public Script NotFound(bool? searchedAll, long? session = 1)
         {
             _lookups.Enqueue(() => throw new SubmitSugar.TransactionNotFoundException(searchedAll, session));
+            return this;
+        }
+
+        public Script LookupThrows(Func<Exception> exception)
+        {
+            _lookups.Enqueue(() => throw exception());
             return this;
         }
 
@@ -846,6 +852,122 @@ public class TestUSubmitOutcome
         }
     }
 
+    /// <summary>A client that cannot tell its session cannot say that two answers came from one.</summary>
+    [TestMethod]
+    public async Task WithoutAViewOfTheSessionSearchedAllProvesNothing()
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true, session: null).Validated(LastLedger)
+            .NotFound(searchedAll: true, session: null).Validated(LastLedger)
+            .Found(validated: true);
+
+        Assert.IsTrue((await script.Run("tesSUCCESS")).Validated);
+    }
+
+    /// <summary>
+    /// Zero stands for a transaction without a <c>LastLedgerSequence</c>: it never expires, so it is waited for a while and
+    /// then reported unknown.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, 0u)]
+    [DataRow(true, 0u)]
+    [DataRow(true, MinLedger)]
+    public async Task ATransactionWithoutALastLedgerNeverExpires(bool searchedAll, uint minLedger)
+    {
+        Script script = new Script();
+        for (uint poll = 0; poll <= 25; poll++)
+            script.NotFound(searchedAll).Validated(MinLedger + poll);
+
+        TransactionOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
+            () => script.Run(null, minLedger: minLedger, lastLedger: 0));
+
+        StringAssert.Contains(unknown.Message, "never expires");
+        Assert.HasCount(21, script.Requests, "Twenty ledgers past the first one read.");
+        Assert.IsNull(script.Requests[0].MinLedger);
+        Assert.IsFalse(script.Calls.Exists(call => call.StartsWith("ledger", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A validated ledger holds it: whatever is answered later, it has not expired.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ATransactionThatAValidatedLedgerHeldIsNeverExpired(bool searchedAll)
+    {
+        int reads = 0;
+        Script script = new Script()
+            .Ledger(110, () => reads++ == 0)
+            .NotFound(searchedAll: false).Validated(LastLedger + 1)
+            .NotFound(searchedAll).Validated(LastLedger + 2)
+            .NotFound(searchedAll).Validated(LastLedger + SubmitSugar.LedgersPastExpiryBeforeUnknown + 1);
+
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+
+        StringAssert.Contains(unknown.Message, "ledger 110 holds");
+    }
+
+    /// <summary>A resumed wait does not know that a ledger held it, so it gets no first ledger to prove an expiry from.</summary>
+    [TestMethod]
+    public async Task AfterAValidatedLedgerHeldItNoFirstLedgerIsHandedOn()
+    {
+        Script script = new Script()
+            .Ledger(110, () => true)
+            .NotFound(searchedAll: false).Validated(LastLedger + SubmitSugar.LedgersPastExpiryBeforeUnknown + 1);
+
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+
+        Assert.AreEqual(0u, unknown.MinLedger);
+    }
+
+    [TestMethod]
+    public async Task ACancellationAfterAValidatedLedgerHeldItHandsOnNoFirstLedger()
+    {
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+        Script script = new Script()
+            .Ledger(110, () => true)
+            .NotFound(searchedAll: false).Validated(LastLedger + 1)
+            .LookupThrows(() =>
+            {
+                cancel.Cancel();
+                return new OperationCanceledException(cancel.Token);
+            });
+
+        TransactionWaitCanceledException canceled = await Assert.ThrowsExactlyAsync<TransactionWaitCanceledException>(
+            () => script.Run("tesSUCCESS", cancellationToken: cancel.Token));
+
+        Assert.AreEqual(0u, canceled.MinLedger);
+    }
+
+    /// <summary>
+    /// rippled gives <c>searched_all</c> only to a request with a range, and none is asked for a window wider than 1000.
+    /// </summary>
+    [TestMethod]
+    public async Task SearchedAllWithoutAskedRangeProvesNothing()
+    {
+        uint lastLedger = MinLedger + 1001;
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(lastLedger)
+            .NotFound(searchedAll: true).Validated(lastLedger)
+            .Found(validated: true);
+
+        Assert.IsTrue((await script.Run("tesSUCCESS", lastLedger: lastLedger)).Validated);
+    }
+
+    /// <summary>A validated ledger index that goes back and forth is no progress.</summary>
+    [TestMethod]
+    public async Task AValidatedLedgerThatGoesBackAndForthEndsUnknown()
+    {
+        Script script = new Script();
+        for (uint poll = 0; poll <= SubmitSugar.ValidatedStallPollsBeforeUnknown + 1; poll++)
+            script.NotFound(searchedAll: false).Validated(110 - (poll % 2));
+
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+
+        StringAssert.Contains(unknown.Message, "stayed at 110");
+    }
+
     private static JsonObject Of(string type, string amount = "\"1000000\"", bool sendMax = false) =>
         JsonNode.Parse($"{{\"TransactionType\":\"{type}\",\"Amount\":{amount}{(sendMax ? ",\"SendMax\":\"1\"" : "")}}}").AsObject();
 
@@ -1356,7 +1478,7 @@ public class TestUSubmitOutcome
     [DataRow("SubmitAndWait", "SubmitAndWait", null, 100u)]
     [DataRow("Submit", "Submit", null, 100u)]
     [DataRow("client.Submit", "client.Submit", null, 100u)]
-    [DataRow("SubmitAndWait", "Submit", 500u, 100u)]
+    [DataRow("SubmitAndWait", "Submit", 500u, 0u)]
     [DataRow("Submit", "Submit", 500u, 0u)]
     [DataRow("Submit", "SubmitAndWait", 500u, 0u)]
     public async Task TheRefusalSaysWhatWaitingForTheOtherCallTakes(string firstMethod, string secondMethod, uint? ownLastLedger, uint minLedger)
@@ -1551,11 +1673,14 @@ public class TestUSubmitOutcome
         Assert.AreEqual(error, refusal.Response.Error);
     }
 
-    /// <summary>Another rippled, asked first, can have taken the transaction: only bytes that none takes are proof.</summary>
+    /// <summary>
+    /// Another rippled, asked first, can have taken the transaction, and servers of different versions can disagree about the
+    /// same bytes.
+    /// </summary>
     [TestMethod]
-    public async Task APassedOnAnswerProvesItOnlyForBytesThatNoneTakes()
+    public async Task APassedOnAnswerProvesNothingEvenAboutTheBytes()
     {
-        await Assert.ThrowsExactlyAsync<RippledException>(() => Submitting(Answer("invalidTransaction", forwarded: true)));
+        await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => Submitting(Answer("invalidTransaction", forwarded: true)));
         await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => Submitting(Answer("invalidParams", forwarded: true)));
         await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => Submitting(Answer("tooBusy", forwarded: true)));
     }
@@ -1748,7 +1873,9 @@ public class TestUSubmitOutcome
         await client.Disconnect();
     }
 
-    /// <summary>The waiting methods say it once, with the ledger they have read.</summary>
+    /// <summary>
+    /// The waiting methods say it once. Bytes of the caller can have been submitted before, so no first ledger goes with it.
+    /// </summary>
     [TestMethod]
     public async Task AWaitingMethodSaysThatTheOutcomeIsUnknownOnce()
     {
@@ -1759,7 +1886,7 @@ public class TestUSubmitOutcome
         TransactionOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
             () => client.SubmitRequestAndWait(blob, failHard: false).WaitAsync(Observed<string>.Limit));
 
-        Assert.AreEqual(100u, unknown.MinLedger);
+        Assert.AreEqual(0u, unknown.MinLedger);
         Assert.IsInstanceOfType<RippledException>(unknown.InnerException);
         await client.Disconnect();
     }

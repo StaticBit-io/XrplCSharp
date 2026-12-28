@@ -155,17 +155,23 @@ internal sealed class TransactionsInFlight
         /// </summary>
         internal uint? LedgerBefore { get; private set; }
 
+        /// <summary>Whether this call itself wrote the <c>LastLedgerSequence</c> of its transaction.</summary>
+        internal bool FilledInLastLedgerSequence => _filledIn?.FilledInLastLedgerSequence == true;
+
         /// <summary>The call takes the transaction, before it is sent. Once for a call.</summary>
         /// <param name="hash">Its hash.</param>
         /// <param name="mustBeNew">Whether this call has made the bytes: then no call that overlaps it may have them.</param>
         /// <param name="lastLedger">Its <c>LastLedgerSequence</c>, if it has one.</param>
-        /// <param name="ledgerBefore">A validated ledger the call has read before this, for one that waits for the outcome.</param>
+        /// <param name="ledgerBefore">
+        /// A validated ledger the call has read before this, for one that waits for the outcome of a transaction it has numbered
+        /// itself.
+        /// </param>
         /// <exception cref="DuplicateTransactionException">
         /// It must be new, and a call that overlaps this one is sending it or may have submitted it.
         /// </exception>
         internal void Claim(string hash, bool mustBeNew, uint? lastLedger, uint? ledgerBefore = null)
         {
-            uint? filledBefore = _filledIn?.FilledInLastLedgerSequence == true && lastLedger > AutofillSugar.LEDGER_OFFSET
+            uint? filledBefore = FilledInLastLedgerSequence && lastLedger > AutofillSugar.LEDGER_OFFSET
                 ? lastLedger - AutofillSugar.LEDGER_OFFSET
                 : null;
             _known.Claim(hash, _began, mustBeNew, lastLedger, ledgerBefore, filledBefore);
