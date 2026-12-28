@@ -47,8 +47,8 @@ internal static class EngineCodes
     private static string WhyInternal(LedgerCheck check) => check switch
     {
         LedgerCheck.LockedBalance =>
-            $"This cannot be quoted ({Internal}): the transaction leaves less on a trust line than is locked on it. When "
-            + "all that is free is sold or sent, sell slightly less.",
+            $"This cannot be quoted ({Internal}): an account would keep less on a line than is locked on it: sell or take "
+            + "slightly less.",
         LedgerCheck.FrozenFunds =>
             $"This cannot be quoted ({Internal}): the transaction moves frozen funds, which the node checks for after it.",
         _ => $"This cannot be quoted ({Internal}): something in it could not be computed.",

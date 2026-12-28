@@ -679,6 +679,8 @@ internal sealed record TouchedCount(int Offers, int Accounts, int LinesChanged, 
 
 **Left by task 3.1:** `DexView.MovesFrozenFunds` takes an account that was not loaded as one without a global freeze: it records a need. A `tecINTERNAL` while needs are open is not final.
 
+**Left by task 3.2:** the lookup of `OfferID` in preclaim records a need when the id is neither loaded nor proven absent.
+
 - [ ] **Step 9:** In `Xrpl` nothing is recorded and nothing allocated. Commit `feat(amounts): what a result rested on`.
 
 **Gate:** **unit**, **compare** with memory and time.
@@ -765,6 +767,13 @@ How it loads:
 - A line whose lock could not be read is unknown.
 - Both freeze flags of a line are loaded; one deep-freeze bit for both sides is enough.
 
+**Left by task 3.2:**
+
+- `Order.OfferIdIsForeign` is set only when the object that `OfferID` names is not an offer. An offer is loaded into the snapshot whoever owns it, so that the refusal of somebody else's offer ends when the offer is gone; its book does not count as loaded by it.
+- The rules of the wallet run before `EngineOrders.Of`: an X-address of another network, contradicting tags, unknown flags and an empty `Paths` are refused there.
+- `NewAccountSequence` is `EngineRules.NewAccountSequence` of the close time of `Base` and `Base.Index + 1`, given to the constructor of the snapshot.
+- Every token code from the ledger goes into the engine as 40 upper-case digits.
+
 ### Task 4.3: Quotes and `After`
 
 **Owns:** `Xahau/Quotes/XahauQuote.cs`, `XahauOfferQuote.cs`, `XahauPaymentQuote.cs`, `XahauMarket.cs`, `Loading/TransactionChecks.cs`, `Loading/QuoteMapping.cs`; `Tests/Xahau.Engine.Tests/TestUOfferQuote.cs`, `TestUPaymentQuote.cs`, `TestUMarketAfter.cs`.
@@ -784,6 +793,13 @@ How it loads:
 
 - `FilledTakerPays` and `FilledTakerGets` of the engine are running sums in the arithmetic of the ledger, not the difference of the recorded amounts. `XahauQuotedOffer.Received` and `Paid` are the exact difference of the offer's amounts before and after, as the metadata shows them. A row for it: an offer of 100 of which `9999999999999999e-15` is taken, where the metadata give 9.9999999999999 and the filled sum is 9.999999999999999. `Xrpl` stays as it is.
 - `Spent` of step 2 is a sum over lines: summed exactly, then cut once. `ExactDifference` rounds to nearest and is not the function for it.
+
+**Left by task 3.2:**
+
+- The result is named by `EngineCodes.Of(result)`: the code alone loses why it is `tecINTERNAL`.
+- One `EngineCurrency` for each quote and thread, the transaction converted through it first; it is never kept in the market. Each quote makes an order of its own.
+- `AccountTxnID`, `LastLedgerSequence`, a wrong number and a missing `Fee` are looked at here: `EngineOrders` does not.
+- `tefEXCEPTION`, `tefINTERNAL` and `telFAILED_PROCESSING` are refused like `tecINTERNAL`.
 
 **Gate:** **unit**.
 

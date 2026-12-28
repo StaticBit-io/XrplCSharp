@@ -77,8 +77,9 @@ namespace Xrpl.Amounts
             internal string OfferId { get; init; }
 
             /// <summary>
-            /// Whether <see cref="OfferId"/> names a ledger object that is not an offer of the account, which a
-            /// snapshot, holding offers of books alone, cannot show: whoever loads it says so.
+            /// Whether <see cref="OfferId"/> names a ledger object that is not an offer, which a snapshot, holding
+            /// offers alone, cannot show: whoever loads it says so. An offer of somebody else is not marked here: it is
+            /// in the snapshot with its owner, and is refused as long as it is there.
             /// </summary>
             internal bool OfferIdIsForeign { get; set; }
 

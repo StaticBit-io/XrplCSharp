@@ -4,6 +4,7 @@ using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Models.Common;
+using Xahau.Models.Transactions;
 
 using Xrpl.Amounts;
 using Xrpl.Sugar;
@@ -22,6 +23,7 @@ public class TestUEngineCurrency
     private const string Gateway = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh";
     private const string Maker = "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe";
     private const string Taker = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn";
+    private const string Receiver = "rDsbeomae4FXwgQTJp9Rs64Qg9vDiTCdBv";
 
     private const string UsdCode = "0000000000000000000000005553440000000000";
     private const string XrpCode = "0000000000000000000000005852500000000000";
@@ -104,6 +106,99 @@ public class TestUEngineCurrency
         Assert.IsNull(result.PlacedTakerGets);
         Assert.AreEqual(XahauAmount.Issued("XRP", Gateway, "10"), currency.Out(result.Received));
         Assert.AreEqual(XahauAmount.Native(10_000_000), currency.Out(result.Paid));
+    }
+
+    // A payment for the token XRP with no way but the path: a step that were taken for XAH would lead nowhere. A step
+    // without an issuer keeps the one before it, so that the sender pays with another token of the same gateway there.
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void TestUAPathThroughTheTokenXrp_DeliversIt(bool withIssuer)
+    {
+        EngineCurrency currency = new EngineCurrency();
+        Payment payment = new Payment
+        {
+            Account = Taker,
+            Destination = Receiver,
+            Amount = XahauAmount.Issued("XRP", Gateway, "10"),
+            SendMax = withIssuer ? XahauAmount.Native(10_000_000) : XahauAmount.Issued("EUR", Gateway, "10"),
+            Fee = XahauAmount.Native(10),
+            TypeFlags = PaymentFlags.tfNoRippleDirect,
+            Paths = new[] { new[] { XahauPathStep.Create(null, "XRP", withIssuer ? Gateway : null) } },
+        };
+        PaymentFlow.PaymentOrder order = EngineOrders.Of(payment, 5, currency);
+        XrplAmount gets = order.Amount;
+        XrplAmount pays = order.SendMax.Value;
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = 800_000_000,
+            ReserveBase = 1_000_000,
+            ReserveIncrement = 200_000,
+            Accounts = new[] { Gateway, Maker, Taker, Receiver }
+                .Select(a => new DexAccount { Address = a, Balance = 100_000_000, Sequence = 5, DefaultRipple = a == Gateway })
+                .ToList(),
+            TrustLines = new[] { Line(Maker, gets), Line(Receiver, XrplAmount.Zero(gets.Asset)) }
+                .Concat(withIssuer
+                    ? Array.Empty<DexTrustLine>()
+                    : new[] { Line(Taker, pays), Line(Maker, XrplAmount.Zero(pays.Asset)) })
+                .ToList(),
+            Offers = new[] { Offer(Maker, pays, gets) },
+        };
+
+        PaymentFlowResult result = PaymentFlow.Run(snapshot, order, Rules);
+
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(XahauAmount.Issued("XRP", Gateway, "10"), currency.Out(result.DeliveredAmount.Value));
+        Assert.AreEqual(payment.SendMax, currency.Out(result.Paid.Value));
+    }
+
+    [TestMethod]
+    public void TestUOneAssetSpelledTwoWaysInATransaction_IsOneAsset()
+    {
+        EngineCurrency currency = new EngineCurrency();
+        Payment payment = new Payment
+        {
+            Account = Taker,
+            Destination = Maker,
+            Amount = XahauAmount.Issued("USD", Gateway, "2"),
+            DeliverMin = XahauAmount.Issued(UsdCode, Gateway, "1"),
+            TypeFlags = PaymentFlags.tfPartialPayment,
+        };
+
+        PaymentFlow.PaymentOrder order = EngineOrders.Of(payment, 5, currency);
+
+        Assert.IsTrue(XrplAmount.SameAsset(order.Amount.Asset, order.DeliverMin.Value.Asset));
+        Assert.AreEqual("USD", currency.Out(order.DeliverMin.Value).Currency);
+    }
+
+    // Two faults at once: the one that the node looks at first is named (xahaud: Payment.cpp:124-165,
+    // CreateOffer.cpp:66-122).
+    [TestMethod]
+    public void TestUOfTwoFaults_TheFirstOfTheNodeIsNamed()
+    {
+        EngineCurrency currency = new EngineCurrency();
+        XrplAmount bad = currency.In(XahauAmount.ReadToken("xah", Gateway, "1"));
+        XrplAmount nothing = currency.In(XahauAmount.ReadToken("xah", Gateway, "0"));
+        XrplAmount native = currency.In(XahauAmount.Native(1_000_000));
+
+        // A bad currency before a payment to oneself; an amount that is not positive before a bad currency.
+        Assert.AreEqual("temBAD_CURRENCY", PaymentFlow.Run(Snapshot(), ToSelf(bad), Rules).EngineResult);
+        Assert.AreEqual("temBAD_AMOUNT", PaymentFlow.Run(Snapshot(), ToSelf(nothing), Rules).EngineResult);
+        Assert.AreEqual("temBAD_OFFER", OfferCreateCrossing.Run(Snapshot(), Order(nothing, native), Rules).EngineResult);
+
+        // Both fields that name an offer to cancel before XAH on both sides.
+        OfferCreate offer = new OfferCreate
+        {
+            Account = Taker,
+            TakerPays = XahauAmount.Native(1),
+            TakerGets = XahauAmount.Native(1),
+            OfferSequence = 3,
+            OfferId = new string('A', 64),
+        };
+        Assert.AreEqual("temBAD_SEQUENCE", OfferCreateCrossing.Run(Snapshot(), EngineOrders.Of(offer, 5, currency), Rules).EngineResult);
+
+        static PaymentFlow.PaymentOrder ToSelf(XrplAmount amount) =>
+            new PaymentFlow.PaymentOrder { Account = Taker, Destination = Taker, Amount = amount, Fee = 10, Sequence = 5 };
     }
 
     [TestMethod]

@@ -118,7 +118,7 @@ internal sealed record EngineRules(
         return new EngineRules(rules, Enabled("XahauGenesis"), Enabled("DeletableAccounts"), taken);
     }
 
-    /// <summary>The <c>Sequence</c> of an account that a transaction creates (<c>View.h:1273-1284</c>).</summary>
+    /// <summary>The <c>Sequence</c> of an account that a transaction creates (<c>View.h:1270-1284</c>).</summary>
     /// <param name="parentCloseTime">When the ledger before that of the transaction closed.</param>
     /// <param name="ledgerSequence">The ledger of the transaction.</param>
     internal uint NewAccountSequence(uint parentCloseTime, uint ledgerSequence)
