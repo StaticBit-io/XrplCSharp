@@ -145,9 +145,20 @@ public class TestUReplayTool
             if (Fails(request))
                 throw new OperationCanceledException("stopped by the test");
 
+            if (request["command"]!.GetValue<string>() == "account_tx")
+            {
+                // A marker on every page: there is always one more.
+                return Task.FromResult(new JsonObject
+                {
+                    ["account"] = request["account"]!.GetValue<string>(),
+                    ["transactions"] = new JsonArray(),
+                    ["marker"] = new JsonObject { ["page"] = Asked.Count },
+                    ["status"] = "success",
+                });
+            }
             uint index = request["ledger_hash"] is { } hash
                 ? uint.Parse(hash.GetValue<string>(), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
-                : request["ledger_index"]!.GetValue<uint>();
+                : request["ledger_index"] is JsonValue given && given.TryGetValue(out uint number) ? number : 100;
             JsonObject answer = new()
             {
                 ["ledger_hash"] = HashOf(index),
@@ -519,6 +530,113 @@ public class TestUReplayTool
         // 5 % of 40.
         Assert.AreEqual(2, plan.Cases.Count(one => one.Account == Sender));
         Assert.AreEqual(2, plan.Cases.Count(one => one.Account == Receiver));
+    }
+
+    [TestMethod]
+    public void TestUExactlyTheHashesThatAreGiven()
+    {
+        ReplayPlan plan = Pick.Exactly(
+            new[] { new PlanCase(new string('A', 64), 100, Sender, new[] { "placed only" }) },
+            new[] { "# from a file", new string('A', 64), "", $"{new string('B', 64)} 200" });
+
+        CollectionAssert.AreEqual(new[] { 100u, 200u }, plan.Cases.Select(one => one.Ledger).ToArray());
+        Assert.AreEqual(Sender, plan.Cases[0].Account);
+    }
+
+    // ----- the sample -----
+
+    [TestMethod]
+    public async Task TestUASampleRunsWithoutANode()
+    {
+        JsonObject other = Payment('B', 100, index: 1);
+        other["tx_json"]!["Account"] = Receiver;
+        FakeNode node = With(Payment('A', 100), other);
+        AnswerStore store = new(Path.Combine(_folder, "store"), node);
+        ReplayPlan plan = Plan(('A', 100));
+        await Replay.RunAsync(store, plan, Report, CancellationToken.None);
+        string sample = Path.Combine(_folder, "sample");
+
+        await Replay.SampleAsync(store, plan, sample, CancellationToken.None);
+        string report = Path.Combine(_folder, "sample.md");
+        await Replay.RunAsync(new AnswerStore(sample, null), plan, report, CancellationToken.None);
+
+        Assert.AreEqual(Kinds.Equal, Replay.Outcomes(report).Single().Kind);
+        // Of the ledger only the transaction of the case is kept.
+        Assert.AreEqual(
+            1, new AnswerStore(sample, null).Read("ledger-100").Single().Answer["ledger"]!["transactions"]!.AsArray().Count);
+    }
+
+    // ----- the quality of placed offers -----
+
+    [TestMethod]
+    public async Task TestUTheQualityOfAPlacedOfferIsHeldAgainstItsDirectory()
+    {
+        FakeNode node = World();
+        ScriptedLedger ledger = QuoteWorld.Ledger();
+        ledger.Account(Gateway);
+        node.Entries[LedgerIds.AccountRoot(Gateway)] = (JsonObject)ledger.Entry(LedgerIds.AccountRoot(Gateway)).DeepClone();
+        // 1 USD for 1,000,000 drops: the ledger orders it by 10^-6.
+        const string Quality = "5006F05B59D3B200";
+        const string Right = "4F038D7EA4C68000";
+        AnswerStore store = new(Path.Combine(_folder, "store"), node);
+        store.Keep("history-x", new JsonObject { ["command"] = "account_tx" }, new JsonObject
+        {
+            ["transactions"] = new JsonArray(Placed('A', Right), Placed('B', Quality)),
+        });
+
+        (int compared, IReadOnlyList<string> different) = await Replay.QualityAsync(store, 10, CancellationToken.None);
+
+        Assert.AreEqual(2, compared);
+        Assert.AreEqual(1, different.Count, string.Join(';', different));
+        StringAssert.Contains(different[0], new string('B', 64));
+    }
+
+    private static JsonObject Placed(char hash, string quality) => new()
+    {
+        ["hash"] = new string(hash, 64),
+        ["ledger_index"] = 100,
+        ["validated"] = true,
+        ["tx_json"] = new JsonObject
+        {
+            ["TransactionType"] = "OfferCreate",
+            ["Account"] = Sender,
+            ["TakerPays"] = ScriptedLedger.Json(QuoteWorld.InUsd("1")),
+            ["TakerGets"] = "1000000",
+            ["Fee"] = "10",
+            ["Sequence"] = 5,
+            ["NetworkID"] = 21337,
+        },
+        ["meta"] = new JsonObject
+        {
+            ["TransactionIndex"] = 0,
+            ["TransactionResult"] = "tesSUCCESS",
+            ["AffectedNodes"] = new JsonArray(new JsonObject
+            {
+                ["CreatedNode"] = new JsonObject
+                {
+                    ["LedgerEntryType"] = "Offer",
+                    ["LedgerIndex"] = new string('5', 64),
+                    ["NewFields"] = new JsonObject { ["BookDirectory"] = new string('0', 48) + quality },
+                },
+            }),
+        },
+    };
+
+    // ----- the crawl -----
+
+    [TestMethod]
+    public async Task TestUTheCrawlReadsThreePagesOfAnAccountAndNothingTwice()
+    {
+        FakeNode node = World();
+        AnswerStore store = new(Path.Combine(_folder, "store"), node);
+
+        await Crawl.RunAsync(store, 90, new[] { Sender }, 10, _ => { }, CancellationToken.None);
+        int asked = node.Asked.Count;
+        await Crawl.RunAsync(
+            new AnswerStore(Path.Combine(_folder, "store"), node), 90, new[] { Sender }, 10, _ => { }, CancellationToken.None);
+
+        Assert.AreEqual(3, node.Asked.Count(request => request["command"]!.GetValue<string>() == "account_tx"));
+        Assert.AreEqual(asked, node.Asked.Count);
     }
 
     // ----- the pace -----

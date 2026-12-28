@@ -152,6 +152,9 @@ internal sealed class AnswerStore
         Directory.CreateDirectory(folder);
     }
 
+    /// <summary>Told each answer that is given, with its scope and request.</summary>
+    internal Action<string, JsonObject, JsonObject>? Used { get; set; }
+
     private sealed class Scope
     {
         internal Dictionary<string, (JsonObject Request, JsonObject Answer)> Answers { get; } = new(StringComparer.Ordinal);
@@ -163,7 +166,10 @@ internal sealed class AnswerStore
     {
         string key = Canonical(request);
         if (Of(scope).Answers.TryGetValue(key, out (JsonObject Request, JsonObject Answer) kept))
+        {
+            Used?.Invoke(scope, request, kept.Answer);
             return (JsonObject)kept.Answer.DeepClone();
+        }
         if (_node is null)
             throw new InvalidOperationException($"The store has no answer to {key} and there is no node to ask.");
 
@@ -171,6 +177,7 @@ internal sealed class AnswerStore
         // Kept is what stays true: a result, and that an object is not there. Another error may be gone on the next try.
         if (answer["error"] is null || answer["error"]!.GetValue<string>() == "entryNotFound")
             Keep(scope, request, answer);
+        Used?.Invoke(scope, request, answer);
         return (JsonObject)answer.DeepClone();
     }
 

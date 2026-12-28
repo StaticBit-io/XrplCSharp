@@ -267,6 +267,120 @@ internal static class Replay
         return order.Select(hash => found[hash]).ToList();
     }
 
+    /// <summary>
+    /// Keeps in a folder, itself a store, what a run of the plan asks of <paramref name="store"/>, with the plan beside
+    /// it. Of the ledger of a case only the transactions of the plan are kept: the earlier ones decide what is left
+    /// out, which the run of the plan has decided already.
+    /// </summary>
+    internal static async Task SampleAsync(AnswerStore store, ReplayPlan plan, string folder, CancellationToken token)
+    {
+        AnswerStore sample = new(folder, null);
+        HashSet<string> wanted = new(plan.Cases.Select(one => one.Hash), StringComparer.OrdinalIgnoreCase);
+        string report = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        store.Used = (scope, request, answer) =>
+        {
+            if (answer["ledger"]?["transactions"] is JsonArray transactions)
+            {
+                answer = (JsonObject)answer.DeepClone();
+                answer["ledger"]!["transactions"] = new JsonArray(transactions
+                    .Where(one => wanted.Contains(one!["hash"]!.GetValue<string>()))
+                    .Select(one => one!.DeepClone())
+                    .ToArray());
+            }
+            sample.Keep(scope, request, answer);
+        };
+        try
+        {
+            await RunAsync(store, plan, report, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            store.Used = null;
+            File.Delete(report);
+        }
+        sample.Flush();
+        File.WriteAllText(Path.Combine(folder, "plan.json"), plan.ToJson());
+    }
+
+    /// <summary>
+    /// Holds the price that the library gives to a placed offer of the histories against the last 16 digits of the
+    /// directory in which the ledger put it, for at most <paramref name="count"/> of them.
+    /// </summary>
+    internal static async Task<(int Compared, IReadOnlyList<string> Different)> QualityAsync(
+        AnswerStore store, int count, CancellationToken token)
+    {
+        SortedDictionary<string, (XahauTransactionResponse Transaction, string Directory)> placed = new(StringComparer.Ordinal);
+        foreach (string history in store.Scopes(Pick.History))
+        {
+            foreach (XahauTransactionResponse transaction in
+                store.Read(history).SelectMany(one => Pick.Transactions(one.Answer)))
+            {
+                string? directory = transaction.Meta?.AffectedNodes?
+                    .Where(node => node.Kind == AffectedNodeKind.Created && node.LedgerEntryTypeName == "Offer")
+                    .Select(node => node.NewFields?.Json is { } made && made.TryGetProperty("BookDirectory", out JsonElement value)
+                        ? value.GetString()
+                        : null)
+                    .FirstOrDefault(value => value is not null);
+                if (directory is not null && transaction is OfferCreateResponse && transaction.Hash is { } hash)
+                    placed[hash] = (transaction, directory);
+            }
+        }
+
+        int compared = 0;
+        List<string> different = new();
+        foreach ((string hash, (XahauTransactionResponse transaction, string directory)) in placed)
+        {
+            if (compared >= count)
+                break;
+            if (transaction.LedgerIndex is not { } ledger || Subject(transaction, out _) is not OfferCreate offer)
+                continue;
+
+            LedgerResponse header = (await StoreClient.Create(store, Scope(ledger)).Request<LedgerResponse>(
+                new LedgerRequest { Ledger = XahauLedgerSpecifier.Index(ledger) }, token).ConfigureAwait(false)).Result;
+            XahauMarketOptions options = new()
+            {
+                Ledger = XahauLedgerSpecifier.Hash(header.Ledger!.ParentHash!),
+                MaxParallelRequests = 1,
+            };
+            string quoted;
+            try
+            {
+                (LedgerReader reader, EngineRules rules) = await RulesAsync(
+                    StoreClient.Create(store, Scope(ledger - 1)), options, token).ConfigureAwait(false);
+                quoted = (await QualityOfAsync(reader, rules, offer, token).ConfigureAwait(false))
+                    .ToString("X16", CultureInfo.InvariantCulture);
+            }
+            catch (Exception error) when (error
+                is XahauQuoteUnsupportedException or XahauTransactionException or InvalidOperationException)
+            {
+                quoted = error.Message;
+            }
+
+            compared++;
+            if (!string.Equals(quoted, directory[^16..], StringComparison.OrdinalIgnoreCase))
+                different.Add($"{hash} ledger {ledger}: library {quoted}, ledger {directory[^16..]}");
+            store.Flush();
+        }
+        return (compared, different);
+    }
+
+    // A price needs the rules and the issuers, for their tick sizes, and no book: a market of those alone.
+    private static async Task<ulong> QualityOfAsync(
+        LedgerReader reader, EngineRules rules, OfferCreate offer, CancellationToken token)
+    {
+        MarketContext context = new(
+            reader.Ledger, new XahauMarketRules([], []), rules, 0, 0, Array.Empty<XahauTransaction>());
+        MarketState empty = new(
+            context, new Dictionary<MarketNeed, XahauLedgerEntry?>(), new Dictionary<MarketNeed, LoadedBook>(), []);
+        MarketNeed[] issuers = new[] { offer.TakerPays, offer.TakerGets }
+            .Where(amount => !amount.IsNative)
+            .Select(amount => MarketNeed.Account(amount.Issuer!))
+            .Distinct()
+            .ToArray();
+        MarketState state = await MarketLoader.DeepenAsync(reader, empty, issuers, 1, token).ConfigureAwait(false);
+        return XahauMarket.Loaded(state, XahauNetwork.Mainnet).QualityOf(offer).Value;
+    }
+
     internal static async Task RunAsync(AnswerStore store, ReplayPlan plan, string report, CancellationToken token)
     {
         Dictionary<string, Outcome> done = new(StringComparer.OrdinalIgnoreCase);

@@ -108,6 +108,27 @@ internal static class Pick
         return new ReplayPlan(seed, chosen);
     }
 
+    /// <summary>
+    /// The transactions of the lines, each a hash and, when it is known, its ledger; <c>#</c> begins a comment. What
+    /// the histories know of one is taken from them.
+    /// </summary>
+    internal static ReplayPlan Exactly(IReadOnlyList<PlanCase> candidates, IEnumerable<string> lines)
+    {
+        Dictionary<string, PlanCase> known = candidates.ToDictionary(one => one.Hash, StringComparer.OrdinalIgnoreCase);
+        List<PlanCase> cases = lines
+            .Select(line => line.Split('#')[0].Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .Where(words => words.Length > 0)
+            .Select(words => known.TryGetValue(words[0], out PlanCase? found)
+                ? found
+                : new PlanCase(
+                    words[0].ToUpperInvariant(),
+                    words.Length > 1 ? uint.Parse(words[1], System.Globalization.CultureInfo.InvariantCulture) : 0,
+                    "",
+                    []))
+            .ToList();
+        return new ReplayPlan(0, cases);
+    }
+
     /// <summary>The most cases of one account in a run of <paramref name="count"/>: 5 %, and one at least.</summary>
     internal static int Cap(int count) => Math.Max(1, count / 20);
 }
