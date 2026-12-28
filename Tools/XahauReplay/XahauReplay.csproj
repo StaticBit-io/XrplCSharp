@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Xahau\Xahau.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The comparison of the stand tests, the same file: the replay holds a quote against the ledger in the same way. -->
+    <Compile Include="..\..\Tests\Xahau.Tests\QuoteComparison.cs" Link="QuoteComparison.cs" />
+    <InternalsVisibleTo Include="Xahau.Engine.Tests" />
+  </ItemGroup>
+</Project>

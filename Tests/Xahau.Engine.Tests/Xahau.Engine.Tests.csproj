@@ -22,5 +22,6 @@
   <ItemGroup>
     <!-- Xahau alone: the types of the engine have the same names in Xrpl. -->
     <ProjectReference Include="..\..\Xahau\Xahau.csproj" />
+    <ProjectReference Include="..\..\Tools\XahauReplay\XahauReplay.csproj" />
   </ItemGroup>
 </Project>
