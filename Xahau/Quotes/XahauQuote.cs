@@ -4,6 +4,7 @@ using System.Linq;
 
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
+using Xahau.Quotes.Loading;
 
 namespace Xahau.Quotes;
 
@@ -23,13 +24,50 @@ internal sealed record QuoteValues
     internal XahauLoadedPart? LoadedPart { get; init; }
     internal XahauMarket? After { get; init; }
     internal required IReadOnlyList<XahauTransaction> RestsOn { get; init; }
+
+    /// <summary>What was asked for and not had, only with NotEnoughLoaded.</summary>
+    internal IReadOnlyList<MarketNeed> Missing { get; init; } = [];
 }
 
 /// <summary>What a transaction would do in <see cref="ForLedger"/>.</summary>
 /// <remarks>
+/// <para>
 /// <b>Call <see cref="RequireSuccess"/> before you send.</b> A quote protects nothing: what protects the sender are the
 /// limits in the transaction itself. Whether the <c>Fee</c> is high enough for a node to take the transaction is not
-/// judged, nor who signs it. Hooks are not looked at: one of the sender or the destination can refuse the transaction.
+/// judged, nor who signs it.
+/// </para>
+/// <para>
+/// <b>Hooks are not run.</b> The result is the one without them. A quote says that a hook of the sender or the
+/// destination listens to the transaction (<see cref="XahauReservationKind.HookCanRefuse"/>,
+/// <see cref="XahauReservationKind.HookCanChangeReserve"/>), that it follows one that a hook can change
+/// (<see cref="XahauReservationKind.StateNotExact"/>), and whose XAH and owner count hooks can leave otherwise
+/// (<see cref="UncertainAccounts"/>).
+/// </para>
+/// <para>
+/// <b>A limit of the quote: grants of hooks are not looked at.</b> An account can grant a hook of another account the
+/// right to write its state (<c>HookGrants</c>, <c>HookAPI.cpp:2160-2215</c>), and such a write can change the owner
+/// count of the granting account, and with it what it can spend of its XAH. This holds for every hook that runs for a
+/// transaction. Nobody can tell from the ledger whether a hook uses a grant. No quote names the granting account on
+/// account of the grant:
+/// </para>
+/// <list type="bullet">
+/// <item>
+/// A hook of the sender or the destination runs before the engine. The quote has
+/// <see cref="XahauReservationKind.HookCanRefuse"/> for the account of the hook, and the following steps of a plan have
+/// <see cref="XahauReservationKind.StateNotExact"/>.
+/// </item>
+/// <item>
+/// A hook of an account that collects runs after the engine. The quote has no reservation for it and names that account
+/// in <see cref="UncertainAccounts"/>. <b>A following step of a plan that rests on the granting account can have no
+/// reservation at all</b>, and <see cref="RequireSuccess"/> passes.
+/// </item>
+/// </list>
+/// <para>
+/// A grant is kept in the hooks of the account that gives it. The hooks of senders, destinations and accounts that
+/// collect are loaded, their grants with them; those of other accounts are not loaded. A caller who has to rest on the
+/// XAH of an account that may have given a grant sends one transaction for a ledger, and loads the market again once
+/// that ledger has closed.
+/// </para>
 /// </remarks>
 public abstract class XahauQuote
 {
@@ -48,10 +86,14 @@ public abstract class XahauQuote
         UncertainAccounts = values.UncertainAccounts.ToList().AsReadOnly();
         AcceptedAmendments = values.AcceptedAmendments.ToList().AsReadOnly();
         LoadedPart = values.LoadedPart;
+        Missing = values.Missing;
         _after = values.After;
         RestsOn = values.RestsOn.ToList().AsReadOnly();
         CheckValues();
     }
+
+    /// <summary>What a quote without a result was missing: what a deeper load has to get.</summary>
+    internal IReadOnlyList<MarketNeed> Missing { get; }
 
     /// <summary>The transaction that was quoted: send exactly this one.</summary>
     public abstract XahauTransaction Transaction { get; }
@@ -133,7 +175,12 @@ public abstract class XahauQuote
     /// </summary>
     public IReadOnlyList<XahauReservation> Reservations { get; }
 
-    /// <summary>Accounts whose XAH and owner count can end differently because of hooks. No reservation.</summary>
+    /// <summary>
+    /// Accounts whose XAH and owner count can end differently because of hooks, after this transaction and those before
+    /// it in <see cref="RestsOn"/>. No reservation; a quote that rests on one of them has
+    /// <see cref="XahauReservationKind.StateNotExact"/>. An account whose state a hook writes by a grant is not in it:
+    /// see the remarks of <see cref="XahauQuote"/>.
+    /// </summary>
     public IReadOnlyList<string> UncertainAccounts { get; }
 
     /// <summary>Amendments that were accepted by id and are enabled. No reservation.</summary>
@@ -141,7 +188,8 @@ public abstract class XahauQuote
 
     /// <summary>
     /// What the loaded part gives, only with <see cref="XahauReservationKind.NotEnoughLoaded"/>: to show to a person,
-    /// never to act on.
+    /// never to act on. Null also then, when the engine could not be run on that part, or a check before it could not be
+    /// made.
     /// </summary>
     public XahauLoadedPart? LoadedPart { get; }
 

@@ -99,7 +99,7 @@ internal static class QuoteMapping
             OfferCrossingResult result = OfferCreateCrossing.Run(state.Snapshot, order, rules, trace);
             return new Ran(result.EngineResult, result.FailedCheck, result.Applied, result.SnapshotAfter, result.Touched,
                 result.Offers, result.Fills, result.NeedsDeeperBooks, result.Paid, result.Received,
-                result.PlacedTakerPays, result.PlacedTakerGets);
+                result.PlacedTakerPays, result.PlacedTakerGets, result.FinalBalances);
         });
 
         // Before it looks at the reserve the node has removed what it found unfunded on the way, which the result of the
@@ -107,25 +107,17 @@ internal static class QuoteMapping
         QuoteValues values = Values(market, offer, outcome, currency, out Changes? changes,
             code => code == "tecINSUF_RESERVE_OFFER" && AreTooManyToRemove(state));
         if (values.EngineResult != "tesSUCCESS")
-            return new XahauOfferQuote(offer, values);
+        {
+            return new XahauOfferQuote(
+                offer, WithLoadedPart(values, outcome, ran => OfferAmounts(state, order, ran, new Changes(state, ran.After), currency)));
+        }
 
         string sender = order.Account;
         Ran ran = outcome.Ran;
         XrplAmount pays = order.TakerPays;
         XrplAmount gets = order.TakerGets;
 
-        // Where one of the two is the sender's own token and both have the same code, a line of the sender can carry
-        // both, and its balance shows the difference alone.
-        bool isOneLine = pays.Kind != AmountKind.Xrp && gets.Kind != AmountKind.Xrp && pays.Asset.Currency == gets.Asset.Currency
-            && (pays.Asset.Issuer == sender || gets.Asset.Issuer == sender);
-        // With an offer of the sender's own taken, the balances show what was exchanged less what came back.
-        bool isExchange = isOneLine || TakesOwnOffers(ran, sender);
-        Exact spent = isExchange
-            ? Exact.Of(ran.Paid!.Value)
-            : changes!.Left(sender, gets.Asset, anyIssuer: gets.Asset.Issuer == sender, order.Fee);
-        Exact received = isExchange
-            ? Exact.Of(ran.Got!.Value)
-            : changes!.Arrived(sender, pays.Asset, anyIssuer: pays.Asset.Issuer == sender, order.Fee);
+        (Exact spent, Exact received) = OfferSides(order, ran, changes!);
 
         XahauPlacedOffer? placed = null;
         Exact forecast = spent;
@@ -168,17 +160,60 @@ internal static class QuoteMapping
             PaymentFlowResult result = PaymentFlow.Run(state.Snapshot, order, rules, trace);
             return new Ran(result.EngineResult, result.FailedCheck, result.Applied, result.SnapshotAfter, result.Touched,
                 result.Offers, result.Fills, result.NeedsDeeperBooks, result.Paid, result.DeliveredAmount,
-                null, null, result.DeliveredAmount);
+                null, null, result.FinalBalances, result.DeliveredAmount);
         });
 
         QuoteValues values = Values(market, payment, outcome, currency, out Changes? changes,
             code => code == "tecPATH_PARTIAL" && payment.DeliverMin is not null && IsTooLargeWithoutMinimum(state, payment));
         if (values.EngineResult != "tesSUCCESS")
-            return new XahauPaymentQuote(payment, values);
+        {
+            return new XahauPaymentQuote(
+                payment, WithLoadedPart(values, outcome, ran => PaymentAmounts(order, ran, new Changes(state, ran.After), currency)));
+        }
 
-        string sender = order.Account;
         Ran ran = outcome.Ran;
-        XrplAmount delivered = ran.Delivered!.Value;
+        (XahauAmount spentAmount, XahauAmount receivedAmount) = PaymentAmounts(order, ran, changes!, currency);
+        return new XahauPaymentQuote(
+            payment,
+            values with { Spent = spentAmount, Received = receivedAmount },
+            !(ran.Delivered!.Value < order.Amount));
+    }
+
+    // What the sender of an offer spends and receives, exactly.
+    private static (Exact Spent, Exact Received) OfferSides(OfferCreateCrossing.Order order, Ran ran, Changes changes)
+    {
+        string sender = order.Account;
+        XrplAmount pays = order.TakerPays;
+        XrplAmount gets = order.TakerGets;
+
+        // Where one of the two is the sender's own token and both have the same code, a line of the sender can carry
+        // both, and its balance shows the difference alone.
+        bool isOneLine = pays.Kind != AmountKind.Xrp && gets.Kind != AmountKind.Xrp && pays.Asset.Currency == gets.Asset.Currency
+            && (pays.Asset.Issuer == sender || gets.Asset.Issuer == sender);
+        // With an offer of the sender's own taken, the balances show what was exchanged less what came back.
+        bool isExchange = isOneLine || TakesOwnOffers(ran, sender);
+        Exact spent = isExchange
+            ? Exact.Of(ran.Paid!.Value)
+            : changes.Left(sender, gets.Asset, anyIssuer: gets.Asset.Issuer == sender, order.Fee);
+        Exact received = isExchange
+            ? Exact.Of(ran.Got!.Value)
+            : changes.Arrived(sender, pays.Asset, anyIssuer: pays.Asset.Issuer == sender, order.Fee);
+        return (spent, received);
+    }
+
+    private static (XahauAmount Spent, XahauAmount Received) OfferAmounts(
+        MarketState state, OfferCreateCrossing.Order order, Ran ran, Changes changes, EngineCurrency currency)
+    {
+        (Exact spent, Exact received) = OfferSides(order, ran, changes);
+        return (
+            Amount(currency, order.TakerGets.Asset, spent, up: false),
+            Amount(currency, order.TakerPays.Asset, received, up: false));
+    }
+
+    private static (XahauAmount Spent, XahauAmount Received) PaymentAmounts(
+        PaymentFlow.PaymentOrder order, Ran ran, Changes changes, EngineCurrency currency)
+    {
+        string sender = order.Account;
         XrplAmount source = order.SendMax ?? order.Amount;
 
         // Without a SendMax, or with one in the sender's own name, any of the sender's tokens of the code pays.
@@ -190,16 +225,32 @@ internal static class QuoteMapping
             && (anyIssuer || source.Asset.Issuer == order.Amount.Asset.Issuer || order.Amount.Asset.Issuer == sender);
         Exact spent = isOneAsset || TakesOwnOffers(ran, sender)
             ? Exact.Of(ran.Paid!.Value)
-            : changes!.Left(sender, source.Asset, anyIssuer, order.Fee);
+            : changes.Left(sender, source.Asset, anyIssuer, order.Fee);
+        return (Amount(currency, source.Asset, spent, up: false), currency.Out(ran.Delivered!.Value));
+    }
 
-        return new XahauPaymentQuote(
-            payment,
-            values with
-            {
-                Spent = Amount(currency, source.Asset, spent, up: false),
-                Received = currency.Out(delivered),
-            },
-            !(delivered < order.Amount));
+    // What the run on the loaded part gives, to be shown and never acted on. Null without a run, and where the checks
+    // before the engine could not be made.
+    private static QuoteValues WithLoadedPart(
+        QuoteValues values, Outcome outcome, Func<Ran, (XahauAmount Spent, XahauAmount Received)> amounts)
+    {
+        if (values.EngineResult is not null || outcome.IsNotChecked || outcome.Ran is not { } ran)
+            return values;
+
+        string code;
+        try
+        {
+            code = EngineCodes.Of(ran.Code, ran.Check);
+        }
+        catch (XahauQuoteUnsupportedException)
+        {
+            return values;
+        }
+
+        if (code != "tesSUCCESS")
+            return values with { LoadedPart = new XahauLoadedPart(code, null, null) };
+        (XahauAmount spent, XahauAmount received) = amounts(ran);
+        return values with { LoadedPart = new XahauLoadedPart(code, spent, received) };
     }
 
     /// <summary>See <see cref="XahauMarket.QualityOf"/>.</summary>
@@ -268,13 +319,18 @@ internal static class QuoteMapping
     private sealed record Ran(
         string Code, LedgerCheck Check, bool Applied, DexSnapshot After, TouchedCount Touched,
         IReadOnlyList<OfferChange> Offers, IReadOnlyList<OfferFill> Fills, bool Deeper, XrplAmount? Paid, XrplAmount? Got,
-        XrplAmount? PlacedPays, XrplAmount? PlacedGets, XrplAmount? Delivered = null);
+        XrplAmount? PlacedPays, XrplAmount? PlacedGets, IReadOnlyList<FinalBalance> Written, XrplAmount? Delivered = null);
 
     /// <summary>
     /// One of three: a code with which a check refuses the transaction; what was missing; or what the engine did.
     /// </summary>
     private sealed record Outcome(
-        string? Refusal, IReadOnlyList<MarketNeed> Missing, bool IsNotLoaded, Ran Ran, bool RefusedInPreclaim = false);
+        string? Refusal, IReadOnlyList<MarketNeed> Missing, bool IsNotLoaded, Ran Ran, DexTrace Trace,
+        bool IsNotChecked = false)
+    {
+        /// <summary>Whether the node gets to the hooks: what a check, preclaim or preflight refuses never does.</summary>
+        public bool HooksRun => Refusal is null && Trace.Stage == DexStage.Apply && !Trace.RefusedInPreclaim;
+    }
 
     private static Outcome Evaluate(
         MarketState state, XahauTransaction transaction, string? destination, Func<DexTrace, Ran> run)
@@ -285,7 +341,10 @@ internal static class QuoteMapping
 
         // preflight, which the node runs first, is what the rules of the wallet have done already.
         if (refusal is not null)
-            return new Outcome(refusal, [], false, null!);
+            return new Outcome(refusal, [], false, null!, trace);
+
+        // A check that could not be made leaves the later ones unmade too.
+        bool isNotChecked = needs.Count > 0;
 
         Ran? ran = null;
         Exception? failure = null;
@@ -313,7 +372,7 @@ internal static class QuoteMapping
             throw new XahauQuoteUnsupportedException(
                 $"This cannot be quoted: the library cannot carry the transaction out on this state ({failure.Message})");
         }
-        return new Outcome(null, needs, isNotLoaded, ran!, trace.RefusedInPreclaim);
+        return new Outcome(null, needs, isNotLoaded, ran!, trace, isNotChecked);
     }
 
     // What the engine takes for absent without asking: preauthorizations, and the hooks of those who have a say or are
@@ -331,22 +390,19 @@ internal static class QuoteMapping
         }
 
         if (ran is { Applied: true })
-            Collectors(state, ran.After, needs);
+            Collectors(state, ran.After, needs, ran.Written);
     }
 
     // An account that collects has its hooks run when a line of it changes, its own or one of its token.
-    internal static void Collectors(MarketState state, DexSnapshot after, List<MarketNeed> needs)
+    internal static void Collectors(
+        MarketState state, DexSnapshot after, List<MarketNeed> needs, IReadOnlyList<FinalBalance>? written = null)
     {
-        foreach (LineChange line in Changes.Lines(state, after))
+        foreach (string account in WrittenLineAccounts(state, after, written ?? []))
         {
-            foreach (string account in new[] { line.Key.First, line.Key.Second })
-            {
-                MarketNeed need = MarketNeed.Account(account);
-                // Unknown is not the same as one that collects nothing.
-                Ask(state, need, needs);
-                if (Collects(state, account))
-                    Hooks(state, account, needs);
-            }
+            // Unknown is not the same as one that collects nothing.
+            Ask(state, MarketNeed.Account(account), needs);
+            if (Collects(state, account))
+                Hooks(state, account, needs);
         }
     }
 
@@ -372,6 +428,22 @@ internal static class QuoteMapping
                 Ask(state, MarketNeed.HookDefinition(hash), needs);
         }
     }
+
+    /// <summary>
+    /// The accounts at either end of the lines that the transaction writes and leaves: those it makes or changes, also a
+    /// line that ends as it began, which the node writes all the same. A deleted line gives none: the node looks for it
+    /// in the view that no longer has it (<c>Transactor.cpp:2739-2742</c>, <c>ApplyStateTable.cpp:437-438</c>,
+    /// <c>ApplyViewBase.cpp:201-204</c>).
+    /// </summary>
+    internal static IEnumerable<string> WrittenLineAccounts(
+        MarketState state, DexSnapshot after, IReadOnlyList<FinalBalance> written)
+        => Changes.Lines(state, after)
+            .Where(line => line.After is not null)
+            .SelectMany(line => new[] { line.Key.First, line.Key.Second })
+            .Concat(written
+                .Where(balance => balance.After is { Asset.Issuer: not null })
+                .SelectMany(balance => new[] { balance.Account, balance.After!.Value.Asset.Issuer }))
+            .Distinct(StringComparer.Ordinal);
 
     // ----- too large for a ledger -----
 
@@ -453,21 +525,20 @@ internal static class QuoteMapping
         };
         changes = null;
 
-        // What no ledger takes leaves the market as it is.
         if (outcome.Refusal is { } refusal)
-            return values with { EngineResult = refusal, After = market };
+            return Untaken(refusal);
         if (outcome.IsNotLoaded)
-            return values with { Reservations = [NotEnoughLoaded(outcome.Missing)] };
+            return values with { Reservations = [NotEnoughLoaded(outcome.Missing)], Missing = outcome.Missing };
 
         Ran ran = outcome.Ran;
         string code = EngineCodes.Of(ran.Code, ran.Check);
         if (!ran.Applied)
-            return values with { EngineResult = code, After = market };
+            return Untaken(code);
 
         // The node counts what a run changed before it takes back what a tec takes back. Where the result of the engine
         // does not have all of that, the caller says how much it can have been. What preclaim refuses ran nothing.
         bool isTooLarge = IsTooLargeAfter(state, ran.After, ran.Touched, ran.Offers)
-            || (!outcome.RefusedInPreclaim && isFailureTooLarge(code));
+            || (!outcome.Trace.RefusedInPreclaim && isFailureTooLarge(code));
         if (isTooLarge)
         {
             throw new XahauQuoteUnsupportedException(
@@ -479,14 +550,35 @@ internal static class QuoteMapping
         MarketNeed? ticket = transaction.TicketSequence is { } number
             ? MarketNeed.Ticket(EngineOrders.Classic(transaction.Account).Address, number)
             : null;
+        (IReadOnlyList<XahauReservation> reservations, PlanDoubt doubt) =
+            Reservations.Of(
+                state, transaction, outcome.HooksRun, outcome.Trace, WrittenLineAccounts(state, ran.After, ran.Written),
+                market.Doubt);
         return values with
         {
             EngineResult = code,
             Offers = QuotedOffers(state, ran, currency),
             Accounts = changes.QuotedAccounts(),
             Lines = changes.QuotedLines(currency),
-            After = market.Follow(transaction, state.Followed(ran.After, ticket)),
+            Reservations = reservations,
+            UncertainAccounts = doubt.Uncertain,
+            After = market.Follow(transaction, state.Followed(ran.After, ticket), doubt),
         };
+
+        // What no ledger takes leaves the market as it is, but for what a hook can make of it: one that refuses turns
+        // a tem of the engine into tecHOOK_REJECTED, which is applied.
+        QuoteValues Untaken(string result)
+        {
+            (IReadOnlyList<XahauReservation> found, PlanDoubt after) =
+                Reservations.Of(state, transaction, outcome.HooksRun, outcome.Trace, [], market.Doubt);
+            return values with
+            {
+                EngineResult = result,
+                Reservations = found,
+                UncertainAccounts = after.Uncertain,
+                After = market.Doubting(after),
+            };
+        }
     }
 
     private static XahauReservation NotEnoughLoaded(IReadOnlyList<MarketNeed> missing)

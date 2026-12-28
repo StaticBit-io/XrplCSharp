@@ -23,21 +23,29 @@ public sealed class XahauMarket
 
     internal XahauMarket(
         XahauMarketLedger ledger, XahauMarketRules rules, IEnumerable<XahauTransaction> applied, XahauNetwork network,
-        MarketState state)
+        MarketState state, PlanDoubt? doubt = null)
     {
         Base = ledger;
         Rules = rules;
         Applied = applied.ToList().AsReadOnly();
         _network = network;
         State = state;
+        Doubt = doubt ?? PlanDoubt.None;
     }
 
     /// <summary>What was loaded, or what a quote left of it.</summary>
     internal MarketState State { get; }
 
+    /// <summary>What hooks have left in doubt since <see cref="Base"/>.</summary>
+    internal PlanDoubt Doubt { get; }
+
     /// <summary>The market that an applied transaction leaves.</summary>
-    internal XahauMarket Follow(XahauTransaction transaction, MarketState after)
-        => new(Base, Rules, Applied.Append(transaction), _network, after);
+    internal XahauMarket Follow(XahauTransaction transaction, MarketState after, PlanDoubt doubt)
+        => new(Base, Rules, Applied.Append(transaction), _network, after, doubt);
+
+    /// <summary>This market after a transaction that no ledger takes, but that hooks can make something of.</summary>
+    internal XahauMarket Doubting(PlanDoubt doubt)
+        => doubt.IsSame(Doubt) ? this : new(Base, Rules, Applied, _network, State, doubt);
 
     /// <summary>Loads what the transactions can touch. They need neither Fee nor a number yet. Only offers and payments.</summary>
     /// <param name="client">The client.</param>
@@ -79,12 +87,23 @@ public sealed class XahauMarket
         return Load();
 
         async Task<XahauMarket> Load()
-        {
-            LedgerReader reader = await LedgerReader.OpenAsync(client, options, cancellationToken).ConfigureAwait(false);
-            MarketState state = await MarketLoader.LoadAsync(reader, given, options, cancellationToken).ConfigureAwait(false);
-            return new XahauMarket(reader.Ledger, state.Context.MarketRules, Array.Empty<XahauTransaction>(), network, state);
-        }
+            => (await OpenAsync(client, given, network, options, cancellationToken).ConfigureAwait(false)).Market;
     }
+
+    /// <summary>Loads a market, and gives the reader with it, for a deeper load of the same ledger.</summary>
+    internal static async Task<(ILedgerReader Reader, XahauMarket Market)> OpenAsync(
+        IXahauClient client, IReadOnlyList<XahauTransaction> transactions, XahauNetwork network, XahauMarketOptions options,
+        CancellationToken cancellationToken)
+    {
+        LedgerReader reader = await LedgerReader.OpenAsync(client, options, cancellationToken).ConfigureAwait(false);
+        MarketState state = await MarketLoader.LoadAsync(reader, transactions, options, cancellationToken)
+            .ConfigureAwait(false);
+        return (reader, Loaded(state, network));
+    }
+
+    /// <summary>The market of what was loaded.</summary>
+    internal static XahauMarket Loaded(MarketState state, XahauNetwork network)
+        => new(state.Context.Ledger, state.Context.MarketRules, Array.Empty<XahauTransaction>(), network, state);
 
     /// <summary>The validated ledger that was loaded, also on a market that follows a quote.</summary>
     public XahauMarketLedger Base { get; }
@@ -121,7 +140,8 @@ public sealed class XahauMarket
     /// <remarks>
     /// The amount of a token is the line between the account and the issuer of <paramref name="asset"/> as the account
     /// sees it: negative when the account is the side that owes, as the issuing side of a line is. Zero for the issuer
-    /// asked about its own token, which it has no line for.
+    /// asked about its own token, which it has no line for. On a market after a quote, the XAH of an account of the
+    /// quote's <see cref="XahauQuote.UncertainAccounts"/> can be otherwise.
     /// </remarks>
     /// <param name="account">The address, classic or an X-address, whose tag is not looked at.</param>
     /// <param name="asset">XAH or a token.</param>
@@ -179,7 +199,7 @@ public sealed class XahauMarket
     /// </exception>
     public XahauOfferQuote Quote(OfferCreate offer)
     {
-        Check(offer);
+        CheckToQuote(offer, _network);
         return QuoteMapping.Offer(this, offer);
     }
 
@@ -196,7 +216,7 @@ public sealed class XahauMarket
     /// </exception>
     public XahauPaymentQuote Quote(Payment payment)
     {
-        Check(payment);
+        CheckToQuote(payment, _network);
         return QuoteMapping.Payment(this, payment);
     }
 
@@ -224,7 +244,7 @@ public sealed class XahauMarket
 
     // What a quote asks of a transaction before it looks at the ledger. A missing Fee and number come first: the rules
     // of the wallet fill them in with values that are no one's.
-    private void Check(XahauTransaction transaction)
+    internal static void CheckToQuote(XahauTransaction transaction, XahauNetwork network)
     {
         ArgumentNullException.ThrowIfNull(transaction);
         if (transaction.Fee is null)
@@ -235,7 +255,7 @@ public sealed class XahauMarket
                 "A quote needs a Sequence or a TicketSequence: the number is in the id of an offer.",
                 nameof(transaction.Sequence));
         }
-        XahauWallet.Check(transaction, _network);
+        XahauWallet.Check(transaction, network);
         // The ledger holds the hash of the transaction before, which a plan cannot know before it is signed.
         if (transaction.AccountTxnId is not null)
             throw new XahauQuoteUnsupportedException("A transaction with an AccountTxnID cannot be quoted.");
