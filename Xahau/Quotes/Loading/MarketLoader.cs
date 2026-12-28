@@ -33,12 +33,14 @@ internal static class MarketLoader
     /// <param name="options">The limits and the accepted amendments.</param>
     /// <param name="token">Ends the call early.</param>
     /// <param name="maxRounds">How often the engine is run for more; fewer than <see cref="MaxRounds"/> only in tests.</param>
+    /// <param name="areAlternatives">See <see cref="MarketContext.AreAlternatives"/>.</param>
     internal static async Task<MarketState> LoadAsync(
         ILedgerReader reader,
         IReadOnlyList<XahauTransaction> transactions,
         XahauMarketOptions options,
         CancellationToken token,
-        int maxRounds = MaxRounds)
+        int maxRounds = MaxRounds,
+        bool areAlternatives = false)
     {
         AmendmentsEntry? amendments;
         FeeSettingsEntry? fees;
@@ -71,7 +73,10 @@ internal static class MarketLoader
             rules,
             reserveBase,
             reserveIncrement,
-            transactions.ToList().AsReadOnly());
+            transactions.ToList().AsReadOnly())
+        {
+            AreAlternatives = areAlternatives,
+        };
         Work work = new(reader, context, options.BookDepth);
         await work.LoadAsync(Named(transactions), token).ConfigureAwait(false);
         await work.RunAsync(maxRounds, token).ConfigureAwait(false);
@@ -470,7 +475,9 @@ internal static class MarketLoader
                 DexTrace trace = new();
                 try
                 {
-                    snapshot = Run(state, snapshot, transaction, currency, trace);
+                    DexSnapshot after = Run(state, snapshot, transaction, currency, trace);
+                    if (!_context.AreAlternatives)
+                        snapshot = after;
                 }
                 catch (Exception error) when (error
                     is KeyNotFoundException or ArgumentException or InvalidOperationException or ArithmeticException

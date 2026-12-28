@@ -79,6 +79,12 @@ public class TestUQuoteApi
         Assert.AreEqual(Text(bought), Text(one));
         Assert.AreEqual("tesSUCCESS", two.EngineResult);
         Assert.AreEqual(2, plan.Count);
+
+        XahauPathQuotes paths = await client.QuotePathsAsync(Pay(Drops(2_000_000)), new XahauMarketOptions(), default);
+        Assert.AreEqual(ForLedger, paths.Market.ForLedger);
+        Assert.AreSame(paths.Quotes.Single(), paths.BestFullDelivery);
+        // Of this scripted ledger every way is quoted; what an unquoted one has is in TestUQuotePaths.
+        Assert.AreEqual(0, paths.Unquoted.Select(way => (way.Transaction, way.Error)).Count());
     }
 
     [TestMethod]

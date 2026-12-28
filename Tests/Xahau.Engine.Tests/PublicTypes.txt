@@ -348,6 +348,7 @@ Xahau.Quotes.XahauMarketOptions
 Xahau.Quotes.XahauMarketRules
 Xahau.Quotes.XahauOfferChange
 Xahau.Quotes.XahauOfferQuote
+Xahau.Quotes.XahauPathQuotes
 Xahau.Quotes.XahauPaymentQuote
 Xahau.Quotes.XahauPlacedOffer
 Xahau.Quotes.XahauQuality
@@ -361,6 +362,7 @@ Xahau.Quotes.XahauQuotedOffer
 Xahau.Quotes.XahauQuoting
 Xahau.Quotes.XahauReservation
 Xahau.Quotes.XahauReservationKind
+Xahau.Quotes.XahauUnquotedPath
 Xahau.Utils.LedgerIds
 Xahau.Utils.PreimageCondition
 Xahau.Utils.XahauBinary
