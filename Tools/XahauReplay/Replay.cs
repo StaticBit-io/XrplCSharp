@@ -546,6 +546,8 @@ internal static class Replay
         {
             Kind = differences.Count == 0 ? Kinds.Equal : Kinds.Differs,
             Code = target.Meta.TransactionResult,
+            // Read now, with the prediction written: a plan that was given by hashes has no classes of its own.
+            Classes = Classes.Of(target),
             Differences = differences,
             Reservations = quote.Reservations
                 .Select(reservation => $"{reservation.Kind} {string.Join(' ', reservation.Accounts)}".TrimEnd())

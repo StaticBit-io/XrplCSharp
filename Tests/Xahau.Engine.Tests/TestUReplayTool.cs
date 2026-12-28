@@ -118,6 +118,13 @@ public class TestUReplayTool
     }
 
     [TestMethod]
+    public void TestUATransactionIsNotTouchedByItselfOrByALaterOne()
+    {
+        XahauTransactionResponse[] ledger = { Earlier(1, Node("RippleState", Held)), Earlier(2, Node("RippleState", Held)) };
+        Assert.IsNull(Market().TouchedBy(ledger, 1));
+    }
+
+    [TestMethod]
     public void TestUNothingComesBeforeTheFirstTransactionOfALedger()
     {
         // Neither itself nor a later one counts.
