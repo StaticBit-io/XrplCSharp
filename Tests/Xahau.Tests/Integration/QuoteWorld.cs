@@ -27,6 +27,9 @@ namespace Xahau.Tests.Integration
         /// <summary>A limit above everything that a case moves.</summary>
         private const string Limit = "100000000000000000";
 
+        /// <summary>What holders of a case have where the number is to have 16 digits.</summary>
+        internal const string Held = "1234.567890123457";
+
         // Funded ahead, so that a scene that is built again does not wait for the ledger of its funding.
         private static readonly ConcurrentQueue<Task<TestAccount>> Accounts = new();
         private static readonly ConcurrentQueue<Task<TestAccount>> Issuers = new();
@@ -111,6 +114,15 @@ namespace Xahau.Tests.Integration
             await DoAsync(holders
                 .Select(one => (issuer, (XahauTransaction)Pay(issuer, one.Holder, Token(currency, issuer, one.Value))))
                 .ToArray());
+        }
+
+        /// <summary>An issuer with this rate, makers and a taker, each with 1234.567890123457 of its USD.</summary>
+        internal async Task<(Party Issuer, Party[] Makers, Party Taker)> TradersAsync(uint rate, int makers)
+        {
+            Party issuer = await IssuerAsync();
+            Party[] parties = await AccountsAsync(makers + 1);
+            await IssueAsync(issuer, rate, "USD", parties.Select(party => (party, Held)).ToArray());
+            return (issuer, parties[..makers], parties[makers]);
         }
 
         /// <summary>What a quote says of the line of a holder, as the holder sees it: before and after, 0 for no line.</summary>
