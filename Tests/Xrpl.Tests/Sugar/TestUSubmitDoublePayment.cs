@@ -390,7 +390,8 @@ public class TestUSubmitDoublePayment
     [TestMethod]
     public async Task ALedgerThatFindsWhatItsListLacksIsNoExpiry()
     {
-        using FakeNode node = new FakeNode { NotFound = 1, EntryError = null, Later = 130 };
+        // Validated past the last ledger of the transaction, and not so far that the wait gives up.
+        using FakeNode node = new FakeNode { NotFound = 1, EntryError = null, Later = 103 };
         XrplClient client = await ConnectedAsync(node);
         await client.GetLedgerIndex();
 
