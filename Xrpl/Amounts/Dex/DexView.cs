@@ -800,6 +800,9 @@ namespace Xrpl.Amounts
 
         internal DexAccounts Accounts { get; }
 
+        /// <summary>The recorder of what this evaluation rests on; null when nobody asked.</summary>
+        internal DexTrace Trace { get; init; }
+
         /// <summary>The debits of the trust lines for each view; null until a payment under rules that keep them.</summary>
         internal LayeredDebits Debits { get; set; }
 

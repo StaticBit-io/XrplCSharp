@@ -111,6 +111,9 @@ namespace Xrpl.Amounts
         /// </summary>
         internal IReadOnlyList<DexBook> ReadBooks { get; init; }
 
+        /// <summary>What is proven absent from the ledger; null for a snapshot that does not say.</summary>
+        internal DexKnowledge Knowledge { get; init; }
+
         /// <summary>
         /// Whether a transaction before this snapshot walked past what was read of a book: what it
         /// left behind is not to be relied on, so every later result says <c>NeedsDeeperBooks</c>.

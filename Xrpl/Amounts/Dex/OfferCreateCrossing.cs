@@ -42,7 +42,7 @@ namespace Xrpl.Amounts
         /// An <c>OfferCreate</c> given as plain values: what <c>OfferCreate::preflight</c> and on
         /// do with it, the same as for the transaction.
         /// </summary>
-        internal static OfferCrossingResult Run(DexSnapshot snapshot, Order order, LedgerRules rules)
+        internal static OfferCrossingResult Run(DexSnapshot snapshot, Order order, LedgerRules rules, DexTrace trace = null)
         {
             rules ??= LedgerRules.WhenNotGiven();
             return Preflight(order, rules) is { } malformed
@@ -685,6 +685,12 @@ namespace Xrpl.Amounts
         }
 
         private readonly Lazy<DexSnapshot> _after;
+
+        /// <summary>The holdings the transaction wrote, before and after; null without a recorder.</summary>
+        internal IReadOnlyList<FinalBalance> FinalBalances => null;
+
+        /// <summary>How many ledger entries the transaction changes; null without a recorder.</summary>
+        internal TouchedCount Touched => null;
 
         /// <summary>The check of the node that made the result <c>tecINTERNAL</c>.</summary>
         internal LedgerCheck FailedCheck { get; set; }

@@ -65,7 +65,7 @@ namespace Xrpl.Amounts
         /// A <c>Payment</c> given as plain values: what <c>Payment::preflight</c> and on do with
         /// it, the same as for the transaction.
         /// </summary>
-        internal static PaymentFlowResult Run(DexSnapshot snapshot, PaymentOrder payment, LedgerRules rules)
+        internal static PaymentFlowResult Run(DexSnapshot snapshot, PaymentOrder payment, LedgerRules rules, DexTrace trace = null)
         {
             rules ??= LedgerRules.WhenNotGiven();
             string account = payment.Account;
@@ -696,6 +696,12 @@ namespace Xrpl.Amounts
         }
 
         private readonly Lazy<DexSnapshot> _after;
+
+        /// <summary>The holdings the transaction wrote, before and after; null without a recorder.</summary>
+        internal IReadOnlyList<FinalBalance> FinalBalances => null;
+
+        /// <summary>How many ledger entries the transaction changes; null without a recorder.</summary>
+        internal TouchedCount Touched => null;
 
         /// <summary>The check of the node that made the result <c>tecINTERNAL</c>.</summary>
         internal LedgerCheck FailedCheck { get; set; }
