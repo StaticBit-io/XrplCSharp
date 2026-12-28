@@ -51,14 +51,18 @@ public class TestUBookBoundary
         Assert.AreEqual("tesSUCCESS", result.EngineResult);
         CollectionAssert.AreEqual(
             needed ? new[] { $"EndOfBook XRP/ {UsdCode}/{Gateway}" } : System.Array.Empty<string>(),
-            Needs(part));
+            Books(part));
         Assert.AreEqual(needed, result.NeedsDeeperBooks);
 
         (DexTrace whole, OfferCrossingResult all) = Second(Whole, first, taken);
         Assert.AreEqual("tesSUCCESS", all.EngineResult);
-        CollectionAssert.AreEqual(System.Array.Empty<string>(), Needs(whole));
+        CollectionAssert.AreEqual(System.Array.Empty<string>(), Books(whole));
         Assert.IsFalse(all.NeedsDeeperBooks);
     }
+
+    // The taker has no line for USD yet, which is asked for and is not what this is about.
+    private static string[] Books(DexTrace trace) =>
+        Needs(trace).Where(need => need.StartsWith("Book", System.StringComparison.Ordinal) || need.StartsWith("EndOfBook", System.StringComparison.Ordinal)).ToArray();
 
     private static (DexTrace Trace, OfferCrossingResult Result) Second(int loaded, First first, int taken)
     {
@@ -69,7 +73,7 @@ public class TestUBookBoundary
             new[]
             {
                 Account(Gateway),
-                Account(Maker, 1_000_000_000, owners: 101, sequence: 200),
+                Account(Maker, 1_000_000_000, owners: 101, sequence: 500),
                 Account(Other, 1_000_000_000, owners: 2),
                 Account(Taker, 1_000_000_000, owners: 2),
             },
@@ -86,7 +90,7 @@ public class TestUBookBoundary
             First.Same => Order(Other, Xah(Price(Loaded)), Amount(Usd(), "1")),
             First.Better => Order(Other, Xah(Price(Loaded) - 500), Amount(Usd(), "1")),
             // The maker cancels her 50th offer in favour of one in another book.
-            _ => Order(Maker, Amount(Eur(), "1000"), Amount(Usd(), "1"), offerSequence: 100 + Loaded, sequence: 200),
+            _ => Order(Maker, Amount(Eur(), "1000"), Amount(Usd(), "1"), offerSequence: 100 + Loaded, sequence: 500),
         };
 
         OfferCrossingResult placed = OfferCreateCrossing.Run(snapshot, order, Rules, new DexTrace());

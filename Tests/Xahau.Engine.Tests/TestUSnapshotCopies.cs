@@ -72,7 +72,10 @@ public class TestUSnapshotCopies
         DexSnapshot after = before.WithoutOffer(before.Offers.Single().Index, releaseOwnerReserve: true);
 
         Assert.AreEqual(0, after.Offers.Count);
-        Carried(before, after, new[] { nameof(DexSnapshot.Accounts), nameof(DexSnapshot.Offers) });
+        // The offer taken out is proven absent.
+        Carried(before, after, new[] { nameof(DexSnapshot.Accounts), nameof(DexSnapshot.Offers), nameof(DexSnapshot.Knowledge) });
+        Assert.IsTrue(after.Knowledge.IsAbsentOffer(before.Offers.Single().Index));
+        Assert.IsTrue(after.Knowledge.IsAbsentOffer(new string('B', 64)));
         Carried(Account(before, Maker), Account(after, Maker), new[] { nameof(DexAccount.OwnerCount) });
     }
 
@@ -218,6 +221,7 @@ public class TestUSnapshotCopies
             Credentials = new[] { new DexCredential { Issuer = Gateway, CredentialType = "AA" } },
             PartialBooks = new[] { unrelated },
             ApproximatedOwners = new[] { Bystander },
+            Knowledge = new DexKnowledge(absentOffers: new[] { new string('B', 64) }),
         };
     }
 }

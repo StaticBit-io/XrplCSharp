@@ -45,9 +45,10 @@ namespace Xrpl.Amounts
         internal static OfferCrossingResult Run(DexSnapshot snapshot, Order order, LedgerRules rules, DexTrace trace = null)
         {
             rules ??= LedgerRules.WhenNotGiven();
+            trace?.Preclaimed(refused: false);
             return Preflight(order, rules) is { } malformed
-                ? NotApplied(snapshot, malformed, order)
-                : Apply(snapshot, order, rules);
+                ? NotApplied(snapshot, malformed, order, trace)
+                : Apply(snapshot, order, rules, trace);
         }
 
         /// <summary>An <c>OfferCreate</c>'s fields, as the engine reads them.</summary>
@@ -126,9 +127,9 @@ namespace Xrpl.Amounts
             amount.Kind == AmountKind.Iou && XrplAmount.IsReservedCode(amount.Asset.Currency);
 
         /// <summary><c>OfferCreate::preclaim</c>, against the ledger before the fee.</summary>
-        private static string Preclaim(DexSnapshot snapshot, Order order, DexAccount creator, LedgerRules rules)
+        private static string Preclaim(DexSnapshot snapshot, Order order, DexAccount creator, LedgerRules rules, DexTrace trace)
         {
-            DexView view = new DexView(new DexWorld(snapshot) { RecordPasses = true }, rules);
+            DexView view = new DexView(new DexWorld(snapshot) { RecordPasses = true, Trace = trace }, rules);
             DexWorld world = view.World;
             if ((CheckGlobalFrozen(view, order.TakerPays.Asset) ?? CheckGlobalFrozen(view, order.TakerGets.Asset)) is { } frozen)
                 return frozen;
@@ -142,7 +143,7 @@ namespace Xrpl.Amounts
             // OfferID names an offer of the account, or nothing at all (xahaud: CreateOffer.cpp:181-198).
             if (order.OfferId != null &&
                 (order.OfferIdIsForeign ||
-                 (world.Offers.TryGetValue(order.OfferId, out DexOffer named) && !string.Equals(named.Account, order.Account, StringComparison.Ordinal))))
+                 (world.TryGetNamedOffer(order.OfferId, out DexOffer named) && !string.Equals(named.Account, order.Account, StringComparison.Ordinal))))
             {
                 return "tecNO_PERMISSION";
             }
@@ -221,7 +222,7 @@ namespace Xrpl.Amounts
         }
 
         /// <summary><c>OfferCreate::doApply</c> and <c>applyGuts</c>.</summary>
-        private static OfferCrossingResult Apply(DexSnapshot snapshot, Order order, LedgerRules rules)
+        private static OfferCrossingResult Apply(DexSnapshot snapshot, Order order, LedgerRules rules, DexTrace trace)
         {
             string account = order.Account;
             XrplAmount takerPays = order.TakerPays;
@@ -233,12 +234,23 @@ namespace Xrpl.Amounts
                 RecordPasses = true,
                 Sequence = order.Sequence == 0 ? null : order.Sequence,
                 TicketSequence = order.TicketSequence,
+                Trace = trace,
             };
+            if (trace != null)
+                trace.Stage = DexStage.Preclaim;
+
             if (!world.Accounts.TryGetValue(account, out DexAccount creator))
                 throw new ArgumentException("The account is not in the snapshot.", nameof(order));
 
-            if (Preclaim(snapshot, order, creator, rules) is { } refused)
-                return refused.StartsWith("tec", StringComparison.Ordinal) ? FeeOnly(world, rules, refused, order) : NotApplied(snapshot, refused, order);
+            string refused = Preclaim(snapshot, order, creator, rules, trace);
+            if (trace != null)
+            {
+                trace.Preclaimed(refused != null);
+                trace.Stage = DexStage.Apply;
+            }
+
+            if (refused != null)
+                return refused.StartsWith("tec", StringComparison.Ordinal) ? FeeOnly(world, rules, refused, order) : NotApplied(snapshot, refused, order, trace);
 
             // A member whose only matching credentials have expired is refused here, with the fee.
             if (!string.IsNullOrEmpty(order.DomainId) && rules.FixCleanup3_4_0 && world.ValidDomain(order.DomainId, account) is { } domain)
@@ -255,7 +267,7 @@ namespace Xrpl.Amounts
             string cancelled = order.OfferId ?? (order.OfferSequence is { } cancelSequence ? DexIds.Offer(account, cancelSequence) : null);
             if (cancelled != null)
             {
-                if (world.Offers.TryGetValue(cancelled, out DexOffer existing) &&
+                if (world.TryGetNamedOffer(cancelled, out DexOffer existing) &&
                     string.Equals(existing.Account, account, StringComparison.Ordinal))
                 {
                     ledger.DeleteOffer(existing.Index, OfferRemovalReason.Cancelled);
@@ -318,6 +330,7 @@ namespace Xrpl.Amounts
             // The reserve for one more object, against the balance before the fee. The owner
             // count is the ledger's after the crossing, trust lines it created or cleared included.
             decimal reserve = snapshot.ReserveBase + (decimal)snapshot.ReserveIncrement * (ledger.OwnerCount(account) + 1);
+            world.Trace?.NativeRead(account);
             if (creator.Balance < reserve)
             {
                 return crossed
@@ -645,9 +658,9 @@ namespace Xrpl.Amounts
         }
 
         /// <summary>A result that never reaches a ledger: nothing changes, not even the fee.</summary>
-        private static OfferCrossingResult NotApplied(DexSnapshot snapshot, string engineResult, Order order) =>
+        private static OfferCrossingResult NotApplied(DexSnapshot snapshot, string engineResult, Order order, DexTrace trace) =>
             new OfferCrossingResult(
-                engineResult, false, XrplAmount.Zero(order.TakerGets.Asset), XrplAmount.Zero(order.TakerPays.Asset), null, null, LedgerChanges.Unchanged(snapshot));
+                engineResult, false, XrplAmount.Zero(order.TakerGets.Asset), XrplAmount.Zero(order.TakerPays.Asset), null, null, LedgerChanges.Unchanged(snapshot, trace));
     }
 
     /// <summary>What an <c>OfferCreate</c> would do, as <see cref="OfferCreateCrossing"/> computes it.</summary>
@@ -682,15 +695,18 @@ namespace Xrpl.Amounts
             Fills = changes.Fills;
             Passes = changes.Passes;
             _after = changes.After;
+            _traced = changes.Traced;
         }
 
         private readonly Lazy<DexSnapshot> _after;
 
+        private readonly TracedChanges _traced;
+
         /// <summary>The holdings the transaction wrote, before and after; null without a recorder.</summary>
-        internal IReadOnlyList<FinalBalance> FinalBalances => null;
+        internal IReadOnlyList<FinalBalance> FinalBalances => _traced?.Balances;
 
         /// <summary>How many ledger entries the transaction changes; null without a recorder.</summary>
-        internal TouchedCount Touched => null;
+        internal TouchedCount Touched => _traced?.Count;
 
         /// <summary>The check of the node that made the result <c>tecINTERNAL</c>.</summary>
         internal LedgerCheck FailedCheck { get; set; }

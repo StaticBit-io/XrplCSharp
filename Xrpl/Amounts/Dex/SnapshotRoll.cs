@@ -69,6 +69,7 @@ namespace Xrpl.Amounts
                 ReadBooks = before.ReadBooks,
                 ReachedPartialBook = world.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
+                Knowledge = KnowledgeAfter(world.Index, before.Knowledge, delta),
             };
 
             DexIndex.Register(after, new DexIndex(world.Index, after, delta));
@@ -119,10 +120,30 @@ namespace Xrpl.Amounts
                 ReadBooks = before.ReadBooks,
                 ReachedPartialBook = before.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
+                Knowledge = KnowledgeAfter(index, before.Knowledge, delta),
             };
 
             DexIndex.Register(after, new DexIndex(index, after, delta));
             return after;
+        }
+
+        /// <summary>What the transaction deleted is proven absent afterwards, and what it made is no longer.</summary>
+        private static DexKnowledge KnowledgeAfter(DexIndex before, DexKnowledge knowledge, DexIndexDelta delta)
+        {
+            if (knowledge == null)
+                return null;
+
+            List<LineKey> deletedLines = new List<LineKey>();
+            List<LineKey> madeLines = new List<LineKey>();
+            foreach (KeyValuePair<LineKey, DexTrustLine> change in delta.Lines)
+                (change.Value == null ? deletedLines : madeLines).Add(change.Key);
+
+            return knowledge.With(
+                deletedLines,
+                madeLines,
+                delta.Offers.Where(change => change.Value == null).Select(change => change.Key).ToList(),
+                delta.Placed?.Index,
+                delta.Accounts.Keys.Where(address => !before.Accounts.ContainsKey(address)));
         }
 
         private static void CollectAccounts(DexWorld world, DexView final, PlacedOffer placed, DexIndexDelta delta)

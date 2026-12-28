@@ -50,7 +50,7 @@ public class TestUStrands
         yield return Case("the book is named", "held", Alice, Bob, EurG, UsdG, new[] { Book(EurG) }, null, "D alice gw", "B USD EUR", "D gw bob");
         yield return Case("a book that changes the issuer alone", "held", Alice, Bob, Usd(Carol), UsdG, new[] { new PathElement(null, null, Carol) }, null, "D alice gw", "B USD USD/carol", "D carol bob");
         yield return Case("XAH sent", "held", Alice, Bob, UsdG, Native, new[] { Book(UsdG) }, null, "XAH alice", "B XAH USD", "D gw bob");
-        yield return Case("XAH delivered", "held", Alice, Bob, Native, UsdG, new[] { new PathElement(null, "XRP", string.Empty) }, null, "D alice gw", "B USD XAH", "XAH bob");
+        yield return Case("XAH delivered", "held", Alice, Bob, Native, UsdG, new[] { XrpBook }, null, "D alice gw", "B USD XAH", "XAH bob");
         yield return Case("two currencies over XAH", "held", Alice, Bob, EurG, UsdG, new[] { XrpBook }, null, "D alice gw", "B USD XAH", "B XAH EUR", "D gw bob");
         yield return Case("XAH for XAH with a path", "held", Alice, Bob, Native, null, new[] { Via(Carol) }, "temBAD_PATH");
         yield return Case("no destination", "held", Alice, string.Empty, Native, UsdG, null, "temBAD_PATH");
@@ -282,7 +282,7 @@ public class TestUStrands
         {
             0 => (snapshot, Usd(Carol), UsdG, new[] { Via(Carol) }, Amount(Usd(Carol), "0." + random.Next(1, 999_999).ToString("D6", System.Globalization.CultureInfo.InvariantCulture))),
             1 => (snapshot, EurG, Native, new[] { Book(EurG) }, wanted),
-            2 => (snapshot, Native, UsdG, new[] { new PathElement(null, "XRP", string.Empty) }, wanted),
+            2 => (snapshot, Native, UsdG, new[] { XrpBook }, wanted),
             _ => (snapshot, EurG, UsdG, new[] { Book(EurG) }, wanted),
         };
     }

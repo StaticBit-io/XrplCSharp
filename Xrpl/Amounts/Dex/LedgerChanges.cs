@@ -11,7 +11,7 @@ namespace Xrpl.Amounts
     internal sealed class LedgerChanges
     {
         /// <summary>No change: a transaction that never reaches a ledger leaves <paramref name="snapshot"/> as it was.</summary>
-        internal static LedgerChanges Unchanged(DexSnapshot snapshot) =>
+        internal static LedgerChanges Unchanged(DexSnapshot snapshot, DexTrace trace) =>
             new LedgerChanges(
                 Array.Empty<OfferChange>(),
                 Array.Empty<AmmPoolChange>(),
@@ -21,7 +21,8 @@ namespace Xrpl.Amounts
                 snapshot.ReachedPartialBook,
                 Array.Empty<OfferFill>(),
                 Array.Empty<FlowPass>(),
-                new Lazy<DexSnapshot>(() => snapshot));
+                new Lazy<DexSnapshot>(() => snapshot),
+                trace == null ? null : new TracedChanges(Array.Empty<FinalBalance>(), new TouchedCount(0, 0, 0, 0)));
 
         private LedgerChanges(
             IReadOnlyList<OfferChange> offers,
@@ -32,8 +33,10 @@ namespace Xrpl.Amounts
             bool reachedPartialBook,
             IReadOnlyList<OfferFill> fills,
             IReadOnlyList<FlowPass> passes,
-            Lazy<DexSnapshot> after)
+            Lazy<DexSnapshot> after,
+            TracedChanges traced)
         {
+            Traced = traced;
             Offers = offers;
             Pools = pools;
             Balances = balances;
@@ -44,6 +47,9 @@ namespace Xrpl.Amounts
             Passes = passes;
             After = after;
         }
+
+        /// <summary>What a recorded evaluation is told besides; null without a recorder.</summary>
+        internal TracedChanges Traced { get; }
 
         /// <summary>The snapshot as the transaction leaves it, built on first read.</summary>
         internal Lazy<DexSnapshot> After { get; }
@@ -163,9 +169,48 @@ namespace Xrpl.Amounts
             // The flow is over, and what follows reads balances, never what may still be spent.
             world.Debits = null;
 
+            TracedChanges traced = world.Trace == null ? null : Trace(world, final, keys, offers.Count);
+
             return new LedgerChanges(
                 offers, pools, balances, lines, mpTokens, world.ReachedPartialBook, fills, world.Passes.ToArray(),
-                new Lazy<DexSnapshot>(() => SnapshotRoll.After(world, final, placed)));
+                new Lazy<DexSnapshot>(() => SnapshotRoll.After(world, final, placed)),
+                traced);
+        }
+
+        /// <summary>The holdings before and after, and how many ledger entries they and the offers are.</summary>
+        private static TracedChanges Trace(DexWorld world, DexView final, HashSet<HoldingKey> keys, int offers)
+        {
+            List<FinalBalance> balances = new List<FinalBalance>(keys.Count);
+            foreach (HoldingKey key in keys)
+            {
+                if (world.PoolAccounts.Contains(key.Account) || world.PoolAccounts.Contains(key.Issuer))
+                    continue;
+
+                Holding now = final.Read(key);
+                balances.Add(new FinalBalance(
+                    key.Account,
+                    final.ExistedBefore(key) ? final.SnapshotBalance(key) : null,
+                    now.Exists ? now.Current : null));
+            }
+
+            HashSet<string> accounts = new HashSet<string>(final.TouchedAccounts(), StringComparer.Ordinal);
+            if (world.FeeAccount != null)
+                accounts.Add(world.FeeAccount);
+            if (world.FeePayer != null)
+                accounts.Add(world.FeePayer);
+
+            int changed = 0;
+            int madeOrDeleted = 0;
+            foreach (LineKey line in final.TouchedLines())
+            {
+                bool before = final.LineExistedBefore(line);
+                if (before != final.LineExistsNow(line))
+                    madeOrDeleted++;
+                else if (before)
+                    changed++;
+            }
+
+            return new TracedChanges(balances, new TouchedCount(offers, accounts.Count, changed, madeOrDeleted));
         }
     }
 }

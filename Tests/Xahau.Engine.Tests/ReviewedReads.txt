@@ -1,1 +1,151 @@
-# Filled once the recorder records.
+# The places of the engine that reach the loaded state past the recorder, each with the number of its calls and why
+# nothing goes unrecorded there. TestUEngineReads holds this list to the compiled code.
+
+# The one lookup of an account. It records what it does not find.
+DexAccounts.TryGetValue -> DexIndex.get_Accounts x1
+# The one reading of a line that the transaction has not written. It records what it does not find.
+DexView.InitialLine -> DexWorld.get_Lines x1
+# The books. A walk, and the estimate of its quality, say so when they come past what was read (PastWhatWasRead).
+BookCrossingStep..ctor -> DexIndex.NeverRead x1
+BookCrossingStep..ctor -> DexWorld.get_PartialBooks x1
+BookCrossingStep.Offers -> DexWorld.Book x1
+DexWorld.Book -> DexIndex.Book x1
+DexWorld.PastWhatWasRead -> DexIndex.NeverRead x1
+# The one lookup of an offer that a transaction names. It records what it does not find.
+DexWorld.TryGetNamedOffer -> DexWorld.get_Offers x1
+# Offers that a walk has taken out of a loaded book, or that were found through TryGetNamedOffer.
+DexView.Offer -> DexWorld.get_Offers x1
+DexView.DeleteOffer -> DexWorld.get_Offers x1
+StrandFlow.IsRemovalCausedByPriorPasses -> DexWorld.get_Offers x1
+
+# XRP and owner counts. What decides goes through Spendable, which records the account (XrpLiquid takes the owner count
+# of the same account with it), or records beside the reading.
+DexView.InitialXrp -> DexAccount.get_Balance x1
+DexView.Initial -> DexView.InitialXrp x1
+DexView.ReadXrp -> DexView.InitialXrp x1
+DexView.Read -> DexView.ReadXrp x1
+# Spendable reads before and after: the first call records.
+DexView.Spendable -> DexView.Read x1
+DexView.Spendable -> DexView.Initial x1
+# Lines only; a line is recorded where it is read.
+DexView.SpendableOfLine -> DexView.Read x1
+DexView.SpendableOfLine -> DexView.Initial x1
+# Lines and MPTs only.
+DexView.AccountHolds -> DexView.Read x1
+DirectStep.CheckPayment -> DexView.Read x1
+# Owner counts: Counts takes the account through the lookup that records.
+DexView.Counts -> DexAccount.get_OwnerCount x1
+DexView.OwnerCount -> DexView.Counts x1
+DexView.ReserveOwnerCount -> DexView.Counts x1
+DexView.XrpLiquid -> DexView.ReserveOwnerCount x1
+# A write, not a decision: the fee, a payment received, an object made or removed.
+DexView.AdjustOwnerCount -> DexView.Counts x1
+DexView.XrpForWrite -> DexView.ReadXrp x1
+# The reserve for the offer to be placed: records the account beside the two readings.
+OfferCreateCrossing.Apply -> DexAccount.get_Balance x1
+OfferCreateCrossing.Apply -> DexView.OwnerCount x1
+# A payment of XRP: records the sender, and the destination where its balance decides about the deposit authorization.
+PaymentFlow.DirectXrp -> DexAccount.get_Balance x2
+PaymentFlow.DirectXrp -> DexView.OwnerCount x1
+
+# Locks are of the loaded lines: a line whose lock could not be read is not loaded.
+DexView.EndsAgainstLedgerChecks -> DexSnapshot.get_Locks x1
+DexView.WithoutLocked -> DexSnapshot.get_Locks x1
+
+# What the result says of the holdings it wrote, after everything was decided.
+DexView.SnapshotBalance -> DexView.Initial x1
+DexView.SnapshotBalance -> DexAccount.get_Balance x1
+DexView.ExistedBefore -> DexView.Initial x1
+DexView.ExistedBefore -> DexIndex.get_Accounts x1
+LedgerChanges.Collect -> DexSnapshot.get_Offers x1
+LedgerChanges.Collect -> DexView.Read x3
+LedgerChanges.Collect -> DexView.SnapshotBalance x1
+LedgerChanges.Collect -> DexWorld.get_PoolAccounts x2
+LedgerChanges.Collect -> DexWorld.get_Pools x1
+LedgerChanges.Trace -> DexView.Read x1
+LedgerChanges.Trace -> DexView.SnapshotBalance x1
+LedgerChanges.Trace -> DexWorld.get_PoolAccounts x2
+
+# The state the transaction leaves: copies of what was loaded and written.
+SnapshotRoll.After -> DexIndex.PartialBooksWith x1
+SnapshotRoll.After -> DexIndex.get_PartialBooks x1
+SnapshotRoll.After -> DexSnapshot.get_Accounts x1
+SnapshotRoll.After -> DexSnapshot.get_Credentials x2
+SnapshotRoll.After -> DexSnapshot.get_Domains x1
+SnapshotRoll.After -> DexSnapshot.get_Locks x1
+SnapshotRoll.After -> DexSnapshot.get_MptHoldings x1
+SnapshotRoll.After -> DexSnapshot.get_MptIssuances x1
+SnapshotRoll.After -> DexSnapshot.get_Offers x1
+SnapshotRoll.After -> DexSnapshot.get_Pools x1
+SnapshotRoll.After -> DexSnapshot.get_TrustLines x1
+SnapshotRoll.CollectAccounts -> DexIndex.get_Accounts x1
+SnapshotRoll.CollectAccounts -> DexView.OwnerCount x1
+SnapshotRoll.CollectAccounts -> DexView.Read x1
+SnapshotRoll.CollectMpts -> DexWorld.get_MptHoldings x1
+SnapshotRoll.CollectMpts -> DexWorld.get_MptIssuances x1
+SnapshotRoll.CollectOffers -> DexWorld.get_Offers x1
+SnapshotRoll.CollectPools -> DexAccount.get_OwnerCount x1
+SnapshotRoll.CollectPools -> DexIndex.get_Accounts x1
+SnapshotRoll.CollectPools -> DexView.Read x2
+SnapshotRoll.CollectPools -> DexWorld.get_Pools x1
+SnapshotRoll.KnowledgeAfter -> DexIndex.get_Accounts x1
+SnapshotRoll.PatchAccounts -> DexIndex.get_Accounts x1
+SnapshotRoll.PatchHoldings -> DexWorld.get_MptHoldings x1
+SnapshotRoll.PatchLines -> DexWorld.get_Lines x1
+SnapshotRoll.Place -> DexWorld.get_Offers x1
+SnapshotRoll.WritePoolHolding -> DexSnapshot.get_MptHoldings x1
+SnapshotRoll.WritePoolHolding -> DexSnapshot.get_TrustLines x1
+# A snapshot without one offer: no evaluation.
+SnapshotRoll.WithoutOffer -> DexAccount.get_Balance x1
+SnapshotRoll.WithoutOffer -> DexAccount.get_OwnerCount x2
+SnapshotRoll.WithoutOffer -> DexIndex.get_Accounts x1
+SnapshotRoll.WithoutOffer -> DexIndex.get_Offers x1
+SnapshotRoll.WithoutOffer -> DexIndex.get_PartialBooks x1
+SnapshotRoll.WithoutOffer -> DexSnapshot.get_Accounts x1
+SnapshotRoll.WithoutOffer -> DexSnapshot.get_Credentials x1
+SnapshotRoll.WithoutOffer -> DexSnapshot.get_Domains x1
+SnapshotRoll.WithoutOffer -> DexSnapshot.get_Locks x1
+SnapshotRoll.WithoutOffer -> DexSnapshot.get_MptHoldings x1
+SnapshotRoll.WithoutOffer -> DexSnapshot.get_MptIssuances x1
+SnapshotRoll.WithoutOffer -> DexSnapshot.get_Offers x1
+SnapshotRoll.WithoutOffer -> DexSnapshot.get_Pools x1
+SnapshotRoll.WithoutOffer -> DexSnapshot.get_TrustLines x1
+
+# The index hands its entries on through these; each is listed above or below where it is used.
+DexWorld.get_Credentials -> DexIndex.get_Credentials x1
+DexWorld.get_CredentialsById -> DexIndex.get_CredentialsById x1
+DexWorld.get_Domains -> DexIndex.get_Domains x1
+DexWorld.get_Lines -> DexIndex.get_Lines x1
+DexWorld.get_MptHoldings -> DexIndex.get_MptHoldings x1
+DexWorld.get_MptIssuances -> DexIndex.get_MptIssuances x1
+DexWorld.get_Offers -> DexIndex.get_Offers x1
+DexWorld.get_PartialBooks -> DexIndex.get_PartialBooks x1
+DexWorld.get_PoolAccounts -> DexIndex.get_PoolAccounts x1
+DexWorld.get_Pools -> DexIndex.get_Pools x1
+
+# AMM pools. The network of this library has no AMM: a market with one is refused before it is loaded.
+DexView.CanTransferLpToken -> DexWorld.get_PoolAccounts x1
+DexView.CanTransferLpToken -> DexWorld.get_Pools x1
+DexView.InitialXrp -> DexWorld.get_Pools x1
+DexView.PoolHolds -> DexView.Read x1
+DexWorld.AccountExists -> DexWorld.get_PoolAccounts x1
+DexWorld.IsPseudoAccount -> DexWorld.get_PoolAccounts x1
+DexWorld.LpTokenPoolAssets -> DexWorld.get_PoolAccounts x1
+DexWorld.LpTokenPoolAssets -> DexWorld.get_Pools x1
+DexWorld.Pool -> DexWorld.get_Pools x1
+DirectStep.Check -> DexWorld.get_PoolAccounts x1
+PaymentFlow.DirectXrp -> DexWorld.get_PoolAccounts x1
+
+# MPTs, permissioned domains and credentials: it has none of them, and no transaction of it names one.
+DexView.InitialIssuance -> DexWorld.get_MptIssuances x1
+DexView.InitialMpt -> DexWorld.get_MptHoldings x1
+DexView.SendMpt -> DexWorld.get_MptIssuances x1
+DexView.RemoveExpiredCredentials -> DexWorld.get_Domains x1
+DexView.RemovePresentedCredentials -> DexWorld.get_CredentialsById x1
+DexWorld.AccountInDomain -> DexWorld.get_Domains x1
+DexWorld.Credential -> DexWorld.get_Credentials x1
+DexWorld.Issuance -> DexWorld.get_MptIssuances x1
+DexWorld.ValidDomain -> DexWorld.get_Domains x1
+PaymentFlow.CheckCredentials -> DexWorld.get_CredentialsById x1
+PaymentFlow.PreauthorizedCredentials -> DexWorld.get_CredentialsById x1
+PaymentFlow.VerifyDepositPreauth -> DexWorld.get_CredentialsById x1

@@ -46,6 +46,9 @@ namespace Xrpl.Amounts
     /// <param name="LinesMadeOrDeleted">The lines that exist only before or only after.</param>
     internal sealed record TouchedCount(int Offers, int Accounts, int LinesChanged, int LinesMadeOrDeleted);
 
+    /// <summary>What a recorded evaluation gives besides its result.</summary>
+    internal sealed record TracedChanges(IReadOnlyList<FinalBalance> Balances, TouchedCount Count);
+
     /// <summary>
     /// What a snapshot knows to be absent from the ledger, so that a lookup that finds nothing is told from one that was
     /// never loaded. Immutable. Books are not here: the snapshot says which were read and down to which price

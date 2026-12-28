@@ -160,7 +160,7 @@ namespace Xrpl.Amounts
 
             XrplQuality? book = next?.Quality;
             if (_partial != null && PastWhatWasRead(_partial, next))
-                view.World.ReachedPartialBook = true;
+                view.World.PastWhatWasRead(_partial);
 
             XrplQuality? threshold = view.Rules.FixAMMv1_1 && book is { } lob ? QualityThresholdForAmm(lob) : null;
             AmmBookOffer amm = AmmOffer(view, threshold);
@@ -873,7 +873,7 @@ namespace Xrpl.Amounts
 
                     // Seen is enough: the ledger would have met the unread offers first.
                     if (_partial != null && PastWhatWasRead(_partial, entry))
-                        _view.World.ReachedPartialBook = true;
+                        _view.World.PastWhatWasRead(_partial);
                     if (entry == null)
                         return false;
 

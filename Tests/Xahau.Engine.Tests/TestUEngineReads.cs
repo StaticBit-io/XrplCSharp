@@ -74,7 +74,7 @@ public class TestUEngineReads
         IEnumerable<MethodInfo> snapshot = typeof(DexSnapshot).GetMethods(all).Where(m => entries.Any(e => m.Name == "get_" + e));
         IEnumerable<MethodInfo> account = typeof(DexAccount).GetMethods(all).Where(m => m.Name is "get_Balance" or "get_OwnerCount");
         IEnumerable<MethodInfo> view = typeof(DexView).GetMethods(all)
-            .Where(m => m.Name is "Read" or "OwnerCount" or "ReserveOwnerCount" or "ReadXrp" or "InitialXrp" or "Counts");
+            .Where(m => m.Name is "Read" or "Initial" or "SnapshotBalance" or "OwnerCount" or "ReserveOwnerCount" or "ReadXrp" or "InitialXrp" or "Counts");
 
         return index.Concat(world).Concat(snapshot).Concat(account).Concat(view);
     }
@@ -207,11 +207,42 @@ public class TestUEngineReads
         yield return Paying("a frozen issuer", Payment(Taker, Other, Amount(Usd(), "3")), Accounts(frozen: true), Lines(), Book());
     }
 
-    private static DexSnapshot Loaded(Scenario scenario, DexAccount[] accounts = null, DexTrustLine[] lines = null, DexOffer[] offers = null, DexBook[] books = null)
+    /// <summary>
+    /// What a loader would prove for the scenario: it asks for what was missed, finds that the ledger does not have
+    /// it, and runs again, until nothing is missed.
+    /// </summary>
+    private static DexKnowledge Proven(Scenario scenario)
+    {
+        List<string> accounts = new List<string>();
+        List<LineKey> lines = new List<LineKey>();
+        List<string> offers = new List<string>();
+        for (;;)
+        {
+            DexKnowledge knowledge = new DexKnowledge(accounts, lines, offers);
+            DexTrace trace = new DexTrace();
+            scenario.Run(Loaded(scenario, knowledge), trace);
+            if (trace.Needs.Count == 0)
+                return knowledge;
+
+            foreach (DexNeed need in trace.Needs)
+            {
+                if (need.Kind == DexNeedKind.Account)
+                    accounts.Add(need.First);
+                else if (need.Kind == DexNeedKind.Line)
+                    lines.Add(new LineKey(need.First, need.Second, need.Currency));
+                else if (need.Kind == DexNeedKind.Offer)
+                    offers.Add(need.First);
+                else
+                    Assert.Fail($"{scenario.Name}: every book of the scenario is read, and {Text(need)} is asked for.");
+            }
+        }
+    }
+
+    private static DexSnapshot Loaded(Scenario scenario, DexKnowledge knowledge, DexAccount[] accounts = null, DexTrustLine[] lines = null, DexOffer[] offers = null, DexBook[] books = null)
     {
         IssuedCurrency[] assets = { Native, Usd(), Theirs };
         books ??= (from pays in assets from gets in assets where pays != gets select TraceWorld.Book(pays, gets)).ToArray();
-        return Snapshot(accounts ?? scenario.Accounts, lines ?? scenario.Lines, offers ?? scenario.Offers, books);
+        return Snapshot(accounts ?? scenario.Accounts, lines ?? scenario.Lines, offers ?? scenario.Offers, books, knowledge);
     }
 
     [TestMethod]
@@ -221,11 +252,11 @@ public class TestUEngineReads
         int changed = 0;
         foreach (Scenario scenario in Scenarios())
         {
-            DexTrace whole = new DexTrace();
-            string expected = scenario.Run(Loaded(scenario), whole);
-            CollectionAssert.AreEqual(Array.Empty<string>(), Needs(whole), scenario.Name + " " + expected);
+            DexKnowledge knowledge = Proven(scenario);
+            string expected = scenario.Run(Loaded(scenario, knowledge), new DexTrace());
 
-            void Without(string need, DexSnapshot snapshot)
+            // Any of the needs named will do: a book may take the offer a transaction names along with it.
+            void Without(DexSnapshot snapshot, params string[] needs)
             {
                 DexTrace trace = new DexTrace();
                 string result = scenario.Run(snapshot, trace);
@@ -233,31 +264,36 @@ public class TestUEngineReads
                     return;
 
                 changed++;
-                if (!Needs(trace).Contains(need, StringComparer.Ordinal))
-                    missed.Add($"{scenario.Name}: without {need} the result is {result.Split('|')[0]} and not {expected.Split('|')[0]}, recorded: {string.Join(", ", Needs(trace))}");
+                if (!Needs(trace).Intersect(needs, StringComparer.Ordinal).Any())
+                    missed.Add($"{scenario.Name}: without {needs[0]} the result is {result.Split('|')[0]} and not {expected.Split('|')[0]}, recorded: {string.Join(", ", Needs(trace))}");
             }
 
             foreach (DexAccount account in scenario.Accounts.Where(a => a.Address != scenario.Sender))
-                Without("account " + account.Address, Loaded(scenario, accounts: scenario.Accounts.Where(a => a != account).ToArray()));
+                Without(Loaded(scenario, knowledge, accounts: scenario.Accounts.Where(a => a != account).ToArray()), "account " + account.Address);
 
             foreach (DexTrustLine line in scenario.Lines)
             {
                 Without(
-                    LineNeed(line.Account, line.Balance.Asset.Issuer, line.Balance.Asset.Currency),
-                    Loaded(scenario, lines: scenario.Lines.Where(l => l != line).ToArray()));
+                    Loaded(scenario, knowledge, lines: scenario.Lines.Where(l => l != line).ToArray()),
+                    LineNeed(line.Account, line.Balance.Asset.Issuer, line.Balance.Asset.Currency));
             }
 
             foreach (DexOffer offer in scenario.Offers.Where(o => o.Account == scenario.Sender))
-                Without("offer " + offer.Index, Loaded(scenario, offers: scenario.Offers.Where(o => o != offer).ToArray()));
+                Without(Loaded(scenario, knowledge, offers: scenario.Offers.Where(o => o != offer).ToArray()), "offer " + offer.Index);
 
             foreach (IGrouping<(IssuedCurrency, IssuedCurrency), DexOffer> book in scenario.Offers.GroupBy(o => (o.TakerPays.Asset, o.TakerGets.Asset), new Pair()))
             {
                 (IssuedCurrency pays, IssuedCurrency gets) = book.Key;
                 DexSnapshot snapshot = Loaded(
                     scenario,
+                    knowledge,
                     offers: scenario.Offers.Except(book).ToArray(),
-                    books: Loaded(scenario).ReadBooks.Where(b => !(XrplAmount.SameAsset(b.TakerPays, pays) && XrplAmount.SameAsset(b.TakerGets, gets))).ToArray());
-                Without($"Book {pays.Currency}/{pays.Issuer} {gets.Currency}/{gets.Issuer}", snapshot);
+                    books: Loaded(scenario, knowledge).ReadBooks.Where(b => !(XrplAmount.SameAsset(b.TakerPays, pays) && XrplAmount.SameAsset(b.TakerGets, gets))).ToArray());
+                Without(
+                    snapshot,
+                    book.Where(o => o.Account == scenario.Sender).Select(o => "offer " + o.Index)
+                        .Prepend($"Book {pays.Currency}/{pays.Issuer} {gets.Currency}/{gets.Issuer}")
+                        .ToArray());
             }
         }
 
@@ -272,7 +308,8 @@ public class TestUEngineReads
         int changed = 0;
         foreach (Scenario scenario in Scenarios())
         {
-            string expected = scenario.Run(Loaded(scenario), new DexTrace());
+            DexKnowledge knowledge = Proven(scenario);
+            string expected = scenario.Run(Loaded(scenario, knowledge), new DexTrace());
             foreach (DexAccount account in scenario.Accounts)
             {
                 // The sender keeps the fee: whether it can be paid is asked before the engine.
@@ -285,7 +322,7 @@ public class TestUEngineReads
                 {
                     DexAccount other = With(account, balance, count);
                     DexTrace trace = new DexTrace();
-                    string result = scenario.Run(Loaded(scenario, accounts: scenario.Accounts.Select(a => a == account ? other : a).ToArray()), trace);
+                    string result = scenario.Run(Loaded(scenario, knowledge, accounts: scenario.Accounts.Select(a => a == account ? other : a).ToArray()), trace);
                     if (result == expected)
                         continue;
 
