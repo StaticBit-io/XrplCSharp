@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Client;
+using Xahau.Engine;
 using Xahau.Hooks;
 using Xahau.Models.Common;
 using Xahau.Models.Ledger;
@@ -14,6 +15,8 @@ using Xahau.Models.Transactions;
 using Xahau.Quotes;
 using Xahau.Quotes.Loading;
 using Xahau.Utils;
+
+using Xrpl.Amounts;
 
 using static Xahau.Engine.Tests.QuoteWorld;
 using static Xahau.Engine.Tests.TraceWorld;
@@ -309,17 +312,34 @@ public class TestUQuoteReservations
         AssertReserved(quote, XahauReservationKind.HookCanRefuse, Other);
     }
 
+    // The rules of the wallet refuse all that preflight does, so no quote reaches such a code. What keeps the hooks out
+    // of it is that the engine then never gets past the checks, which is what a quote goes by.
     [TestMethod]
-    public async Task TestUATemOfPreflightHasNoHookReservation()
+    public async Task TestUATemOfPreflightNeverGetsToWhereHooksRun()
     {
-        ScriptedLedger ledger = Market();
-        ledger.Account(Other);
-        Hooked(ledger, Taker);
+        XahauMarket market = await LoadAsync(Market(), Buy());
+        DexTrace offer = new() { Stage = DexStage.Checks };
+        DexTrace payment = new() { Stage = DexStage.Checks };
 
-        XahauPaymentQuote quote = await QuoteAsync(ledger, Pay(Drops(2_000_000), flags: PaymentFlags.tfPartialPayment));
+        string refusedOffer = OfferCreateCrossing.Run(
+            market.State.Snapshot,
+            new OfferCreateCrossing.Order
+            {
+                Account = Taker, TakerPays = Xah(0), TakerGets = Amount(Usd(), "1"), Sequence = 5,
+            },
+            market.State.Context.Rules.Rules, offer).EngineResult;
+        string refusedPayment = PaymentFlow.Run(
+            market.State.Snapshot,
+            new PaymentFlow.PaymentOrder
+            {
+                Account = Taker, Destination = Taker, Amount = Xah(1), Sequence = 5,
+            },
+            market.State.Context.Rules.Rules, payment).EngineResult;
 
-        Assert.AreEqual("temBAD_SEND_NATIVE_PARTIAL", quote.EngineResult);
-        Assert.AreEqual(0, quote.Reservations.Count);
+        StringAssert.StartsWith(refusedOffer, "tem");
+        StringAssert.StartsWith(refusedPayment, "tem");
+        Assert.AreNotEqual(DexStage.Apply, offer.Stage);
+        Assert.AreNotEqual(DexStage.Apply, payment.Stage);
     }
 
     [TestMethod]
@@ -387,6 +407,35 @@ public class TestUQuoteReservations
         Assert.AreEqual(0, quote.UncertainAccounts.Count);
     }
 
+    // The maker takes and gives the same USD in one payment, so that its line of it ends as it began. The node writes
+    // the line all the same and names one side of it (ApplyViewBase.cpp:179-272), which can be the issuer of the USD,
+    // whose only lines are that one.
+    [TestMethod]
+    public async Task TestUTheIssuerOfALineThatEndsAsItBeganIsUncertain()
+    {
+        ScriptedLedger ledger = Market(offers: 0);
+        ledger.Account(Fourth, flags: TshCollect);
+        ledger.Account(Other);
+        ledger.Line(Other, Gateway, currency: "GBP");
+        ledger.Line(Taker, Gateway, "10", currency: "EUR");
+        ledger.Account(Maker, owners: 5);
+        ledger.Line(Maker, Gateway, currency: "EUR");
+        ledger.Line(Maker, Fourth, "10");
+        ledger.Line(Maker, Gateway, "10", currency: "GBP");
+        XahauAmount gbp = XahauAmount.Issued("GBP", Gateway, "1");
+        ledger.Offer(Maker, 100, InEur("1"), InUsd("1", Fourth));
+        ledger.Offer(Maker, 101, InUsd("1", Fourth), gbp);
+        Hooked(ledger, Fourth, hash: new string('D', 64), flags: Collect);
+
+        XahauPaymentQuote quote = await QuoteAsync(ledger, Pay(
+            gbp, InEur("1"),
+            paths: new[] { XahauPathStep.Create(null, "USD", Fourth), XahauPathStep.Create(null, "GBP", Gateway) }));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.IsFalse(quote.Lines.Any(line => line.Account == Fourth || line.Peer == Fourth), "The line ends as it began.");
+        CollectionAssert.Contains(quote.UncertainAccounts.ToArray(), Fourth);
+    }
+
     // ----- a plan -----
 
     [TestMethod]
@@ -426,7 +475,7 @@ public class TestUQuoteReservations
         ledger.Account(Maker, flags: TshCollect, owners: 2);
         ledger.Line(Maker, Gateway, "1000");
         ledger.Offer(Maker, 100, Drops(1_000_000), InUsd("1"));
-        Hooked(ledger, Maker, flags: Collect);
+        Hooked(ledger, Maker, incoming: Everything, outgoing: Nothing, flags: Collect);
         OfferCreate first = Buy();
         OfferCreate second = Offer(
             Drops(1_000_000), InUsd("1"), account: Maker, flags: OfferCreateFlags.tfImmediateOrCancel, fee: fee);
