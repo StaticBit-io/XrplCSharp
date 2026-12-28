@@ -150,6 +150,7 @@ src/xrpld/ledger/detail/ReadView.cpp
 src/xrpld/ledger/detail/PaymentSandbox.cpp
 src/xrpld/ledger/detail/ApplyStateTable.cpp
 src/xrpld/ledger/detail/ApplyView.cpp
+src/xrpld/ledger/detail/ApplyViewBase.cpp
 src/xrpld/ledger/View.h
 src/xrpld/app/tx/detail/OfferStream.cpp
 src/xrpld/app/tx/detail/BookTip.cpp

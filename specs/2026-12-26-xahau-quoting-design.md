@@ -255,7 +255,7 @@ A hook cannot change amounts, paths or offers of the transaction. A hook of the 
 - Which hooks listen is calculated for the transaction, with the precedence of the node: the mask by direction on the installed hook, its `HookOn`, the two of the
   `HookDefinition`, else every type but `SetHook` (`src/xrpld/app/hook/detail/applyHook.cpp:852-868`). So the definitions are loaded too.
 - Hooks that need a name in the transaction (`NamedHooks`, not enabled) count as listening, which is the safe side.
-- **Hooks after the engine** belong to accounts whose balance on a trust line changed, and to the issuers of these lines. If they collect, the node takes their fee from their own XAH in the same
+- **Hooks after the engine** belong to the accounts at either end of a trust line that the transaction makes or changes, also one whose balance ends as it began: the node names both (`ledger/detail/ApplyViewBase.cpp:283-296`). A line that is deleted names neither (`Transactor.cpp:2739-2742`, `ApplyViewBase.cpp:201-204`). If they collect, the node takes their fee from their own XAH in the same
   transaction, and their state can change their owner count. An account can collect only with `lsfTshCollect`, which the market has read already; only then are its hooks read. If
   one listens and collects, the account is in `UncertainAccounts`. So is a sender or destination whose hook listens, since it can write state before the engine and once more after it.
 - **What is not looked at:** an account can grant the hook of another one the right to write its state (`HookGrants`). A hook of the sender or the destination can so change the owner count of a
