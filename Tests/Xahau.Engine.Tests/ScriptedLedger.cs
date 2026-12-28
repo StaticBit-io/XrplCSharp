@@ -58,6 +58,12 @@ internal sealed class ScriptedLedger
             .ToList();
     }
 
+    /// <summary>The ways that <c>ripple_path_find</c> answers with: the <c>paths_computed</c> of each.</summary>
+    internal List<JsonArray> Alternatives { get; } = new();
+
+    /// <summary>The <c>ripple_path_find</c> requests as they were made.</summary>
+    internal List<RipplePathFindRequest> PathRequests { get; } = new();
+
     /// <summary>The amendments of the ledger.</summary>
     internal List<string> Enabled { get; }
 
@@ -350,6 +356,22 @@ internal sealed class ScriptedLedger
                 if (after.Count > state.Count)
                     page["marker"] = after[state.Count - 1].Key;
                 return (new Sent("ledger_data", marker), Answered(page));
+
+            case RipplePathFindRequest find:
+                Assert(find.Ledger);
+                PathRequests.Add(find);
+                return (new Sent("ripple_path_find", find.DestinationAccount), Answered(new JsonObject
+                {
+                    ["source_account"] = find.SourceAccount,
+                    ["destination_account"] = find.DestinationAccount,
+                    ["destination_amount"] = Json(find.DestinationAmount),
+                    ["alternatives"] = new JsonArray(Alternatives.Select(paths => (JsonNode)new JsonObject
+                    {
+                        ["source_amount"] = "1",
+                        ["paths_computed"] = paths.DeepClone(),
+                        ["paths_canonical"] = new JsonArray(),
+                    }).ToArray()),
+                }));
 
             default:
                 throw new NotSupportedException($"The scripted ledger has no answer to {request.GetType().Name}.");
