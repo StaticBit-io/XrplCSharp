@@ -35,7 +35,47 @@ internal static class MarketLoader
     internal static async Task<MarketState> LoadAsync(
         ILedgerReader reader, IReadOnlyList<XahauTransaction> transactions, XahauMarketOptions options, CancellationToken token)
     {
-        throw new NotImplementedException();
+        AmendmentsEntry? amendments;
+        FeeSettingsEntry? fees;
+        try
+        {
+            using CancellationTokenSource failed = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task<AmendmentsEntry?> first = Cancelling(
+                reader.EntryAsync<AmendmentsEntry>(XahauLedgerEntrySelector.Index(LedgerIds.Amendments()), failed.Token), failed);
+            Task<FeeSettingsEntry?> second = Cancelling(
+                reader.EntryAsync<FeeSettingsEntry>(XahauLedgerEntrySelector.Index(LedgerIds.FeeSettings()), failed.Token), failed);
+            await Task.WhenAll(first, second).ConfigureAwait(false);
+            amendments = await first.ConfigureAwait(false);
+            fees = await second.ConfigureAwait(false);
+        }
+        catch (RequestLimitException)
+        {
+            throw new XahauMarketLoadException(
+                $"{nameof(XahauMarketOptions.MaxRequests)} does not reach to the amendments and fees of the ledger, "
+                + "without which there is no market.");
+        }
+
+        // Before anything else is read: under other rules there is nothing to load.
+        EngineRules rules = EngineRules.From(
+            amendments?.Amendments?.ToList() ?? new List<string>(), options.AcceptedAmendments);
+        if (fees?.ReserveBaseDrops is not { } reserveBase || fees.ReserveIncrementDrops is not { } reserveIncrement)
+        {
+            throw new XahauQuoteUnsupportedException(
+                "The fee settings of the ledger have no reserves in drops, as without the amendment XRPFees, which the "
+                + "library computes with.");
+        }
+
+        MarketContext context = new(
+            reader.Ledger,
+            MarketRules(amendments),
+            rules,
+            Drops(reserveBase),
+            Drops(reserveIncrement),
+            transactions.ToList().AsReadOnly());
+        Work work = new(reader, context, options.BookDepth);
+        await work.LoadAsync(Named(transactions), token).ConfigureAwait(false);
+        await work.RunAsync(token).ConfigureAwait(false);
+        return work.State();
     }
 
     /// <summary>Loads more of the same ledger: what is asked for here, and what the engine then asks for.</summary>
@@ -51,7 +91,14 @@ internal static class MarketLoader
         int depth,
         CancellationToken token)
     {
-        throw new NotImplementedException();
+        if (reader.Ledger.Hash != state.Context.Ledger.Hash)
+            throw new ArgumentException("The reader is of another ledger than the state.", nameof(reader));
+
+        Work work = new(reader, state.Context, depth);
+        work.Take(state);
+        await work.LoadAsync(needs, token).ConfigureAwait(false);
+        await work.RunAsync(token).ConfigureAwait(false);
+        return work.State();
     }
 
     private static async Task<T> Cancelling<T>(Task<T> task, CancellationTokenSource others)

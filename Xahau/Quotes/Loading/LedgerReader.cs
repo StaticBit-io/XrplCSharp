@@ -91,18 +91,99 @@ internal sealed class LedgerReader : ILedgerReader
     /// <summary>Resolves the ledger of the options, the last validated one by default, to its hash.</summary>
     internal static async Task<LedgerReader> OpenAsync(IXahauClient client, XahauMarketOptions options, CancellationToken token)
     {
-        throw new NotImplementedException();
+        LedgerReader reader = new(client, options);
+        XahauLedgerSpecifier asked = options.Ledger ?? XahauLedgerSpecifier.Validated;
+        LedgerResponse answer = await reader
+            .SendAsync<LedgerResponse>(new LedgerRequest { Ledger = asked }, token)
+            .ConfigureAwait(false);
+
+        XahauLedgerHeader? header = answer.Ledger;
+        string? hash = answer.LedgerHash ?? header?.LedgerHash;
+        uint? index = answer.LedgerIndex ?? header?.LedgerIndex;
+        if (answer.Validated != true)
+            throw Refused("The ledger is not validated.", "ledger");
+        if (header?.CloseTime is not { } closeTime || hash is null || index is not { } sequence)
+            throw Refused("The answer has no hash, index or close time of the ledger.", "ledger");
+        if ((asked.LedgerIndex is { } wanted && wanted != sequence)
+            || (asked.LedgerHash is { } wantedHash && !SameId(wantedHash, hash))
+            || (header.LedgerHash is { } inHeader && !SameId(inHeader, hash))
+            || (header.LedgerIndex is { } indexInHeader && indexInHeader != sequence))
+        {
+            throw Refused("The answer is about another ledger.", "ledger");
+        }
+
+        reader.Ledger = new XahauMarketLedger(sequence, hash, LedgerTime.Read(closeTime)!.Value);
+        return reader;
     }
 
     public async Task<T?> EntryAsync<T>(XahauLedgerEntrySelector selector, CancellationToken token)
         where T : XahauLedgerEntry
     {
-        throw new NotImplementedException();
+        // Every object is named by its id, so that an answer about another one is seen.
+        if (selector.Name != "index")
+            throw new ArgumentException("The reader takes objects named by their id.", nameof(selector));
+        string id = selector.Value().GetValue<string>();
+
+        LedgerEntryResponse answer;
+        try
+        {
+            answer = await SendAsync<LedgerEntryResponse>(
+                new LedgerEntryRequest { Selector = selector, Ledger = At() }, token).ConfigureAwait(false);
+        }
+        catch (XahauNodeException error) when (error.Error == "entryNotFound")
+        {
+            RequireAbsence(error, id);
+            return null;
+        }
+
+        Require(answer, LedgerEntryCommand);
+        if (answer.Index is null || !SameId(answer.Index, id))
+            throw Refused($"The answer is about another object than {id}.", LedgerEntryCommand);
+        return answer.Entry is T entry
+            ? entry
+            : throw Refused($"The object {id} is not what was asked for, or cannot be read.", LedgerEntryCommand);
     }
 
     public async Task<BookPart> BookAsync(XahauIssue takerPays, XahauIssue takerGets, int depth, CancellationToken token)
     {
-        throw new NotImplementedException();
+        int limit = Math.Min(depth, BookPage);
+        BookOffersResponse answer = await SendAsync<BookOffersResponse>(
+            new BookOffersRequest { TakerPays = takerPays, TakerGets = takerGets, Limit = (uint)limit, Ledger = At() },
+            token).ConfigureAwait(false);
+        Require(answer, BookOffersCommand);
+        if (answer.Offers is not { } listed || listed.Count > limit)
+            throw Refused("The answer is no list of at most as many offers as asked.", BookOffersCommand);
+
+        Book book = new(takerPays, takerGets);
+        foreach (BookOffer offer in listed)
+        {
+            if (offer.DecodeError is not null || offer.LedgerEntryType != "Offer" || offer.Index is null || offer.Account is null
+                || offer.TakerPays is null || offer.TakerGets is null || offer.BookDirectory is null)
+            {
+                throw Refused("An offer of the book is not in the form of an offer.", BookOffersCommand);
+            }
+            book.Add(
+                new LoadedOffer(offer.Index, offer.Account, offer.TakerPays, offer.TakerGets, offer.BookDirectory, offer.Expiration),
+                BookOffersCommand);
+        }
+
+        // Fewer than asked is the end of the book (NetworkOPs.cpp:4754-4776). As many as asked says nothing of the end.
+        if (listed.Count < limit)
+            return new BookPart(book.Offers, true);
+        if (depth <= BookPage)
+            return new BookPart(book.Offers, false);
+
+        bool whole;
+        try
+        {
+            whole = await ReadOnAsync(book, listed[^1].BookNode ?? 0, depth, token).ConfigureAwait(false);
+        }
+        catch (RequestLimitException)
+        {
+            whole = false;
+        }
+
+        return new BookPart(book.Offers, whole);
     }
 
     /// <summary>
