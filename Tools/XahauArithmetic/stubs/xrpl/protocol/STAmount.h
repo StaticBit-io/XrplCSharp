@@ -1,3 +1,6 @@
+// Declarations after include/xrpl/protocol/STAmount.h, Quality.h and XRPAmount.h of xahaud, Copyright (c) 2012, 2013
+// Ripple Labs Inc. and the developers of xahaud, ISC License: Xahau/Protocol/xahaud/LICENSE.md.
+//
 // The parts of STAmount that its arithmetic needs, without serialization. The functions
 // themselves are taken from the sources of the node by extract.py.
 #pragma once
@@ -99,6 +102,7 @@ struct Quality {
     Amounts ceil_in_strict(Amounts const&, STAmount const&, bool) const;
     Amounts ceil_out(Amounts const&, STAmount const&) const;
     Amounts ceil_out_strict(Amounts const&, STAmount const&, bool) const;
+    Quality round(int digits) const;
 };
 Quality composed_quality(Quality const&, Quality const&);
 }

@@ -2,6 +2,8 @@
 #
 #   python3 extract.py <xahaud sources> <out.cpp>
 #
+# The sources of xahaud are under the ISC License: Xahau/Protocol/xahaud/LICENSE.md. They are read, not kept here.
+#
 # Every function body comes from the sources. What the bodies need around them - the declaration of STAmount without
 # serialization and ledger objects - is in stubs/, and main.inc calls them.
 import sys
@@ -46,6 +48,7 @@ parts = [
     fn(st, 'bool\noperator<(STAmount const& lhs'),
     cut(st, 'STAmount\noperator-(STAmount const& value)', None).rsplit('}  // namespace ripple', 1)[0],
     cut(q, 'template <STAmount (\n    *DivRoundFunc)', 'Quality\nQuality::round'),
+    fn(q, 'Quality\nQuality::round'),
     fn(x, 'inline XRPAmount\nmulRatio('),
     '#include "main.inc"\n}\nint main(int c, char** v) { return ripple::run(c > 1 ? std::atoi(v[1]) : 2000); }\n',
 ]

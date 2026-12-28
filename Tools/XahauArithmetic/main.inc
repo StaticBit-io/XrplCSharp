@@ -5,6 +5,8 @@
 // Random rounds first, then the edges, which chance would not reach. Both come out of the same seed on
 // every run. One kind of line is left out and counted: the native currency times itself with a product above
 // 10^17 drops, which the node returns without a check of the range and no offer or payment computes.
+//
+// A zero is written without a sign, whatever the flag of the node says: an amount of the port that is zero has none.
 
 static std::uint64_t seed = 20261226;
 static std::uint64_t rnd() { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed; }
@@ -16,7 +18,7 @@ static std::string two(Amounts const& x) { return fmt(x.in) + " " + fmt(x.out); 
 static std::string flag(bool b) { return b ? " 1" : " 0"; }
 
 static char const* state = "off";
-static std::uint64_t written = 0, leftOut = 0;
+static std::uint64_t written = 0, leftOut = 0, notTried = 0;
 
 struct LeftOut {};
 
@@ -93,6 +95,21 @@ static void ceilOut(std::uint64_t q, Amounts const& am, STAmount const& limit, b
     std::string call = std::to_string(q) + " " + fmt(am.in) + " " + fmt(am.out) + " " + fmt(limit);
     line("ceilOut " + call + " 1", [&] { return two(Quality(q).ceil_out(am, limit)); });
     line("ceilOutStrict " + call + flag(up), [&] { return two(Quality(q).ceil_out_strict(am, limit, up)); });
+}
+
+// The rounding of a tick size, as CreateOffer::applyGuts applies it (CreateOffer.cpp:1081-1103): the only line that
+// composes several functions of the node. "!none" is an offer that rounds to nothing.
+static void tickSize(STAmount const& pays, STAmount const& gets, int digits, bool sell)
+{
+    line("tickSize " + fmt(pays) + " " + fmt(gets) + " " + std::to_string(digits) + flag(sell), [&] {
+        STAmount p = pays, g = gets;
+        STAmount const r = Quality(getRate(g, p)).round(digits).rate();
+        if (sell)
+            p = multiply(g, r, p.asset());
+        else
+            g = divide(p, r, g.asset());
+        return !p || !g ? std::string("!none") : fmt(p) + " " + fmt(g);
+    });
 }
 
 static void composed(std::uint64_t q, std::uint64_t q2)
@@ -226,7 +243,7 @@ static void smallSums()
 static void farExponents()
 {
     std::uint64_t const mantissas[] = {1000000000000000ull, 1234567890123456ull, 5000000000000005ull, 9999999999999999ull};
-    for (int d : {1, 15, 16, 17})
+    for (int d : {1, 12, 13, 14, 15, 16, 17})
         for (int e : {-15, 0, -96 + d, 80})
             for (std::uint64_t m : mantissas)
                 for (std::uint64_t n : mantissas)
@@ -253,7 +270,7 @@ static std::vector<STAmount> ends()
         native(100000000000000000ull), native(100000000000000000ull, true), native(7, true),
     };
     if (getSTNumberSwitchover())
-        std::erase_if(values, [](STAmount const& v) { return v.native() && v.mantissa() > 10000000000000001ull; });
+        notTried = std::erase_if(values, [](STAmount const& v) { return v.native() && v.mantissa() > 10000000000000001ull; });
     return values;
 }
 
@@ -336,6 +353,35 @@ static void fractions()
             }
 }
 
+// Ratios of negative amounts, and offers of two assets under every tick size.
+static void thin()
+{
+    for (int i = 0; i < 400; ++i)
+    {
+        STAmount a = amount(kind(), false);
+        while (!a)
+            a = amount(a.asset().k, false);
+        STAmount const negative = a.native() ? native(a.mantissa(), true) : token(a.mantissa(), a.exponent(), true);
+        std::uint32_t const fee = 1000000000u + rnd() % 1000000001u;
+        std::uint32_t num = fee, den = 1000000000u;
+        if (i % 3 == 1) std::swap(num, den);
+        if (i % 3 == 2) { num = std::uint32_t(rnd()); den = 1 + rnd() % 4000000000u; }
+        ratio(negative, num, den, i % 2);
+    }
+    for (int i = 0; i < 600; ++i)
+    {
+        STAmount pays(Asset('I')), gets(Asset('I'));
+        while (!pays || !gets)
+        {
+            char const kp = kind();
+            pays = amount(kp, false);
+            char const kg = kp == 'X' ? 'I' : kind();
+            gets = amount(kg, false);
+        }
+        tickSize(pays, gets, 3 + i % 13, rnd() % 2);
+    }
+}
+
 static int run(int rounds)
 {
     for (int s = 0; s < 2; ++s)
@@ -347,8 +393,12 @@ static int run(int rounds)
         farExponents();
         rangeEnds();
         fractions();
+        thin();
     }
+    // run.sh puts these lines at the head of the file.
     std::printf("# lines %llu\n", static_cast<unsigned long long>(written));
     std::printf("# left out %llu: native times native with a product above 10^17 drops\n", static_cast<unsigned long long>(leftOut));
+    std::printf("# not tried with the switch on: %llu values of the edges, the native amounts above 10^16+1 drops\n",
+        static_cast<unsigned long long>(notTried));
     return 0;
 }

@@ -584,6 +584,8 @@ internal IReadOnlyDictionary<LineKey, XrplAmount> DexSnapshot.Locks { get; init;
 - [ ] **Step 5:** `TestUSnapshotCopies`: by reflection, every property of `DexSnapshot`, `DexTrustLine`, `DexAccount` and `DexOffer`, internal ones included, gets a value of its own; after `SnapshotAfter` and `WithoutOffer` every one that the transaction does not change is still there. A property that has no value in the test makes it fail. The second quote on a locked line sees the lock.
 - [ ] **Step 6:** Commit `feat(amounts): debits by layer and locked balances`.
 
+**From task 2.2.** Debits, first balances and locks are computed with `StepMath.Add` and `Subtract` with the rules, in the node's order: `balanceHook` adds the debits from the inner view outward and only then takes `lastBal - delta`; when layers are merged the value of the parent is the **left** operand. With cutting, the order shows. A remainder of up to 10 units is zero, also in "balance less lock" and in "first balance less debits": that is the node's behaviour and is not to be corrected. `DexView.Spendable` has one level today. `XrplAmountMath.ExactDifference` is never used for what the ledger computes.
+
 **Gate:** **unit**, **compare** with memory and time.
 
 ### Task 3.2: Currency, orders, codes
@@ -763,6 +765,11 @@ How it loads:
 - [ ] **Step 8:** `After`: the table of section 7, one row per line and for each: XAH, owner count, number, ticket, lines, offers. `tem`, `tef`, `ter`, `tel` give a state equal to the one before, without the transaction in `Applied`; an unknown result throws when `After` is read. The constructor of a quote with a known result requires the state after it, and the `NotImplementedException` of `After` goes: a forgotten state is a contradiction like the others. `RestsOn` of a quote is `Applied` of its market. `LargestTakerGets` throws `InvalidOperationException` when the issuer was not loaded. `Base`, `ForLedger`, `Rules` and the time stay. A placed offer can be crossed next, after those of the same quality. The old number gives `tefPAST_SEQ`, a ticket used twice `tefNO_TICKET`. A plan of ten equals the same ten on snapshots made by hand from the results.
 - [ ] **Step 9:** 16 threads quote 100 different transactions on one market: every result equals the one computed alone. Commit `feat(xahau): quote offers and payments`.
 
+**From task 2.2.**
+
+- `FilledTakerPays` and `FilledTakerGets` of the engine are running sums in the arithmetic of the ledger, not the difference of the recorded amounts. `XahauQuotedOffer.Received` and `Paid` are the exact difference of the offer's amounts before and after, as the metadata shows them. A row for it: an offer of 100 of which `9999999999999999e-15` is taken, where the metadata give 9.9999999999999 and the filled sum is 9.999999999999999. `Xrpl` stays as it is.
+- `Spent` of step 2 is a sum over lines: summed exactly, then cut once. `ExactDifference` rounds to nearest and is not the function for it.
+
 **Gate:** **unit**.
 
 ### Task 4.4: Hooks, reservations, `QuoteAsync`
@@ -926,6 +933,8 @@ Nothing depends on it, not even the release. It is worth doing when somebody has
 - [ ] **Step 3:** Tests: no alternatives, with and without `tfNoRippleDirect`; two alternatives that take the same offer, each quoted alone; one that fails; the same path twice is quoted once; the answer of another ledger throws; two partial deliveries, 90 for 100 and 1 for 1: both in `Quotes` in the order of the node, `BestFullDelivery` is `null`; the cheaper of two full ones, also when it comes second; one with a reservation is not chosen.
 - [ ] **Step 4:** Stand: program 3 as it is, `Spent` and `Received` are those of the ledger. Another test compares the fee that the node asks for the payment without paths and with six; if they differ, the method asks for the fee of each alternative and this plan is changed.
 - [ ] **Step 5:** Commit `feat(xahau): quote the paths that the node finds`.
+
+**From task 2.2.** Outside a transaction the node uses the **new** arithmetic, whatever the ledger has enabled (`xahaud: IOUAmount.cpp:33-37`: the switch is on unless somebody sets it; only `apply`, `Transactor::operator()` and `TxQ` set it from the rules). So `LedgerRules.OutsideOfTransaction` has `AmountsBeforeNumber` off for path finding, while the quote of the payment itself keeps it on. A test shows both.
 
 **Gate:** **unit**, **stand**.
 
