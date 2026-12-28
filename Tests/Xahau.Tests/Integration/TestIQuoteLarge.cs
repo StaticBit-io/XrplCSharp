@@ -119,11 +119,12 @@ namespace Xahau.Tests.Integration
             });
         }
 
-        // Fill or kill over a whole book: all that its offers give as the ledger adds it up, and one unit of 16 digits more.
+        // Fill or kill over a whole book. What its offers give, added one by one with digits cut, fills the offer; their exact
+        // product with the count is more than the ledger makes of them, and the offer is killed.
         [TestMethod]
         [DataRow(200, false)]
         [DataRow(200, true)]
-        public async Task TestIQuoteLarge_FillOrKillOverAWholeBook(int count, bool isOneUnitMore)
+        public async Task TestIQuoteLarge_FillOrKillOverAWholeBook(int count, bool isExactProduct)
         {
             await using XahauClient client = await RpcStand.ConnectAsync();
             using QuoteWorld world = new(client);
@@ -134,16 +135,16 @@ namespace Xahau.Tests.Integration
                 Party taker = await RichAsync(world);
                 await world.HoldAsync(issuer, "1", [taker], "USD");
                 (Party _, string[] offers) = await OneOwnerAsync(world, issuer, count, _ => Price);
-                decimal wanted = GivenBy(count) + (isOneUnitMore ? 0.0000000000001m : 0);
+                decimal wanted = isExactProduct ? Sixteen(count * Gives) : GivenBy(count);
 
                 return new QuoteScene(
                     [(taker, Offer(taker, Usd(issuer, wanted), Drops(2 * count * Price), OfferCreateFlags.tfFillOrKill))],
                     [
-                        isOneUnitMore
+                        isExactProduct
                             ? Expect.Offer(null, null)
                             : Expect.Offer(true, Drops(count * Price), All(offers, XahauOfferChange.Taken)),
                     ],
-                    quotes => Assert.AreEqual(isOneUnitMore ? "tecKILLED" : "tesSUCCESS", quotes[0].EngineResult))
+                    quotes => Assert.AreEqual(isExactProduct ? "tecKILLED" : "tesSUCCESS", quotes[0].EngineResult))
                 { Options = Deep };
             });
         }

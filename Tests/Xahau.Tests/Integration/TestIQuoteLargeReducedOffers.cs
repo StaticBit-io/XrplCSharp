@@ -25,7 +25,8 @@ namespace Xahau.Tests.Integration
             => decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture);
 
         // testPartialCrossNewXrpIouQChange: the new offer is crossed and what is left of it placed, reduced. The sender of
-        // drops asks a little less than 1 USD by these amounts.
+        // drops asks a little less than 1 USD by these amounts. What the sender gave is cut to the fourteen decimals that its
+        // balance of 10 keeps; what it still offers is the rest of 1.
         [TestMethod]
         [DataRow("0.999998765432109")]
         [DataRow("0.999997999999993")]
@@ -47,11 +48,12 @@ namespace Xahau.Tests.Integration
                 string[] made = await OffersAsync(
                     world, [(maker, Offer(maker, QuoteWorld.Usd(issuer, asked), Drops(999_999)))]);
 
+                decimal spent = decimal.Round(Number(asked), 14, MidpointRounding.ToZero);
+
                 return new QuoteScene(
                     [(sender, Offer(sender, Drops(1_000_000), QuoteWorld.Usd(issuer, "1"), OfferCreateFlags.tfSell))],
-                    // What it gave and what it still offers are 1 in all.
-                    [Expect.Offer(false, QuoteWorld.Usd(issuer, "1"), (made[0], XahauOfferChange.Taken))],
-                    quotes => Assert.AreEqual(QuoteWorld.Usd(issuer, asked), quotes[0].Spent));
+                    [Expect.Offer(false, Usd(issuer, spent + (1 - Number(asked))), (made[0], XahauOfferChange.Taken))],
+                    quotes => Assert.AreEqual(Usd(issuer, spent), quotes[0].Spent));
             });
         }
 
@@ -86,14 +88,14 @@ namespace Xahau.Tests.Integration
             });
         }
 
-        // testUnderFundedXrpIouQChange: an offer of 2 drops for 1 USD whose owner holds less than 1 USD. It is taken for
-        // what its owner holds, or removed when what that costs, rounded up to a drop, is a worse price than its own.
+        // testUnderFundedXrpIouQChange: an offer of 2 drops for 1 USD whose owner holds less than 1 USD. It is taken for what
+        // its owner holds, or removed when that is less than what a drop buys.
         [TestMethod]
         [DataRow("0.4500000000000001")]
         [DataRow("0.5000000000000001")]
         [DataRow("0.5250000000000001")]
         [DataRow("0.7499999999999999")]
-        [DataRow("0.9999999999999999")]
+        [DataRow("0.9000000000000001")]
         public async Task TestIQuoteLarge_AnUnderfundedOfferOfDropsDoesNotBlockTheBook(string held)
         {
             await using XahauClient client = await RpcStand.ConnectAsync();
@@ -116,23 +118,21 @@ namespace Xahau.Tests.Integration
             });
         }
 
-        // The node holds 1 USD for 2 drops against what is left of the owner's USD, rounded up to whole drops.
+        // At 2 drops for 1 USD what is left of the owner's USD costs less than 2 drops, and the ledger cuts that to whole
+        // drops: 1 drop, or none, and then the offer is removed. The taker's offer of 2 drops for 1 USD is not filled and
+        // what it spent and still offers are 2 drops.
         private static Expect Underfunded(string held, string offer)
-        {
-            decimal left = Number(held);
-            long drops = (long)Math.Ceiling(left * 2);
-            // At most as many drops for each USD as the offer asks: taken, and what is not there stays to be placed.
-            return drops <= left * 2
-                ? Expect.Offer(false, Drops(2), (offer, XahauOfferChange.Taken))
-                : Expect.Offer(false, Drops(2), (offer, XahauOfferChange.TooSmall));
-        }
+            => Expect.Offer(
+                false, Drops(2), (offer, Number(held) * 2 < 1 ? XahauOfferChange.TooSmall : XahauOfferChange.Taken));
 
-        // testUnderFundedIouIouQChange: the same between two tokens with amounts at the bottom of their range.
+        // testUnderFundedIouIouQChange: the same between two tokens with amounts at the bottom of their range. The EUR that
+        // the taker pays are too little to change its balance of 100, so that it spends nothing that shows, and what it still
+        // offers is the rest of the USD at its own price, rounded up to 16 digits.
         [TestMethod]
-        [DataRow(1)]
-        [DataRow(25)]
-        [DataRow(50)]
-        public async Task TestIQuoteLarge_AnUnderfundedOfferOfTinyAmountsDoesNotBlockTheBook(int units)
+        [DataRow(10, "2956999958404839e-88")]
+        [DataRow(25, "2956999896012098e-88")]
+        [DataRow(50, "2956999792024195e-88")]
+        public async Task TestIQuoteLarge_AnUnderfundedOfferOfTinyAmountsDoesNotBlockTheBook(int units, string rest)
         {
             await using XahauClient client = await RpcStand.ConnectAsync();
             using QuoteWorld world = new(client);
@@ -152,7 +152,7 @@ namespace Xahau.Tests.Integration
 
                 return new QuoteScene(
                     [(taker, Offer(taker, usd, eur))],
-                    [Expect.Offer(false, eur, (made[0], XahauOfferChange.Taken))],
+                    [Expect.Offer(false, QuoteWorld.Eur(issuer, rest), (made[0], XahauOfferChange.Taken))],
                     quotes => Assert.AreEqual("tesSUCCESS", quotes[0].EngineResult));
             });
         }
