@@ -239,13 +239,22 @@ jobs:
       if: always()
       run: docker compose -f .ci-config/docker-compose.ci.yml down
 
-  integration-xahau:
+  integration-xahau-shard:
     # The Xahau package against a standalone xahaud, under the same conditions as
-    # integration-shard. It is a job of its own because the shards run Xrpl.Tests only.
+    # integration-shard. A job of its own because those shards run Xrpl.Tests only.
     if: >-
       (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    # Two runners, each with its own stand: a case waits for ledgers, and the tests together take longer than the
+    # merge queue waits. .ci-config/xahau-integration-shards.txt assigns the classes of the first; the second takes
+    # every class not listed. integration-xahau compares the two results with what a run has to have.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: integration-xahau (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
+    timeout-minutes: 18
 
     steps:
     - uses: actions/checkout@v4
@@ -271,31 +280,35 @@ jobs:
     # XahauStand itself waits until the node has validated its first ledgers.
     - name: Test Integration (Xahau)
       id: test
-      run: >-
-        dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build --verbosity normal
-        --settings test.runsettings --filter "FullyQualifiedName~.TestI"
-        --logger "trx;LogFileName=xahau.trx" --results-directory TestResults/xahau
-        -- MSTest.Parallelize.Workers=8
+      run: |
+        filter=$(bash .ci-config/integration-shard-filter.sh ${{ matrix.shard }} .ci-config/xahau-integration-shards.txt 'FullyQualifiedName~.TestI')
+        echo "Shard ${{ matrix.shard }}: $filter"
+        dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build --verbosity normal \
+          --settings test.runsettings --filter "$filter" \
+          --logger "trx;LogFileName=xahau-${{ matrix.shard }}.trx" --results-directory TestResults/xahau \
+          -- MSTest.Parallelize.Workers=8
       env:
         # TestIExampleWallet and TestIExampleBot write here what the two example programs printed.
         XAHAU_EXAMPLES_LOG: ${{ github.workspace }}/xahau-examples.log
     - name: Show what the examples printed
       if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-      run: cat xahau-examples.log
-    # Runs after failed tests too: a run can both fail and be incomplete.
-    - name: Compare with the expected tests
-      if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-      run: python3 .ci-config/check-xahau-tests.py TestResults/xahau/xahau.trx
-    # coverage.json names unit tests too, so their results are needed beside those of the stand.
+      # The example tests run in shard 2, which has to have written the file.
+      run: if [ "${{ matrix.shard }}" = 2 ] || [ -f xahau-examples.log ]; then cat xahau-examples.log; fi
+    # coverage.json names unit tests too, so integration-xahau needs their results beside those of the stands.
     - name: Test Unit (Xahau)
-      if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+      if: ${{ !cancelled() && steps.test.outcome != 'skipped' && matrix.shard == 1 }}
       run: >-
         dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build
         --settings test.runsettings --filter "FullyQualifiedName~.TestU"
         --logger "trx;LogFileName=xahau-unit.trx" --results-directory TestResults/xahau
-    - name: Check that every test of the coverage table passed
+    # After failed tests too: the comparison says what a run lacks, besides what failed in it.
+    - name: Keep the results
       if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-      run: python3 .ci-config/check-xahau-coverage.py TestResults/xahau/xahau.trx TestResults/xahau/xahau-unit.trx
+      uses: actions/upload-artifact@v4
+      with:
+        name: xahau-results-${{ matrix.shard }}
+        path: TestResults/xahau/*.trx
+        overwrite: true
 
     - name: Show the node's log
       if: failure()
@@ -305,6 +318,40 @@ jobs:
     - name: Stop docker containers
       if: always()
       run: docker compose -f .ci-config/docker-compose.xahau.yml down
+
+  integration-xahau:
+    # The name that the branch rules require: green when both shards are and what they ran together is what is
+    # expected. It runs after failed shards too, so that a failure is never a skipped, and thereby satisfied, check.
+    needs: [integration-xahau-shard]
+    if: >-
+      always() &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    # Into one folder that holds no other TRX file: check-xahau-coverage.py refuses the results of another run.
+    - name: Fetch the results of the shards
+      uses: actions/download-artifact@v4
+      with:
+        pattern: xahau-results-*
+        path: TestResults/xahau
+        merge-multiple: true
+    - name: Compare with the expected tests
+      run: >-
+        python3 .ci-config/check-xahau-tests.py
+        TestResults/xahau/xahau-1.trx TestResults/xahau/xahau-2.trx
+    - name: Check that every test of the coverage table passed
+      if: ${{ !cancelled() }}
+      run: >-
+        python3 .ci-config/check-xahau-coverage.py
+        TestResults/xahau/xahau-1.trx TestResults/xahau/xahau-2.trx TestResults/xahau/xahau-unit.trx
+    - name: Every shard passed
+      if: always()
+      run: |
+        echo "integration-xahau-shard: ${{ needs.integration-xahau-shard.result }}"
+        test "${{ needs.integration-xahau-shard.result }}" = "success"
 
   release-dry-run:
     # What the release would hand to users: every package packed, the ones nuget.org does not

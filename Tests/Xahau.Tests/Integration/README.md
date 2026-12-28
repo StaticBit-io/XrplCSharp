@@ -74,7 +74,9 @@ Almost every fault in a proof gives `temMALFORMED`. To test for one of them, loo
 
 ## Expected tests
 
-The CI job `integration-xahau` compares its results with `.ci-config/xahau-expected-tests.txt`. The number of tests that ran must be exactly the one in the file: fewer means that tests got lost, and more means that the number has to be raised. A test that is skipped or inconclusive must be listed there with a reason, and its line must be removed when the test runs again. Without this check, a filter that matches nothing or a stand without an amendment would pass.
+CI runs the stand tests in two shards with a stand each, the jobs `integration-xahau (1/2)` and `(2/2)`. `.ci-config/xahau-integration-shards.txt` names the classes of the first, and the second takes every other one, so a new class is never left out. A shard has 18 minutes and a class 5: split a class that takes longer. To run one shard locally, pass what `.ci-config/integration-shard-filter.sh <n> .ci-config/xahau-integration-shards.txt 'FullyQualifiedName~.TestI'` prints to `--filter`.
+
+The job `integration-xahau` compares the results of both shards with `.ci-config/xahau-expected-tests.txt`. The number of tests that ran must be exactly the one in the file: fewer means that tests got lost, and more means that the number has to be raised. A test that is skipped or inconclusive must be listed there with a reason, and its line must be removed when the test runs again. Without this check, a filter that matches nothing or a stand without an amendment would pass.
 
 ## Genesis ledger
 

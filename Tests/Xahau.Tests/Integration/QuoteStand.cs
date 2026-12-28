@@ -31,7 +31,14 @@ namespace Xahau.Tests.Integration
     /// <param name="Touches">Asserts the rest of what the case says, about the quotes in the order of the plan.</param>
     internal sealed record QuoteScene(
         IReadOnlyList<(Party Sender, XahauTransaction Transaction)> Plan, IReadOnlyList<Expect> Expected,
-        Action<IReadOnlyList<XahauQuote>> Touches);
+        Action<IReadOnlyList<XahauQuote>> Touches)
+    {
+        /// <summary>
+        /// Changes a transaction of the plan by the close time of the parent of the ledger that is quoted, which only an
+        /// attempt knows, for a case about that edge.
+        /// </summary>
+        internal Func<XahauTransaction, uint, XahauTransaction>? AtParentClose { get; init; }
+    }
 
     /// <summary>
     /// What a quote says that the ledger cannot be held against: whether it is filled or delivers in full, the forecast,
@@ -231,12 +238,13 @@ namespace Xahau.Tests.Integration
                 await NextLedgerAsync();
                 XahauMarket start = await XahauMarket.LoadAsync(client, scene.Plan.Select(step => step.Transaction).ToList());
 
+                uint close = scene.AtParentClose is null ? 0 : await CloseTimeAsync(start.ForLedger - 1);
                 XahauMarket market = start;
                 List<XahauQuote> quotes = new();
                 List<XahauSignature> signed = new();
                 foreach ((Party sender, XahauTransaction draft) in scene.Plan)
                 {
-                    XahauTransaction filled = draft with
+                    XahauTransaction filled = (scene.AtParentClose?.Invoke(draft, close) ?? draft) with
                     {
                         Fee = draft.Fee ?? XahauAmount.Native(FeeDrops),
                         Sequence = draft.TicketSequence is null ? market.NextSequence(draft.Account) : 0u,
@@ -369,7 +377,11 @@ namespace Xahau.Tests.Integration
             HashSet<string> scene = new(StringComparer.OrdinalIgnoreCase);
             scene.UnionWith(start.State.Snapshot.Accounts.Select(account => LedgerIds.AccountRoot(account.Address)));
             scene.UnionWith(start.State.Snapshot.Offers.Select(offer => offer.Index));
-            scene.UnionWith(read.SelectMany(one => one.Meta!.AffectedNodes!).Select(node => node.LedgerIndex!));
+            // Not the fee settings: a payment that makes an account counts it there, as does every other one in the ledger,
+            // and no quote says anything of that count.
+            scene.UnionWith(read.SelectMany(one => one.Meta!.AffectedNodes!)
+                .Where(node => node.LedgerEntryTypeName != "FeeSettings")
+                .Select(node => node.LedgerIndex!));
 
             JsonObject answer = await XahauStand.CallAsync("ledger", new JsonObject
             {
@@ -388,6 +400,12 @@ namespace Xahau.Tests.Integration
                     return $"transaction {hash} of the same ledger touched the scene first";
             }
             return null;
+        }
+
+        private static async Task<uint> CloseTimeAsync(uint index)
+        {
+            JsonObject answer = await XahauStand.CallAsync("ledger", new JsonObject { ["ledger_index"] = index });
+            return answer["ledger"]!["close_time"]!.GetValue<uint>();
         }
 
         private static async Task<uint> ValidatedAsync()
@@ -510,26 +528,24 @@ namespace Xahau.Tests.Integration
                     differences.Add($"After: line {key} is not in the ledger");
                     continue;
                 }
-                // A limit of zero is null in the state that the engine leaves and "0" in one that was loaded.
-                foreach (string limit in new[] { "limit", "peer_limit" })
-                {
-                    item[limit] ??= "0";
-                    other[limit] ??= "0";
-                }
                 Members(differences, $"After: line {key}", item, other);
             }
-            // A line that the state never had is one that the plan has lost only when it was loaded before the plan, a
-            // transaction of the plan writes it, or the state holds it as not there: the probes can ask for more lines
-            // than the plan did.
-            HashSet<string> had = Index(run.Start.State.ToJson(), "lines", Line).Keys.ToHashSet(StringComparer.Ordinal);
+            // A line of the ledger alone is one that the state has lost when somebody has said something of it: the market
+            // before the plan or the state after it holds it, there or not there, or a transaction of the plan writes it.
+            // Of any other neither says anything. The probes ask for such lines and the plan does not, as for the sender of
+            // a transaction that preclaim refuses, or the owner of an offer that is named by its id and whose account the
+            // plan never read.
             HashSet<string> written = run.Quotes.SelectMany(quote => quote.Lines)
                 .SelectMany(line => new[] { $"{line.Account} {line.Peer}", $"{line.Peer} {line.Account}" })
                 .ToHashSet(StringComparer.Ordinal);
             foreach ((string key, JsonObject item) in loadedLines.Where(one => !stated.ContainsKey(one.Key)))
             {
-                if (had.Contains(key) || written.Contains($"{Text(item, "account")} {Text(item, "peer")}")
-                    || after.IsKnown(MarketNeed.Line(Text(item, "account"), Text(item, "peer"), Text(item, "currency"))))
+                MarketNeed line = MarketNeed.Line(Text(item, "account"), Text(item, "peer"), Text(item, "currency"));
+                if (run.Start.State.IsKnown(line) || after.IsKnown(line)
+                    || written.Contains($"{Text(item, "account")} {Text(item, "peer")}"))
+                {
                     differences.Add($"After: line {key} is in the ledger only");
+                }
             }
 
             // In the order of the list, which the engine takes offers of one price in.
@@ -571,6 +587,8 @@ namespace Xahau.Tests.Integration
             return differences;
         }
 
+        private static bool IsZero(string json) => json is "null" or "\"0\"";
+
         private static Dictionary<string, JsonObject> Index(JsonObject state, string list, Func<JsonObject, string> key)
             => state[list]!.AsArray().Select(item => item!.AsObject()).ToDictionary(key);
 
@@ -582,6 +600,9 @@ namespace Xahau.Tests.Integration
             {
                 string one = value?.ToJsonString() ?? "null";
                 string other = loaded[member]?.ToJsonString() ?? "null";
+                // A limit of zero is written both ways (DexSnapshot.cs, DexTrustLine): a line that the run made has none.
+                if (member is "limit" or "peer_limit" && IsZero(one) && IsZero(other))
+                    continue;
                 if (one != other)
                     differences.Add($"{name} {member}: state {one}, ledger {other}");
             }
