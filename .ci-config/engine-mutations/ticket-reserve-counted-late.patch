@@ -1,4 +1,5 @@
 # The reserve of the ticket that is used is free only after the transaction, not for it.
+# Found by: TestUReserveCounts.ATicketFreesItsReserve
 
 diff --git a/Xrpl/Amounts/Dex/DexView.cs b/Xrpl/Amounts/Dex/DexView.cs
 index e55caa4e..77cf6bfb 100644

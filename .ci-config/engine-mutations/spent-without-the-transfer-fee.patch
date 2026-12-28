@@ -1,4 +1,5 @@
 # Spent of a quote is what arrives, without the transfer fee that the sender pays on top.
+# Found by: TestUPaymentQuote.TestUATokenThroughItsIssuerWithAFee
 
 diff --git a/Xahau/Quotes/Loading/QuoteMapping.cs b/Xahau/Quotes/Loading/QuoteMapping.cs
 index 080e9530..5c1132c0 100644

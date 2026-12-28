@@ -1,4 +1,5 @@
 # What the owner of a taken offer paid stands as what he received, and the reverse.
+# Found by: TestUOfferQuote.TestUAnOfferThatIsTakenWholeSaysWhatIsPaidAndReceived
 
 diff --git a/Xahau/Quotes/Loading/QuoteMapping.cs b/Xahau/Quotes/Loading/QuoteMapping.cs
 index 080e9530..9d2b583b 100644

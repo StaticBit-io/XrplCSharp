@@ -1,4 +1,5 @@
 # An offer that ends tecKILLED leaves the unfunded and expired offers that it met.
+# Found by: TestUMarketAfter.TestUAKilledOfferUsesTheFeeAndTheNumberAndRemovesWhatWasUnfunded
 
 diff --git a/Xrpl/Amounts/Dex/OfferCreateCrossing.cs b/Xrpl/Amounts/Dex/OfferCreateCrossing.cs
 index fee8bb14..27ee4c0c 100644

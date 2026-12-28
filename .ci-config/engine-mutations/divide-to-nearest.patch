@@ -1,4 +1,5 @@
 # A quotient is rounded to nearest, not cut.
+# Found by: TestUArithmetic.TestUVectors
 
 diff --git a/Xrpl/Amounts/XrplAmountMath.cs b/Xrpl/Amounts/XrplAmountMath.cs
 index f3fd461a..6c162df8 100644

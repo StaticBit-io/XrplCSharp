@@ -168,9 +168,23 @@ public class TestUMarketLoader
     public async Task TestUAnErrorOfTheNodeEndsTheLoad(string command, string code)
     {
         ScriptedLedger ledger = Market(101);
-        ledger.Tamper = (sent, answer) => sent.Command == command
-            ? new JsonObject { ["error"] = code, ["status"] = "error" }
-            : answer;
+        ledger.Tamper = (sent, answer) =>
+        {
+            if (sent.Command != command)
+                return answer;
+
+            JsonObject refused = new() { ["error"] = code, ["status"] = "error" };
+            // A node repeats the request, which is what an answer that an object is not there is checked by: without
+            // it another error would be refused for naming no ledger, whatever it was taken for.
+            if (command == "ledger_entry")
+            {
+                refused["request"] = new JsonObject
+                {
+                    ["command"] = command, ["index"] = sent.What, ["ledger_hash"] = ScriptedLedger.Hash,
+                };
+            }
+            return refused;
+        };
 
         XahauNodeException error = await Assert.ThrowsExactlyAsync<XahauNodeException>(
             () => LoadAsync(ledger, new XahauMarketOptions { BookDepth = 200 }, BuyUsd()));

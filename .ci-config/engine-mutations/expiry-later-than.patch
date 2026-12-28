@@ -1,4 +1,5 @@
 # An offer of a book is still alive in the ledger whose parent closed at its Expiration.
+# Found by: TestUOfferQuote.TestUAnExpiredOfferOfTheBookIsRemovedAndNotTaken
 
 diff --git a/Xrpl/Amounts/Dex/BookCrossingStep.cs b/Xrpl/Amounts/Dex/BookCrossingStep.cs
 index f62b652b..9ce28132 100644

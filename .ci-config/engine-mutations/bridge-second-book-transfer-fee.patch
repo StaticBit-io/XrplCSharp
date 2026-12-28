@@ -1,4 +1,5 @@
 # In a crossing through XAH the owners of the second book pay no transfer fee.
+# Found by: TestUOfferCreateCrossing.MultiPathPoolAndAutoBridge_TransferRate
 
 diff --git a/Xrpl/Amounts/Dex/BookCrossingStep.cs b/Xrpl/Amounts/Dex/BookCrossingStep.cs
 index f62b652b..37427111 100644

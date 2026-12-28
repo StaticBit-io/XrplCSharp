@@ -1,4 +1,5 @@
 # A product with a ratio, such as a transfer rate, is rounded up where it is rounded down and the reverse.
+# Found by: TestUArithmetic.TestUVectors
 
 diff --git a/Xrpl/Amounts/OfferCrossing.cs b/Xrpl/Amounts/OfferCrossing.cs
 index dffe16e0..ab0966d3 100644

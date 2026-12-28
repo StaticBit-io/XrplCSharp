@@ -1,4 +1,5 @@
 # An offer removed as self-crossed is told as cancelled, and the reverse.
+# Found by: TestUOfferQuote.TestUTheOfferNamedByOfferSequenceIsCancelled
 
 diff --git a/Xahau/Quotes/Loading/QuoteMapping.cs b/Xahau/Quotes/Loading/QuoteMapping.cs
 index 080e9530..baecaf4e 100644
