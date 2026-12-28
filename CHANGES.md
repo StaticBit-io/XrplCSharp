@@ -1,5 +1,24 @@
 # Changes
 
+## 11.32.2.0 27/12/2026
+
+A caller could be told that nothing was submitted, or that a transaction had expired, when it was or could still get into a ledger. A caller who then sent the payment again paid twice.
+
+* **Breaking**: a submit request that fails is taken as "nothing was submitted" only for the error answers `invalidTransaction` and `invalidParams` (of an answer that a Clio server has passed on, `forwarded`, only `invalidTransaction`) and for `RequestTooLargeException`. Every other error answer used to count, except `internal*`, and behind Clio `timeout`, `requestError`, `invalidResponse` and `connectionError` can come after rippled took the transaction, while `tooBusy` or `noCurrent` of one server says nothing about one asked before it. Every method that submits (`SubmitRequest`, `Submit`, `SubmitMulti`, `SubmitMultiBatch`, `SubmitAndWait`, `SubmitAndWaitSponsored`, `SubmitRequestAndWait`) reports such a failure, a lost connection included, as `TransactionOutcomeUnknownException` with the cause inside, the `Hash` and the `LastLedgerSequence`. **Migration**: catch `TransactionOutcomeUnknownException` where you caught `RippledException` or a connection exception around these methods, and do not send another payment: wait for the outcome with `WaitForTransactionOutcome`, or submit the same signed bytes again. Only `TransactionExpiredException` allows a replacement. Calling `Submit`, `SubmitMulti` or `SubmitMultiBatch` again is not submitting the same bytes: a request filled in anew is a second transaction. To keep the bytes, sign with `GetSignedTx` and submit with `SubmitRequest`
+* `MinLedger` of that exception, for `Submit`, `SubmitMulti` and `SubmitMultiBatch`, is the ledger validated when the transaction was filled in if the call set the `LastLedgerSequence` itself. Otherwise, and for `SubmitRequest`, it is 0: the wait then finds the transaction but cannot prove that it expired
+* `SubmitAndWait`, `SubmitRequestAndWait` and `WaitForTransactionOutcome` report `TransactionExpiredException` only with a proof that holds. Both of these could call a transaction expired that was in the ledger:
+  * `searched_all`: the node counts the ledgers after it has looked for the transaction and misses one that is saved in between. The answer is now needed twice in a row over one connection, about a second apart
+  * the list of transactions of a ledger: the node can leave out the end of it without a word. A ledger whose list does not have the transaction is now asked for it with `transaction_entry` too, by the hash of that ledger: one more request for each ledger of the range, and only for a transaction that is not found. A server that does not answer `transaction_entry` leaves the outcome unknown
+* Documentation: what to do after an unknown outcome, and that a refusal under `failHard` says "failed" only for a transaction that was not submitted before
+* Not covered by this release:
+  * `SubmitAndWait` and the other waiting methods report every `tem` at once as `TransactionFailedException`. A `tem` that the ledger or an amendment decides (such as `temDISABLED` or `temBAD_PATH`) can still be applied later
+  * `SubmitRequestAndWait` with `failHard` reports a refusal at once, although a copy of the same bytes submitted before can still be applied. After such a refusal of bytes that may have been submitted before, call `WaitForTransactionOutcome` before you replace them
+  * Two equal transactions of one account that are filled in at the same time are one transaction, and both calls report its success. Submit for one account one after the other, or give each transaction something of its own, such as an `InvoiceID`
+  * A connection is told apart by the client's own socket: behind a load balancer or a gateway one connection can reach several servers
+  * A `submit` sent through `Request`, `AnyRequest` or `GRequest` fails as before, with the error of the server
+* Tests: `TestUSubmitDoublePayment`, `TestUSubmitOutcome`
+* `Xrpl` is 11.32.2.0, `Xrpl.X402` is 1.1.1, `Xrpl.X402.AspNetCore` is 1.2.1
+
 ## 11.32.1.0 22/12/2026
 
 * `AutofillSugar.CheckAccountDeleteBlockers` finds every object that blocks an `AccountDelete`. It relied on `deletion_blockers_only`, which leaves out `Loan`, `LoanBroker` and `AMM` before xrpld 3.6.0 (rippled #8869). It now reads all pages of `account_objects` from one validated ledger and checks the types itself, and the exception names the type it found

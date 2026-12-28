@@ -14,11 +14,11 @@ namespace Xrpl.Client.Exceptions
     /// same transaction can no longer be applied, so a new one can be submitted in its place.
     /// </para>
     /// <para>
-    /// <see cref="SearchedAll"/> tells how that was established. <c>true</c>: the lookup itself
-    /// answered <c>searched_all</c>. <c>false</c>: rippled gives <c>searched_all</c> only for ranges
-    /// where every ledger holds a transaction, which a quiet network does not have, so each ledger
-    /// of the range was read validated and none of them lists the transaction. Either is
-    /// conclusive.
+    /// <see cref="SearchedAll"/> tells how that was established. <c>true</c>: the lookup answered
+    /// <c>searched_all</c> twice in a row over one connection. <c>false</c>: rippled gives
+    /// <c>searched_all</c> only for ranges where every ledger holds a transaction, which a quiet
+    /// network does not have, so each ledger of the range was read validated, and neither its list of
+    /// transactions nor <c>transaction_entry</c> has it.
     /// </para>
     /// <para>
     /// Not a <see cref="ValidationException"/>: that one says the transaction was refused before it
@@ -118,16 +118,19 @@ namespace Xrpl.Client.Exceptions
     /// <remarks>
     /// <para>
     /// Raised when submitting or waiting failed after the transaction could have reached the
-    /// network: the submit request failed other than by an error answer from the node, a lookup
-    /// failed while waiting, or <see cref="LastLedgerSequence"/> passed while the server lacked part
-    /// of the ledgers to search. The cause is in <see cref="Exception.InnerException"/> when there is one.
+    /// network: the submit request failed without a proof that nothing was submitted (only the error
+    /// answers <c>invalidTransaction</c> and <c>invalidParams</c> are one, of a forwarded answer only
+    /// <c>invalidTransaction</c>), a lookup failed while waiting, or <see cref="LastLedgerSequence"/>
+    /// passed while the server lacked part of the ledgers to search. The cause is in
+    /// <see cref="Exception.InnerException"/> when there is one.
     /// </para>
     /// <para>
     /// The transaction may still be in a ledger. Submitting a different transaction for the same
-    /// purpose can apply both; resubmitting this same signed transaction cannot. To get a final
-    /// answer, call <c>WaitForTransactionOutcome</c> with <see cref="Hash"/>,
-    /// <see cref="LastLedgerSequence"/> and <see cref="MinLedger"/>, against a server that holds
-    /// those ledgers.
+    /// purpose can apply both; resubmitting this same signed transaction cannot. Either wait for the
+    /// outcome, by calling <c>WaitForTransactionOutcome</c> with <see cref="Hash"/>,
+    /// <see cref="LastLedgerSequence"/> and <see cref="MinLedger"/> against a server that holds those
+    /// ledgers, or submit the same signed bytes again. Only
+    /// <see cref="TransactionExpiredException"/> allows a replacement.
     /// </para>
     /// </remarks>
     public class TransactionOutcomeUnknownException : XrplException
@@ -138,7 +141,10 @@ namespace Xrpl.Client.Exceptions
         /// <summary>The transaction's <c>LastLedgerSequence</c>.</summary>
         public uint LastLedgerSequence { get; }
 
-        /// <summary>The first ledger the transaction could be in: the one validated before it was submitted.</summary>
+        /// <summary>
+        /// The first ledger the transaction could be in: the one validated before it was submitted. 0 when a method that does
+        /// not wait knows none; a wait from 0 cannot prove that the transaction expired.
+        /// </summary>
         public uint MinLedger { get; }
 
         /// <summary>The node's provisional answer to the submission, when one arrived.</summary>

@@ -44,6 +44,19 @@ public static class SubmitSugar
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <param name="wallet">A wallet to sign a transaction. It must be provided when submitting an unsigned transaction.</param>
     /// <returns>A promise that contains SubmitResponse</returns>
+    /// <remarks>
+    /// <para>
+    /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/>, see <see cref="SubmitRequest"/>. Its <c>MinLedger</c> is the ledger
+    /// validated when the transaction was filled in if this call set the <c>LastLedgerSequence</c> itself, and 0 otherwise.
+    /// </para>
+    /// <para>
+    /// This method does not return the signed bytes: after an unknown outcome wait for it. Do not call the method again to
+    /// repeat the transaction, as a request filled in anew gets other numbers and is a second transaction. To be able to send
+    /// the same bytes again, sign with <see cref="GetSignedTx"/> and submit them with <see cref="SubmitRequest"/>.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="TransactionOutcomeUnknownException">The transaction may or may not be applied.</exception>
     public static async Task<Submit> Submit(
         this IXrplClient client,
         Dictionary<string, object> transaction,
@@ -53,8 +66,39 @@ public static class SubmitSugar
         CancellationToken cancellationToken = default
     )
     {
+        bool hadLastLedger = HasLastLedgerSequence(transaction);
         var (signedTx, _) = await client.GetSignedTx(transaction, autofill, wallet, cancellationToken);
-        return await SubmitRequest(client, signedTx, failHard, cancellationToken);
+        return await SubmitFilledIn(client, signedTx, hadLastLedger, failHard, cancellationToken);
+    }
+
+    private static bool HasLastLedgerSequence(Dictionary<string, object> transaction) =>
+        transaction?.ContainsKey("LastLedgerSequence") == true;
+
+    /// <summary>
+    /// Sends bytes that the calling method has signed. When its own autofill set their <c>LastLedgerSequence</c>, that is the
+    /// ledger validated then plus <see cref="AutofillSugar.LEDGER_OFFSET"/>, and the transaction cannot be in that ledger or
+    /// an earlier one.
+    /// </summary>
+    private static async Task<Submit> SubmitFilledIn(
+        IXrplClient client,
+        string signedTx,
+        bool hadLastLedger,
+        bool failHard,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await client.SubmitRequest(signedTx, failHard, cancellationToken);
+        }
+        catch (TransactionOutcomeUnknownException unknown)
+            when (!hadLastLedger && unknown.LastLedgerSequence > AutofillSugar.LEDGER_OFFSET)
+        {
+            throw SubmitFailed(
+                unknown.Hash,
+                unknown.LastLedgerSequence,
+                unknown.LastLedgerSequence - AutofillSugar.LEDGER_OFFSET,
+                unknown.InnerException);
+        }
     }
 
     /// <summary>
@@ -69,7 +113,18 @@ public static class SubmitSugar
     /// <param name="wallet">A wallet to sign a transaction. It must be provided when submitting an unsigned transaction.</param>
     /// <returns>A promise that contains TxResponse, that will return when the transaction has been validated.</returns>
     /// <remarks>
-    /// The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.
+    /// <para>The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.</para>
+    /// <para>
+    /// With <paramref name="failHard"/> a refusal is reported at once, as <see cref="TransactionFailedException"/>. That the
+    /// transaction has failed holds only for one that was <b>not submitted before</b>. One that arrives signed, one whose
+    /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already (a dictionary that was used before), or a request
+    /// submitted again within one ledger can be a copy of an earlier submission, which a node can still hold and apply.
+    /// Where that can be, set <c>LastLedgerSequence</c> yourself and note the validated ledger (<c>GetLedgerIndex</c>)
+    /// <b>before the first submission</b>. Then, before the payment is made anew, call <see cref="WaitForTransactionOutcome"/>
+    /// with the <c>Hash</c> of the exception and those two: only <see cref="TransactionExpiredException"/> allows a
+    /// replacement. Looking the transaction up with <c>tx</c> is no proof, as one "not found" can come from a node that has
+    /// missed a ledger.
+    /// </para>
     /// </remarks>
     public static Task<TransactionSummary> SubmitAndWait(
         this IXrplClient client,
@@ -91,7 +146,18 @@ public static class SubmitSugar
     /// <param name="wallet">A wallet to sign a transaction. It must be provided when submitting an unsigned transaction.</param>
     /// <returns>A promise that contains TxResponse, that will return when the transaction has been validated.</returns>
     /// <remarks>
-    /// The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.
+    /// <para>The outcomes, and what each means for submitting again, are those of <see cref="SubmitRequestAndWait"/>.</para>
+    /// <para>
+    /// With <paramref name="failHard"/> a refusal is reported at once, as <see cref="TransactionFailedException"/>. That the
+    /// transaction has failed holds only for one that was <b>not submitted before</b>. One that arrives signed, one whose
+    /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already (a dictionary that was used before), or a request
+    /// submitted again within one ledger can be a copy of an earlier submission, which a node can still hold and apply.
+    /// Where that can be, set <c>LastLedgerSequence</c> yourself and note the validated ledger (<c>GetLedgerIndex</c>)
+    /// <b>before the first submission</b>. Then, before the payment is made anew, call <see cref="WaitForTransactionOutcome"/>
+    /// with the <c>Hash</c> of the exception and those two: only <see cref="TransactionExpiredException"/> allows a
+    /// replacement. Looking the transaction up with <c>tx</c> is no proof, as one "not found" can come from a node that has
+    /// missed a ledger.
+    /// </para>
     /// </remarks>
     public static async Task<TransactionSummary> SubmitAndWait(
         this IXrplClient client,
@@ -122,16 +188,28 @@ public static class SubmitSugar
     /// <item><description><see cref="TransactionFailedException"/>: final failure, applied with a <c>tec</c>
     /// (<see cref="TransactionFailedException.ReachedLedger"/>) or refused by the node;</description></item>
     /// <item><description><see cref="TransactionExpiredException"/>: never applied, a replacement is safe;</description></item>
-    /// <item><description><see cref="TransactionOutcomeUnknownException"/>: possibly applied, find out with
-    /// <see cref="WaitForTransactionOutcome"/> before sending a replacement. Any failure of the submit
-    /// request other than an error answer from the node ends here, with the cause inside;</description></item>
-    /// <item><description>an error answer to the submit request (<see cref="RippledException"/>), or any
-    /// failure before it - autofill, signing, reading the validated ledger: nothing was submitted.</description></item>
+    /// <item><description><see cref="TransactionOutcomeUnknownException"/>: possibly applied. Wait for the outcome with
+    /// <see cref="WaitForTransactionOutcome"/>, or submit the same signed bytes again; only
+    /// <see cref="TransactionExpiredException"/> allows a replacement. Any failure of the submit request that does not prove
+    /// the opposite ends here, with the cause inside, an error answer of the node included: behind a Clio server
+    /// <c>timeout</c>, <c>requestError</c> or <c>connectionError</c> can come after a rippled took the transaction, and
+    /// <c>tooBusy</c> or <c>noCurrent</c> of one server says nothing about one asked before it;</description></item>
+    /// <item><description>the error answer <c>invalidTransaction</c> or <c>invalidParams</c> (<see cref="RippledException"/>;
+    /// of an answer that was <c>forwarded</c> only <c>invalidTransaction</c>), <see cref="RequestTooLargeException"/>, or any
+    /// failure before the submit request - autofill, signing, reading the validated ledger: nothing was submitted.</description></item>
     /// </list>
     /// A cancelled <paramref name="cancellationToken"/> raises <see cref="OperationCanceledException"/>.
     /// Once the submit request is sent it is a <see cref="TransactionWaitCanceledException"/>, whose
     /// <c>Hash</c>, <c>LastLedgerSequence</c> and <c>MinLedger</c> resume the wait with
     /// <see cref="WaitForTransactionOutcome"/>.
+    /// <para>
+    /// A <see cref="TransactionFailedException"/> without <see cref="TransactionFailedException.ReachedLedger"/> is about this
+    /// submission. With <paramref name="failHard"/>, or for a <c>tem</c> that depends on the ledger or an amendment, a copy of
+    /// these bytes that was submitted before can still be held by a node and be applied. For bytes that may have been
+    /// submitted before, call <see cref="WaitForTransactionOutcome"/> with the <c>Hash</c> of the exception, the
+    /// <c>LastLedgerSequence</c> and a ledger validated before the first submission, and replace the transaction only on
+    /// <see cref="TransactionExpiredException"/>.
+    /// </para>
     /// </remarks>
     public static async Task<TransactionSummary> SubmitRequestAndWait(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
     {
@@ -186,7 +264,8 @@ public static class SubmitSugar
             submissionResult: null,
             failHard: false,
             TimeSpan.FromMilliseconds(LEDGER_CLOSE_TIME),
-            cancellationToken);
+            cancellationToken,
+            Connection(client));
     }
 
     private static async Task<TransactionSummary> SubmitSignedAndWait(
@@ -219,8 +298,16 @@ public static class SubmitSugar
             response.EngineResult,
             failHard,
             TimeSpan.FromMilliseconds(LEDGER_CLOSE_TIME),
-            cancellationToken);
+            cancellationToken,
+            Connection(client));
     }
+
+    /// <summary>
+    /// Which connection of the client is in use now; null when the client has no connection of its own to tell, as a test
+    /// double has none.
+    /// </summary>
+    private static Func<long?> Connection(IXrplClient client) =>
+        client.connection is { } connection ? () => connection.ActiveSessionId : null;
 
     /// <summary>
     /// Sends the submit request. A failure after which the transaction may be on the network
@@ -243,15 +330,14 @@ public static class SubmitSugar
         {
             throw Canceled(ex, txHash, lastLedgerSequence, minLedger, preliminaryResult: null, cancellationToken);
         }
+        // Said already by the request, which knows no ledger: the same with the one read before it.
+        catch (TransactionOutcomeUnknownException unknown)
+        {
+            throw SubmitFailed(txHash, lastLedgerSequence, minLedger, unknown.InnerException);
+        }
         catch (Exception ex) when (!WasNotSubmitted(ex))
         {
-            throw new TransactionOutcomeUnknownException(
-                $"Submitting transaction {txHash} failed after it may have reached the network: {ex.Message}",
-                txHash,
-                lastLedgerSequence,
-                minLedger,
-                preliminaryResult: null,
-                ex);
+            throw SubmitFailed(txHash, lastLedgerSequence, minLedger, ex);
         }
     }
 
@@ -272,19 +358,76 @@ public static class SubmitSugar
             cancellationToken);
 
     /// <summary>
+    /// The errors that depend on the bytes alone, which <c>submit</c> gives before it processes a transaction, with their
+    /// places in rippled 3.5.0 (<c>handlers/transaction/Submit.cpp</c>, processTransaction is :121). Every other error says
+    /// something about one server at one moment, and nothing about a server that a gateway asked before it.
+    /// </summary>
+    private static readonly HashSet<string> NotProcessed = new(StringComparer.Ordinal)
+    {
+        "invalidParams", // Submit.cpp:70, a blob that is no hex
+        "invalidTransaction", // Submit.cpp:82, :98, :109
+    };
+
+    /// <summary>
     /// Whether a failed submit request certainly left nothing on the network.
     /// </summary>
     /// <remarks>
-    /// Only an error answer from the node is certain: it refused the request. The connection
-    /// rejects a request it already wrote to the socket with the same types it uses for one it
-    /// never sent - <see cref="DisconnectedException"/> on a close, the not-connected family when
-    /// a reconnect gives up - so none of those tells the two apart. Nor does an <c>internal</c>
-    /// error: rippled answers <c>internalSubmit</c> when processing the transaction throws, and
-    /// <c>internalJson</c> after it was processed.
+    /// <para>
+    /// Certain are the refusal of a message that is too large, which comes before the request is written, and an error answer
+    /// whose name is in <see cref="NotProcessed"/>. The connection rejects a request it already wrote to the socket with the
+    /// same types it uses for one it never sent - <see cref="DisconnectedException"/> on a close, the not-connected family when
+    /// a reconnect gives up - so none of those tells the two apart.
+    /// </para>
+    /// <para>
+    /// Other error answers prove nothing. rippled answers <c>internalSubmit</c> when processing the transaction throws, and
+    /// <c>internalJson</c> after it was processed. A Clio server passes <c>submit</c> on: it writes the request to a rippled
+    /// and then reads the answer (<c>ForwardingSource.cpp</c>), so <c>timeout</c>, <c>requestError</c> and
+    /// <c>invalidResponse</c> can come after that rippled took the transaction, and it tries one rippled after the other
+    /// (<c>LoadBalancer.cpp</c>), so neither <c>connectionError</c> nor an error that the last one answered with, such as
+    /// <c>tooBusy</c> or <c>noCurrent</c>, says anything about the ones before. Of an answer that was passed on
+    /// (<c>forwarded</c>) only <c>invalidTransaction</c> counts: such bytes are refused for what they are, though rippled
+    /// servers of different versions behind one Clio server can disagree about that.
+    /// </para>
     /// </remarks>
     internal static bool WasNotSubmitted(Exception exception) =>
-        exception is RippledException rippled
-        && !(rippled.Response?.Error?.StartsWith("internal", StringComparison.Ordinal) ?? false);
+        exception switch
+        {
+            RequestTooLargeException => true,
+            RippledException { Response: { Error: { } error } response } =>
+                response.Forwarded == true ? error == "invalidTransaction" : NotProcessed.Contains(error),
+            _ => false,
+        };
+
+    /// <summary>What a submit request that failed without a proof that nothing was submitted becomes.</summary>
+    private static TransactionOutcomeUnknownException SubmitFailed(
+        string txHash,
+        uint lastLedgerSequence,
+        uint minLedger,
+        Exception cause) =>
+        new TransactionOutcomeUnknownException(
+            $"Submitting transaction {txHash} failed after it may have reached the network: {cause.Message}",
+            txHash,
+            lastLedgerSequence,
+            minLedger,
+            preliminaryResult: null,
+            cause);
+
+    // Bytes with no signature have no hash, and nothing can apply them: their failure stays as it is.
+    private static bool TryIdentify(string signedTx, out string txHash, out uint lastLedgerSequence)
+    {
+        try
+        {
+            txHash = HashLedger.HashSignedTx(signedTx);
+            lastLedgerSequence = GetLastLedgerSequence(JsonNode.Parse(XrplBinaryCodec.Decode(signedTx).ToString())?.AsObject()) ?? 0;
+            return true;
+        }
+        catch (Exception)
+        {
+            txHash = null;
+            lastLedgerSequence = 0;
+            return false;
+        }
+    }
 
     private static Func<TxRequest, CancellationToken, Task<TransactionSummary>> Lookup(IXrplClient client) =>
         (request, cancellationToken) => client.TxV2(request, cancellationToken).Typed();
@@ -309,8 +452,11 @@ public static class SubmitSugar
                 return null;
             }
 
-            if (!response.Validated || response.LedgerEntity is not LedgerEntity ledger || ledger.Transactions == null)
+            if (!response.Validated || response.LedgerEntity is not LedgerEntity ledger || ledger.Transactions == null
+                || (ledger.LedgerHash ?? response.LedgerHash) is not { Length: > 0 } ledgerHash)
+            {
                 return null;
+            }
 
             foreach (HashOrTransaction transaction in ledger.Transactions)
             {
@@ -318,8 +464,26 @@ public static class SubmitSugar
                     return true;
             }
 
-            return false;
+            // A list without it is no proof: when something is thrown while the node writes the list, it leaves out the rest
+            // and says nothing about that (rippled fillJsonTx in LedgerToJson.cpp). This one looks the transaction up in the
+            // ledger. Asked by the hash of the ledger just read, which was validated: by the index, another node behind the
+            // same address could answer from a ledger that is not.
+            try
+            {
+                TransactionEntryResponse entry = await client.TransactionEntry(
+                    new TransactionEntryRequest { TxHash = txHash, LedgerHash = ledgerHash }, cancellationToken).Typed();
+                return entry.Validated == true ? true : null;
+            }
+            catch (RippledException ex)
+            {
+                // rippled says beside the error whether the ledger is validated (TransactionEntry.cpp), Clio does not.
+                // Without a word about it the hash is enough.
+                return ex.Response?.Error == TransactionNotFoundInLedger && ex.Response.SaysValidated != false ? false : null;
+            }
         };
+
+    /// <summary>What <c>transaction_entry</c> answers for a ledger that it has read and that does not hold the transaction.</summary>
+    private const string TransactionNotFoundInLedger = "transactionNotFound";
     /// <summary>
     /// Encodes and submits a signed transaction.
     /// </summary>
@@ -327,6 +491,27 @@ public static class SubmitSugar
     /// <param name="signedTransaction">signed Transaction</param>
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <returns></returns>
+    /// <remarks>
+    /// <para>
+    /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/> with the cause inside, an error answer of the node included. Only
+    /// <c>invalidTransaction</c> and <c>invalidParams</c> (of an answer that was <c>forwarded</c> only
+    /// <c>invalidTransaction</c>) are a <see cref="RippledException"/>: nothing was submitted.
+    /// </para>
+    /// <para>
+    /// After an unknown outcome do not send another transaction: wait for the outcome with
+    /// <see cref="WaitForTransactionOutcome"/> and the <c>Hash</c>, <c>LastLedgerSequence</c> and <c>MinLedger</c> of the
+    /// exception, or submit the same signed bytes again; only <see cref="TransactionExpiredException"/> allows a replacement.
+    /// <c>MinLedger</c> is 0 when the method knows no ledger from before the submission: the wait then finds the transaction
+    /// but cannot prove that it expired. <c>LastLedgerSequence</c> is 0 when the bytes have none: such a transaction never
+    /// expires.
+    /// </para>
+    /// <para>
+    /// An <see cref="OperationCanceledException"/> does not say that nothing was submitted: the transaction can have been
+    /// written already.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="TransactionOutcomeUnknownException">The transaction may or may not be applied.</exception>
     public static async Task<Submit> SubmitRequest(this IXrplClient client, object signedTransaction, bool failHard, CancellationToken cancellationToken = default)
     {
         var signedTxEncoded = GetTxBlob(signedTransaction);
@@ -337,8 +522,17 @@ public static class SubmitSugar
             TxBlob = signedTxEncoded,
             FailHard = failHard,
         };
-        var response = await client.GRequest<Submit, SubmitRequest>(request, cancellationToken).Typed();
-        return response;
+        try
+        {
+            return await client.GRequest<Submit, SubmitRequest>(request, cancellationToken).Typed();
+        }
+        catch (Exception ex) when (!WasNotSubmitted(ex) && !IsCallerCancellation(ex, cancellationToken))
+        {
+            if (!TryIdentify(signedTxEncoded, out string txHash, out uint lastLedger))
+                throw;
+
+            throw SubmitFailed(txHash, lastLedger, minLedger: 0, ex);
+        }
     }
 
     private static string GetTxBlob(object signedTransaction)
@@ -369,6 +563,12 @@ public static class SubmitSugar
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <param name="tx">transaction for submit</param>
     /// <returns></returns>
+    /// <remarks>
+    /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/>, see <see cref="SubmitRequest"/>. Its <c>MinLedger</c> is the ledger
+    /// validated when the transaction was filled in if this call set the <c>LastLedgerSequence</c> itself, and 0 otherwise.
+    /// </remarks>
+    /// <exception cref="TransactionOutcomeUnknownException">The transaction may or may not be applied.</exception>
     public static async Task<Submit> SubmitMulti(
         this IXrplClient client,
         ITransactionRequest tx,
@@ -393,6 +593,12 @@ public static class SubmitSugar
     /// <param name="failHard">If true, and the transaction fails locally, do not retry or relay the transaction to other servers.</param>
     /// <param name="tx">transaction for submit</param>
     /// <returns></returns>
+    /// <remarks>
+    /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/>, see <see cref="SubmitRequest"/>. Its <c>MinLedger</c> is the ledger
+    /// validated when the transaction was filled in if this call set the <c>LastLedgerSequence</c> itself, and 0 otherwise.
+    /// </remarks>
+    /// <exception cref="TransactionOutcomeUnknownException">The transaction may or may not be applied.</exception>
     public static async Task<Submit> SubmitMulti(
         this IXrplClient client,
         Dictionary<string, object> tx,
@@ -407,6 +613,7 @@ public static class SubmitSugar
         }
 
         var xrplWallets = wallets as XrplWallet[] ?? wallets.ToArray();
+        bool hadLastLedger = HasLastLedgerSequence(tx);
         if (autofill)
         {
             tx = await client.Autofill(tx, signersCount: xrplWallets.Length, cancellationToken: cancellationToken);
@@ -416,7 +623,7 @@ public static class SubmitSugar
         var combined = Signer.Multisign(signed);
         var txRes = XrplBinaryCodec.Decode(combined);
 
-        var response = await client.SubmitRequest(combined, failHard: failHard, cancellationToken: cancellationToken);
+        var response = await SubmitFilledIn(client, combined, hadLastLedger, failHard, cancellationToken);
         return response;
     }
 
@@ -429,6 +636,12 @@ public static class SubmitSugar
     /// <param name="autofill">autofill transaction missed fields</param>
     /// <param name="txJson">transaction for submit</param>
     /// <returns></returns>
+    /// <remarks>
+    /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/>, see <see cref="SubmitRequest"/>. Its <c>MinLedger</c> is the ledger
+    /// validated when the transaction was filled in if this call set the <c>LastLedgerSequence</c> itself, and 0 otherwise.
+    /// </remarks>
+    /// <exception cref="TransactionOutcomeUnknownException">The transaction may or may not be applied.</exception>
     public static async Task<Submit> SubmitMultiBatch(
         this IXrplClient client,
         Dictionary<string, object> txJson,
@@ -450,6 +663,7 @@ public static class SubmitSugar
         }    
         var mainAcc = (string)mainAccObj;
 
+        bool hadLastLedger = HasLastLedgerSequence(txJson);
         if (autofill)
         {
             txJson = await client.Autofill(txJson, signersCount: walletList.Count, cancellationToken: cancellationToken);
@@ -543,7 +757,7 @@ public static class SubmitSugar
             if (!walletByAddr.TryGetValue(mainAcc, out var main))
                 throw new ValidationException($"Main account {mainAcc} not found in provided wallets");
             var final = main.Sign(JsonSerializer.Deserialize<Dictionary<string, object>>(combinedJson.ToJsonString(), XrplJsonOptions.Default));
-            var submit = await client.SubmitRequest(final.TxBlob, failHard, cancellationToken);
+            var submit = await SubmitFilledIn(client, final.TxBlob, hadLastLedger, failHard, cancellationToken);
             //var txRes = XrplBinaryCodec.Decode(submit.TxBlob);
             return submit;
         }
@@ -565,7 +779,7 @@ public static class SubmitSugar
             var msCombined = Signer.Multisign(msBlobs);
             //var txRes = XrplBinaryCodec.Decode(msCombined);
 
-            var submit = await client.SubmitRequest(msCombined, failHard, cancellationToken);
+            var submit = await SubmitFilledIn(client, msCombined, hadLastLedger, failHard, cancellationToken);
             return submit;
         }
     }
@@ -579,6 +793,12 @@ public static class SubmitSugar
     /// <param name="autofill">autofill transaction missed fields</param>
     /// <param name="tx">transaction for submit</param>
     /// <returns></returns>
+    /// <remarks>
+    /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+    /// <see cref="TransactionOutcomeUnknownException"/>, see <see cref="SubmitRequest"/>. Its <c>MinLedger</c> is the ledger
+    /// validated when the transaction was filled in if this call set the <c>LastLedgerSequence</c> itself, and 0 otherwise.
+    /// </remarks>
+    /// <exception cref="TransactionOutcomeUnknownException">The transaction may or may not be applied.</exception>
     public static async Task<Submit> SubmitMultiBatch(
     this IXrplClient client,
     Batch tx,
@@ -614,13 +834,15 @@ public static class SubmitSugar
     /// </para>
     /// <para>
     /// The lookup asks for the range <paramref name="minLedger"/> to
-    /// <paramref name="lastLedgerSequence"/>. A <c>txnNotFound</c> with <c>searched_all</c> true
-    /// proves that the transaction is in none of those ledgers and that all of them are validated.
-    /// rippled counts only the ledgers that hold a transaction, though, so a range with an empty
-    /// ledger - common on a quiet network - never gets that answer. Once the validated ledger is
-    /// past <paramref name="lastLedgerSequence"/>, the ledgers of the range are then read one by
-    /// one: a validated ledger whose transactions do not include the hash proves the same for that
-    /// ledger, from whichever server answers.
+    /// <paramref name="lastLedgerSequence"/>. Two answers <c>txnNotFound</c> in a row with
+    /// <c>searched_all</c> true, over one connection (<paramref name="connectionInUse"/>), prove that the transaction is in
+    /// none of those ledgers and that all of them are validated. One does not: the node looks for the transaction first and
+    /// counts the ledgers after that (<c>getTransaction</c> in <c>Node.cpp</c>), so one that is saved in between is counted,
+    /// and what it holds is missed. The second answer is waited for before any ledger is read. rippled counts only the
+    /// ledgers that hold a transaction, though, so a range with an empty ledger - common on a quiet network - never gets that
+    /// answer. Once the validated ledger is past <paramref name="lastLedgerSequence"/>, the ledgers of the range are then
+    /// read one by one: a validated ledger proves the same for itself, from whichever server answers, when neither its list
+    /// of transactions has the hash nor <c>transaction_entry</c> finds it there.
     /// </para>
     /// <para>
     /// Without either proof the wait goes on, and gives up as unknown once the validated ledger is
@@ -640,13 +862,14 @@ public static class SubmitSugar
         string submissionResult,
         bool failHard,
         TimeSpan pollInterval,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<long?> connectionInUse = null)
     {
         try
         {
             return await PollForOutcome(
                 lookup, validatedLedgerIndex, ledgerHoldsTransaction, txHash, lastLedgerSequence, minLedger,
-                submissionResult, failHard, pollInterval, cancellationToken);
+                submissionResult, failHard, connectionInUse, pollInterval, cancellationToken);
         }
         catch (OperationCanceledException ex) when (cancellationToken.IsCancellationRequested && ex is not TransactionWaitCanceledException)
         {
@@ -664,6 +887,7 @@ public static class SubmitSugar
         uint minLedger,
         string submissionResult,
         bool failHard,
+        Func<long?> connectionInUse,
         TimeSpan pollInterval,
         CancellationToken cancellationToken)
     {
@@ -685,6 +909,13 @@ public static class SubmitSugar
         uint lastValidated = 0;
         int stalledPolls = 0;
 
+        // The connection of the last answer with searched_all, when that answer came over one.
+        bool saidSearchedAll = false;
+        long? searchedOn = null;
+
+        // Altogether, so that a connection that changes all the time does not keep the wait going for ever.
+        int secondAnswersAwaited = 0;
+
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -695,6 +926,7 @@ public static class SubmitSugar
 
             TransactionSummary found = null;
             bool? searchedAll = null;
+            long? askedOn = connectionInUse?.Invoke();
             try
             {
                 found = await lookup(LookupRequest(txHash, minLedger, lastLedgerSequence), cancellationToken);
@@ -707,6 +939,14 @@ public static class SubmitSugar
             {
                 throw Unknown($"Looking up transaction {txHash} failed: {ex.Message}", ex);
             }
+
+            // An answer counts towards the proof when one connection was in use before and after it, and counts with the one
+            // before it when both used the same: the node behind another one can have missed another ledger.
+            bool searchedAllHere = searchedAll == true
+                && (connectionInUse == null || (askedOn != null && connectionInUse() == askedOn));
+            bool searchedAllAgain = searchedAllHere && saidSearchedAll && askedOn == searchedOn;
+            saidSearchedAll = searchedAllHere;
+            searchedOn = askedOn;
 
             if (found != null)
             {
@@ -729,7 +969,7 @@ public static class SubmitSugar
                     hash: txHash,
                     reachedLedger: false);
             }
-            else if (searchedAll == true)
+            else if (searchedAllAgain)
             {
                 throw NeverApplied($"it is in none of ledgers {minLedger} to {lastLedgerSequence}, all of them validated (searched_all)", searchedAllProof: true);
             }
@@ -756,6 +996,11 @@ public static class SubmitSugar
             }
 
             if (validated <= lastLedgerSequence)
+                continue;
+
+            // The next answer decides, for one request. The ledgers would take two each, which a public node answers with its
+            // limits or by dropping the connection.
+            if (searchedAll == true && ++secondAnswersAwaited < ValidatedStallPollsBeforeUnknown)
                 continue;
 
             // A transaction found unvalidated counts too: a held one stays in the node's cache
