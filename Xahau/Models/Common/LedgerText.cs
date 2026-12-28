@@ -145,7 +145,7 @@ internal static partial class LedgerText
     /// The bytes of the three letters XAH in either case, where a three-letter code stands: <c>isBadCurrency</c>
     /// of the node.
     /// </summary>
-    private static bool IsBadCurrency(string currencyBytes)
+    internal static bool IsBadCurrency(string currencyBytes)
     {
         ReadOnlySpan<char> bytes = currencyBytes;
         if (bytes[..24].IndexOfAnyExcept('0') >= 0 || bytes[30..].IndexOfAnyExcept('0') >= 0)

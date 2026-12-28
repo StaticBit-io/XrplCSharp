@@ -48,7 +48,7 @@ namespace Xrpl.Amounts
                 delta.RemovedCredentials.Add(credential);
             delta.PartialBooks = world.Index.PartialBooksWith(delta.Placed);
 
-            DexSnapshot after = new DexSnapshot(before.Locks)
+            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence)
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,
@@ -101,7 +101,7 @@ namespace Xrpl.Amounts
                 delta.Accounts[owner.Address] = WithState(owner, owner.Balance, owner.OwnerCount - 1, owner.Sequence);
             }
 
-            DexSnapshot after = new DexSnapshot(before.Locks)
+            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence)
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,
@@ -145,8 +145,10 @@ namespace Xrpl.Amounts
                 if (!world.Index.Accounts.ContainsKey(address))
                 {
                     // Payment::doApply gives a new account the sequence of the ledger it lands in: at the
-                    // earliest the one after the ledger the snapshot was read at.
-                    sequence = world.Snapshot.LedgerSequence == 0 ? 0 : world.Snapshot.LedgerSequence + 1;
+                    // earliest the one after the ledger the snapshot was read at. Where the network takes it from
+                    // elsewhere, the snapshot says so.
+                    sequence = world.Snapshot.NewAccountSequence ??
+                               (world.Snapshot.LedgerSequence == 0 ? 0 : world.Snapshot.LedgerSequence + 1);
                 }
                 else if (string.Equals(address, world.FeeAccount, StringComparison.Ordinal))
                 {

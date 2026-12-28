@@ -51,10 +51,14 @@ namespace Xrpl.Amounts
 
         /// <summary>A snapshot of a ledger on whose trust lines balances are locked.</summary>
         /// <param name="locks">What <see cref="Locks"/> gives; null for none.</param>
-        internal DexSnapshot(IReadOnlyDictionary<LineKey, XrplAmount> locks) =>
+        /// <param name="newAccountSequence">What <see cref="NewAccountSequence"/> gives.</param>
+        internal DexSnapshot(IReadOnlyDictionary<LineKey, XrplAmount> locks, uint? newAccountSequence = null)
+        {
             Locks = locks == null || locks is ReadOnlyDictionary<LineKey, XrplAmount>
                 ? locks
                 : new ReadOnlyDictionary<LineKey, XrplAmount>(new Dictionary<LineKey, XrplAmount>(locks));
+            NewAccountSequence = newAccountSequence;
+        }
 
         /// <summary>
         /// The close time of the ledger before the one the transaction lands in, in seconds since
@@ -176,6 +180,12 @@ namespace Xrpl.Amounts
         /// payments never change a lock. Given to the constructor.
         /// </summary>
         internal IReadOnlyDictionary<LineKey, XrplAmount> Locks { get; }
+
+        /// <summary>
+        /// The <c>Sequence</c> a payment gives an account it creates, when the network does not take it from the
+        /// ledger the transaction is in. Null for the XRP Ledger. Given to the constructor.
+        /// </summary>
+        internal uint? NewAccountSequence { get; }
 
         /// <summary>
         /// An address to quote with before a wallet is connected: as the account of an

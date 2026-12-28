@@ -413,6 +413,9 @@ namespace Xrpl.Amounts
                 return "temBAD_AMOUNT";
             if (StepMath.IsNotPositive(amount))
                 return "temBAD_AMOUNT";
+            // Before temREDUNDANT, where the node looks at it (xahaud: Payment.cpp:154).
+            if (IsBadInPayment(maxSource) || IsBadInPayment(amount))
+                return "temBAD_CURRENCY";
             if (string.Equals(account, destination, StringComparison.Ordinal) && SameToken(maxSource.Asset, amount.Asset) && !hasPaths)
                 return "temREDUNDANT";
             if (xrpDirect && sendMax != null)
@@ -439,6 +442,9 @@ namespace Xrpl.Amounts
 
             return null;
         }
+
+        private static bool IsBadInPayment(XrplAmount amount) =>
+            amount.Kind == AmountKind.Iou && XrplAmount.IsReservedCodeOfPayment(amount.Asset.Currency);
 
         /// <summary><c>!isCanonical(STPathSet)</c>: some path holds an element with no field at all.</summary>
         private static bool HasEmptyElement(List<IReadOnlyList<PathElement>> paths)
@@ -543,9 +549,13 @@ namespace Xrpl.Amounts
             if (result == "tesSUCCESS")
             {
                 flow.Sandbox.ApplyTo(view);
-                return view.EndsAgainstLedgerChecks()
-                    ? Applied(world, new DexView(world, rules), "tecINTERNAL", null, null)
-                    : Applied(world, view, result, delivered, flow.In);
+                LedgerCheck check = view.EndsAgainstLedgerChecks();
+                if (check == LedgerCheck.None)
+                    return Applied(world, view, result, delivered, flow.In);
+
+                PaymentFlowResult against = Applied(world, new DexView(world, rules), "tecINTERNAL", null, null);
+                against.FailedCheck = check;
+                return against;
             }
 
             if (result.StartsWith("tec", StringComparison.Ordinal))
@@ -686,6 +696,9 @@ namespace Xrpl.Amounts
         }
 
         private readonly Lazy<DexSnapshot> _after;
+
+        /// <summary>The check of the node that made the result <c>tecINTERNAL</c>.</summary>
+        internal LedgerCheck FailedCheck { get; set; }
 
         /// <summary>
         /// The snapshot as the payment leaves it, to evaluate the next transaction against: the

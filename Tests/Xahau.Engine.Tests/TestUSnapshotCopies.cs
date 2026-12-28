@@ -148,7 +148,7 @@ public class TestUSnapshotCopies
         DexBook unrelated = new DexBook { TakerPays = Other, TakerGets = Native, DomainId = new string('F', 64), WorstReadQuality = XrplQuality.FromAmounts(gets, pays, Rules) };
         LineKey locked = LineKey.Of(Maker, Gateway, UsdCode);
         XrplAmount one = XrplAmount.Parse(Usd, "1");
-        return new DexSnapshot(new Dictionary<LineKey, XrplAmount> { [locked] = locked.IsFirst(Maker) ? one : -one })
+        return new DexSnapshot(new Dictionary<LineKey, XrplAmount> { [locked] = locked.IsFirst(Maker) ? one : -one }, newAccountSequence: 9)
         {
             ParentCloseTime = 800_000_000,
             LedgerSequence = 7,
