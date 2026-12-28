@@ -47,15 +47,17 @@ namespace Xahau.Tests.Integration
                 Party[] parties = await world.AccountsAsync(2);
                 (Party maker, Party taker) = (parties[0], parties[1]);
                 await world.IssueAsync(issuer, 0, "USD", (maker, "1000000000000000"), (taker, "1000000000000000"));
-                await world.DoAsync((maker, Offer(maker, Drops(2_000_000), Usd(issuer, "1.999999999999999"))));
+                uint[] made = await world.DoAsync(
+                    (maker, Offer(maker, Drops(2_000_000), Usd(issuer, "1.999999999999999"))));
 
                 return new QuoteScene(
                     [(taker, Offer(taker, Usd(issuer, "1.999999999999999"), Drops(2_000_000)))],
-                    Unreserved(quotes =>
+                    [Expect.Offer(true, Drops(2_000_000), (Id(maker, made[0]), XahauOfferChange.Taken))],
+                    quotes =>
                     {
                         Assert.AreEqual(999_999_999_999_999m, Line(quotes[0], maker, issuer).After);
                         Assert.AreEqual(1_000_000_000_000_001m, Line(quotes[0], taker, issuer).After);
-                    }));
+                    });
             });
         }
 
@@ -74,7 +76,7 @@ namespace Xahau.Tests.Integration
                 (Party ten, Party eleven, Party taker) = (parties[0], parties[1], parties[2]);
                 await world.IssueAsync(issuer, 0, "USD", (ten, "1000"), (taker, "1"));
                 await world.IssueAsync(issuer, 0, "EUR", (eleven, "1000"), (taker, "1"));
-                await world.DoAsync(
+                uint[] made = await world.DoAsync(
                     (ten, Offer(ten, Drops(1), Usd(issuer, "0.000001234567890123456"))),
                     (ten, Offer(ten, Drops(10), Usd(issuer, "0.000009876543210987654"))),
                     (eleven, Offer(eleven, Drops(1_000_000), Eur(issuer, "999.999999999989"))));
@@ -89,16 +91,53 @@ namespace Xahau.Tests.Integration
                             OfferCreateFlags.tfImmediateOrCancel)),
                         (taker, Pay(taker, issuer, Eur(issuer, "1"))),
                     ],
-                    Unreserved(quotes =>
+                    [
+                        Expect.Offer(true, Drops(1), (Id(ten, made[0]), XahauOfferChange.Taken)),
+                        Expect.Offer(false, Drops(10), (Id(ten, made[1]), XahauOfferChange.Taken)),
+                        Expect.Offer(true, Drops(1_000_000), (Id(eleven, made[2]), XahauOfferChange.Taken)),
+                        Expect.Payment(true),
+                    ],
+                    quotes =>
                     {
                         Assert.AreEqual(Drops(1), quotes[0].Spent);
-                        Assert.AreEqual(1, quotes[0].Offers.Count);
-                        XahauQuotedOffer? whole = quotes[1].Offers.FirstOrDefault(offer => offer.Received == Drops(10));
-                        Assert.IsNotNull(whole, string.Join(", ", quotes[1].Offers));
-                        Assert.AreEqual(XahauOfferChange.Taken, whole.Change);
                         Assert.AreEqual(0.000000000011m, Line(quotes[2], eleven, issuer, "EUR").After);
-                    }));
+                    });
             });
+        }
+
+        // 100 less a lock of 30.00000000000001 is 70 in 16 digits, and what spends all of it would leave the line with
+        // 30, less than the lock: the node refuses that after its engine, and the library does not quote it.
+        [TestMethod]
+        public async Task TestIQuote_ALockThatASumOfSixteenDigitsCutsIsRefusedByBoth()
+        {
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            using QuoteWorld world = new(client);
+            Party issuer = await world.IssuerAsync();
+            Party[] parties = await world.AccountsAsync(2);
+            (Party maker, Party sender) = (parties[0], parties[1]);
+            await world.IssueAsync(issuer, 0, "USD", (maker, "1"), (sender, "100"));
+            await world.DoAsync(
+                (maker, Offer(maker, Usd(issuer, "90"), Drops(9_000_000))),
+                (sender, new EscrowCreate
+                {
+                    Account = sender.Address,
+                    Destination = maker.Address,
+                    Amount = Usd(issuer, "30.00000000000001"),
+                    FinishAfter = await LedgerClock.NowAsync() + 3600,
+                }));
+            OfferCreate sell = Offer(
+                sender, Drops(1), Usd(issuer, "100"),
+                OfferCreateFlags.tfSell | OfferCreateFlags.tfImmediateOrCancel);
+
+            XahauMarket market = await XahauMarket.LoadAsync(client, [sell]);
+            XahauQuoteUnsupportedException refused = Assert.ThrowsExactly<XahauQuoteUnsupportedException>(
+                () => market.Quote(sell with
+                {
+                    Fee = Drops(FeeDrops), Sequence = market.NextSequence(sender.Address), NetworkId = NetworkId,
+                }));
+            StringAssert.Contains(refused.Message, "a line would hold less than is locked on it");
+
+            Assert.AreEqual("tecINVARIANT_FAILED", await world.ResultAsync(sender, sell));
         }
 
         [TestMethod]
@@ -113,15 +152,13 @@ namespace Xahau.Tests.Integration
                 Party[] parties = await world.AccountsAsync(2);
                 (Party maker, Party taker) = (parties[0], parties[1]);
                 await world.IssueAsync(issuer, 0, "USD", (maker, "1000"), (taker, "1"));
-                await world.DoAsync((maker, Offer(maker, Drops(1_000_000), Usd(issuer, "999.99999999999"))));
+                uint[] made = await world.DoAsync(
+                    (maker, Offer(maker, Drops(1_000_000), Usd(issuer, "999.99999999999"))));
 
                 return new QuoteScene(
                     [(taker, Offer(taker, Usd(issuer, "999.99999999999"), Drops(1_000_000)))],
-                    Unreserved(quotes =>
-                    {
-                        Assert.AreEqual(XahauOfferChange.Taken, quotes[0].Offers.Single().Change);
-                        Assert.AreEqual(0m, Line(quotes[0], maker, issuer).After);
-                    }));
+                    [Expect.Offer(true, Drops(1_000_000), (Id(maker, made[0]), XahauOfferChange.Taken))],
+                    quotes => Assert.AreEqual(0m, Line(quotes[0], maker, issuer).After));
             });
         }
     }

@@ -63,13 +63,22 @@ namespace Xahau.Tests.Integration
         /// <remarks>Safe to call from test classes that run in parallel. Every call makes a new account.</remarks>
         /// <param name="drops">Balance of the new account. The reserve of an account is 1 XAH, 1000000 drops.</param>
         internal static async Task<TestAccount> FundAsync(ulong drops)
+            => await FundAsync(drops, await NewAccountAsync());
+
+        /// <summary>A new seed and its account, which is not funded.</summary>
+        internal static async Task<TestAccount> NewAccountAsync()
         {
             await Ready.Value;
 
             JsonObject wallet = Succeeded(
                 "wallet_propose", await CallAsync("wallet_propose", new JsonObject { ["key_type"] = "secp256k1" }));
-            TestAccount account = new TestAccount(
-                wallet["account_id"]!.GetValue<string>(), wallet["master_seed"]!.GetValue<string>());
+            return new TestAccount(wallet["account_id"]!.GetValue<string>(), wallet["master_seed"]!.GetValue<string>());
+        }
+
+        /// <summary>The same for an account that has a seed already, such as one whose address was chosen.</summary>
+        internal static async Task<TestAccount> FundAsync(ulong drops, TestAccount account)
+        {
+            await Ready.Value;
 
             JsonObject payment = new JsonObject
             {

@@ -30,6 +30,9 @@ namespace Xahau.Tests
         private const string Fresh = "rrrrrrrrrrrrrrrrrrrrBZbvji";
         private const string Gone = "rrrrrrrrrrrrrrrrrrrrrhoLvTp";
 
+        private const string UsdHex = "0000000000000000000000005553440000000000";
+        private const string EurHex = "0000000000000000000000004555520000000000";
+
         private const string OfferTaken = "A000000000000000000000000000000000000000000000000000000000000001";
         private const string OfferInPart = "A000000000000000000000000000000000000000000000000000000000000002";
         private const string OfferPlaced = "A000000000000000000000000000000000000000000000000000000000000003";
@@ -45,7 +48,6 @@ namespace Xahau.Tests
         }
 
         [TestMethod]
-        [DataRow("result")]
         [DataRow("account balance before")]
         [DataRow("account balance")]
         [DataRow("account owner count")]
@@ -82,7 +84,6 @@ namespace Xahau.Tests
             Parts parts = new();
             switch (what)
             {
-                case "result": parts.Result = "tecKILLED"; break;
                 case "account balance before": parts.Accounts[0] = SenderAccount(before: 50_000_001); break;
                 case "account balance": parts.Accounts[0] = SenderAccount(balance: 44_999_001); break;
                 case "account owner count": parts.Accounts[0] = SenderAccount(ownerCount: 3); break;
@@ -129,7 +130,102 @@ namespace Xahau.Tests
                 default: throw new ArgumentException(what);
             }
 
-            AssertDiffers(parts.Offer(), OfferResponse());
+            AssertDiffers(parts.Offer(), OfferResponse(), Named(what));
+        }
+
+        // The members that each wrong thing has to be named by, and no others.
+        private static string[] Named(string what) => what switch
+        {
+            "account balance before" => [$"account {Sender} BalanceBefore"],
+            "account balance" => [$"account {Sender} Balance"],
+            "account owner count" => [$"account {Sender} OwnerCount"],
+            "account sequence" => [$"account {Sender} Sequence"],
+            "account that is not new" => [$"account {Sender} IsNew"],
+            "account only in the quote" => [$"account {Gateway}"],
+            "account only in the ledger" => [$"account {Maker}"],
+            "line balance before" => [$"line {Gateway} {Sender} {UsdHex} BalanceBefore"],
+            "line balance" => [$"line {Gateway} {Sender} {UsdHex} Balance"],
+            "line currency" => [$"line {Gateway} {Sender} {UsdHex}", $"line {Gateway} {Sender} {EurHex}"],
+            "line seen from the other side" => [$"line {Gateway} {Sender} {UsdHex}", $"line {Sender} {Gateway} {UsdHex}"],
+            "new line with a balance before" => [$"line {Fresh} {Gateway} {UsdHex} BalanceBefore"],
+            "deleted line with a balance" => [$"line {Gone} {Gateway} {UsdHex} Balance"],
+            "line only in the quote" => [$"line {Maker} {Sender} {UsdHex}"],
+            "line only in the ledger" => [$"line {Maker} {Gateway} {UsdHex}"],
+            "offer owner" => [$"offer {OfferTaken} Owner"],
+            "offer pays left" => [$"offer {OfferInPart} TakerPays"],
+            "offer gets left" => [$"offer {OfferInPart} TakerGets"],
+            "offer paid" => [$"offer {OfferInPart} Paid"],
+            "offer received" => [$"offer {OfferInPart} Received"],
+            "deleted offer with a rest" => [$"offer {OfferTaken} TakerPays", $"offer {OfferTaken} TakerGets"],
+            "offer only in the quote" => [$"offer {OfferOwn}"],
+            "offer only in the ledger" => [$"offer {OfferTaken}"],
+            "placed id" => [$"placed offer {OfferOwn}", $"placed offer {OfferPlaced}"],
+            "placed pays" => ["Placed TakerPays"],
+            "placed gets" => ["Placed TakerGets"],
+            "placed quality" => ["Placed Quality"],
+            "placed only in the ledger" => [$"placed offer {OfferPlaced}"],
+            "spent" => ["Spent"],
+            "spent of another issuer" => ["Spent"],
+            "received" => ["Received"],
+            _ => throw new ArgumentException(what),
+        };
+
+        [TestMethod]
+        public void TestUAResultThatTheLedgerDoesNotHaveIsADifference()
+        {
+            JsonObject killed = OfferJson();
+            killed["meta"]!["TransactionResult"] = "tecKILLED";
+            // What only a success has is then wrong too.
+            AssertDiffers(new Parts().Offer(), Read(killed), "EngineResult", "Spent", "Received");
+
+            Parts failed = new()
+            {
+                Result = "tecKILLED", Lines = [], Offers = [], Placed = null, Accounts = [SenderAccount()],
+            };
+            JsonObject dry = OfferJson();
+            dry["meta"]!["TransactionResult"] = "tecPATH_DRY";
+            Nodes(dry).Clear();
+            Nodes(dry).Add(Modified("AccountRoot", "B1", Root(Sender, "44999000", 2, 6),
+                new JsonObject { ["Balance"] = "50000000", ["OwnerCount"] = 1, ["Sequence"] = 5 }));
+            AssertDiffers(failed.Offer(), Read(dry), "EngineResult");
+        }
+
+        [TestMethod]
+        public void TestUAnAccountThatTheLedgerAloneDeletesOrMakesIsADifference()
+        {
+            JsonObject deleted = OfferJson();
+            Nodes(deleted)[1] = new JsonObject
+            {
+                ["DeletedNode"] = new JsonObject
+                {
+                    ["LedgerEntryType"] = "AccountRoot",
+                    ["LedgerIndex"] = "B2",
+                    ["FinalFields"] = Root(Maker, "55000000", 3, 10),
+                    ["PreviousFields"] = new JsonObject { ["Balance"] = "50000000" },
+                },
+            };
+            AssertDiffers(new Parts().Offer(), Read(deleted), $"account {Maker}");
+
+            JsonObject made = OfferJson();
+            Nodes(made).Add(new JsonObject
+            {
+                ["CreatedNode"] = new JsonObject
+                {
+                    ["LedgerEntryType"] = "AccountRoot",
+                    ["LedgerIndex"] = "B9",
+                    ["NewFields"] = new JsonObject { ["Account"] = Gateway, ["Balance"] = "1000000", ["Sequence"] = 9 },
+                },
+            });
+            AssertDiffers(new Parts().Offer(), Read(made), $"account {Gateway}");
+        }
+
+        [TestMethod]
+        public void TestUALockThatTheLedgerChangesIsADifference()
+        {
+            JsonObject response = OfferJson();
+            Nodes(response)[2]!["ModifiedNode"]!["PreviousFields"]!["LockCount"] = 1;
+
+            AssertDiffers(new Parts().Offer(), Read(response), $"line {Gateway} {Sender} {UsdHex}");
         }
 
         [TestMethod]
@@ -138,7 +234,7 @@ namespace Xahau.Tests
             JsonObject response = OfferJson();
             Remove(response, OfferPlaced);
 
-            AssertDiffers(new Parts().Offer(), Read(response));
+            AssertDiffers(new Parts().Offer(), Read(response), $"placed offer {OfferPlaced}");
         }
 
         [TestMethod]
@@ -146,13 +242,14 @@ namespace Xahau.Tests
         {
             Parts parts = new() { Placed = null };
             parts.Received = Usd("6.123456789012346");
-            AssertDiffers(parts.Payment(), PaymentResponse());
+            AssertDiffers(parts.Payment(), PaymentResponse(), "Received");
 
             // All of the amount was delivered, so a quote that says "in part" differs, and the other way round.
-            AssertDiffers(new Parts { Placed = null }.Payment(isDeliveredInFull: false), PaymentResponse());
+            AssertDiffers(
+                new Parts { Placed = null }.Payment(isDeliveredInFull: false), PaymentResponse(), "IsDeliveredInFull");
             JsonObject less = PaymentJson();
             less["Amount"] = Token(Gateway, "7");
-            AssertDiffers(new Parts { Placed = null }.Payment(), Read(less));
+            AssertDiffers(new Parts { Placed = null }.Payment(), Read(less), "IsDeliveredInFull");
             AssertEqualTo(new Parts { Placed = null }.Payment(isDeliveredInFull: false), Read(less));
         }
 
@@ -173,10 +270,10 @@ namespace Xahau.Tests
             AssertEqualTo(gross.Offer(), Read(response));
 
             gross.Spent = Xah(5_000_000);
-            AssertDiffers(gross.Offer(), Read(response));
+            AssertDiffers(gross.Offer(), Read(response), "Spent");
             gross.Spent = Xah(6_000_000);
             gross.Received = Usd("6.123456789012345");
-            AssertDiffers(gross.Offer(), Read(response));
+            AssertDiffers(gross.Offer(), Read(response), "Received");
         }
 
         // Balances of 16 digits differ by more digits than an amount has: what is left of them is cut.
@@ -205,13 +302,21 @@ namespace Xahau.Tests
         {
             Parts parts = new();
             parts.Accounts[1] = new(Maker, false, Xah(50_000_000), Xah(1), 99, 10);
-            AssertDiffers(parts.Offer(), OfferResponse());
+            AssertDiffers(parts.Offer(), OfferResponse(), $"account {Maker} Balance", $"account {Maker} OwnerCount");
 
             parts.Uncertain = [Maker];
             AssertEqualTo(parts.Offer(), OfferResponse());
 
             parts.Accounts[1] = new(Maker, false, Xah(50_000_000), Xah(1), 99, 11);
-            AssertDiffers(parts.Offer(), OfferResponse());
+            AssertDiffers(parts.Offer(), OfferResponse(), $"account {Maker} Sequence");
+
+            // Only the quote changes it: XAH and the owner count may be so, a new account may not.
+            parts.Accounts[1] = new(Maker, false, Xah(50_000_000), Xah(55_000_000), 3, 10);
+            parts.Accounts.Add(new(Gateway, false, Xah(2), Xah(1), 0, 1));
+            parts.Uncertain = [Maker, Gateway];
+            AssertEqualTo(parts.Offer(), OfferResponse());
+            parts.Accounts[2] = new(Gateway, true, Xah(0), Xah(1), 0, 1);
+            AssertDiffers(parts.Offer(), OfferResponse(), $"account {Gateway}");
         }
 
         // A line whose reserve flags alone change is one that the quote has to have, and a node that was only threaded is not.
@@ -229,7 +334,7 @@ namespace Xahau.Tests
                     ["PreviousFields"] = new JsonObject { ["Flags"] = 0 },
                 },
             });
-            AssertDiffers(new Parts().Offer(), Read(response));
+            AssertDiffers(new Parts().Offer(), Read(response), $"line {Gateway} {Maker} {UsdHex}");
 
             Parts parts = new();
             parts.Lines.Add(new(Gateway, Maker, "USD", XahauAmount.Issued("USD", Maker, "0"), XahauAmount.Issued("USD", Maker, "0")));
@@ -254,8 +359,13 @@ namespace Xahau.Tests
             Assert.AreEqual(0, differences.Count, string.Join("\n", differences));
         }
 
-        private static void AssertDiffers(XahauQuote quote, XahauTransactionResponse response)
-            => Assert.AreNotEqual(0, QuoteComparison.Differences(quote, response).Count, "No difference was found.");
+        // Each difference is named by what its line begins with.
+        private static void AssertDiffers(XahauQuote quote, XahauTransactionResponse response, params string[] members)
+        {
+            IReadOnlyList<string> differences = QuoteComparison.Differences(quote, response);
+            CollectionAssert.AreEquivalent(
+                members, differences.Select(one => one[..one.IndexOf(':')]).ToArray(), string.Join("\n", differences));
+        }
 
         // ----- the quote -----
 

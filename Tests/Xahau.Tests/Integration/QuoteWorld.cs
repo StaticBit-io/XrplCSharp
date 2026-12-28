@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -11,7 +12,11 @@ using Xahau.Client;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
 using Xahau.Quotes;
+using Xahau.Utils;
 using Xahau.Wallet;
+
+using Xrpl.AddressCodec;
+using Xrpl.Core;
 
 namespace Xahau.Tests.Integration
 {
@@ -27,6 +32,8 @@ namespace Xahau.Tests.Integration
         /// <summary>A limit above everything that a case moves.</summary>
         private const string Limit = "100000000000000000";
 
+        private const ulong Balance = 50_000_000;
+
         /// <summary>What holders of a case have where the number is to have 16 digits.</summary>
         internal const string Held = "1234.567890123457";
 
@@ -34,7 +41,23 @@ namespace Xahau.Tests.Integration
         private static readonly ConcurrentQueue<Task<TestAccount>> Accounts = new();
         private static readonly ConcurrentQueue<Task<TestAccount>> Issuers = new();
 
+        // The secrets of the accounts that the scene of the running attempt was made with, in the order they were made.
+        private static readonly AsyncLocal<List<string>?> Recorded = new();
+
         private readonly List<Party> _parties = new();
+        private readonly Dictionary<string, string> _secrets = new();
+
+        /// <summary>
+        /// The secrets of an attempt that the output names, to build its scene again on a fresh stand: the accounts are
+        /// taken from here, in their order, and funded.
+        /// </summary>
+        internal static Queue<string> Replay { get; } = new();
+
+        /// <summary>Starts the record of the accounts of one attempt, which the returned list fills with.</summary>
+        internal static List<string> Record() => Recorded.Value = new List<string>();
+
+        /// <summary>The seed of an account of this world, for what only the node can sign.</summary>
+        internal string Secret(Party party) => _secrets[party.Address];
 
         public void Dispose()
         {
@@ -47,6 +70,64 @@ namespace Xahau.Tests.Integration
 
         /// <summary>A new funded account that lets its tokens ripple, set before any of its lines is made.</summary>
         internal async Task<Party> IssuerAsync() => (await TakeAsync(Issuers, 1, IssuerAccountAsync))[0];
+
+        /// <summary>
+        /// New funded accounts on one side of another: their ids are above its id, so that it is the low account of their
+        /// lines, or below it.
+        /// </summary>
+        internal async Task<Party[]> AccountsAsync(int count, Party other, bool above)
+        {
+            List<TestAccount> chosen = new();
+            while (chosen.Count < count)
+            {
+                TestAccount account = Replayed() ?? await XahauStand.NewAccountAsync();
+                if (XrplCodec.DecodeAccountID(account.Address).AsSpan()
+                    .SequenceCompareTo(XrplCodec.DecodeAccountID(other.Address)) > 0 == above)
+                {
+                    chosen.Add(account);
+                }
+            }
+            return Keep(await Task.WhenAll(chosen.Select(account => XahauStand.FundAsync(Balance, account))));
+        }
+
+        /// <summary>The <c>Sequence</c> that the next transaction of an account gets, and with it the id of its offer.</summary>
+        internal async Task<uint> SequenceAsync(Party party)
+        {
+            JsonObject info = await XahauStand.CallAsync(
+                "account_info", new JsonObject { ["account"] = party.Address, ["ledger_index"] = "current" });
+            return info["account_data"]!["Sequence"]!.GetValue<uint>();
+        }
+
+        /// <summary>The id of an offer of an account.</summary>
+        internal static string Id(Party owner, uint sequence) => LedgerIds.Offer(owner.Address, sequence);
+
+        /// <summary>
+        /// Sends one transaction and gives its result once it is in a validated ledger, whatever it is.
+        /// </summary>
+        internal async Task<string> ResultAsync(Party sender, XahauTransaction transaction)
+        {
+            XahauTransaction filled = transaction with
+            {
+                Fee = XahauAmount.Native(QuoteStand.FeeDrops),
+                Sequence = await SequenceAsync(sender),
+                NetworkId = QuoteStand.NetworkId,
+            };
+            XahauSignature signed = new XahauWallet(sender.Key, client.Network, filled.Account).Sign(filled);
+            await XahauStand.CallAsync("submit", new JsonObject { ["tx_blob"] = signed.Blob });
+            return (await ValidatedAsync(signed.Hash, filled)).Meta!.TransactionResult!;
+        }
+
+        private async Task<XahauTransactionResponse> ValidatedAsync(string hash, XahauTransaction transaction)
+        {
+            DateTimeOffset deadline = DateTimeOffset.UtcNow + RpcStand.Limit;
+            XahauTransactionResponse? found;
+            while ((found = await QuoteStand.TransactionAsync(client, hash)) is null)
+            {
+                Assert.IsTrue(DateTimeOffset.UtcNow < deadline, $"{transaction} was not validated.");
+                await Task.Delay(TimeSpan.FromMilliseconds(200));
+            }
+            return found;
+        }
 
         /// <summary>
         /// Sends the transactions and waits until all of them are in validated ledgers, each with <c>tesSUCCESS</c>. Those
@@ -84,15 +165,9 @@ namespace Xahau.Tests.Integration
                 sent.Add((signed.Hash, transaction));
             }
 
-            DateTimeOffset deadline = DateTimeOffset.UtcNow + RpcStand.Limit;
             foreach ((string hash, XahauTransaction transaction) in sent)
             {
-                XahauTransactionResponse? found;
-                while ((found = await QuoteStand.TransactionAsync(client, hash)) is null)
-                {
-                    Assert.IsTrue(DateTimeOffset.UtcNow < deadline, $"{transaction} was not validated.");
-                    await Task.Delay(TimeSpan.FromMilliseconds(200));
-                }
+                XahauTransactionResponse found = await ValidatedAsync(hash, transaction);
                 Assert.AreEqual("tesSUCCESS", found.Meta!.TransactionResult, transaction.ToString());
             }
             return used;
@@ -168,30 +243,67 @@ namespace Xahau.Tests.Integration
 
         internal static XahauAmount Drops(long drops) => XahauAmount.Native(drops);
 
-        private static Task<TestAccount> FundAsync() => XahauStand.FundAsync(50_000_000);
+        private static Task<TestAccount> FundAsync() => XahauStand.FundAsync(Balance);
 
         private static async Task<TestAccount> IssuerAccountAsync()
         {
             TestAccount account = await FundAsync();
-            await RpcStand.SubmitAsync(account, "AccountSet", new JsonObject
-            {
-                ["SetFlag"] = (uint)AccountSetAsfFlag.asfDefaultRipple,
-            });
+            await RippleAsync(account);
             return account;
         }
 
-        // Takes what was made ahead, or makes it now, and then makes as many again for the next time.
+        private static Task RippleAsync(TestAccount account)
+            => RpcStand.SubmitAsync(account, "AccountSet", new JsonObject
+            {
+                ["SetFlag"] = (uint)AccountSetAsfFlag.asfDefaultRipple,
+            });
+
+        private static TestAccount? Replayed()
+        {
+            if (!Replay.TryDequeue(out string? secret))
+                return null;
+            using LedgerKey key = LedgerKey.FromSeed(secret);
+            return new TestAccount(key.DerivedAddress, secret);
+        }
+
+        // Takes what was made ahead, or makes it now, and then makes as many again for the next time. One that failed in
+        // the background is no test's to fail for.
         private async Task<Party[]> TakeAsync(
             ConcurrentQueue<Task<TestAccount>> ahead, int count, Func<Task<TestAccount>> make)
         {
-            Task<TestAccount>[] taken = Enumerable.Range(0, count)
-                .Select(_ => ahead.TryDequeue(out Task<TestAccount>? ready) ? ready : make())
-                .ToArray();
+            List<Task<TestAccount>> taken = new();
+            while (taken.Count < count)
+            {
+                if (Replayed() is { } account)
+                    taken.Add(ReplayedAsync(account, ripples: ReferenceEquals(ahead, Issuers)));
+                else if (!ahead.TryDequeue(out Task<TestAccount>? ready))
+                    taken.Add(make());
+                else if (!ready.IsFaulted)
+                    taken.Add(ready);
+            }
             for (int i = 0; i < count; i++)
                 ahead.Enqueue(make());
 
-            Party[] parties = (await Task.WhenAll(taken)).Select(account => new Party(account)).ToArray();
+            return Keep(await Task.WhenAll(taken));
+        }
+
+        private static async Task<TestAccount> ReplayedAsync(TestAccount account, bool ripples)
+        {
+            await XahauStand.FundAsync(Balance, account);
+            if (ripples)
+                await RippleAsync(account);
+            return account;
+        }
+
+        private Party[] Keep(TestAccount[] accounts)
+        {
+            Party[] parties = accounts.Select(account => new Party(account)).ToArray();
             _parties.AddRange(parties);
+            foreach (TestAccount account in accounts)
+            {
+                _secrets[account.Address] = account.Secret;
+                Recorded.Value?.Add(account.Secret);
+            }
             return parties;
         }
     }

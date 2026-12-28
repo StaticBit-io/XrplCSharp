@@ -19,21 +19,70 @@ namespace Xahau.Tests.Integration
 {
     /// <summary>
     /// What a case is about: the transactions that are quoted and then sent in one ledger, in this order, and what their
-    /// quotes have to show for the case to be the one it says it is.
+    /// quotes have to say for the case to be the one it says it is.
     /// </summary>
     /// <param name="Plan">
-    /// Each transaction with its sender, without <c>Fee</c>, <c>Sequence</c> and <c>LastLedgerSequence</c>. A ticket is
-    /// named in the transaction.
+    /// Each transaction with its sender, without <c>Fee</c>, <c>Sequence</c> and <c>LastLedgerSequence</c> unless the case
+    /// is about one of them. A ticket is named in the transaction.
     /// </param>
-    /// <param name="Touches">Asserts about the quotes, in the order of the plan.</param>
+    /// <param name="Expected">
+    /// For each transaction of the plan what the metadata of the ledger do not say, so that nothing else proves it.
+    /// </param>
+    /// <param name="Touches">Asserts the rest of what the case says, about the quotes in the order of the plan.</param>
     internal sealed record QuoteScene(
-        IReadOnlyList<(Party Sender, XahauTransaction Transaction)> Plan, Action<IReadOnlyList<XahauQuote>> Touches);
+        IReadOnlyList<(Party Sender, XahauTransaction Transaction)> Plan, IReadOnlyList<Expect> Expected,
+        Action<IReadOnlyList<XahauQuote>> Touches);
+
+    /// <summary>
+    /// What a quote says that the ledger cannot be held against: whether it is filled or delivers in full, the forecast,
+    /// the reason of each change of an offer, the reservations and the uncertain accounts. All of it is written by hand in
+    /// the case, from the rules.
+    /// </summary>
+    internal sealed record Expect
+    {
+        private Expect(bool isPayment, bool? isWhole, XahauAmount? forecast, (string Offer, XahauOfferChange Change)[] offers)
+        {
+            IsPayment = isPayment;
+            IsWhole = isWhole;
+            ForecastTotal = forecast;
+            Offers = offers;
+        }
+
+        internal bool IsPayment { get; }
+
+        /// <summary><c>IsFilled</c> of an offer, <c>IsDeliveredInFull</c> of a payment.</summary>
+        internal bool? IsWhole { get; }
+
+        internal XahauAmount? ForecastTotal { get; }
+
+        /// <summary>Every offer of the quote by its id, and why it changed.</summary>
+        internal IReadOnlyList<(string Offer, XahauOfferChange Change)> Offers { get; }
+
+        /// <summary>Each reservation as <see cref="QuoteStand.Reservation"/> writes it; none unless named.</summary>
+        internal IReadOnlyList<string> Reservations { get; init; } = [];
+
+        /// <summary>The uncertain accounts; none unless named.</summary>
+        internal IReadOnlyList<string> Uncertain { get; init; } = [];
+
+        internal static Expect Offer(
+            bool? isFilled, XahauAmount? forecastTotal, params (string Offer, XahauOfferChange Change)[] offers)
+            => new(false, isFilled, forecastTotal, offers);
+
+        internal static Expect Payment(bool? isDeliveredInFull, params (string Offer, XahauOfferChange Change)[] offers)
+            => new(true, isDeliveredInFull, null, offers);
+    }
 
     /// <summary>
     /// Quotes a plan on the stand, sends it, and holds the quotes against the ledger. The scene is made by a function,
     /// which is called anew for each attempt: an attempt whose transactions did not all get into the ledger that was
     /// quoted, in their order, is thrown away, and by then it may have changed what it was about.
     /// </summary>
+    /// <remarks>
+    /// An attempt is thrown away only for what proves that it was too late or out of order. Any other refusal of what the
+    /// quote says a ledger takes is a difference and fails at once. Each attempt that is thrown away is written to the
+    /// output with the secrets of its accounts; to build a scene from them again, on a fresh stand, set
+    /// <see cref="QuoteWorld.Replay"/> to them.
+    /// </remarks>
     internal static class QuoteStand
     {
         private const int Attempts = 5;
@@ -59,6 +108,7 @@ namespace Xahau.Tests.Integration
             List<string> differences = Compare(run, run.Quotes.Count);
             differences.AddRange(await AfterDifferencesAsync(client, run));
             Assert.AreEqual(0, differences.Count, Report(run, differences));
+            AssertExpected(run);
             run.Scene.Touches(run.Quotes);
             return run.Quotes;
         }
@@ -71,51 +121,96 @@ namespace Xahau.Tests.Integration
         {
             Run run = await RunAsync(client, scene, refusedLast: true);
             XahauQuote last = run.Quotes[^1];
-            Assert.AreEqual(code, last.EngineResult, "the code of the quote");
-            Assert.AreEqual(false, last.IsApplied);
-            Assert.AreEqual(code, run.Submitted[^1], "the code of the node");
+            Assert.AreEqual(code, last.EngineResult, "the code of the quote\n" + Report(run, []));
+            Assert.AreEqual(false, last.IsApplied, Report(run, []));
+            Assert.AreEqual(code, run.Submitted[^1], "the code of the node\n" + Report(run, []));
             List<string> differences = Compare(run, run.Quotes.Count - 1);
             // What the quote leaves is what was there before the refused one.
             differences.AddRange(await AfterDifferencesAsync(client, run));
             Assert.AreEqual(0, differences.Count, Report(run, differences));
+            AssertExpected(run);
             run.Scene.Touches(run.Quotes);
         }
 
         /// <summary>
-        /// The ledger differs from the quote of the last transaction because of a hook, in the way that <paramref name="how"/>
-        /// asserts. The ones before it are in the ledger as their quotes say.
+        /// The ledger differs from the quote of the last transaction because of a hook. The members that differ are exactly
+        /// those of <paramref name="members"/>, <paramref name="how"/> asserts how, and every other member is equal. The
+        /// transactions before the last are in the ledger as their quotes say.
         /// </summary>
+        /// <param name="client">The client.</param>
+        /// <param name="scene">The scene.</param>
+        /// <param name="members">The names that the lines of <see cref="QuoteComparison"/> begin with.</param>
+        /// <param name="how">How the ledger differs.</param>
+        /// <param name="nobodyIsNamed">
+        /// The one case in which nothing announces the difference. Without it the last quote has to have a reservation of a
+        /// hook, or an uncertain account.
+        /// </param>
         internal static async Task HookDivergesAsync(
-            IXahauClient client, Func<Task<QuoteScene>> scene, Action<XahauQuote, XahauTransactionResponse> how)
+            IXahauClient client, Func<Task<QuoteScene>> scene, Func<XahauQuote, IReadOnlyList<string>> members,
+            Action<XahauQuote, XahauTransactionResponse> how, bool nobodyIsNamed = false)
         {
             Run run = await RunAsync(client, scene, refusedLast: false);
             List<string> differences = Compare(run, run.Quotes.Count - 1);
             Assert.AreEqual(0, differences.Count, Report(run, differences));
-            Assert.AreNotEqual(
-                0, QuoteComparison.Differences(run.Quotes[^1], run.Read[^1]).Count, "The ledger does not differ from the quote.");
+            AssertExpected(run);
+
+            XahauQuote last = run.Quotes[^1];
+            bool isAnnounced = last.UncertainAccounts.Count > 0 || last.Reservations.Any(one =>
+                one.Kind is XahauReservationKind.HookCanRefuse or XahauReservationKind.HookCanChangeReserve);
+            Assert.AreEqual(!nobodyIsNamed, isAnnounced, "whether the quote warns\n" + Report(run, []));
+            IReadOnlyList<string> diverged = QuoteComparison.Differences(last, run.Read[^1]);
+            CollectionAssert.AreEquivalent(
+                members(last).ToList(),
+                diverged.Select(one => one[..one.IndexOf(':')]).ToList(),
+                Report(run, diverged));
             run.Scene.Touches(run.Quotes);
-            how(run.Quotes[^1], run.Read[^1]);
+            how(last, run.Read[^1]);
         }
 
-        /// <summary>A scene's assertions, for a case in which the library knows of no reason why the ledger may differ.</summary>
-        internal static Action<IReadOnlyList<XahauQuote>> Unreserved(Action<IReadOnlyList<XahauQuote>> touches)
-            => quotes =>
+        /// <summary>A reservation in one line: its kind and its accounts.</summary>
+        internal static string Reservation(XahauReservationKind kind, params Party[] accounts)
+            => Reservation(kind, accounts.Select(party => party.Address));
+
+        private static string Reservation(XahauReservationKind kind, IEnumerable<string> accounts)
+            => $"{kind} {string.Join(",", accounts.Order(StringComparer.Ordinal))}";
+
+        private static void AssertExpected(Run run)
+        {
+            for (int i = 0; i < run.Quotes.Count; i++)
             {
-                foreach (XahauQuote quote in quotes)
+                XahauQuote quote = run.Quotes[i];
+                Expect expected = run.Scene.Expected[i];
+                string name = $"[{i}] {quote.EngineResult}";
+                Assert.AreEqual(expected.IsPayment, quote is XahauPaymentQuote, $"{name}: what was expected of it");
+                if (quote is XahauOfferQuote offer)
+                {
+                    Assert.AreEqual(expected.IsWhole, offer.IsFilled, $"{name}: IsFilled");
+                    Assert.AreEqual(expected.ForecastTotal, offer.ForecastTotal, $"{name}: ForecastTotal");
+                }
+                else
                 {
                     Assert.AreEqual(
-                        0, quote.Reservations.Count, string.Join("\n", quote.Reservations.Select(one => one.Detail)));
-                    Assert.AreEqual(0, quote.UncertainAccounts.Count);
+                        expected.IsWhole, ((XahauPaymentQuote)quote).IsDeliveredInFull, $"{name}: IsDeliveredInFull");
                 }
-                touches(quotes);
-            };
+                CollectionAssert.AreEquivalent(
+                    expected.Offers.Select(one => $"{one.Offer} {one.Change}").ToList(),
+                    quote.Offers.Select(one => $"{one.OfferId} {one.Change}").ToList(),
+                    $"{name}: offers {string.Join("; ", quote.Offers.Select(one => $"{one.OfferId} {one.Change}"))}");
+                CollectionAssert.AreEquivalent(
+                    expected.Reservations.ToList(),
+                    quote.Reservations.Select(one => Reservation(one.Kind, one.Accounts)).ToList(),
+                    $"{name}: reservations {string.Join(" ", quote.Reservations.Select(one => one.Detail))}");
+                CollectionAssert.AreEquivalent(
+                    expected.Uncertain.ToList(), quote.UncertainAccounts.ToList(), $"{name}: uncertain accounts");
+            }
+        }
 
         // ----- one attempt -----
 
         // Submitted holds the code of submit for each transaction; Read the transactions that are in the ledger.
         private sealed record Run(
             QuoteScene Scene, XahauMarket Start, IReadOnlyList<XahauQuote> Quotes, IReadOnlyList<XahauSignature> Signed,
-            IReadOnlyList<string> Submitted, IReadOnlyList<XahauTransactionResponse> Read);
+            IReadOnlyList<string> Submitted, IReadOnlyList<XahauTransactionResponse> Read, IReadOnlyList<string> Secrets);
 
         private static async Task<Run> RunAsync(IXahauClient client, Func<Task<QuoteScene>> factory, bool refusedLast)
         {
@@ -123,8 +218,11 @@ namespace Xahau.Tests.Integration
             int most = Attempts;
             for (int attempt = 1; attempt <= most; attempt++)
             {
+                List<string> secrets = QuoteWorld.Record();
                 QuoteScene scene = await factory();
-                if (scene.Plan.Select(step => step.Sender.Address).Distinct().Count() > 1)
+                Assert.AreEqual(scene.Plan.Count, scene.Expected.Count, "One Expect for each transaction of the plan.");
+                string[] senders = scene.Plan.Select(step => step.Sender.Address).ToArray();
+                if (senders.Distinct().Count() > 1)
                     most = AttemptsForSeveralSenders;
 
                 // Just after a ledger closed, so that there is a whole interval for loading and sending.
@@ -146,10 +244,13 @@ namespace Xahau.Tests.Integration
                     XahauQuote quote = market.Quote(filled);
                     if (quote.EngineResult is null)
                         Assert.Fail($"No result: {string.Join(" ", quote.Reservations.Select(one => one.Detail))}");
+                    // What a user sends is the transaction of the quote.
+                    Assert.AreEqual(filled, quote.Transaction);
                     quotes.Add(quote);
-                    signed.Add(new XahauWallet(sender.Key, client.Network, filled.Account).Sign(filled));
+                    signed.Add(new XahauWallet(sender.Key, client.Network, filled.Account).Sign(quote.Transaction));
                     market = quote.After;
                 }
+                AssertItCanLandInItsOrder(senders, quotes);
 
                 List<string> submitted = new();
                 foreach (XahauSignature one in signed)
@@ -157,29 +258,84 @@ namespace Xahau.Tests.Integration
                     JsonObject answer = await XahauStand.CallAsync("submit", new JsonObject { ["tx_blob"] = one.Blob });
                     submitted.Add(answer["engine_result"]?.GetValue<string>() ?? answer.ToJsonString());
                 }
+                // The open ledger once all are sent: while it is the one that was quoted, all that the node took are in it.
+                uint open = (await XahauStand.CallAsync("ledger_current", new JsonObject()))["ledger_current_index"]!
+                    .GetValue<uint>();
 
                 await LedgerAsync(start.ForLedger);
                 int expected = refusedLast ? signed.Count - 1 : signed.Count;
                 List<XahauTransactionResponse> read = new();
-                foreach (XahauSignature one in signed.Take(expected))
+                // Why each one is not there, when that is a matter of time or order.
+                List<string> late = new();
+                HashSet<string> lateSenders = new(StringComparer.Ordinal);
+                for (int i = 0; i < signed.Count; i++)
                 {
-                    if (await TransactionAsync(client, one.Hash) is { } response && response.LedgerIndex == start.ForLedger)
+                    string code = submitted[i];
+                    string name = $"[{i}] submit gave {code}";
+                    if (refusedLast && i == signed.Count - 1)
+                    {
+                        if (code != quotes[i].EngineResult && code == "tefMAX_LEDGER")
+                            late.Add(name);
+                        continue;
+                    }
+
+                    XahauTransactionResponse? response = await TransactionAsync(client, signed[i].Hash);
+                    if (response?.LedgerIndex == start.ForLedger)
+                    {
                         read.Add(response);
+                        continue;
+                    }
+
+                    // The ledger had closed; the number of an earlier one of the sender was not used for that reason; or the
+                    // node holds it for a later ledger, for which it is then too late.
+                    bool isLate = code is "tefMAX_LEDGER" or "terQUEUED"
+                        || (code == "terPRE_SEQ" && lateSenders.Contains(senders[i]))
+                        // Taken into an open ledger, and the ledger that was quoted closed while the plan was sent.
+                        || (IsTaken(code) && open != start.ForLedger);
+                    if (!isLate)
+                    {
+                        Assert.Fail(Report(
+                            new Run(scene, start, quotes, signed, submitted, read, secrets),
+                            [$"{name}, the quote says {quotes[i].EngineResult}, and it is not in ledger {start.ForLedger} "
+                                + $"(open ledger after sending: {open})"]));
+                    }
+                    late.Add(name);
+                    lateSenders.Add(senders[i]);
                 }
 
-                string? why = read.Count < expected
-                    ? $"{read.Count} of {expected} in ledger {start.ForLedger}, submit gave {string.Join(", ", submitted)}"
+                string? why = late.Count > 0
+                    ? $"late for ledger {start.ForLedger}: {string.Join(", ", late)}"
                     : await OrderAsync(start, read);
                 if (why is null)
                 {
                     if (refusedLast)
                         Assert.IsNull(await TransactionAsync(client, signed[^1].Hash), "The refused one is in a ledger.");
-                    return new Run(scene, start, quotes, signed, submitted, read);
+                    return new Run(scene, start, quotes, signed, submitted, read, secrets);
                 }
-                lost.Add($"attempt {attempt}: {why}");
+                lost.Add($"attempt {attempt}: {why}; accounts {string.Join(",", secrets)}");
+                Console.WriteLine(lost[^1]);
             }
 
             throw new AssertFailedException($"No attempt counted.\n{string.Join("\n", lost)}");
+        }
+
+        private static bool IsTaken(string code)
+            => code.StartsWith("tes", StringComparison.Ordinal) || code.StartsWith("tec", StringComparison.Ordinal);
+
+        // In the first passes of a ledger an ordinary tec is tried again and not claimed (Transactor.cpp:2402-2423,
+        // BuildLedger.cpp:144-204), so what another sender has after it comes before it: such a plan never lands.
+        private static void AssertItCanLandInItsOrder(string[] senders, List<XahauQuote> quotes)
+        {
+            for (int i = 0; i < quotes.Count; i++)
+            {
+                string code = quotes[i].EngineResult!;
+                if (code.StartsWith("tec", StringComparison.Ordinal) && code != "tecKILLED")
+                {
+                    Assert.IsFalse(
+                        senders.Skip(i + 1).Any(sender => sender != senders[i]),
+                        $"The node applies [{i}] {code} after what another sender has behind it: give the plan one sender.");
+                }
+            }
         }
 
         // The transaction as a validated ledger has it; null when none has it.
@@ -267,14 +423,15 @@ namespace Xahau.Tests.Integration
         private static string Report(Run run, IReadOnlyList<string> differences)
         {
             string plan = string.Join("\n", run.Quotes.Select((quote, i) =>
-                $"[{i}] {quote.Transaction} -> quote {quote.EngineResult}, submit {run.Submitted[i]}"));
+                $"[{i}] {quote.Transaction} -> quote {quote.EngineResult}, submit {run.Submitted.ElementAtOrDefault(i)}"));
             string ledger = string.Join("\n", run.Read.Select((one, i) => $"[{i}] {one.Hash} {one.Meta!.TransactionResult}"));
             return $"{differences.Count} differences in ledger {run.Start.ForLedger}:\n{string.Join("\n", differences)}\n"
-                + $"{plan}\n{ledger}";
+                + $"{plan}\n{ledger}\naccounts {string.Join(",", run.Secrets)}";
         }
 
         // The state after the last quote against a market loaded from the ledger that was quoted. The new one is loaded for
-        // the same transactions and, so that it has every account and line of the state, for a payment along each of them.
+        // the same transactions and, so that it has every account, line and offer of the state, for a payment along each
+        // account and line and an offer against each offer.
         private static async Task<IReadOnlyList<string>> AfterDifferencesAsync(IXahauClient client, Run run)
         {
             MarketState after = run.Quotes[^1].After.State;
@@ -301,6 +458,22 @@ namespace Xahau.Tests.Integration
                     Amount = XahauAmount.Issued(Text(line, "currency"), Text(line, "peer"), "1"),
                 });
             }
+            // The type of an offer of the engine has a name that Xrpl has too, so it is not written here.
+            foreach (var offer in after.Snapshot.Offers)
+            {
+                var pays = offer.TakerPays;
+                var gets = offer.TakerGets;
+                transactions.Add(new OfferCreate
+                {
+                    Account = offer.Account,
+                    TakerPays = gets.Asset.Issuer is null
+                        ? XahauAmount.Native(1)
+                        : XahauAmount.Issued(gets.Asset.Currency, gets.Asset.Issuer, "1"),
+                    TakerGets = pays.Asset.Issuer is null
+                        ? XahauAmount.Native(1)
+                        : XahauAmount.Issued(pays.Asset.Currency, pays.Asset.Issuer, "1"),
+                });
+            }
 
             XahauMarket loaded = await XahauMarket.LoadAsync(
                 client, transactions,
@@ -308,13 +481,22 @@ namespace Xahau.Tests.Integration
             JsonObject actual = loaded.State.ToJson();
 
             List<string> differences = new();
+            HashSet<string> uncertain = run.Quotes.SelectMany(quote => quote.UncertainAccounts)
+                .ToHashSet(StringComparer.Ordinal);
             Dictionary<string, JsonObject> loadedAccounts = Index(actual, "accounts", item => Text(item, "account"));
             foreach ((string key, JsonObject item) in Index(expected, "accounts", item => Text(item, "account")))
             {
                 if (!loadedAccounts.TryGetValue(key, out JsonObject? other))
+                {
                     differences.Add($"After: account {key} is not in the loaded market");
-                else
-                    Members(differences, $"After: account {key}", item, other);
+                    continue;
+                }
+                if (uncertain.Contains(key))
+                {
+                    item.Remove("balance");
+                    item.Remove("owner_count");
+                }
+                Members(differences, $"After: account {key}", item, other);
             }
 
             Dictionary<string, JsonObject> stated = Index(expected, "lines", Line);
@@ -330,32 +512,41 @@ namespace Xahau.Tests.Integration
             foreach (string key in loadedLines.Keys.Where(key => !stated.ContainsKey(key)))
                 differences.Add($"After: line {key} is in the ledger only");
 
-            Dictionary<string, JsonObject> offers = Index(expected, "offers", item => Text(item, "index"));
+            // In the order of the list, which the engine takes offers of one price in.
+            List<JsonObject> offers = expected["offers"]!.AsArray().Select(item => item!.AsObject()).ToList();
             Dictionary<string, JsonObject> loadedOffers = Index(actual, "offers", item => Text(item, "index"));
-            foreach ((string key, JsonObject item) in offers)
+            foreach (JsonObject item in offers)
             {
-                if (loadedOffers.TryGetValue(key, out JsonObject? other))
+                string key = Text(item, "index");
+                if (!loadedOffers.TryGetValue(key, out JsonObject? other))
                 {
-                    item.Remove("entered_later");
-                    Members(differences, $"After: offer {key}", item, other);
+                    differences.Add($"After: offer {key} is not in the ledger");
+                    continue;
                 }
-                else
-                {
-                    // In a book that the new market did not read, as that of an offer the plan placed.
-                    JsonObject answer = await XahauStand.CallAsync(
-                        "ledger_entry", new JsonObject { ["index"] = key, ["ledger_index"] = run.Start.ForLedger });
-                    if (answer["node"] is null)
-                        differences.Add($"After: offer {key} is not in the ledger");
-                }
+                // Whether an offer was read from its book or named by a transaction is a matter of loading.
+                item.Remove("entered_later");
+                Members(differences, $"After: offer {key}", item, other);
             }
 
-            // Of a book that the state has whole, every offer that the ledger has is one of the state.
+            List<string> byQuality = offers.OrderBy(item => Text(item, "quality"), StringComparer.Ordinal)
+                .Select(item => Text(item, "index").ToUpperInvariant())
+                .ToList();
             foreach ((MarketNeed need, LoadedBook book) in loaded.State.Books)
             {
-                if (after.Book(need) is not { IsWhole: true })
+                if (!book.Part.IsWhole)
+                {
+                    differences.Add($"After: the book {need.Key} was not read whole");
                     continue;
-                foreach (LoadedOffer offer in book.Part.Offers.Where(offer => !offers.ContainsKey(offer.Id.ToUpperInvariant())))
-                    differences.Add($"After: offer {offer.Id} is in the ledger only");
+                }
+                List<string> ledger = book.Part.Offers.Select(offer => offer.Id.ToUpperInvariant()).ToList();
+                foreach (string id in ledger.Where(id => !byQuality.Contains(id)))
+                    differences.Add($"After: offer {id} is in the ledger only");
+                List<string> state = byQuality.Where(ledger.Contains).ToList();
+                if (!state.SequenceEqual(ledger.Where(byQuality.Contains)))
+                {
+                    differences.Add(
+                        $"After: the order of the book {need.Key}: state {string.Join(" ", state)}, ledger {string.Join(" ", ledger)}");
+                }
             }
             return differences;
         }

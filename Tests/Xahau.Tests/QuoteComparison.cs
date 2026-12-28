@@ -70,8 +70,12 @@ namespace Xahau.Tests
                 Same(found, $"{name} OwnerCount", one.OwnerCount, change.OwnerCount);
             }
 
-            foreach (XahauQuotedAccount one in quoted.Values.Where(one => !quote.UncertainAccounts.Contains(one.Account)))
+            // For an uncertain account the quote may name a change of XAH or of the owner count that the ledger does not have.
+            foreach (XahauQuotedAccount one in quoted.Values
+                .Where(one => one.IsNew || !quote.UncertainAccounts.Contains(one.Account)))
+            {
                 found.Add($"account {one.Account}: only the quote changes it");
+            }
         }
 
         // ----- lines -----

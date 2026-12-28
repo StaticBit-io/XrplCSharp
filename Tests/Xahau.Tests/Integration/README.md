@@ -42,9 +42,13 @@ To add a case, write a function that makes a `QuoteScene` and give it to one of:
 | `NotAppliedAsync` | is refused with the code of its quote, and changes nothing |
 | `HookDivergesAsync` | differs from its quote because of a hook, in the way that the case asserts |
 
-The function is called anew for each attempt, so it makes new accounts each time: take them from a `QuoteWorld`, and prepare them with `DoAsync`, which sends each step into one ledger. A scene carries the transactions without `Fee`, `Sequence` and `LastLedgerSequence`, and a `Touches` action that asserts that the case is what it says it is. Wrap it in `QuoteStand.Unreserved` when the quote has to have no reservation.
+The function is called anew for each attempt, so it makes new accounts each time: take them from a `QuoteWorld`, and prepare them with `DoAsync`, which sends each step into one ledger. `AccountsAsync(count, other, above)` chooses on which side of another account they are, which is the low account of a line.
 
-A plan with several senders lands in the planned order only now and then, because the node orders accounts by a hash. Prefer one sender.
+A scene carries the transactions without `Fee`, `Sequence` and `LastLedgerSequence`, one `Expect` for each, and a `Touches` action for the rest of what the case says. An `Expect` holds what the metadata of the ledger cannot prove: `IsFilled` or `IsDeliveredInFull`, `ForecastTotal` as an exact number, the reason of each change of an offer, and, where there are any, the reservations and the uncertain accounts; none are expected otherwise. Write its numbers by hand from the rules, not from what the library answers.
+
+An attempt is thrown away only when it was too late or out of order. Every other refusal of what the quote applies fails the test. The output names the secrets of the accounts of each lost attempt and of a failure; put them into `QuoteWorld.Replay` to build the scene again on a fresh stand.
+
+A plan with several senders lands in the planned order only now and then, because the node orders accounts by a hash. Prefer one sender. A plan in which a `tec` other than `tecKILLED` is followed by another sender never lands: the node tries such a transaction again after the others, so the harness fails it at once. The tickets of one account do not depend on one another, so give their transactions in the order of the tickets.
 
 A class has to stay under five minutes: a case takes about half a minute.
 
