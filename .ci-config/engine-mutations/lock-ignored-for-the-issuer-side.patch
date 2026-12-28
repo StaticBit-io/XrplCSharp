@@ -1,0 +1,15 @@
+# The lock of a line is taken off the first account only, so the other side of the line is not limited by it.
+
+diff --git a/Xrpl/Amounts/Dex/DexView.cs b/Xrpl/Amounts/Dex/DexView.cs
+index e55caa4e..87566c47 100644
+--- a/Xrpl/Amounts/Dex/DexView.cs
++++ b/Xrpl/Amounts/Dex/DexView.cs
+@@ -1793,7 +1793,7 @@ private XrplAmount WithoutLocked(LineKey line, bool first, XrplAmount balance)
+             if (World.Snapshot.Locks is not { } locks || !locks.TryGetValue(line, out XrplAmount locked) || locked.IsZero)
+                 return balance;
+ 
+-            XrplAmount spendable = StepMath.Subtract(balance, (first ? locked : -locked).WithAsset(balance.Asset), Rules);
++            XrplAmount spendable = StepMath.Subtract(balance, (first ? locked : XrplAmount.Zero(locked.Asset)).WithAsset(balance.Asset), Rules);
+             return spendable.IsNegative || spendable > balance ? XrplAmount.Zero(balance.Asset) : spendable;
+         }
+ 

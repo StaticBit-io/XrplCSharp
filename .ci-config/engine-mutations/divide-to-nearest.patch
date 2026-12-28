@@ -1,0 +1,15 @@
+# A quotient is rounded to nearest, not cut.
+
+diff --git a/Xrpl/Amounts/XrplAmountMath.cs b/Xrpl/Amounts/XrplAmountMath.cs
+index f3fd461a..6c162df8 100644
+--- a/Xrpl/Amounts/XrplAmountMath.cs
++++ b/Xrpl/Amounts/XrplAmountMath.cs
+@@ -196,7 +196,7 @@ internal static XrplAmount DivideInto(XrplAmount num, XrplAmount den, IssuedCurr
+             (ulong numVal, int numOffset) = Scaled(num);
+             (ulong denVal, int denOffset) = Scaled(den);
+             ulong quotient = unchecked((ulong)MulDiv(numVal, TenTo17, denVal, 0) + 5);
+-            return FromEngineParts(asset, kind, quotient, numOffset - denOffset - 17, num.IsNegative != den.IsNegative, rules.AmountRounding, rules);
++            return XrplAmount.Canonical(asset, kind, num.IsNegative != den.IsNegative, quotient, numOffset - denOffset - 17, NumberRounding.ToNearest);
+         }
+ 
+         internal static XrplAmount MulRoundImpl(

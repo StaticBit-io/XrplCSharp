@@ -1,0 +1,15 @@
+# A transaction that preclaim refuses counts as one that comes to the hooks.
+
+diff --git a/Xrpl/Amounts/Dex/DexTrace.cs b/Xrpl/Amounts/Dex/DexTrace.cs
+index 6eb5a38c..befc34d4 100644
+--- a/Xrpl/Amounts/Dex/DexTrace.cs
++++ b/Xrpl/Amounts/Dex/DexTrace.cs
+@@ -149,7 +149,7 @@ internal sealed class DexTrace
+         internal IReadOnlyCollection<(string Account, DexStage Stage)> NativeReads => _nativeReads;
+ 
+         /// <summary>Set by an evaluation, whose <c>preclaim</c> refuses or lets through.</summary>
+-        internal void Preclaimed(bool refused) => RefusedInPreclaim = refused;
++        internal void Preclaimed(bool refused) => RefusedInPreclaim = false;
+ 
+         internal void Need(DexNeed need)
+         {

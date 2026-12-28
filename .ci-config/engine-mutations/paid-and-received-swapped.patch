@@ -1,0 +1,17 @@
+# What the owner of a taken offer paid stands as what he received, and the reverse.
+
+diff --git a/Xahau/Quotes/Loading/QuoteMapping.cs b/Xahau/Quotes/Loading/QuoteMapping.cs
+index 080e9530..9d2b583b 100644
+--- a/Xahau/Quotes/Loading/QuoteMapping.cs
++++ b/Xahau/Quotes/Loading/QuoteMapping.cs
+@@ -639,8 +639,8 @@ private static List<XahauQuotedOffer> QuotedOffers(MarketState state, Ran ran, E
+                 Change(change.Reason),
+                 change.Deleted ? null : currency.Out(pays),
+                 change.Deleted ? null : currency.Out(gets),
+-                Amount(currency, old.TakerPays.Asset, Exact.Of(old.TakerPays).Minus(Exact.Of(pays)), up: false),
+-                Amount(currency, old.TakerGets.Asset, Exact.Of(old.TakerGets).Minus(Exact.Of(gets)), up: false)));
++                Amount(currency, old.TakerGets.Asset, Exact.Of(old.TakerGets).Minus(Exact.Of(gets)), up: false),
++                Amount(currency, old.TakerPays.Asset, Exact.Of(old.TakerPays).Minus(Exact.Of(pays)), up: false)));
+         }
+         return offers;
+     }

@@ -1,0 +1,29 @@
+# Spent of a quote is what arrives, without the transfer fee that the sender pays on top.
+
+diff --git a/Xahau/Quotes/Loading/QuoteMapping.cs b/Xahau/Quotes/Loading/QuoteMapping.cs
+index 080e9530..5c1132c0 100644
+--- a/Xahau/Quotes/Loading/QuoteMapping.cs
++++ b/Xahau/Quotes/Loading/QuoteMapping.cs
+@@ -198,9 +198,12 @@ private static (Exact Spent, Exact Received) OfferSides(OfferCreateCrossing.Orde
+         Exact received = isExchange
+             ? Exact.Of(ran.Got!.Value)
+             : changes.Arrived(sender, pays.Asset, anyIssuer: pays.Asset.Issuer == sender, order.Fee);
+-        return (spent, received);
++        return (WithoutRate(spent, ran, gets.Asset, sender), received);
+     }
+ 
++    private static Exact WithoutRate(Exact spent, Ran ran, IssuedCurrency asset, string sender)
++        => new(spent.Units * OfferCrossing.QualityOne / TransferRate(ran.After, asset, sender), spent.Exponent);
++
+     private static (XahauAmount Spent, XahauAmount Received) OfferAmounts(
+         MarketState state, OfferCreateCrossing.Order order, Ran ran, Changes changes, EngineCurrency currency)
+     {
+@@ -226,7 +229,7 @@ private static (XahauAmount Spent, XahauAmount Received) PaymentAmounts(
+         Exact spent = isOneAsset || TakesOwnOffers(ran, sender)
+             ? Exact.Of(ran.Paid!.Value)
+             : changes.Left(sender, source.Asset, anyIssuer, order.Fee);
+-        return (Amount(currency, source.Asset, spent, up: false), currency.Out(ran.Delivered!.Value));
++        return (Amount(currency, source.Asset, WithoutRate(spent, ran, source.Asset, sender), up: false), currency.Out(ran.Delivered!.Value));
+     }
+ 
+     // What the run on the loaded part gives, to be shown and never acted on. Null without a run, and where the checks

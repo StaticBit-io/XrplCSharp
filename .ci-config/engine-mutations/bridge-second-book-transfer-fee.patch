@@ -1,0 +1,15 @@
+# In a crossing through XAH the owners of the second book pay no transfer fee.
+
+diff --git a/Xrpl/Amounts/Dex/BookCrossingStep.cs b/Xrpl/Amounts/Dex/BookCrossingStep.cs
+index f62b652b..37427111 100644
+--- a/Xrpl/Amounts/Dex/BookCrossingStep.cs
++++ b/Xrpl/Amounts/Dex/BookCrossingStep.cs
+@@ -292,7 +292,7 @@ private delegate bool OfferCallback(
+         {
+             LedgerRules rules = sb.Rules;
+             uint rateIn = previous == Amounts.DebtDirection.Redeems ? Rate(sb, _in) : OfferCrossing.QualityOne;
+-            uint rateOut = _offerCrossing ? Rate(sb, _out) : OfferCrossing.QualityOne;
++            uint rateOut = _offerCrossing && !(_previous != null && _previous.IsBookStep) ? Rate(sb, _out) : OfferCrossing.QualityOne;
+ 
+             OfferStream offers = new OfferStream(sb, afView, Offers(sb.World), MaxOffersToConsume, _domain, _partial)
+             {

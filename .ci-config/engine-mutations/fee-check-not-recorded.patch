@@ -1,0 +1,14 @@
+# The XAH that the fee is checked against is not told as something that the result rests on.
+
+diff --git a/Xahau/Quotes/Loading/TransactionChecks.cs b/Xahau/Quotes/Loading/TransactionChecks.cs
+index 257ed494..c6b52e8f 100644
+--- a/Xahau/Quotes/Loading/TransactionChecks.cs
++++ b/Xahau/Quotes/Loading/TransactionChecks.cs
+@@ -60,7 +60,6 @@ internal static class TransactionChecks
+             return "tefMAX_LEDGER";
+ 
+         // A closed ledger would take what there is (tecINSUFF_FEE), but no such transaction gets past the open one.
+-        trace.NativeRead(sender);
+         transaction.Fee!.TryGetDrops(out long fee);
+         return checked((ulong)fee) > account.Balance ? "terINSUF_FEE_B" : null;
+     }

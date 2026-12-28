@@ -1,0 +1,16 @@
+# The debits of a line are one running sum, as on the XRP Ledger, not one for each layer.
+
+diff --git a/Xrpl/Amounts/Dex/DexView.cs b/Xrpl/Amounts/Dex/DexView.cs
+index e55caa4e..b57a653a 100644
+--- a/Xrpl/Amounts/Dex/DexView.cs
++++ b/Xrpl/Amounts/Dex/DexView.cs
+@@ -1776,9 +1776,6 @@ private XrplAmount SpendableOfLine(HoldingKey key)
+             LineKey line = LineKey.Of(key.Account, key.Issuer, key.Currency);
+             bool first = line.IsFirst(key.Account);
+             XrplAmount current = Rules.LockedBalances && holding.Exists ? WithoutLocked(line, first, holding.Current) : holding.Current;
+-            if (Rules.LayeredDebits)
+-                return LayeredSpendable(line, first, current);
+-
+             XrplAmount original = Initial(key).Current;
+             XrplAmount usable = StepMath.Subtract(original, holding.Debits, Rules);
+             return StepMath.Min(current, StepMath.Min(usable, original));

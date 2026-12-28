@@ -1,0 +1,15 @@
+# The state after a transaction takes every book for read to its end.
+
+diff --git a/Xrpl/Amounts/Dex/SnapshotRoll.cs b/Xrpl/Amounts/Dex/SnapshotRoll.cs
+index 06be1da1..27c0ead2 100644
+--- a/Xrpl/Amounts/Dex/SnapshotRoll.cs
++++ b/Xrpl/Amounts/Dex/SnapshotRoll.cs
+@@ -46,7 +46,7 @@ internal static DexSnapshot After(DexWorld world, DexView final, PlacedOffer pla
+             CollectMpts(world, final, delta);
+             foreach (DexCredential credential in final.RemovedCredentials)
+                 delta.RemovedCredentials.Add(credential);
+-            delta.PartialBooks = world.Index.PartialBooksWith(delta.Placed);
++            delta.PartialBooks = new Dictionary<BookKey, DexBook>();
+ 
+             DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence, KnowledgeAfter(world.Index, before.Knowledge, delta))
+             {

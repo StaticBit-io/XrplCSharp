@@ -1,0 +1,18 @@
+# A token sum without fixUniversalNumber adds the mantissas without bringing them to one exponent.
+
+diff --git a/Xrpl/Amounts/XrplAmountMath.cs b/Xrpl/Amounts/XrplAmountMath.cs
+index f3fd461a..024a7b92 100644
+--- a/Xrpl/Amounts/XrplAmountMath.cs
++++ b/Xrpl/Amounts/XrplAmountMath.cs
+@@ -77,11 +77,6 @@ private static XrplAmount AddBeforeNumber(XrplAmount a, XrplAmount b)
+             long y = b.IsNegative ? -(long)b.StMantissa : (long)b.StMantissa;
+ 
+             // The amount of the smaller exponent loses digits, toward zero for both signs, before the two are added.
+-            for (int e = a.StExponent; e < b.StExponent && x != 0; e++)
+-                x /= 10;
+-            for (int e = b.StExponent; e < a.StExponent && y != 0; e++)
+-                y /= 10;
+-
+             // What is left of two amounts that all but cancel is noise to the node: up to 10 units are zero.
+             long sum = x + y;
+             return sum >= -10 && sum <= 10

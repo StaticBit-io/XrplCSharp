@@ -1,0 +1,15 @@
+# An offer that ends tecKILLED leaves the unfunded and expired offers that it met.
+
+diff --git a/Xrpl/Amounts/Dex/OfferCreateCrossing.cs b/Xrpl/Amounts/Dex/OfferCreateCrossing.cs
+index fee8bb14..27ee4c0c 100644
+--- a/Xrpl/Amounts/Dex/OfferCreateCrossing.cs
++++ b/Xrpl/Amounts/Dex/OfferCreateCrossing.cs
+@@ -363,7 +363,7 @@ private static DexView WithoutExpiredCredentials(DexWorld world, LedgerRules rul
+         private static OfferCrossingResult Killed(DexWorld world, DexView cancel, XrplAmount takerPays, XrplAmount takerGets)
+         {
+             cancel.RestoreCredentials();
+-            return Result(world, cancel, "tecKILLED", XrplAmount.Zero(takerGets.Asset), XrplAmount.Zero(takerPays.Asset), null);
++            return Result(world, new DexView(world, cancel.Rules), "tecKILLED", XrplAmount.Zero(takerGets.Asset), XrplAmount.Zero(takerPays.Asset), null);
+         }
+ 
+         /// <summary>

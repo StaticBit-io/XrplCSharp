@@ -1,0 +1,15 @@
+# The state after a transaction has no locked balances.
+
+diff --git a/Xrpl/Amounts/Dex/SnapshotRoll.cs b/Xrpl/Amounts/Dex/SnapshotRoll.cs
+index 06be1da1..c1fac020 100644
+--- a/Xrpl/Amounts/Dex/SnapshotRoll.cs
++++ b/Xrpl/Amounts/Dex/SnapshotRoll.cs
+@@ -48,7 +48,7 @@ internal static DexSnapshot After(DexWorld world, DexView final, PlacedOffer pla
+                 delta.RemovedCredentials.Add(credential);
+             delta.PartialBooks = world.Index.PartialBooksWith(delta.Placed);
+ 
+-            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence, KnowledgeAfter(world.Index, before.Knowledge, delta))
++            DexSnapshot after = new DexSnapshot(null, before.NewAccountSequence, KnowledgeAfter(world.Index, before.Knowledge, delta))
+             {
+                 ParentCloseTime = before.ParentCloseTime,
+                 LedgerSequence = before.LedgerSequence,

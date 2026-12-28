@@ -1,0 +1,15 @@
+# A node that is too busy to answer for an object is taken to say that the object is not there.
+
+diff --git a/Xahau/Quotes/Loading/LedgerReader.cs b/Xahau/Quotes/Loading/LedgerReader.cs
+index 6e7d2542..ed3e5031 100644
+--- a/Xahau/Quotes/Loading/LedgerReader.cs
++++ b/Xahau/Quotes/Loading/LedgerReader.cs
+@@ -173,7 +173,7 @@ internal async Task<IReadOnlyList<IReadOnlyList<IReadOnlyList<XahauPathStep>>>>
+             answer = await SendAsync<LedgerEntryResponse>(
+                 new LedgerEntryRequest { Selector = selector, Ledger = At() }, token).ConfigureAwait(false);
+         }
+-        catch (XahauNodeException error) when (error.Error == "entryNotFound")
++        catch (XahauNodeException error) when (error.Error is "entryNotFound" or "tooBusy")
+         {
+             RequireAbsence(error, id);
+             return null;
