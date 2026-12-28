@@ -504,13 +504,29 @@ namespace Xahau.Tests.Integration
             foreach ((string key, JsonObject item) in stated)
             {
                 if (!loadedLines.TryGetValue(key, out JsonObject? other))
+                {
                     differences.Add($"After: line {key} is not in the ledger");
-                else
-                    Members(differences, $"After: line {key}", item, other);
+                    continue;
+                }
+                // A limit of zero is null in the state that the engine leaves and "0" in one that was loaded.
+                foreach (string limit in new[] { "limit", "peer_limit" })
+                {
+                    item[limit] ??= "0";
+                    other[limit] ??= "0";
+                }
+                Members(differences, $"After: line {key}", item, other);
             }
-            // Both read the lines of the same transactions, so a line of the ledger alone is one that the state has lost.
-            foreach (string key in loadedLines.Keys.Where(key => !stated.ContainsKey(key)))
-                differences.Add($"After: line {key} is in the ledger only");
+            // A line that the state never had is one that the plan has lost only when it was loaded before the plan or a
+            // transaction of the plan writes it: the probes can ask for more lines than the plan did.
+            HashSet<string> had = Index(run.Start.State.ToJson(), "lines", Line).Keys.ToHashSet(StringComparer.Ordinal);
+            HashSet<string> written = run.Quotes.SelectMany(quote => quote.Lines)
+                .SelectMany(line => new[] { $"{line.Account} {line.Peer}", $"{line.Peer} {line.Account}" })
+                .ToHashSet(StringComparer.Ordinal);
+            foreach ((string key, JsonObject item) in loadedLines.Where(one => !stated.ContainsKey(one.Key)))
+            {
+                if (had.Contains(key) || written.Contains($"{Text(item, "account")} {Text(item, "peer")}"))
+                    differences.Add($"After: line {key} is in the ledger only");
+            }
 
             // In the order of the list, which the engine takes offers of one price in.
             List<JsonObject> offers = expected["offers"]!.AsArray().Select(item => item!.AsObject()).ToList();
