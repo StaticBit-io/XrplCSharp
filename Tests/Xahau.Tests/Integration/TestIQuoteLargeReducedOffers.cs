@@ -119,14 +119,16 @@ namespace Xahau.Tests.Integration
         }
 
         // At 2 drops for 1 USD what is left of the owner's USD costs less than 2 drops, and the ledger cuts that to whole
-        // drops: 1 drop, or none, and then the offer is removed. The taker's offer of 2 drops for 1 USD is not filled and
-        // what it spent and still offers are 2 drops.
+        // drops: 1 drop, or none. With 1 drop the owner gives all it has and the rest of its offer is removed as unfunded;
+        // with none the offer is removed as too small. The taker's offer of 2 drops for 1 USD is not filled, and what it
+        // spent and still offers are 2 drops.
         private static Expect Underfunded(string held, string offer)
             => Expect.Offer(
-                false, Drops(2), (offer, Number(held) * 2 < 1 ? XahauOfferChange.TooSmall : XahauOfferChange.Taken));
+                false, Drops(2), (offer, Number(held) * 2 < 1 ? XahauOfferChange.TooSmall : XahauOfferChange.Unfunded));
 
         // testUnderFundedIouIouQChange: the same between two tokens with amounts at the bottom of their range. The EUR that
-        // the taker pays are too little to change its balance of 100, so that it spends nothing that shows, and what it still
+        // the taker pays are too little to change its balance of 100, so that it spends nothing that shows; the maker gives all
+        // it holds, and its offer is removed as unfunded. What the taker still
         // offers is the rest of the USD at its own price, rounded up to 16 digits.
         [TestMethod]
         [DataRow(10, "2956999958404839e-88")]
@@ -152,7 +154,7 @@ namespace Xahau.Tests.Integration
 
                 return new QuoteScene(
                     [(taker, Offer(taker, usd, eur))],
-                    [Expect.Offer(false, QuoteWorld.Eur(issuer, rest), (made[0], XahauOfferChange.Taken))],
+                    [Expect.Offer(false, QuoteWorld.Eur(issuer, rest), (made[0], XahauOfferChange.Unfunded))],
                     quotes => Assert.AreEqual("tesSUCCESS", quotes[0].EngineResult));
             });
         }
