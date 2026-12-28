@@ -127,6 +127,35 @@ public class TestUTrace
         CollectionAssert.AreEqual(Array.Empty<string>(), Needs(loaded));
     }
 
+    // The id is looked up in preclaim, which may refuse for another reason afterwards: nothing runs then, and only
+    // that lookup can say the id was not known.
+    [TestMethod]
+    public void TestUTheOfferIdOfPreclaim_IsAskedForByPreclaimItself()
+    {
+        string own = Xahau.Utils.LedgerIds.Offer(Taker, 3);
+        OfferCreateCrossing.Order order = new OfferCreateCrossing.Order
+        {
+            Account = Taker,
+            TakerPays = Amount(Usd(), "1"),
+            TakerGets = Xah(100),
+            Fee = 10,
+            Sequence = 5,
+            OfferId = own,
+            Expiration = 1,
+        };
+        DexTrace trace = new DexTrace();
+
+        Assert.AreEqual("tecEXPIRED", OfferCreateCrossing.Run(Market(), order, Rules, trace).EngineResult);
+        Assert.IsTrue(trace.RefusedInPreclaim);
+        CollectionAssert.AreEqual(new[] { "offer " + own }, Needs(trace));
+
+        // Something that is no offer is there, and nothing is asked.
+        order.OfferIdIsForeign = true;
+        DexTrace foreign = new DexTrace();
+        Assert.AreEqual("tecNO_PERMISSION", OfferCreateCrossing.Run(Market(), order, Rules, foreign).EngineResult);
+        CollectionAssert.AreEqual(Array.Empty<string>(), Needs(foreign));
+    }
+
     // The sender sells XAH and places the rest: preclaim asks what he has, the engine again after the fee.
     [TestMethod]
     public void TestUNativeReads_OfASellerOfXah()
