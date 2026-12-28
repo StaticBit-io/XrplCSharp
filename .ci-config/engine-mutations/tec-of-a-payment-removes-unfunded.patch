@@ -1,0 +1,25 @@
+# A payment that fails with a tec removes the offers that it found unfunded.
+# Found by: TestUMarketAfter.TestUAPaymentThatEndsWithATecLeavesTheUnfundedOffer
+
+diff --git a/Xrpl/Amounts/Dex/PaymentFlow.cs b/Xrpl/Amounts/Dex/PaymentFlow.cs
+index 1e4e20d6..4754b54d 100644
+--- a/Xrpl/Amounts/Dex/PaymentFlow.cs
++++ b/Xrpl/Amounts/Dex/PaymentFlow.cs
+@@ -578,7 +578,16 @@ private static PaymentFlowResult Ripple(
+             }
+ 
+             if (result.StartsWith("tec", StringComparison.Ordinal))
+-                return Applied(world, new DexView(world, rules), result, null, null);
++            {
++                DexView failed = new DexView(world, rules);
++                if (flow?.RemovableOffers != null)
++                {
++                    foreach ((string index, OfferRemovalReason reason) in flow.RemovableOffers)
++                        failed.DeleteOffer(index, reason);
++                }
++
++                return Applied(world, failed, result, null, null);
++            }
+ 
+             return NotApplied(world.Snapshot, result, world.Trace);
+         }
