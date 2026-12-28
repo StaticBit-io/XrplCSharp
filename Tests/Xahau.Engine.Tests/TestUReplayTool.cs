@@ -468,6 +468,34 @@ public class TestUReplayTool
             node.Asked.Skip(asked).Any(request => request["ledger_index"]?.ToJsonString() == "100"), "the first was asked again");
     }
 
+    [TestMethod]
+    public async Task TestUABookIsReadToTwentyOffersOrToTheDepthThatIsGiven()
+    {
+        JsonObject offer = Payment('A', 100);
+        offer["tx_json"] = new JsonObject
+        {
+            ["TransactionType"] = "OfferCreate",
+            ["Account"] = Sender,
+            ["TakerPays"] = ScriptedLedger.Json(QuoteWorld.InUsd("1")),
+            ["TakerGets"] = "1000000",
+            ["Fee"] = "10",
+            ["Sequence"] = 5,
+            ["NetworkID"] = 21337,
+        };
+        List<string> depths = new();
+        foreach (int depth in new[] { Replay.BookDepth, 50 })
+        {
+            FakeNode node = With((JsonObject)offer.DeepClone());
+            File.Delete(Report);
+            await Replay.RunAsync(
+                new AnswerStore(Path.Combine(_folder, $"store-{depth}"), node), Plan(('A', 100)), Report,
+                CancellationToken.None, depth);
+            depths.Add(node.Asked.First(request => request["command"]!.GetValue<string>() == "book_offers")["limit"]!.ToJsonString());
+        }
+
+        CollectionAssert.AreEqual(new[] { "20", "50" }, depths);
+    }
+
     // ----- the store -----
 
     [TestMethod]

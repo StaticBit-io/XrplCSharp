@@ -14,7 +14,7 @@ internal static class Program
     private const string Usage = """
         Usage: XahauReplay crawl <node> <store> [--from <ledger>] [--account <address>]... [--pages <n>]
                XahauReplay pick <store> <plan.json> [--hashes <file>] [--count <n>] [--seed <n>]
-               XahauReplay run <store> <plan.json> <report.md> [--node <url>]
+               XahauReplay run <store> <plan.json> <report.md> [--node <url>] [--depth <offers>]
                XahauReplay quality <store> <count> [--node <url>]
                XahauReplay sample <store> <plan.json> <folder>
           The node is a JSON-RPC server over http or https; a store remembers it. It is only read.
@@ -89,7 +89,9 @@ internal static class Program
                 case "run" when words.Count == 4:
                 {
                     ReplayPlan plan = ReplayPlan.FromJson(await File.ReadAllTextAsync(words[2], stop.Token));
-                    await Replay.RunAsync(Store(words[1], Option("--node")), plan, words[3], stop.Token);
+                    await Replay.RunAsync(
+                        Store(words[1], Option("--node")), plan, words[3], stop.Token,
+                        (int)Number("--depth", Replay.BookDepth));
                     IReadOnlyList<Outcome> outcomes = Replay.Outcomes(words[3]);
                     foreach (IGrouping<string, Outcome> group in outcomes.GroupBy(one => one.Kind))
                         Console.WriteLine($"{group.Key}: {group.Count()}");

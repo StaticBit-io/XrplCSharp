@@ -15,16 +15,16 @@ report before the metadata are read.
 dotnet build Tools/XahauReplay -c Release
 XahauReplay crawl https://xahau.network <store>      # [--from <ledger>] [--account <address>]... [--pages <n>]
 XahauReplay pick <store> plan.json                   # [--count 3000] [--seed <n>] | [--hashes <file>]
-XahauReplay run <store> plan.json report.md          # [--node <url>]
+XahauReplay run <store> plan.json report.md          # [--node <url>] [--depth <offers>]
 XahauReplay quality <store> 5000                     # [--node <url>]
 XahauReplay sample <store> plan.json <folder>
 ```
 
 | Command | What it does |
 | --- | --- |
-| `crawl` | Reads the history of accounts that trade, from ledger 23,980,101 on. Without `--account` it begins with the issuers of the largest books: the books that are traded in the first 20 ledgers, sized by `book_offers` at the first one. At most three pages of 200 for an account, 300 pages in all. |
+| `crawl` | Reads the history of accounts that trade, from ledger 23,980,101 on. Without `--account` it begins with the issuers of the largest books: the books that are traded in the first 200 ledgers, sized by `book_offers` at the first one. At most three pages of 200 for an account, 300 pages in all. |
 | `pick` | Chooses the cases by class with a fixed seed, at most 5 % of one account. The same seed and store give the same plan. `--hashes` takes exactly the listed ones: a hash on each line, optionally with its ledger. |
-| `run` | Loads, quotes, compares. Stopped, it goes on where it was; a case that failed is tried again. |
+| `run` | Loads, quotes, compares. A book is read to 20 offers, or to `--depth`, and further when a quote needs it, to 400. Stopped, it goes on where it was; a case that failed is tried again. |
 | `quality` | The price of placed offers against the last 16 digits of their `BookDirectory`. |
 | `sample` | Keeps the answers that the cases of a plan need in a folder, which is a store itself. |
 

@@ -25,7 +25,7 @@ internal static class Crawl
     private const int PagesOfAnAccount = 3;
 
     /// <summary>The ledgers from the start on whose offers say which books there are.</summary>
-    private const uint SeedLedgers = 20;
+    private const uint SeedLedgers = 200;
 
     private const int SeedBooks = 30;
     private const int LargestBooks = 10;
@@ -54,6 +54,11 @@ internal static class Crawl
         IReadOnlyList<string> seeds = accounts.Count > 0
             ? accounts
             : await IssuersAsync(store, from, log, token).ConfigureAwait(false);
+        if (seeds.Count == 0)
+        {
+            throw new InvalidOperationException(
+                $"No offer changed in the {SeedLedgers} ledgers from {from} on: name accounts with --account.");
+        }
         foreach (string seed in seeds)
             Score(seed, 1000);
 

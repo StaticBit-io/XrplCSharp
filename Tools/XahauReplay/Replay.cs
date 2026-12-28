@@ -155,6 +155,9 @@ internal sealed class Holdings
 /// </summary>
 internal static class Replay
 {
+    /// <summary>The offers that are read of a book at first; a quote that needs more has them read, to 400.</summary>
+    internal const int BookDepth = 20;
+
     private const string Case = "- case `";
     private const string Predicted = "  - predicted: ";
     private const string Ended = "  - outcome: ";
@@ -381,7 +384,8 @@ internal static class Replay
         return XahauMarket.Loaded(state, XahauNetwork.Mainnet).QualityOf(offer).Value;
     }
 
-    internal static async Task RunAsync(AnswerStore store, ReplayPlan plan, string report, CancellationToken token)
+    internal static async Task RunAsync(
+        AnswerStore store, ReplayPlan plan, string report, CancellationToken token, int bookDepth = BookDepth)
     {
         Dictionary<string, Outcome> done = new(StringComparer.OrdinalIgnoreCase);
         if (File.Exists(report))
@@ -421,7 +425,7 @@ internal static class Replay
                 Outcome outcome;
                 try
                 {
-                    outcome = await RunOneAsync(store, one, accounts, cap, Write, token).ConfigureAwait(false);
+                    outcome = await RunOneAsync(store, one, accounts, cap, bookDepth, Write, token).ConfigureAwait(false);
                 }
                 catch (Exception error) when (error is not (OperationCanceledException or NodeRefusedException))
                 {
@@ -451,8 +455,8 @@ internal static class Replay
     private static bool IsKept(Outcome outcome) => outcome.Kind is Kinds.Equal or Kinds.Differs or Kinds.NotQuoted;
 
     private static async Task<Outcome> RunOneAsync(
-        AnswerStore store, PlanCase one, IReadOnlyDictionary<string, int> accounts, int cap, Action<string> write,
-        CancellationToken token)
+        AnswerStore store, PlanCase one, IReadOnlyDictionary<string, int> accounts, int cap, int bookDepth,
+        Action<string> write, CancellationToken token)
     {
         uint ledger = one.Ledger != 0 ? one.Ledger : await LedgerOfAsync(store, one.Hash, token).ConfigureAwait(false);
         (XahauLedgerHeader header, XahauTransactionResponse target) =
@@ -502,7 +506,7 @@ internal static class Replay
         XahauMarketOptions options = new()
         {
             Ledger = XahauLedgerSpecifier.Hash(parent),
-            BookDepth = 20,
+            BookDepth = bookDepth,
             MaxBookDepth = 400,
             MaxParallelRequests = 1,
         };
