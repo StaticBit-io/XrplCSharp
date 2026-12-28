@@ -126,6 +126,7 @@ namespace Xrpl.Amounts
         }
 
         /// <summary>What the transaction deleted is proven absent afterwards, and what it made is no longer.</summary>
+        /// <remarks>Without a lambda: one that captures a parameter is paid for by every caller, the ones that know nothing too.</remarks>
         private static DexKnowledge KnowledgeAfter(DexIndex before, DexKnowledge knowledge, DexIndexDelta delta)
         {
             if (knowledge == null)
@@ -136,12 +137,21 @@ namespace Xrpl.Amounts
             foreach (KeyValuePair<LineKey, DexTrustLine> change in delta.Lines)
                 (change.Value == null ? deletedLines : madeLines).Add(change.Key);
 
-            return knowledge.With(
-                deletedLines,
-                madeLines,
-                delta.Offers.Where(change => change.Value == null).Select(change => change.Key).ToList(),
-                delta.Placed?.Index,
-                delta.Accounts.Keys.Where(address => !before.Accounts.ContainsKey(address)));
+            List<string> removedOffers = new List<string>();
+            foreach (KeyValuePair<string, DexOffer> change in delta.Offers)
+            {
+                if (change.Value == null)
+                    removedOffers.Add(change.Key);
+            }
+
+            List<string> madeAccounts = new List<string>();
+            foreach (string address in delta.Accounts.Keys)
+            {
+                if (!before.Accounts.ContainsKey(address))
+                    madeAccounts.Add(address);
+            }
+
+            return knowledge.With(deletedLines, madeLines, removedOffers, delta.Placed?.Index, madeAccounts);
         }
 
         private static void CollectAccounts(DexWorld world, DexView final, PlacedOffer placed, DexIndexDelta delta)
