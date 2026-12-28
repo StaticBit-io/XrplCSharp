@@ -6,7 +6,7 @@ The `TestI*` classes in this folder run against a standalone `xahaud` node in Do
 
 ```bash
 docker compose -f .ci-config/docker-compose.xahau.yml up -d --build
-dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --settings test.runsettings --filter "FullyQualifiedName~.TestI"
+dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --settings test.runsettings --filter "FullyQualifiedName~.TestI&TestCategory!=Large"
 docker compose -f .ci-config/docker-compose.xahau.yml down
 ```
 
@@ -50,7 +50,7 @@ An attempt is thrown away only when it was too late or out of order. Every other
 
 A plan with several senders lands in the planned order only now and then, because the node orders accounts by a hash. Prefer one sender. A plan in which a `tec` other than `tecKILLED` is followed by another sender never lands: the node tries such a transaction again after the others, so the harness fails it at once. The tickets of one account do not depend on one another, so give their transactions in the order of the tickets.
 
-A class has to stay under five minutes: a case takes about half a minute.
+A class, except the large ones below, has to stay under five minutes: a case takes about half a minute.
 
 ### Large books
 
@@ -80,7 +80,7 @@ Almost every fault in a proof gives `temMALFORMED`. To test for one of them, loo
 
 ## Expected tests
 
-CI runs the stand tests in two shards with a stand each, the jobs `integration-xahau (1/2)` and `(2/2)`. `.ci-config/xahau-integration-shards.txt` names the classes of the first, and the second takes every other one, so a new class is never left out. A shard has 18 minutes and a class 5: split a class that takes longer. To run one shard locally, pass what `.ci-config/integration-shard-filter.sh <n> .ci-config/xahau-integration-shards.txt 'FullyQualifiedName~.TestI'` prints to `--filter`.
+CI runs the stand tests in two shards with a stand each, the jobs `integration-xahau (1/2)` and `(2/2)`. `.ci-config/xahau-integration-shards.txt` names the classes of the first, and the second takes every other one, so a new class is never left out. A shard has 18 minutes and a class 5: split a class that takes longer. To run one shard locally, pass what `.ci-config/integration-shard-filter.sh <n> .ci-config/xahau-integration-shards.txt 'FullyQualifiedName~.TestI&TestCategory!=Large'` prints to `--filter`.
 
 The job `integration-xahau` compares the results of both shards with `.ci-config/xahau-expected-tests.txt`. The number of tests that ran must be exactly the one in the file: fewer means that tests got lost, and more means that the number has to be raised. A test that is skipped or inconclusive must be listed there with a reason, and its line must be removed when the test runs again. Without this check, a filter that matches nothing or a stand without an amendment would pass.
 

@@ -169,6 +169,7 @@ namespace Xahau.Tests.Integration
             XahauQuoteUnsupportedException refused =
                 Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(filled));
             Assert.AreEqual(0, refused.Amendments.Count, refused.Message);
+            // The message names the bound on objects too, so this tells a refusal by size from the others, not which bound it was.
             StringAssert.Contains(refused.Message, "918744 bytes");
 
             XahauSignature signed = new XahauWallet(sender.Key, client.Network, filled.Account).Sign(filled);

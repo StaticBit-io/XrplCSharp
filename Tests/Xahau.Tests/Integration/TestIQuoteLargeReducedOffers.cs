@@ -128,8 +128,8 @@ namespace Xahau.Tests.Integration
 
         // testUnderFundedIouIouQChange: the same between two tokens with amounts at the bottom of their range. The EUR that
         // the taker pays are too little to change its balance of 100, so that it spends nothing that shows; the maker gives all
-        // it holds, and its offer is removed as unfunded. What the taker still
-        // offers is the rest of the USD at its own price, rounded up to 16 digits.
+        // it holds, and its offer is removed as unfunded. What the taker still offers is the rest of the USD at its own price,
+        // rounded up to 16 digits. The scenario begins at a holding of 1 unit; holdings below 10 are not covered here.
         [TestMethod]
         [DataRow(10, "2956999958404839e-88")]
         [DataRow(25, "2956999896012098e-88")]

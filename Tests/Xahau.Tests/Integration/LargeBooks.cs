@@ -78,7 +78,7 @@ namespace Xahau.Tests.Integration
         internal static XahauAmount Usd(Party issuer, decimal value)
             => QuoteWorld.Usd(issuer, value.ToString(CultureInfo.InvariantCulture));
 
-        /// <summary>The drops for <paramref name="Part"/> of an offer that gives <see cref="Gives"/> for a price.</summary>
+        /// <summary>The drops for <see cref="Part"/> of an offer that gives <see cref="Gives"/> for a price.</summary>
         internal static long PartOf(long price) => (long)Math.Ceiling(Part * price / Gives);
 
         /// <summary>One maker, funded and holding USD, with as many offers of USD for drops as there are prices.</summary>
