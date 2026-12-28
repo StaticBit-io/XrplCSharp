@@ -257,7 +257,8 @@ internal sealed class MarketState
             {
                 offers.Add(Offer(
                     new LoadedOffer(
-                        need.Key, named.Account!, named.TakerPays!, named.TakerGets!, named.BookDirectory!, 0, named.Expiration),
+                        need.Key, named.Account!, named.TakerPays!, named.TakerGets!, named.BookDirectory!, 0, named.Expiration,
+                        LoadedOffer.SizeOf(named.Remarks)),
                     enteredLater: true));
             }
         }

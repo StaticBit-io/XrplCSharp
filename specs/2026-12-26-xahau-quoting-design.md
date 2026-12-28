@@ -226,7 +226,14 @@ hooks of the sender and the destination; the sequence or the ticket is used; the
 | `tem`, `tef`, `ter`, `tel` | unchanged |
 | not known | there is no `After`: reading it throws |
 
-**Too large.** A transaction that changes more than 5,200 ledger objects gets `tecOVERSIZE` (`include/xrpl/protocol/Protocol.h:54`). Pages of directories count, which a market does not
+**`Spent` and `Received`.** When an offer of the sender's own is taken in the transaction, they are what the transaction as a whole paid and got,
+as if the offer were somebody else's: what the own offer gave and got is in `Offers`, and the final balances in `Accounts` and `Lines` show the
+net. `ForecastTotal` follows from `Spent`. A zero where something was exchanged would mislead a program that compares it with a limit or between
+routes.
+
+**Too large.** A transaction that changes more than 5,200 ledger objects gets `tecOVERSIZE` (`include/xrpl/protocol/Protocol.h:54`), and so does one
+whose metadata are longer than 918,744 bytes (`ledger/detail/ApplyStateTable.cpp:334-344`). The bound on objects does not cover the bytes: a
+changed line counts as one object and is several hundred bytes. So the bytes have a bound of their own, and a quote throws above either one. Pages of directories count, which a market does not
 have, so the size cannot be told exactly. A quote computes an upper bound; above 5,200 it throws `XahauQuoteUnsupportedException`. That is at about 400 offers taken by one
 transaction; the largest in the trial took 43. `tecOVERSIZE` is never predicted.
 

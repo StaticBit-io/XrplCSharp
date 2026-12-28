@@ -27,7 +27,37 @@ namespace Xahau.Quotes.Loading;
 internal static class QuoteMapping
 {
     /// <summary>The most ledger objects that a transaction may change (<c>Protocol.h:54</c>, <c>Transactor.cpp:2399</c>).</summary>
-    private const int MetadataLimit = 5_200;
+    private const int MostObjects = 5_200;
+
+    // The most bytes of metadata that a ledger takes from one transaction (Serializer.h:146, ApplyStateTable.cpp:334-344,
+    // Transactor.cpp:2801-2811); above it the result is tecOVERSIZE as well. The bound on objects does not cover this one:
+    // a changed line counts as one object and is several hundred bytes, so that 5,200 objects can be 2 MB. The bytes are
+    // bounded on their own, from the fields the node writes into the metadata (ApplyStateTable.cpp:160-300). A list of the
+    // entries of a directory is not one of them (sfields.macro, sfIndexes).
+    private const int MostBytes = 918_744;
+
+    // A removed offer: 370 for the offer, and for each of its two directories 4 pages (ApplyView.cpp, dirRemove: the page,
+    // the one before, the one after, the root), 260 for a page of a book and 180 for a page of an owner.
+    private const long RemovedOfferBytes = 370 + 4 * 260 + 4 * 180;
+
+    private const long LineBytes = 500;
+
+    // A line that is made or deleted: itself, the two accounts that are threaded to it, and two owner directories.
+    private const long MadeLineBytes = LineBytes + 2 * 80 + 2 * 4 * 180;
+
+    // An account: what the node sends for it as JSON, which is longer than its bytes, and the frame of the node.
+    private const long AccountFrameBytes = 150;
+
+    private const long NewAccountBytes = 300;
+
+    // An account whose JSON is not there: every optional field, 256 namespaces of hooks and 32 remarks.
+    private const long UnreadAccountBytes = 30_000;
+
+    // Ten hooks of an account that collects, each with its return string.
+    private const long CollectorHookBytes = 4_000;
+
+    // The transaction's own: a placed offer and its directories, the delivered amount, the hooks of its two parties.
+    private const long OwnBytes = 12_000;
 
     // An offer or a line that goes, or comes, with up to five pages in each of two directories (ApplyView.cpp, dirRemove).
     private const int ObjectAndPages = 11;
@@ -43,15 +73,18 @@ internal static class QuoteMapping
     internal static long SizeBound(TouchedCount count)
         => (long)ObjectAndPages * (count.Offers + count.LinesMadeOrDeleted) + count.LinesChanged + count.Accounts + OfItself;
 
-    internal static long ByteBound(TouchedCount count, long read) => throw new NotImplementedException();
+    /// <summary>An upper bound of the bytes of the metadata.</summary>
+    /// <param name="count">What the transaction changes.</param>
+    /// <param name="read">The bytes of what differs from one object to the next: accounts, and notes.</param>
+    internal static long ByteBound(TouchedCount count, long read)
+        => RemovedOfferBytes * count.Offers + MadeLineBytes * count.LinesMadeOrDeleted + LineBytes * count.LinesChanged
+            + OwnBytes + read;
 
-    internal static bool HasTooManyBytes(long bytes) => throw new NotImplementedException();
+    /// <summary>Whether the node might answer <c>tecOVERSIZE</c> for the length of the metadata.</summary>
+    internal static bool HasTooManyBytes(long bytes) => bytes > MostBytes;
 
-    internal static void Collectors(MarketState state, DexSnapshot after, List<MarketNeed> needs)
-        => throw new NotImplementedException();
-
-    /// <summary>Whether the node might answer <c>tecOVERSIZE</c>.</summary>
-    internal static bool IsTooLarge(TouchedCount count) => SizeBound(count) > MetadataLimit;
+    /// <summary>Whether the node might answer <c>tecOVERSIZE</c> for the number of objects.</summary>
+    internal static bool IsTooLarge(TouchedCount count) => SizeBound(count) > MostObjects;
 
     internal static XahauOfferQuote Offer(XahauMarket market, OfferCreate offer)
     {
@@ -69,7 +102,10 @@ internal static class QuoteMapping
                 result.PlacedTakerPays, result.PlacedTakerGets);
         });
 
-        QuoteValues values = Values(market, offer, outcome, currency, out Changes? changes);
+        // Before it looks at the reserve the node has removed what it found unfunded on the way, which the result of the
+        // engine does not show (CreateOffer.cpp:844-851, 1235-1249): every offer that was loaded counts.
+        QuoteValues values = Values(market, offer, outcome, currency, out Changes? changes,
+            code => code == "tecINSUF_RESERVE_OFFER" && AreTooManyToRemove(state));
         if (values.EngineResult != "tesSUCCESS")
             return new XahauOfferQuote(offer, values);
 
@@ -82,10 +118,12 @@ internal static class QuoteMapping
         // both, and its balance shows the difference alone.
         bool isOneLine = pays.Kind != AmountKind.Xrp && gets.Kind != AmountKind.Xrp && pays.Asset.Currency == gets.Asset.Currency
             && (pays.Asset.Issuer == sender || gets.Asset.Issuer == sender);
-        Exact spent = isOneLine
+        // With an offer of the sender's own taken, the balances show what was exchanged less what came back.
+        bool isExchange = isOneLine || TakesOwnOffers(ran, sender);
+        Exact spent = isExchange
             ? Exact.Of(ran.Paid!.Value)
             : changes!.Left(sender, gets.Asset, anyIssuer: gets.Asset.Issuer == sender, order.Fee);
-        Exact received = isOneLine
+        Exact received = isExchange
             ? Exact.Of(ran.Got!.Value)
             : changes!.Arrived(sender, pays.Asset, anyIssuer: pays.Asset.Issuer == sender, order.Fee);
 
@@ -133,7 +171,8 @@ internal static class QuoteMapping
                 null, null, result.DeliveredAmount);
         });
 
-        QuoteValues values = Values(market, payment, outcome, currency, out Changes? changes);
+        QuoteValues values = Values(market, payment, outcome, currency, out Changes? changes,
+            code => code == "tecPATH_PARTIAL" && payment.DeliverMin is not null && IsTooLargeWithoutMinimum(state, payment));
         if (values.EngineResult != "tesSUCCESS")
             return new XahauPaymentQuote(payment, values);
 
@@ -148,8 +187,8 @@ internal static class QuoteMapping
         // Paid to oneself with the code that pays, the balances show what left less what came back.
         bool isOneAsset = order.Destination == sender && source.Kind != AmountKind.Xrp && order.Amount.Kind != AmountKind.Xrp
             && source.Asset.Currency == order.Amount.Asset.Currency
-            && (anyIssuer || source.Asset.Issuer == order.Amount.Asset.Issuer);
-        Exact spent = isOneAsset
+            && (anyIssuer || source.Asset.Issuer == order.Amount.Asset.Issuer || order.Amount.Asset.Issuer == sender);
+        Exact spent = isOneAsset || TakesOwnOffers(ran, sender)
             ? Exact.Of(ran.Paid!.Value)
             : changes!.Left(sender, source.Asset, anyIssuer, order.Fee);
 
@@ -179,9 +218,18 @@ internal static class QuoteMapping
         }
 
         const string NoPrice = "This offer has no price: the tick size rounds a side of it to nothing, or the sides are too far apart.";
-        if (Rounded(state, order, rules) is not { } rounded)
-            throw new InvalidOperationException(NoPrice);
-        ulong quality = XrplQuality.FromAmounts(rounded.Pays, rounded.Gets, rules).Value;
+        ulong quality;
+        try
+        {
+            if (Rounded(state, order, rules) is not { } rounded)
+                throw new InvalidOperationException(NoPrice);
+            quality = XrplQuality.FromAmounts(rounded.Pays, rounded.Gets, rules).Value;
+        }
+        catch (ArithmeticException error)
+        {
+            // Sides too far apart have a rate of zero, which the tick size divides by.
+            throw new InvalidOperationException(NoPrice, error);
+        }
         return quality != 0
             ? new XahauQuality(quality, Issue(offer.TakerPays), Issue(offer.TakerGets))
             : throw new InvalidOperationException(NoPrice);
@@ -225,7 +273,8 @@ internal static class QuoteMapping
     /// <summary>
     /// One of three: a code with which a check refuses the transaction; what was missing; or what the engine did.
     /// </summary>
-    private sealed record Outcome(string? Refusal, IReadOnlyList<MarketNeed> Missing, bool IsNotLoaded, Ran Ran);
+    private sealed record Outcome(
+        string? Refusal, IReadOnlyList<MarketNeed> Missing, bool IsNotLoaded, Ran Ran, bool RefusedInPreclaim = false);
 
     private static Outcome Evaluate(
         MarketState state, XahauTransaction transaction, string? destination, Func<DexTrace, Ran> run)
@@ -264,7 +313,7 @@ internal static class QuoteMapping
             throw new XahauQuoteUnsupportedException(
                 $"This cannot be quoted: the library cannot carry the transaction out on this state ({failure.Message})");
         }
-        return new Outcome(null, needs, isNotLoaded, ran!);
+        return new Outcome(null, needs, isNotLoaded, ran!, trace.RefusedInPreclaim);
     }
 
     // What the engine takes for absent without asking: preauthorizations, and the hooks of those who have a say or are
@@ -272,52 +321,128 @@ internal static class QuoteMapping
     private static void Unloaded(
         MarketState state, XahauTransaction transaction, string? destination, Ran? ran, List<MarketNeed> needs)
     {
-        void Add(MarketNeed need)
-        {
-            if (!state.IsKnown(need))
-                needs.Add(need);
-        }
-
-        void Hooks(string account)
-        {
-            MarketNeed hook = MarketNeed.Hook(account);
-            Add(hook);
-            if (!state.IsKnown(hook))
-                return;
-            foreach (InstalledHook installed in state.Find<HookEntry>(hook).Value?.Hooks ?? [])
-            {
-                if (installed.HookHash is { } hash)
-                    Add(MarketNeed.HookDefinition(hash));
-            }
-        }
-
         string sender = EngineOrders.Classic(transaction.Account).Address;
-        Hooks(sender);
+        Hooks(state, sender, needs);
         if (destination is not null && destination != sender)
         {
-            Hooks(destination);
+            Hooks(state, destination, needs);
             if (state.Account(destination) is { DepositAuth: true })
-                Add(MarketNeed.DepositPreauth(destination, sender));
+                Ask(state, MarketNeed.DepositPreauth(destination, sender), needs);
         }
 
-        if (ran is not { Applied: true })
-            return;
-        // An account that collects has its hooks run when a line of it changes, its own or one of its token.
-        foreach (LineChange line in Changes.Lines(state, ran.After))
+        if (ran is { Applied: true })
+            Collectors(state, ran.After, needs);
+    }
+
+    // An account that collects has its hooks run when a line of it changes, its own or one of its token.
+    internal static void Collectors(MarketState state, DexSnapshot after, List<MarketNeed> needs)
+    {
+        foreach (LineChange line in Changes.Lines(state, after))
         {
             foreach (string account in new[] { line.Key.First, line.Key.Second })
             {
-                AccountRootEntry? root = state.Find<AccountRootEntry>(MarketNeed.Account(account)).Value;
-                if (root?.EntryFlags is { } flags && flags.HasFlag(AccountRootFlags.TshCollect))
-                    Hooks(account);
+                MarketNeed need = MarketNeed.Account(account);
+                // Unknown is not the same as one that collects nothing.
+                Ask(state, need, needs);
+                if (Collects(state, account))
+                    Hooks(state, account, needs);
             }
         }
+    }
+
+    private static bool Collects(MarketState state, string account)
+        => state.Find<AccountRootEntry>(MarketNeed.Account(account)).Value?.EntryFlags is { } flags
+            && flags.HasFlag(AccountRootFlags.TshCollect);
+
+    private static void Ask(MarketState state, MarketNeed need, List<MarketNeed> needs)
+    {
+        if (!state.IsKnown(need))
+            needs.Add(need);
+    }
+
+    private static void Hooks(MarketState state, string account, List<MarketNeed> needs)
+    {
+        MarketNeed hook = MarketNeed.Hook(account);
+        Ask(state, hook, needs);
+        if (!state.IsKnown(hook))
+            return;
+        foreach (InstalledHook installed in state.Find<HookEntry>(hook).Value?.Hooks ?? [])
+        {
+            if (installed.HookHash is { } hash)
+                Ask(state, MarketNeed.HookDefinition(hash), needs);
+        }
+    }
+
+    // ----- too large for a ledger -----
+
+    private static bool IsTooLargeAfter(MarketState state, DexSnapshot after, TouchedCount count, IReadOnlyList<OfferChange> offers)
+        => IsTooLarge(count) || HasTooManyBytes(ByteBound(count, BytesRead(state, after, offers)));
+
+    // What is not the same for every object: accounts, the hooks of those that collect, and notes.
+    private static long BytesRead(MarketState state, DexSnapshot after, IReadOnlyList<OfferChange> offers)
+    {
+        long bytes = 0;
+        HashSet<string> parties = new(StringComparer.Ordinal);
+        foreach (DexAccount account in Changes.Accounts(state, after))
+        {
+            parties.Add(account.Address);
+            AccountRootEntry? root = state.Find<AccountRootEntry>(MarketNeed.Account(account.Address)).Value;
+            bytes += root is null
+                ? NewAccountBytes
+                : AccountFrameBytes + (root.Raw?.GetRawText().Length ?? UnreadAccountBytes);
+        }
+
+        foreach (LineChange line in Changes.Lines(state, after))
+        {
+            parties.Add(line.Key.First);
+            parties.Add(line.Key.Second);
+            MarketNeed need = MarketNeed.Line(line.Key.First, line.Key.Second, line.Key.Currency);
+            bytes += LoadedOffer.SizeOf(state.Find<RippleStateEntry>(need).Value?.Remarks);
+        }
+
+        HashSet<string> changed = offers.Select(offer => offer.Index).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bytes += RemarksOfOffers(state).Where(offer => changed.Contains(offer.Id)).Sum(offer => offer.Bytes);
+        return bytes + CollectorHookBytes * parties.Count(account => Collects(state, account));
+    }
+
+    // The notes of the offers that were read, from the books and from those named to be cancelled.
+    private static IEnumerable<(string Id, long Bytes)> RemarksOfOffers(MarketState state)
+        => state.Books.Values.SelectMany(book => book.Part.Offers)
+            .Select(offer => (offer.Id, Bytes: offer.RemarkBytes))
+            .Concat(state.Entries
+                .Where(pair => pair.Value is OfferEntry)
+                .Select(pair => (Id: pair.Key.Key, Bytes: LoadedOffer.SizeOf(((OfferEntry)pair.Value!).Remarks))))
+            .DistinctBy(offer => offer.Id, StringComparer.OrdinalIgnoreCase);
+
+    // Every offer that was loaded removed: more than a run can have removed of what there is.
+    private static bool AreTooManyToRemove(MarketState state)
+    {
+        int offers = state.Snapshot.Offers.Count;
+        return (long)ObjectAndPages * offers + OfItself > MostObjects
+            || HasTooManyBytes(RemovedOfferBytes * offers + OwnBytes + RemarksOfOffers(state).Sum(offer => offer.Bytes));
+    }
+
+    // Less than DeliverMin arrived: the node had made the whole run by then, and counts what it changed
+    // (Payment.cpp:447-457, Transactor.cpp:2399). The engine says tecPATH_PARTIAL without it, so it is run again.
+    private static bool IsTooLargeWithoutMinimum(MarketState state, Payment payment)
+    {
+        PaymentFlow.PaymentOrder order = EngineOrders.Of(payment with { DeliverMin = null }, 0, new EngineCurrency());
+        PaymentFlowResult run = PaymentFlow.Run(
+            state.Snapshot, order, state.Context.Rules.Rules, new DexTrace { Stage = DexStage.Checks });
+        return run.EngineResult switch
+        {
+            "tesSUCCESS" => IsTooLargeAfter(state, run.SnapshotAfter, run.Touched, run.Offers),
+            // A check of the node after the run failed: what the run changed is not in the result.
+            "tecINTERNAL" => true,
+            _ => false,
+        };
     }
 
     // ----- what a quote says -----
 
     private static QuoteValues Values(
-        XahauMarket market, XahauTransaction transaction, Outcome outcome, EngineCurrency currency, out Changes? changes)
+        XahauMarket market, XahauTransaction transaction, Outcome outcome, EngineCurrency currency, out Changes? changes,
+        Func<string, bool> isFailureTooLarge)
     {
         MarketState state = market.State;
         QuoteValues values = new()
@@ -339,15 +464,15 @@ internal static class QuoteMapping
         if (!ran.Applied)
             return values with { EngineResult = code, After = market };
 
-        // For a tec the node counts what the failed run changed, the unfunded offers it removed included, which the
-        // result of the engine does not have. A tecKILLED counts its removals alone.
-        bool isLost = code.StartsWith("tec", StringComparison.Ordinal) && code != "tecKILLED"
-            && (long)ObjectAndPages * state.Snapshot.Offers.Count + OfItself > MetadataLimit;
-        if (IsTooLarge(ran.Touched) || isLost)
+        // The node counts what a run changed before it takes back what a tec takes back. Where the result of the engine
+        // does not have all of that, the caller says how much it can have been. What preclaim refuses ran nothing.
+        bool isTooLarge = IsTooLargeAfter(state, ran.After, ran.Touched, ran.Offers)
+            || (!outcome.RefusedInPreclaim && isFailureTooLarge(code));
+        if (isTooLarge)
         {
             throw new XahauQuoteUnsupportedException(
-                $"This cannot be quoted: the transaction may change more than the {MetadataLimit} objects that a ledger "
-                + "takes from one.");
+                $"This cannot be quoted: the transaction may change more than a ledger takes from one, {MostObjects} objects "
+                + $"or {MostBytes} bytes of metadata.");
         }
 
         changes = new Changes(state, ran.After);
@@ -381,6 +506,9 @@ internal static class QuoteMapping
             "Not everything that the transaction needs was loaded"
                 + (kinds.Length > 0 ? $": {kinds}." : ": a book was read past what there is of it."));
     }
+
+    private static bool TakesOwnOffers(Ran ran, string sender)
+        => ran.Fills.Any(fill => !fill.IsPool && fill.Owner == sender);
 
     // What an owner paid and received is the difference of what the offer says before and after, as the metadata
     // show it. It is not the sum of what was taken, which the arithmetic of the ledger makes a different number.
@@ -607,6 +735,20 @@ internal static class QuoteMapping
             }
         }
 
+        /// <summary>The accounts whose XAH, owner count or number differ, and those that are new.</summary>
+        internal static IEnumerable<DexAccount> Accounts(MarketState state, DexSnapshot after)
+        {
+            foreach (DexAccount account in after.Accounts)
+            {
+                DexAccount? before = state.Account(account.Address);
+                if (before is null || (!ReferenceEquals(before, account) && (before.Balance != account.Balance
+                    || before.OwnerCount != account.OwnerCount || before.Sequence != account.Sequence)))
+                {
+                    yield return account;
+                }
+            }
+        }
+
         // What an offer or a payment can write on a line.
         private static bool Differ(DexTrustLine before, DexTrustLine after)
             => Held(before, before.Account) != Held(after, before.Account) || before.Reserve != after.Reserve
@@ -619,15 +761,9 @@ internal static class QuoteMapping
         internal List<XahauQuotedAccount> QuotedAccounts()
         {
             List<XahauQuotedAccount> accounts = new();
-            foreach (DexAccount account in _after.Accounts.OrderBy(one => one.Address, StringComparer.Ordinal))
+            foreach (DexAccount account in Accounts(_state, _after).OrderBy(one => one.Address, StringComparer.Ordinal))
             {
                 DexAccount? before = _state.Account(account.Address);
-                if (before is not null && (ReferenceEquals(before, account) || (before.Balance == account.Balance
-                    && before.OwnerCount == account.OwnerCount && before.Sequence == account.Sequence)))
-                {
-                    continue;
-                }
-
                 accounts.Add(new XahauQuotedAccount(
                     account.Address,
                     before is null,

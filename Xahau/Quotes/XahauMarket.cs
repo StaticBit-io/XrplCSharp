@@ -151,6 +151,11 @@ public sealed class XahauMarket
     /// <c>TakerPays</c> is changed in proportion; for a price limit use the smaller of this and your own
     /// <c>TakerGets</c>.
     /// </summary>
+    /// <remarks>
+    /// The margin is for the rounding of each debit, not of the balance. Where <c>fixUniversalNumber</c> is enabled the
+    /// ledger rounds the balance to nearest at each debit, so an offer that is taken in many parts from a balance much
+    /// larger than <paramref name="total"/> can cost a unit of the balance's sixteenth digit for each part on top.
+    /// </remarks>
     /// <param name="total">The most that may leave the sender.</param>
     /// <exception cref="ArgumentNullException">The total is null.</exception>
     /// <exception cref="ArgumentException">The total is negative.</exception>

@@ -26,8 +26,9 @@ public sealed class XahauOfferQuote : XahauQuote
 
     /// <summary>
     /// A forecast: <see cref="XahauQuote.Spent"/>, and what the placed rest would cost if it were taken whole at today's
-    /// transfer rate, without <c>Fee</c>; null unless <c>tesSUCCESS</c>. Nothing holds the ledger to it. See
-    /// <see cref="XahauMarket.LargestTakerGets"/>.
+    /// transfer rate, without <c>Fee</c>; null unless <c>tesSUCCESS</c>. Nothing holds the ledger to it. Where offers
+    /// of the sender's own are taken it follows <see cref="XahauQuote.Spent"/>, which does not take off what came back
+    /// through them. See <see cref="XahauMarket.LargestTakerGets"/>.
     /// </summary>
     public XahauAmount? ForecastTotal { get; }
 
