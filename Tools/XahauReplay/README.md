@@ -33,8 +33,9 @@ Nothing is asked twice. It remembers the address of the node in `node.txt`, and 
 
 ## The load on the node
 
-One request at a time, at most five a second, with the user agent `ledger-replay-tool`. Each `slowDown`, `tooBusy`,
-HTTP 429 or 503 halves the pace; after eight of them the run stops. Start it again later.
+One request at a time, at most one a second, with the user agent `ledger-replay-tool`. Each `slowDown`, `tooBusy`,
+HTTP 429 or 503 halves the pace, and 200 answers in a row without one take the last halving back. With eight halvings not
+taken back the run stops. Start it again later.
 
 ## What a run leaves out
 

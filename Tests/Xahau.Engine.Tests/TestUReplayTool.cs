@@ -1038,15 +1038,37 @@ public class TestUReplayTool
             waits.Add(wait);
             return Task.CompletedTask;
         });
-        Assert.AreEqual(TimeSpan.FromMilliseconds(200), node.Interval);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), node.Interval);
 
         await node.AskAsync(new JsonObject { ["command"] = "ledger" }, CancellationToken.None);
         await node.AskAsync(new JsonObject { ["command"] = "ledger" }, CancellationToken.None);
 
-        Assert.AreEqual(TimeSpan.FromMilliseconds(400), node.Interval);
+        Assert.AreEqual(TimeSpan.FromSeconds(2), node.Interval);
         Assert.AreEqual(3, server.Requests);
         Assert.IsTrue(waits.Count >= 2);
         Assert.IsTrue(server.Agents.All(agent => agent == "ledger-replay-tool"));
+    }
+
+    [TestMethod]
+    public async Task TestUThePaceComesBackAfterEnoughAnswersAndNoFurtherThanItWas()
+    {
+        using Server server = new(i => (HttpStatusCode.OK, i is 1 or 2 ? Busy : Fine));
+        using HttpClient http = new(server);
+        HttpNode node = new(http, new Uri("http://node.invalid"), (_, _) => Task.CompletedTask);
+        async Task Ask(int times)
+        {
+            for (int i = 0; i < times; i++)
+                await node.AskAsync(new JsonObject { ["command"] = "ledger" }, CancellationToken.None);
+        }
+
+        await Ask(HttpNode.AnswersToRecover - 1);
+        Assert.AreEqual(TimeSpan.FromSeconds(4), node.Interval);
+        await Ask(1);
+        Assert.AreEqual(TimeSpan.FromSeconds(2), node.Interval);
+        await Ask(HttpNode.AnswersToRecover);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), node.Interval);
+        await Ask(2 * HttpNode.AnswersToRecover);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), node.Interval);
     }
 
     [TestMethod]

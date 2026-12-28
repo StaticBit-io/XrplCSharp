@@ -36,13 +36,16 @@ internal sealed class NodeRefusedException : Exception
 }
 
 /// <summary>
-/// A public node over JSON-RPC. It is asked one request at a time and at most five a second; each refusal for load
-/// halves that pace, and after eight the node is left alone.
+/// A public node over JSON-RPC. It is asked one request at a time and at most one a second. Each refusal for load halves
+/// that pace, <see cref="AnswersToRecover"/> answers without one take the last halving back, and with eight of them not
+/// taken back the node is left alone.
 /// </summary>
 internal sealed class HttpNode : INode
 {
     private const string Agent = "ledger-replay-tool";
     private const int MaxRefusals = 8;
+
+    internal const int AnswersToRecover = 200;
 
     private readonly HttpClient _http;
     private readonly Uri _url;
@@ -50,6 +53,7 @@ internal sealed class HttpNode : INode
     private readonly SemaphoreSlim _one = new(1);
     private readonly Stopwatch _sinceLast = new();
     private int _refusals;
+    private int _answersSinceRefusal;
 
     internal HttpNode(HttpClient http, Uri url, Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
@@ -59,7 +63,7 @@ internal sealed class HttpNode : INode
     }
 
     /// <summary>The least time from one request to the next.</summary>
-    internal TimeSpan Interval { get; private set; } = TimeSpan.FromMilliseconds(200);
+    internal TimeSpan Interval { get; private set; } = TimeSpan.FromSeconds(1);
 
     public async Task<JsonObject> AskAsync(JsonObject request, CancellationToken token)
     {
@@ -100,6 +104,7 @@ internal sealed class HttpNode : INode
                         await RefusedAsync(token).ConfigureAwait(false);
                         continue;
                     }
+                    Answered();
                     return result;
                 }
                 catch (Exception error) when (
@@ -125,8 +130,18 @@ internal sealed class HttpNode : INode
         _sinceLast.Restart();
     }
 
+    private void Answered()
+    {
+        if (_refusals == 0 || ++_answersSinceRefusal < AnswersToRecover)
+            return;
+        _answersSinceRefusal = 0;
+        _refusals--;
+        Interval /= 2;
+    }
+
     private async Task RefusedAsync(CancellationToken token)
     {
+        _answersSinceRefusal = 0;
         _refusals++;
         Interval *= 2;
         await _delay(TimeSpan.FromSeconds(5 * _refusals), token).ConfigureAwait(false);
