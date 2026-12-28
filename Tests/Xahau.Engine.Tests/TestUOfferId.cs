@@ -104,6 +104,94 @@ public class TestUOfferId
         Assert.AreEqual("tecNO_PERMISSION", Run(expired).EngineResult);
     }
 
+    // A plan: the first transaction takes the named offer of somebody else whole, and the second finds nothing under its
+    // id, which is no error. Taken in part, the offer is still somebody else's. Whoever loads it marks neither: the offer
+    // is in the snapshot with its owner.
+    [TestMethod]
+    [DataRow("10", "tesSUCCESS")]
+    [DataRow("4", "tecNO_PERMISSION")]
+    public void TestUAnOfferOfSomebodyElse_IsRefusedAsLongAsItStands(string taken, string expected)
+    {
+        EngineCurrency currency = new EngineCurrency();
+        XrplAmount ten = currency.In(Usd);
+        XrplAmount xah = currency.In(XahauAmount.Native(10_000_000));
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = 800_000_000,
+            ReserveBase = 1_000_000,
+            ReserveIncrement = 200_000,
+            Accounts = new[] { Gateway, Maker, Taker }
+                .Select(a => new DexAccount { Address = a, Balance = 100_000_000, Sequence = 5 })
+                .ToList(),
+            TrustLines = new[] { new DexTrustLine { Account = Maker, Balance = ten, Limit = currency.In(XahauAmount.Issued("USD", Gateway, "1000")) } },
+            Offers = new[] { Resting(OfMaker, Maker, xah, ten) },
+        };
+        OfferCreate take = new OfferCreate
+        {
+            Account = Taker,
+            TakerPays = XahauAmount.Issued("USD", Gateway, taken),
+            TakerGets = XahauAmount.Native(long.Parse(taken) * 1_000_000),
+            Fee = XahauAmount.Native(10),
+            TypeFlags = OfferCreateFlags.tfImmediateOrCancel,
+        };
+        OfferCrossingResult first = OfferCreateCrossing.Run(snapshot, EngineOrders.Of(take, 5, currency), Rules);
+        Assert.AreEqual("tesSUCCESS", first.EngineResult);
+        OfferCreate replace = new OfferCreate
+        {
+            Account = Taker,
+            TakerPays = XahauAmount.Issued("USD", Gateway, "1"),
+            TakerGets = XahauAmount.Native(100_000),
+            Fee = XahauAmount.Native(10),
+            OfferId = OfMaker,
+        };
+
+        OfferCrossingResult second = OfferCreateCrossing.Run(first.SnapshotAfter, EngineOrders.Of(replace, 6, currency), Rules);
+
+        Assert.AreEqual(expected, second.EngineResult);
+    }
+
+    // After a tec result the offer that was to be cancelled is still in its book.
+    [TestMethod]
+    [DataRow("tecKILLED")]
+    [DataRow("tecINSUF_RESERVE_OFFER")]
+    [DataRow("tecEXPIRED")]
+    public void TestUTheOwnOffer_StaysAfterAResultThatOnlyCostsTheFee(string expected)
+    {
+        EngineCurrency currency = new EngineCurrency();
+        XrplAmount usd = currency.In(Usd);
+        XrplAmount xah = currency.In(XahauAmount.Native(90_000_000));
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = 800_000_000,
+            ReserveBase = 1_000_000,
+            ReserveIncrement = 200_000,
+            Accounts = new[]
+            {
+                new DexAccount { Address = Gateway, Balance = 100_000_000, Sequence = 1 },
+                new DexAccount { Address = Taker, Balance = 1_100_000, Sequence = 5, OwnerCount = 2 },
+            },
+            TrustLines = new[] { new DexTrustLine { Account = Taker, Balance = usd, Limit = currency.In(XahauAmount.Issued("USD", Gateway, "1000")) } },
+            Offers = new[] { Resting(Own, Taker, xah, usd) },
+        };
+        // Sells the token, so that the reserve is looked at only where the rest would be placed.
+        OfferCreate offer = new OfferCreate
+        {
+            Account = Taker,
+            TakerPays = XahauAmount.Native(50_000_000),
+            TakerGets = Usd,
+            Fee = XahauAmount.Native(10),
+            OfferId = Own,
+            Expiration = expected == "tecEXPIRED" ? 1U : null,
+            TypeFlags = expected == "tecKILLED" ? OfferCreateFlags.tfImmediateOrCancel : null,
+        };
+
+        OfferCrossingResult result = OfferCreateCrossing.Run(snapshot, EngineOrders.Of(offer, 5, currency), Rules);
+
+        Assert.AreEqual(expected, result.EngineResult);
+        Assert.AreEqual(Own, result.SnapshotAfter.Offers.Single().Index);
+        Assert.AreEqual(2U, result.SnapshotAfter.Accounts.Single(a => a.Address == Taker).OwnerCount);
+    }
+
     private static OfferCreateCrossing.Order Sell(
         string offerId = null,
         uint? offerSequence = null,

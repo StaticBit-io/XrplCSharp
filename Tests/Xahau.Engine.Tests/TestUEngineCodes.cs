@@ -88,8 +88,8 @@ public class TestUEngineCodes
         {
             string message = Assert.ThrowsExactly<XahauQuoteUnsupportedException>(refused).Message;
             StringAssert.Contains(message, "tecINTERNAL");
-            StringAssert.Contains(message, "less on a trust line than is locked on it");
-            StringAssert.Contains(message, "sell slightly less");
+            StringAssert.Contains(message, "an account would keep less on a line than is locked on it");
+            StringAssert.Contains(message, "sell or take slightly less");
         }
     }
 
