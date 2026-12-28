@@ -1,0 +1,20 @@
+# Integration test classes of the first shard of dotnet.test.yml's integration-xahau job, one "<shard> <class>"
+# per line. Every other TestI class of Xahau.Tests runs in the second shard, so a new class is never left out;
+# list it here only to move it. Each shard has a stand of its own, and shard 1 also runs the unit tests.
+# The list balances the measured run time of each class: MSTest runs one class at a time per worker.
+# Rebalance from the log of a full run (see .ci-config/integration-shard-filter.sh).
+1 TestIAccountSettings
+1 TestIAmendmentHooks
+1 TestIAmendmentRules
+1 TestIEscrow
+1 TestIMarketLoader
+1 TestIOffers
+1 TestIQuoteDigits
+1 TestIQuoteFees
+1 TestIQuoteHooks
+1 TestIQuoteLocksIssuerHigh
+1 TestIQuoteLocksIssuerLow
+1 TestIQuoteReserve
+1 TestIQuoteRounding
+1 TestIQuoteSenders
+1 TestISetHook
