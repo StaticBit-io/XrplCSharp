@@ -82,6 +82,9 @@ internal sealed class ScriptedLedger
     /// <summary>Called with each request before it is answered.</summary>
     internal Action<Sent> OnRequest { get; set; }
 
+    /// <summary>Called with each request and the token it was made with, before it is answered.</summary>
+    internal Action<Sent, CancellationToken> OnAnswering { get; set; }
+
     internal IReadOnlyList<Sent> Requests
     {
         get
@@ -396,6 +399,7 @@ internal sealed class ScriptedLedger
         try
         {
             OnRequest?.Invoke(sent);
+            OnAnswering?.Invoke(sent, token);
             if (Yields)
                 await Task.Yield();
             if (Delay > TimeSpan.Zero)

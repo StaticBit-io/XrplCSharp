@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -119,7 +120,7 @@ public class TestUQuotePaths
     [DataRow("XAH", "XAH", null)]
     [DataRow("own EUR", "EUR", null)]
     [DataRow("EUR", "EUR", Gateway)]
-    [DataRow("none", "USD", null)]
+    [DataRow("none, own token", "USD", null)]
     public async Task TestUTheNodeIsAskedForThePayingAssetAlone(string sendMax, string currency, string issuer)
     {
         ScriptedLedger ledger = Routes();
@@ -130,8 +131,10 @@ public class TestUQuotePaths
             "EUR" => InEur("100"),
             _ => null,
         };
+        // Without a SendMax only the issuer of what is delivered may ask.
+        XahauAmount amount = InUsd("10", max is null ? Taker : Gateway);
 
-        await ledger.Client().QuotePathsAsync(Pay(InUsd("10"), max));
+        await ledger.Client().QuotePathsAsync(Pay(amount, max));
 
         XahauSourceCurrencyAssert(ledger, currency, issuer);
         Assert.IsNull(ledger.PathRequests[0].SendMax);
@@ -456,18 +459,173 @@ public class TestUQuotePaths
         CollectionAssert.AreEqual(new[] { "EUR,USD" }, paths.Quotes.Select(PathsOf).ToArray());
     }
 
-    // Without a SendMax the most that is paid is Amount, in the sender's own name (Payment.cpp:56-63): a way that costs
-    // more, here for the fee of the issuer, does not succeed.
+    // Without a SendMax the sender pays with any of his tokens of the code, one for one, whatever each is worth to him
+    // (Payment.cpp:49-64): the method does not add such ways. Quote takes the payment as it is.
     [TestMethod]
-    public async Task TestUWithoutSendMaxNoMoreThanTheAmountIsPaid()
+    [DataRow(PaymentFlags.None)]
+    [DataRow(PaymentFlags.tfNoRippleDirect)]
+    public async Task TestUATokenWithoutSendMaxIsRefused(PaymentFlags flags)
+    {
+        ScriptedLedger ledger = TwoIssuers(holdsFirst: true);
+        IXahauClient client = ledger.Client();
+        Payment payment = Pay(InUsd("10", Fourth), flags: flags);
+
+        ArgumentException error = await Assert.ThrowsExactlyAsync<ArgumentException>(() => client.QuotePathsAsync(payment));
+
+        StringAssert.Contains(error.Message, "SendMax");
+        Assert.AreEqual(0, ledger.Requests.Count);
+        if (flags == PaymentFlags.None)
+            Assert.AreEqual("tesSUCCESS", (await client.QuoteAsync(payment)).EngineResult);
+    }
+
+    // The taker holds USD of the gateway and of a second issuer. Somebody sells 10 USD of the second for 9.9 of the
+    // first: a way that looks cheaper than the direct one, in a number that counts another token.
+    private static ScriptedLedger TwoIssuers(bool holdsFirst)
     {
         ScriptedLedger ledger = Routes();
-        ledger.Account(Gateway, transferRate: 1_010_000_000);
-        ledger.Line(Taker, Gateway, "50");
+        ledger.Account(Fourth);
+        ledger.Line(Other, Fourth);
+        ledger.Line(Taker, Fourth, "100");
+        ledger.Line(Taker, Gateway, holdsFirst ? "100" : "0");
+        ledger.Line(Maker, Fourth, "1000", holderLimit: "1000000");
+        ledger.Offer(Maker, 110, InUsd("9.9"), InUsd("10", Fourth));
+        ledger.Alternatives.Add(Ways(Way(Through(Gateway), Step("USD", Fourth))));
+        return ledger;
+    }
 
-        XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(Pay(InUsd("10")));
+    private static JsonNode Through(string account) => new JsonObject { ["account"] = account, ["type"] = 1 };
 
-        Assert.AreEqual("tecPATH_PARTIAL", paths.Quotes.Single().EngineResult);
+    [TestMethod]
+    public async Task TestUWaysThatPayWithDifferentTokensAreNotRanked()
+    {
+        ScriptedLedger ledger = TwoIssuers(holdsFirst: true);
+
+        XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(Pay(InUsd("10", Fourth), InUsd("10", Taker)));
+
+        // Both deliver, and the second reads as the cheaper one.
+        CollectionAssert.AreEqual(
+            new[] { "10", "9.9" }, paths.Quotes.Select(quote => quote.Spent?.Value).ToArray(), PathsText(paths));
+        Assert.IsTrue(paths.Quotes.All(quote => quote.IsDeliveredInFull == true && quote.Reservations.Count == 0));
         Assert.IsNull(paths.BestFullDelivery);
+    }
+
+    // Five of the second issuer and the rest from the gateway: the sum of the two has no price, also when no other way
+    // is there to compare it with.
+    [TestMethod]
+    public async Task TestUAWayThatPaysWithTwoTokensIsNotTheBest()
+    {
+        ScriptedLedger ledger = TwoIssuers(holdsFirst: true);
+        ledger.Cancel(Utils.LedgerIds.Offer(Maker, 110));
+        ledger.Offer(Maker, 110, InUsd("4.95"), InUsd("5", Fourth));
+        ledger.Alternatives.Clear();
+        ledger.Alternatives.Add(Ways(Way(Through(Fourth)), Way(Through(Gateway), Step("USD", Fourth))));
+
+        XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(
+            Pay(InUsd("10", Fourth), InUsd("10", Taker), flags: PaymentFlags.tfNoRippleDirect));
+
+        XahauPaymentQuote both = paths.Quotes.Single();
+        Assert.AreEqual(true, both.IsDeliveredInFull, PathsText(paths));
+        Assert.AreEqual(2, both.Lines.Count(line => line.Account == Taker || line.Peer == Taker), PathsText(paths));
+        Assert.IsNull(paths.BestFullDelivery, PathsText(paths));
+    }
+
+    [TestMethod]
+    public async Task TestUWaysThatPayWithOneTokenInOnesOwnNameAreRanked()
+    {
+        ScriptedLedger ledger = TwoIssuers(holdsFirst: false);
+
+        XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(Pay(InUsd("10", Fourth), InUsd("10", Taker)));
+
+        // The taker has nothing of the gateway, so the way of the node takes the default path too.
+        Assert.AreEqual(2, paths.Quotes.Count);
+        Assert.IsTrue(paths.Quotes.All(quote => quote.IsDeliveredInFull == true), PathsText(paths));
+        Assert.AreSame(paths.Quotes[0], paths.BestFullDelivery, PathsText(paths));
+    }
+
+    // The issuer pays with what he issues: one token of his own, without a SendMax and with one.
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TestUTheIssuerPaysItsOwnToken(bool sendMax)
+    {
+        ScriptedLedger ledger = Routes();
+        ledger.Line(Other, Taker);
+
+        XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(
+            Pay(InUsd("10", Taker), sendMax ? InUsd("10", Taker) : null));
+
+        Assert.AreEqual(InUsd("10", Taker), paths.BestFullDelivery?.Spent, PathsText(paths));
+    }
+
+    // The sender's own offer is taken in the way: what the quote spends is what the engine counted before the offer
+    // gave it back, so its token cannot be told.
+    [TestMethod]
+    public async Task TestUAWayThroughAnOwnOfferIsNotRanked()
+    {
+        ScriptedLedger ledger = TwoIssuers(holdsFirst: true);
+        ledger.Account(Taker, 5_000_000_000, owners: 4);
+        ledger.Cancel(Utils.LedgerIds.Offer(Maker, 110));
+        ledger.Offer(Taker, 4, InUsd("9"), InUsd("10", Fourth));
+
+        XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(Pay(InUsd("10", Fourth), InUsd("10", Taker)));
+
+        Assert.IsTrue(paths.Quotes.All(quote => quote.IsDeliveredInFull == true), PathsText(paths));
+        Assert.IsTrue(paths.Quotes[1].Offers.Any(offer => offer.Owner == Taker), PathsText(paths));
+        Assert.IsNull(paths.BestFullDelivery, PathsText(paths));
+    }
+
+    // Every way is the caller's payment with other paths and nothing else.
+    [TestMethod]
+    public async Task TestUAWayIsThePaymentWithOtherPathsAlone()
+    {
+        ScriptedLedger ledger = With(Routes(), Direct(), OverEur());
+        ledger.Ticket(Taker, 3);
+        Payment payment = Order(flags: PaymentFlags.tfPartialPayment) with
+        {
+            Sequence = null,
+            TicketSequence = 3,
+            LastLedgerSequence = ForLedger + 20,
+            DestinationTag = 7,
+            SourceTag = 8,
+            InvoiceId = new string('1', 64),
+            DeliverMin = InUsd("9"),
+            Memos = [new Memo { MemoData = "AB" }],
+        };
+
+        XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(payment);
+
+        Assert.AreEqual(3, paths.Quotes.Count);
+        foreach (XahauPaymentQuote quote in paths.Quotes)
+            Assert.AreEqual(payment, quote.Transaction with { Paths = null });
+    }
+
+    // The token reaches every request: the search, and a load that reads deeper.
+    [TestMethod]
+    [DataRow("ripple_path_find", 1)]
+    [DataRow("book_offers", 2)]
+    public async Task TestUCancellationEndsTheSearchAndTheDeepening(string command, int nth)
+    {
+        ScriptedLedger ledger = With(Routes(), Direct());
+        for (uint i = 0; i < 80; i++)
+            ledger.Offer(Maker, 200 + i, Drops(90_000), InUsd("0.1"));
+        using CancellationTokenSource source = new();
+        List<string> seen = new();
+        CancellationToken atThatRequest = default;
+        ledger.OnAnswering = (sent, token) =>
+        {
+            if (sent.Command != command || source.IsCancellationRequested)
+                return;
+            seen.Add(sent.What);
+            if (seen.Count(what => what == sent.What) != nth)
+                return;
+            atThatRequest = token;
+            source.Cancel();
+        };
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => ledger.Client().QuotePathsAsync(
+            Order(flags: PaymentFlags.tfNoRippleDirect), new XahauMarketOptions { BookDepth = 10 }, source.Token));
+
+        Assert.IsTrue(source.IsCancellationRequested, "The request was not made.");
+        Assert.IsTrue(atThatRequest.IsCancellationRequested, "The request does not have the caller's token.");
     }
 }
