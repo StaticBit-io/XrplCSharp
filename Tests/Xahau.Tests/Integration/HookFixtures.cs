@@ -1,11 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using Xahau.Hooks;
+using Xahau.Models.Common;
 using Xahau.Models.Transactions;
 
 namespace Xahau.Tests.Integration
@@ -52,10 +55,36 @@ namespace Xahau.Tests.Integration
         /// <summary>Accepts from inside 33 nested blocks.</summary>
         internal static readonly HookFixture Nested33 = new HookFixture("nested33");
 
+        /// <summary>Writes a new state entry for each transaction, under its id; it reads no parameter.</summary>
+        internal static readonly HookFixture Count = new HookFixture("count");
+
+        private const string RejectText = "refused by test hook";
+
         private HookFixture(string name)
         {
             Name = name;
             Code = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Hooks", $"{name}.wasm"));
+        }
+
+        private HookFixture(string name, byte[] code)
+        {
+            Name = name;
+            Code = code;
+        }
+
+        /// <summary>
+        /// <see cref="Reject"/> with another text of the same length, and with that another hash: a case that needs a
+        /// <c>HookDefinition</c> with triggers of its own, which the first to create a code decides.
+        /// </summary>
+        /// <param name="text">The text of its refusal, as long as that of <see cref="Reject"/>.</param>
+        internal static HookFixture RejectAs(string text)
+        {
+            Assert.AreEqual(RejectText.Length, text.Length, text);
+            byte[] code = (byte[])Reject.Code.Clone();
+            int at = code.AsSpan().IndexOf(Encoding.ASCII.GetBytes(RejectText));
+            Assert.IsTrue(at >= 0, "reject.wasm has its text");
+            Encoding.ASCII.GetBytes(text).CopyTo(code, at);
+            return new HookFixture(text, code);
         }
 
         internal string Name { get; }
@@ -84,22 +113,28 @@ namespace Xahau.Tests.Integration
         /// <exception cref="InvalidOperationException">The hook was not installed.</exception>
         internal static async Task InstallAsync(string account, string secret, HookFixture hook, bool collect = false)
         {
-            SetHook setHook = new()
-            {
-                Account = account,
-                Hooks =
-                [
-                    HookOperation.Create(
-                        hook.Code, HookNamespace.Parse(Namespace), HookMask.RunOnAllExcept(XahauTransactionType.SetHook),
-                        collect: collect),
-                ],
-            };
+            await InstallAsync(
+                account, secret,
+                Create(hook, HookMask.RunOnAllExcept(XahauTransactionType.SetHook), collect));
+        }
+
+        /// <summary>The operation that creates one of the hooks, or installs it where the ledger has its code.</summary>
+        internal static SetHookEntry Create(
+            HookFixture hook, HookTriggers triggers, bool collect = false, IReadOnlyList<HookGrant>? grants = null)
+            => HookOperation.Create(
+                hook.Code, HookNamespace.Parse(Namespace), triggers, grants: grants, collect: collect);
+
+        /// <summary>Puts the hooks on the positions of an account from the first on, and waits for the ledger.</summary>
+        /// <exception cref="InvalidOperationException">They were not installed.</exception>
+        internal static async Task InstallAsync(string account, string secret, params SetHookEntry[] hooks)
+        {
+            SetHook setHook = new() { Account = account, Hooks = hooks };
             // The node signs: several test classes have only the seed of an account.
             JsonNode result = await XahauStand.SubmitAsync(setHook.ToJson(), secret);
 
             string engineResult = result["engine_result"]!.GetValue<string>();
             if (engineResult != "tesSUCCESS")
-                throw new InvalidOperationException($"Installing {hook.Name} gave {engineResult}: {result.ToJsonString()}");
+                throw new InvalidOperationException($"Installing hooks gave {engineResult}: {result.ToJsonString()}");
         }
 
         /// <summary>The key of the state entry with a number.</summary>
