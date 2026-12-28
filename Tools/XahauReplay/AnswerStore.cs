@@ -149,7 +149,6 @@ internal sealed class AnswerStore
     {
         _folder = folder;
         _node = node;
-        Directory.CreateDirectory(folder);
     }
 
     /// <summary>Told each answer that is given, with its scope and request.</summary>
@@ -174,11 +173,27 @@ internal sealed class AnswerStore
             throw new InvalidOperationException($"The store has no answer to {key} and there is no node to ask.");
 
         JsonObject answer = await _node.AskAsync(request, token).ConfigureAwait(false);
-        // Kept is what stays true: a result, and that an object is not there. Another error may be gone on the next try.
-        if (answer["error"] is null || answer["error"]!.GetValue<string>() == "entryNotFound")
+        if (StaysTrue(request, answer))
             Keep(scope, request, answer);
         Used?.Invoke(scope, request, answer);
         return (JsonObject)answer.DeepClone();
+    }
+
+    // Kept is what stays true and the library takes: a result of a validated ledger, and that an object is not there,
+    // in the ledger that was asked for. Anything else may be better on the next try.
+    private static bool StaysTrue(JsonObject request, JsonObject answer)
+    {
+        string? error = answer["error"]?.GetValue<string>();
+        bool? validated = answer["validated"]?.GetValue<bool>();
+        string? named = (answer["ledger_hash"] ?? answer["request"]?["ledger_hash"])?.GetValue<string>();
+        if (request["ledger_hash"]?.GetValue<string>() is { } asked && !string.Equals(asked, named, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return error switch
+        {
+            null => validated == true,
+            "entryNotFound" => validated != false && (named is not null || answer["ledger_index"] is not null),
+            _ => false,
+        };
     }
 
     internal void Keep(string scope, JsonObject request, JsonObject answer)
@@ -193,6 +208,7 @@ internal sealed class AnswerStore
     {
         foreach ((string name, Scope scope) in _scopes.Where(pair => pair.Value.IsChanged))
         {
+            Directory.CreateDirectory(_folder);
             string path = PathOf(name);
             string written = path + ".new";
             using (GZipStream zip = new(File.Create(written), CompressionLevel.SmallestSize))
@@ -211,7 +227,7 @@ internal sealed class AnswerStore
 
     /// <summary>The scopes whose name begins so, in the order of their names.</summary>
     internal IReadOnlyList<string> Scopes(string prefix)
-        => Directory.GetFiles(_folder, prefix + "*" + Extension)
+        => (Directory.Exists(_folder) ? Directory.GetFiles(_folder, prefix + "*" + Extension) : [])
             .Select(path => Path.GetFileName(path)[..^Extension.Length])
             .Union(_scopes.Keys.Where(name => name.StartsWith(prefix, StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal)

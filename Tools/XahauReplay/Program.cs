@@ -13,17 +13,19 @@ internal static class Program
 {
     private const string Usage = """
         Usage: XahauReplay crawl <node> <store> [--from <ledger>] [--account <address>]... [--pages <n>]
-               XahauReplay pick <store> <plan.json> [--hashes <file>] [--count <n>] [--seed <n>]
+               XahauReplay pick <store> <plan.json> [--hashes <file>] [--keep <n>] [--count <n>] [--margin <%>] [--seed <n>]
                XahauReplay run <store> <plan.json> <report.md> [--node <url>] [--depth <offers>]
                XahauReplay quality <store> <count> [--node <url>]
                XahauReplay sample <store> <plan.json> <folder>
           The node is a JSON-RPC server over http or https; a store remembers it. It is only read.
-          Exit codes: 0 done, 1 differences, 2 error, or stopped by the node or by Ctrl+C.
+          Exit codes: 0 done, 1 a gate not met or differences, 2 error, or stopped by the node or by Ctrl+C.
         """;
 
     private const string NodeFile = "node.txt";
 
-    private static async Task<int> Main(string[] args)
+    private static Task<int> Main(string[] args) => RunAsync(args);
+
+    internal static async Task<int> RunAsync(string[] args)
     {
         using CancellationTokenSource stop = new();
         Console.CancelKeyPress += (_, pressed) =>
@@ -60,6 +62,18 @@ internal static class Program
                 return new AnswerStore(folder, known is null ? null : new HttpNode(http, new Uri(known)));
             }
 
+            // An option that is not known would be passed over in silence, and the run would be another one.
+            string[] known = words.FirstOrDefault() switch
+            {
+                "crawl" => new[] { "--from", "--account", "--pages" },
+                "pick" => new[] { "--hashes", "--keep", "--count", "--margin", "--seed" },
+                "run" => new[] { "--node", "--depth" },
+                "quality" => new[] { "--node" },
+                _ => Array.Empty<string>(),
+            };
+            if (options.Keys.Any(name => !known.Contains(name)))
+                return Fail(Usage);
+
             switch (words.FirstOrDefault())
             {
                 case "crawl" when words.Count == 3:
@@ -74,15 +88,18 @@ internal static class Program
                 {
                     AnswerStore store = new(words[1], null);
                     IReadOnlyList<PlanCase> candidates = Pick.Candidates(store);
+                    int keep = (int)Number("--keep", 3000);
                     ReplayPlan plan = Option("--hashes") is { } hashes
                         ? Pick.Exactly(candidates, await File.ReadAllLinesAsync(hashes, stop.Token))
-                        : Pick.Choose(candidates, (int)Number("--count", 3000), (int)Number("--seed", 26122026));
+                        : Pick.Choose(
+                            candidates, keep, (int)Number("--count", (uint)(keep * 3 / 2)), (int)Number("--margin", 70),
+                            (int)Number("--seed", 26122026));
                     await File.WriteAllTextAsync(words[2], plan.ToJson(), stop.Token);
                     Console.WriteLine($"{plan.Cases.Count} cases of {candidates.Count} candidates");
-                    foreach (IGrouping<string, string> group in plan.Cases.SelectMany(one => one.Classes)
-                        .GroupBy(name => name).OrderByDescending(group => group.Count()))
+                    if (!plan.ByHashes)
                     {
-                        Console.WriteLine($"  {group.Key}: {group.Count()}");
+                        foreach (string line in Pick.Describe(plan))
+                            Console.WriteLine($"  {line}");
                     }
                     return 0;
                 }
@@ -92,22 +109,25 @@ internal static class Program
                     await Replay.RunAsync(
                         Store(words[1], Option("--node")), plan, words[3], stop.Token,
                         (int)Number("--depth", Replay.BookDepth));
-                    IReadOnlyList<Outcome> outcomes = Replay.Outcomes(words[3]);
+                    IReadOnlyList<Outcome> outcomes = Replay.OutcomesOf(words[3], plan);
                     foreach (IGrouping<string, Outcome> group in outcomes.GroupBy(one => one.Kind))
                         Console.WriteLine($"{group.Key}: {group.Count()}");
-                    if (outcomes.Any(one => one.Kind == Kinds.Failed))
-                        return 2;
-                    return outcomes.Any(one => one.Kind is Kinds.NotQuoted
-                        || (one.Kind == Kinds.Differs && one.Reservations.Count == 0)) ? 1 : 0;
+                    foreach ((string name, bool met) in Replay.Gates(outcomes, plan))
+                        Console.WriteLine($"{(met ? "met    " : "NOT MET")} {name}");
+                    return Replay.ExitCode(outcomes, plan);
                 }
                 case "quality" when words.Count == 3:
                 {
-                    (int compared, IReadOnlyList<string> different) = await Replay.QualityAsync(
-                        Store(words[1], Option("--node")), int.Parse(words[2], CultureInfo.InvariantCulture), stop.Token);
+                    int count = int.Parse(words[2], CultureInfo.InvariantCulture);
+                    (int compared, IReadOnlyList<string> different, IReadOnlyList<string> skipped) =
+                        await Replay.QualityAsync(Store(words[1], Option("--node")), count, stop.Token);
+                    foreach (string line in skipped)
+                        Console.WriteLine($"skipped {line}");
                     foreach (string line in different)
                         Console.WriteLine(line);
-                    Console.WriteLine($"{compared} placed offers compared, {different.Count} different");
-                    return different.Count == 0 ? 0 : 1;
+                    Console.WriteLine(
+                        $"{compared} of {count} placed offers compared, {different.Count} different, {skipped.Count} skipped");
+                    return different.Count == 0 && compared >= count ? 0 : 1;
                 }
                 case "sample" when words.Count == 4:
                 {

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -35,6 +37,7 @@ internal static class Kinds
 
     /// <summary>The library refused to quote for another reason than one to leave a case out.</summary>
     internal const string NotQuoted = "not quoted";
+    internal const string NoResult = "no result";
 
     /// <summary>The case could not be run; the next run of the same plan tries it again.</summary>
     internal const string Failed = "failed";
@@ -48,6 +51,15 @@ internal static class Reasons
     internal const string Rules = "rules refused";
     internal const string Fields = "no class for its fields, or refused by the wallet";
     internal const string Cap = "account has 5 % of the run";
+}
+
+/// <summary>What of the fields of a transaction, or of the wallet, left a case out.</summary>
+internal static class Causes
+{
+    internal const string NoField = "a field without a class";
+    internal const string Unread = "a value that cannot be read";
+    internal const string Wallet = "refused by the wallet";
+    internal const string AccountTxnId = "AccountTxnID";
 }
 
 /// <summary>How one case of a run ended: a line of the report.</summary>
@@ -70,6 +82,17 @@ internal sealed record Outcome
 
     /// <summary>The most offers of one book that the ledger shows as taken or removed.</summary>
     public int Depth { get; init; }
+
+    /// <summary>Which of its causes left a case out under <see cref="Reasons.Fields"/>.</summary>
+    public string? Cause { get; init; }
+
+    /// <summary>
+    /// The deepest the loader asked of one book: the most offers of a request, or of those that were read of it.
+    /// </summary>
+    public int DepthAsked { get; init; }
+
+    /// <summary>An earlier transaction of the ledger changed only the count of accounts in the fee settings.</summary>
+    public bool FeeSettingsAllowed { get; init; }
 }
 
 /// <summary>
@@ -81,6 +104,16 @@ internal sealed class Holdings
     private readonly HashSet<string> _objects = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _books = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly Dictionary<string, HashSet<string>> _read = new(StringComparer.OrdinalIgnoreCase);
+    private JsonObject? _fees;
+    private int _limit;
+
+    /// <summary>Whether the last <see cref="TouchedBy"/> passed over a change of the fee settings.</summary>
+    internal bool LetFeeSettings { get; private set; }
+
+    /// <summary>The deepest that was asked of one book.</summary>
+    internal int DepthAsked => Math.Max(_limit, _read.Values.Select(offers => offers.Count).DefaultIfEmpty(0).Max());
+
     internal void Hold(string id) => _objects.Add(id);
 
     internal void Note(XahauRequest request, JsonObject answer)
@@ -89,18 +122,56 @@ internal sealed class Holdings
         {
             // Found or not: an object that is proven absent is held as much as one that is there.
             case LedgerEntryRequest entry:
-                _objects.Add(entry.Selector.Value().GetValue<string>());
+                string asked = entry.Selector.Value().GetValue<string>();
+                _objects.Add(asked);
+                if (answer["node"] is JsonObject node)
+                {
+                    if (string.Equals(asked, LedgerIds.FeeSettings(), StringComparison.OrdinalIgnoreCase))
+                        _fees = (JsonObject)node.DeepClone();
+                    // Past what book_offers gives, the offers of a book are read one by one.
+                    if (node["BookDirectory"]?.GetValue<string>() is { Length: 64 } listed)
+                        Read(listed[..48], asked);
+                }
                 break;
             case BookOffersRequest book:
-                _books.Add(LedgerIds.BookBase(
-                    book.TakerPays.Currency, book.TakerPays.Issuer, book.TakerGets.Currency, book.TakerGets.Issuer));
+                string prefix = LedgerIds.BookBase(
+                    book.TakerPays.Currency, book.TakerPays.Issuer, book.TakerGets.Currency, book.TakerGets.Issuer);
+                _books.Add(prefix);
+                _limit = Math.Max(_limit, (int)(book.Limit ?? 0));
                 foreach (JsonNode? offer in answer["offers"]?.AsArray() ?? new JsonArray())
                 {
                     if (offer?["index"]?.GetValue<string>() is { } id)
+                    {
                         _objects.Add(id);
+                        Read(prefix, id);
+                    }
                 }
                 break;
         }
+    }
+
+    private void Read(string book, string offer)
+    {
+        if (!_read.TryGetValue(book, out HashSet<string>? offers))
+            _read[book] = offers = new(StringComparer.OrdinalIgnoreCase);
+        offers.Add(offer);
+    }
+
+    // The fee settings of Xahau count the accounts, so every account that is made changes them. A quote reads the two
+    // reserves alone, in either form (MarketLoader.Reserves), and a transaction is applied with those of the ledger
+    // before. Untouched is only what shows all four as they were loaded and names nothing else as changed.
+    private bool OnlyCountedAccounts(AffectedNode node)
+    {
+        if (node.Kind != AffectedNodeKind.Modified || _fees is null || node.FinalFields?.Json is not { } now)
+            return false;
+        foreach (string name in new[] { "ReserveBaseDrops", "ReserveIncrementDrops", "ReserveBase", "ReserveIncrement" })
+        {
+            JsonNode? final = now.TryGetProperty(name, out JsonElement value) ? JsonNode.Parse(value.GetRawText()) : null;
+            if (!JsonNode.DeepEquals(_fees[name], final))
+                return false;
+        }
+        return node.PreviousFields?.Json is not { } before
+            || before.EnumerateObject().All(member => member.Name == "AccountCount");
     }
 
     /// <summary>
@@ -109,6 +180,7 @@ internal sealed class Holdings
     /// </summary>
     internal string? TouchedBy(IEnumerable<XahauTransactionResponse> ledger, uint index)
     {
+        LetFeeSettings = false;
         // The first of a ledger sees the ledger before, whatever it holds.
         if (index == 0)
             return null;
@@ -122,6 +194,11 @@ internal sealed class Holdings
             foreach (AffectedNode node in meta.AffectedNodes ?? [])
             {
                 string type = node.LedgerEntryTypeName ?? "";
+                if (type == "FeeSettings" && _objects.Contains(node.LedgerIndex!) && OnlyCountedAccounts(node))
+                {
+                    LetFeeSettings = true;
+                    continue;
+                }
                 if (_objects.Contains(node.LedgerIndex!))
                     return $"{type} {node.LedgerIndex} by {transaction.Hash}";
 
@@ -161,7 +238,7 @@ internal static class Replay
     private const string Case = "- case `";
     private const string Predicted = "  - predicted: ";
     private const string Ended = "  - outcome: ";
-    private const string Summary = "## Summary";
+    private const string SummaryTitle = "## Summary";
 
     private static readonly JsonSerializerOptions Lines = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -189,8 +266,12 @@ internal static class Replay
     /// reason, when a field has no class in the library.
     /// </summary>
     internal static XahauTransaction? Subject(XahauTransactionResponse transaction, out string? why)
+        => Subject(transaction, out why, out _);
+
+    private static XahauTransaction? Subject(XahauTransactionResponse transaction, out string? why, out string? cause)
     {
         why = null;
+        cause = Causes.Unread;
         Type? type = transaction switch
         {
             OfferCreateResponse => typeof(OfferCreate),
@@ -207,7 +288,15 @@ internal static class Replay
         foreach (string name in NotFields)
             fields.Remove(name);
         if (fields.Remove("DeliverMax", out JsonNode? amount))
+        {
+            if (fields["Amount"] is { } other && !JsonNode.DeepEquals(other, amount))
+            {
+                why = "Amount and DeliverMax differ.";
+                cause = Causes.NoField;
+                return null;
+            }
             fields["Amount"] ??= amount;
+        }
 
         XahauTransaction record;
         try
@@ -222,11 +311,15 @@ internal static class Replay
         }
 
         JsonObject written = record.ToJson();
-        string? other = fields.Select(member => member.Key).Union(written.Select(member => member.Key))
+        string? lost = fields.Select(member => member.Key).Union(written.Select(member => member.Key))
             .FirstOrDefault(name => !JsonNode.DeepEquals(Comparable(name, fields[name]), Comparable(name, written[name])));
-        if (other is null)
+        if (lost is null)
+        {
+            cause = null;
             return record;
-        why = $"The field {other} is not kept as it is by the class.";
+        }
+        why = $"The field {lost} is not kept as it is by the class.";
+        cause = Causes.NoField;
         return null;
     }
 
@@ -272,11 +365,14 @@ internal static class Replay
 
     /// <summary>
     /// Keeps in a folder, itself a store, what a run of the plan asks of <paramref name="store"/>, with the plan beside
-    /// it. Of the ledger of a case only the transactions of the plan are kept: the earlier ones decide what is left
-    /// out, which the run of the plan has decided already.
+    /// it. The plan has no share of accounts, and every case of it has to be compared: otherwise nothing is written.
+    /// Of the ledger of a case only the transactions of the plan are kept: the earlier ones decide what is left out,
+    /// which was decided here.
     /// </summary>
+    /// <exception cref="InvalidOperationException">A case of the plan is not compared.</exception>
     internal static async Task SampleAsync(AnswerStore store, ReplayPlan plan, string folder, CancellationToken token)
     {
+        plan = plan with { Keep = 0, ByHashes = true };
         AnswerStore sample = new(folder, null);
         HashSet<string> wanted = new(plan.Cases.Select(one => one.Hash), StringComparer.OrdinalIgnoreCase);
         string report = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
@@ -295,6 +391,16 @@ internal static class Replay
         try
         {
             await RunAsync(store, plan, report, token).ConfigureAwait(false);
+            Dictionary<string, Outcome> ended = Outcomes(report)
+                .ToDictionary(one => one.Hash, StringComparer.OrdinalIgnoreCase);
+            List<string> others = plan.Cases
+                .Where(one => ended.GetValueOrDefault(one.Hash)?.Kind is not (Kinds.Equal or Kinds.Differs))
+                .Select(one => ended.GetValueOrDefault(one.Hash) is { } outcome
+                    ? $"{one.Hash}: {outcome.Kind} {outcome.Reason} {outcome.Detail}"
+                    : $"{one.Hash}: not run")
+                .ToList();
+            if (others.Count > 0)
+                throw new InvalidOperationException($"No sample is written. {string.Join("; ", others)}");
         }
         finally
         {
@@ -309,7 +415,7 @@ internal static class Replay
     /// Holds the price that the library gives to a placed offer of the histories against the last 16 digits of the
     /// directory in which the ledger put it, for at most <paramref name="count"/> of them.
     /// </summary>
-    internal static async Task<(int Compared, IReadOnlyList<string> Different)> QualityAsync(
+    internal static async Task<(int Compared, IReadOnlyList<string> Different, IReadOnlyList<string> Skipped)> QualityAsync(
         AnswerStore store, int count, CancellationToken token)
     {
         SortedDictionary<string, (XahauTransactionResponse Transaction, string Directory)> placed = new(StringComparer.Ordinal);
@@ -331,12 +437,17 @@ internal static class Replay
 
         int compared = 0;
         List<string> different = new();
+        List<string> skipped = new();
         foreach ((string hash, (XahauTransactionResponse transaction, string directory)) in placed)
         {
             if (compared >= count)
                 break;
-            if (transaction.LedgerIndex is not { } ledger || Subject(transaction, out _) is not OfferCreate offer)
+            string? why = null;
+            if (transaction.LedgerIndex is not { } ledger || Subject(transaction, out why) is not OfferCreate offer)
+            {
+                skipped.Add($"{hash}: {why ?? "its ledger is not known"}");
                 continue;
+            }
 
             LedgerResponse header = (await StoreClient.Create(store, Scope(ledger)).Request<LedgerResponse>(
                 new LedgerRequest { Ledger = XahauLedgerSpecifier.Index(ledger) }, token).ConfigureAwait(false)).Result;
@@ -364,7 +475,7 @@ internal static class Replay
                 different.Add($"{hash} ledger {ledger}: library {quoted}, ledger {directory[^16..]}");
             store.Flush();
         }
-        return (compared, different);
+        return (compared, different, skipped);
     }
 
     // A price needs the rules and the issuers, for their tick sizes, and no book: a market of those alone.
@@ -384,29 +495,34 @@ internal static class Replay
         return XahauMarket.Loaded(state, XahauNetwork.Mainnet).QualityOf(offer).Value;
     }
 
+    /// <summary>Runs the cases of the plan that the report does not have yet, and writes its summary.</summary>
+    /// <exception cref="InvalidOperationException">The report is of another plan, depth or build.</exception>
     internal static async Task RunAsync(
         AnswerStore store, ReplayPlan plan, string report, CancellationToken token, int bookDepth = BookDepth)
     {
+        IReadOnlyList<string> header = Header(plan, bookDepth);
         Dictionary<string, Outcome> done = new(StringComparer.OrdinalIgnoreCase);
         if (File.Exists(report))
         {
+            string text = File.ReadAllText(report);
+            RequireSameRun(report, text, header);
             foreach (Outcome outcome in Outcomes(report).Where(outcome => outcome.Kind != Kinds.Failed))
                 done[outcome.Hash] = outcome;
             // The summary is written anew at the end.
-            string text = File.ReadAllText(report);
-            int at = text.IndexOf("\n" + Summary, StringComparison.Ordinal);
+            int at = text.IndexOf("\n" + SummaryTitle, StringComparison.Ordinal);
             string kept = at < 0 ? text : text[..(at + 1)];
             File.WriteAllText(report, kept.EndsWith('\n') ? kept : kept + "\n");
         }
         else
         {
-            File.WriteAllText(report, "# Replay\n\n## Cases\n\n");
+            File.WriteAllText(report, $"# Replay\n\n{string.Join('\n', header)}\n\n## Cases\n\n");
         }
 
         Dictionary<string, int> accounts = done.Values.Where(IsKept)
             .GroupBy(outcome => outcome.Account!)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-        int cap = Pick.Cap(plan.Cases.Count);
+        // By what is to be kept, not by what the plan lists, and before any quote: no result has a say in it.
+        int cap = plan.Keep == 0 ? int.MaxValue : Pick.Cap(plan.Keep);
         try
         {
             foreach (PlanCase one in plan.Cases)
@@ -449,10 +565,47 @@ internal static class Replay
             store.Flush();
         }
 
-        File.AppendAllText(report, Summarize(Outcomes(report), plan));
+        File.AppendAllText(report, Summarize(OutcomesOf(report, plan), plan));
     }
 
-    private static bool IsKept(Outcome outcome) => outcome.Kind is Kinds.Equal or Kinds.Differs or Kinds.NotQuoted;
+    /// <summary>The outcomes of the cases of the plan.</summary>
+    internal static IReadOnlyList<Outcome> OutcomesOf(string report, ReplayPlan plan)
+    {
+        HashSet<string> planned = new(plan.Cases.Select(one => one.Hash), StringComparer.OrdinalIgnoreCase);
+        return Outcomes(report).Where(one => planned.Contains(one.Hash)).ToList();
+    }
+
+    // What a report is a report of. The engine of Xrpl.Amounts is compiled into Xahau and has no version of its own.
+    private static IReadOnlyList<string> Header(ReplayPlan plan, int bookDepth)
+    {
+        static string Build(Assembly assembly)
+            => $"- {assembly.GetName().Name}: {assembly.ManifestModule.ModuleVersionId}";
+        return new[]
+        {
+            $"- plan: {Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(plan, Lines))))}",
+            $"- seed: {plan.Seed.ToString(CultureInfo.InvariantCulture)}",
+            $"- depth: {bookDepth.ToString(CultureInfo.InvariantCulture)}",
+            Build(typeof(XahauMarket).Assembly),
+            Build(Assembly.Load("Xrpl.Core")),
+            Build(Assembly.Load("Xrpl.BinaryCodec")),
+            Build(typeof(Replay).Assembly),
+        };
+    }
+
+    private static void RequireSameRun(string report, string text, IReadOnlyList<string> header)
+    {
+        HashSet<string> written = new(
+            text.Split('\n').TakeWhile(line => line.TrimEnd() != "## Cases").Select(line => line.TrimEnd()),
+            StringComparer.Ordinal);
+        if (header.FirstOrDefault(line => !written.Contains(line)) is { } other)
+        {
+            throw new InvalidOperationException(
+                $"{report} is of another run: this one has \"{other[2..]}\". Give it another report.");
+        }
+    }
+
+    private static bool IsKept(Outcome outcome)
+        => outcome.Kind is Kinds.Equal or Kinds.Differs or Kinds.NoResult or Kinds.NotQuoted;
 
     private static async Task<Outcome> RunOneAsync(
         AnswerStore store, PlanCase one, IReadOnlyDictionary<string, int> accounts, int cap, int bookDepth,
@@ -478,16 +631,21 @@ internal static class Replay
 
         if (target.IsEmitted)
             return Leave(Reasons.Emitted);
-        XahauTransaction? subject = Subject(target, out string? why);
+        XahauTransaction? subject = Subject(target, out string? why, out string? cause);
         if (subject is null)
-            return Leave(Reasons.Fields, why);
+            return Leave(Reasons.Fields, why) with { Cause = cause };
         try
         {
             XahauMarket.CheckToQuote(subject, XahauNetwork.Mainnet);
         }
-        catch (Exception error) when (error is XahauTransactionException or XahauQuoteUnsupportedException or ArgumentException)
+        catch (Exception error) when (error is XahauTransactionException or ArgumentException)
         {
-            return Leave(Reasons.Fields, error.Message);
+            return Leave(Reasons.Fields, error.Message) with { Cause = Causes.Wallet };
+        }
+        catch (XahauQuoteUnsupportedException error)
+        {
+            // The one thing that the check before a quote calls unsupported.
+            return Leave(Reasons.Fields, error.Message) with { Cause = Causes.AccountTxnId };
         }
         if (accounts.GetValueOrDefault(subject.Account) >= cap)
             return Leave(Reasons.Cap);
@@ -540,10 +698,27 @@ internal static class Replay
         // Decided by what the market holds and by the transactions before, not by what the engine said.
         if (market.TouchedBy(transactions, index) is { } touched)
             return Leave(Reasons.Touched, touched);
+        outcome = outcome with
+        {
+            Requests = requests,
+            DepthAsked = market.DepthAsked,
+            FeeSettingsAllowed = market.LetFeeSettings,
+        };
         if (quote is null)
-            return outcome with { Kind = Kinds.NotQuoted, Detail = refused, Requests = requests };
+            return outcome with { Kind = Kinds.NotQuoted, Detail = refused };
 
         write(Predicted + Prediction(quote).ToJsonString());
+
+        // Without a result there is nothing to compare, and nothing of the case counts as seen.
+        if (quote.EngineResult is null)
+        {
+            return outcome with
+            {
+                Kind = Kinds.NoResult,
+                Detail = string.Join("; ", quote.Reservations.Select(one => $"{one.Kind}: {one.Detail}")),
+                Uncertain = quote.UncertainAccounts,
+            };
+        }
 
         IReadOnlyList<string> differences = QuoteComparison.Differences(quote, target);
         return outcome with
@@ -557,7 +732,6 @@ internal static class Replay
                 .Select(reservation => $"{reservation.Kind} {string.Join(' ', reservation.Accounts)}".TrimEnd())
                 .ToList(),
             Uncertain = quote.UncertainAccounts,
-            Requests = requests,
             Depth = DepthOf(target.Meta),
         };
     }
@@ -617,6 +791,14 @@ internal static class Replay
         return new JsonObject
         {
             ["result"] = quote.EngineResult,
+            ["reservations"] = List(quote.Reservations.Select(one => (JsonNode)new JsonObject
+            {
+                ["kind"] = one.Kind.ToString(),
+                ["accounts"] = List(one.Accounts.Select(account => (JsonNode)account)),
+            })),
+            ["uncertain"] = List(quote.UncertainAccounts.Select(account => (JsonNode)account)),
+            ["deliveredInFull"] = (quote as XahauPaymentQuote)?.IsDeliveredInFull,
+            ["filled"] = (quote as XahauOfferQuote)?.IsFilled,
             ["spent"] = Amount(quote.Spent),
             ["received"] = Amount(quote.Received),
             ["offers"] = List(quote.Offers.Select(offer => (JsonNode)new JsonObject
@@ -631,6 +813,7 @@ internal static class Replay
             ["accounts"] = List(quote.Accounts.Select(account => (JsonNode)new JsonObject
             {
                 ["account"] = account.Account,
+                ["balanceBefore"] = Amount(account.BalanceBefore),
                 ["balance"] = Amount(account.Balance),
                 ["ownerCount"] = account.OwnerCount,
                 ["sequence"] = account.Sequence,
@@ -640,6 +823,7 @@ internal static class Replay
                 ["account"] = line.Account,
                 ["peer"] = line.Peer,
                 ["currency"] = line.Currency,
+                ["balanceBefore"] = Amount(line.BalanceBefore),
                 ["balance"] = Amount(line.Balance),
             })),
             ["placed"] = placed is null
@@ -654,9 +838,63 @@ internal static class Replay
         };
     }
 
-    private static string Summarize(IReadOnlyList<Outcome> outcomes, ReplayPlan plan)
+    /// <summary>The classes of which a run has to compare <see cref="ClassShare"/>, the codes of <c>tec</c> apart.</summary>
+    internal static readonly string[] RequiredClasses =
     {
-        StringBuilder text = new(Summary + "\n\n");
+        Classes.Several, Classes.TokenForToken, Classes.Removed, Classes.PaymentThroughBook, Classes.XrpToken, Classes.Placed,
+    };
+
+    internal const int ClassShare = 100;
+
+    internal const int TecCodes = 5;
+
+    /// <summary>What a run has to meet. A run by hashes is not held to classes and shares of accounts.</summary>
+    internal static IReadOnlyList<(string Name, bool Met)> Gates(IReadOnlyList<Outcome> outcomes, ReplayPlan plan)
+    {
+        List<Outcome> compared = Compared(outcomes);
+        int unresolved = outcomes.Count(one => one.Kind == Kinds.NoResult);
+        int reserved = compared.Count(one => one.Reservations.Count > 0) + unresolved;
+        List<(string, bool)> gates = new()
+        {
+            ("no difference among quotes without a reservation",
+                !compared.Any(one => one.Kind == Kinds.Differs && one.Reservations.Count == 0)),
+            ("reservations at most 5 %, quotes without a result included", reserved * 20 <= compared.Count + unresolved),
+            ("no failed and no unquoted case", !outcomes.Any(one => one.Kind is Kinds.Failed or Kinds.NotQuoted)),
+            ("no case refused by the wallet, until each is judged",
+                !outcomes.Any(one => one.Kind == Kinds.LeftOut && one.Cause == Causes.Wallet)),
+            ("something was compared", compared.Count > 0),
+        };
+        if (plan.ByHashes)
+            return gates;
+
+        gates.Add((
+            $"every class at least {ClassShare}, those that failed with a tec included",
+            RequiredClasses.All(name => compared.Count(one => one.Classes.Contains(name)) >= ClassShare)
+                && compared.Count(one => one.Classes.Any(IsTec)) >= ClassShare));
+        gates.Add((
+            "five codes of tec", compared.SelectMany(one => one.Classes).Where(IsTec).Distinct().Count() >= TecCodes));
+        gates.Add((
+            "no account above 5 % of the compared",
+            compared.GroupBy(one => one.Account).All(group => group.Count() * 20 <= compared.Count)));
+        return gates;
+    }
+
+    /// <summary>0 when every gate is met, 2 when a case failed, otherwise 1.</summary>
+    internal static int ExitCode(IReadOnlyList<Outcome> outcomes, ReplayPlan plan)
+    {
+        if (outcomes.Any(one => one.Kind == Kinds.Failed))
+            return 2;
+        return Gates(outcomes, plan).All(gate => gate.Met) ? 0 : 1;
+    }
+
+    private static bool IsTec(string name) => name.StartsWith(Classes.Tec, StringComparison.Ordinal);
+
+    private static List<Outcome> Compared(IReadOnlyList<Outcome> outcomes)
+        => outcomes.Where(one => one.Kind is Kinds.Equal or Kinds.Differs).ToList();
+
+    internal static string Summarize(IReadOnlyList<Outcome> outcomes, ReplayPlan plan)
+    {
+        StringBuilder text = new(SummaryTitle + "\n\n");
         void Line(string line) => text.Append(line).Append('\n');
         void Counts(string title, IEnumerable<string> values)
         {
@@ -668,23 +906,41 @@ internal static class Replay
             }
         }
 
-        List<Outcome> quoted = outcomes.Where(one => one.Kind is Kinds.Equal or Kinds.Differs).ToList();
+        List<Outcome> quoted = Compared(outcomes);
         List<Outcome> reserved = quoted.Where(one => one.Reservations.Count > 0).ToList();
+        List<Outcome> unresolved = outcomes.Where(one => one.Kind == Kinds.NoResult).ToList();
+        int asked = reserved.Count + unresolved.Count;
+        int results = quoted.Count + unresolved.Count;
         Line($"Cases in the plan: {plan.Cases.Count}; run: {outcomes.Count}; quoted and compared: {quoted.Count}.");
-        Line($"With a reservation: {reserved.Count}"
-            + (quoted.Count > 0 ? $" ({(100.0 * reserved.Count / quoted.Count).ToString("F1", CultureInfo.InvariantCulture)} %)." : "."));
+        Line($"With a reservation, those without a result included: {asked}"
+            + (results > 0 ? $" ({(100.0 * asked / results).ToString("F1", CultureInfo.InvariantCulture)} %)." : "."));
+        Line($"Without a result: {unresolved.Count}.");
+        Line($"With an uncertain account, whose XAH and owner count are not compared: "
+            + $"{reserved.Count(one => one.Uncertain.Count > 0)} with a reservation, "
+            + $"{quoted.Count(one => one.Reservations.Count == 0 && one.Uncertain.Count > 0)} without.");
+        Line($"Let in though an earlier transaction changed the count of accounts in the fee settings: "
+            + $"{outcomes.Count(one => one.FeeSettingsAllowed)}.");
         if (quoted.Count > 0)
         {
             int[] requests = quoted.Select(one => one.Requests).Order().ToArray();
-            IGrouping<string, Outcome> busiest = quoted.GroupBy(one => one.Account!).MaxBy(group => group.Count())!;
             Line($"Requests for a quote: median {requests[requests.Length / 2]}, highest {requests[^1]}.");
             Line($"Offers of one book taken or removed: highest {quoted.Max(one => one.Depth)}; "
                 + $"more than 20 in {quoted.Count(one => one.Depth > 20)} cases, more than 50 in {quoted.Count(one => one.Depth > 50)}.");
-            Line($"The account with the most cases has {busiest.Count()} of {quoted.Count}.");
+            Line($"Depth asked of one book: highest {quoted.Max(one => one.DepthAsked)}; "
+                + $"more than 20 in {quoted.Count(one => one.DepthAsked > 20)} cases, "
+                + $"more than 50 in {quoted.Count(one => one.DepthAsked > 50)}.");
+        }
+
+        Line("\n### Shares\n");
+        foreach (string line in Pick.Shares(
+            quoted.Select(one => (one.Account ?? "", one.Classes)).ToList(), ClassShare))
+        {
+            Line($"- {line}");
         }
 
         Counts("Outcomes", outcomes.Select(one => one.Kind));
         Counts("Left out, by reason", outcomes.Where(one => one.Kind == Kinds.LeftOut).Select(one => one.Reason!));
+        Counts("Left out for their fields, by cause", outcomes.Where(one => one.Cause is not null).Select(one => one.Cause!));
         Counts("Compared, by code", quoted.Select(one => one.Code!));
         Counts("Compared, by class", quoted.SelectMany(one => one.Classes));
         Counts("Reservations", reserved.SelectMany(one => one.Reservations.Select(value => value.Split(' ')[0])));
@@ -695,7 +951,7 @@ internal static class Replay
             Line($"\n### {title}\n");
             foreach (Outcome one in cases)
             {
-                Line($"- `{one.Hash}` ledger {one.Ledger} {one.Code} {one.Detail}".TrimEnd());
+                Line($"- `{one.Hash}` ledger {one.Ledger} {one.Code ?? one.Cause ?? one.Reason} {one.Detail}".TrimEnd());
                 foreach (string difference in one.Differences)
                     Line($"  - {difference}");
             }
@@ -704,8 +960,18 @@ internal static class Replay
         Listed("Differences of quotes without a reservation",
             quoted.Where(one => one.Kind == Kinds.Differs && one.Reservations.Count == 0));
         Listed("Differences of quotes with a reservation", reserved.Where(one => one.Kind == Kinds.Differs));
+        Listed("Without a result", unresolved);
+        // Each is a transaction that the ledger took: every one is to be judged.
+        Listed("Left out by the library",
+            outcomes.Where(one => one.Kind == Kinds.LeftOut && one.Reason is Reasons.Fields or Reasons.Rules));
         Listed("Not quoted", outcomes.Where(one => one.Kind == Kinds.NotQuoted));
         Listed("Failed", outcomes.Where(one => one.Kind == Kinds.Failed));
+
+        Line("\n### Gates\n");
+        if (plan.ByHashes)
+            Line("A run by --hashes has no gates for classes and shares.\n");
+        foreach ((string name, bool met) in Gates(outcomes, plan))
+            Line($"- {name}: {(met ? "met" : "NOT MET")}");
         return text.ToString();
     }
 }

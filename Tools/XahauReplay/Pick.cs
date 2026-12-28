@@ -15,6 +15,27 @@ internal sealed record PlanCase(string Hash, uint Ledger, string Account, IReadO
 /// <summary>What a run replays, in this order.</summary>
 internal sealed record ReplayPlan(int Seed, IReadOnlyList<PlanCase> Cases)
 {
+    /// <summary>
+    /// How many compared cases the run is for; 5 % of it is the most of one account. 0 for no such share.
+    /// </summary>
+    public int Keep { get; init; }
+
+    /// <summary>The cases were given by their hashes: no gates for classes and shares.</summary>
+    public bool ByHashes { get; init; }
+
+    /// <summary>The cases that were asked of <c>pick</c>, with those that a run will leave out.</summary>
+    public int Count { get; init; }
+
+    /// <summary>By how many percent a class was chosen above its share, for those that are left out.</summary>
+    public int Margin { get; init; }
+
+    /// <summary>The candidates that the histories gave, and the ledgers that they span.</summary>
+    public int Candidates { get; init; }
+
+    public uint FirstLedger { get; init; }
+
+    public uint LastLedger { get; init; }
+
     private static readonly JsonSerializerOptions Written = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -31,12 +52,6 @@ internal static class Pick
 {
     /// <summary>The scopes of the histories that <c>crawl</c> keeps.</summary>
     internal const string History = "history-";
-
-    /// <summary>The classes of which a run has to have a share of its own, the codes of <c>tec</c> apart.</summary>
-    private static readonly string[] Required =
-    {
-        Classes.Several, Classes.TokenForToken, Classes.Removed, Classes.PaymentThroughBook, Classes.XrpToken, Classes.Placed,
-    };
 
     /// <summary>Every offer and payment of the histories that has a class, once, in the order of the hashes.</summary>
     internal static IReadOnlyList<PlanCase> Candidates(AnswerStore store)
@@ -62,10 +77,12 @@ internal static class Pick
             ?? [];
 
     /// <summary>
-    /// At most <paramref name="count"/> of the candidates: first a thirtieth of them for each class that a run needs and
-    /// for each of the codes of <c>tec</c>, then any others; no account with more than 5 %.
+    /// At most <paramref name="count"/> of the candidates, for a run that keeps <paramref name="keep"/>: first, for
+    /// each class that a run needs, a thirtieth of <paramref name="keep"/> and <paramref name="margin"/> percent more,
+    /// a fifth of that for each code of <c>tec</c>; then any others. No account has more than 5 % of
+    /// <paramref name="keep"/>.
     /// </summary>
-    internal static ReplayPlan Choose(IReadOnlyList<PlanCase> candidates, int count, int seed)
+    internal static ReplayPlan Choose(IReadOnlyList<PlanCase> candidates, int keep, int count, int margin, int seed)
     {
         // Sorted first, so that the order in which the candidates come says nothing.
         List<PlanCase> order = candidates.OrderBy(one => one.Hash, StringComparer.Ordinal).ToList();
@@ -79,8 +96,8 @@ internal static class Pick
         List<PlanCase> chosen = new();
         HashSet<string> taken = new(StringComparer.Ordinal);
         Dictionary<string, int> accounts = new(StringComparer.Ordinal);
-        int cap = Cap(count);
-        int share = Math.Max(1, count / 30);
+        int cap = Cap(keep);
+        int share = Math.Max(1, (int)((keep * (100L + margin) + 2999) / 3000));
         void Take(Func<PlanCase, bool> wanted, int most)
         {
             int have = chosen.Count(wanted);
@@ -96,16 +113,53 @@ internal static class Pick
             }
         }
 
+        static bool IsTec(string name) => name.StartsWith(Classes.Tec, StringComparison.Ordinal);
+        List<(string Name, int Most)> wanted = Replay.RequiredClasses.Select(name => (name, share))
+            .Concat(order.SelectMany(one => one.Classes).Where(IsTec).Distinct()
+                .Select(name => (name, (share + Replay.TecCodes - 1) / Replay.TecCodes)))
+            .ToList();
         // The rarest first: what a common class takes may be the last of a rare one.
-        IEnumerable<string> classes = Required.Concat(order.SelectMany(one => one.Classes)
-                .Where(name => name.StartsWith(Classes.Tec, StringComparison.Ordinal)))
-            .Distinct()
-            .OrderBy(name => order.Count(one => one.Classes.Contains(name)))
-            .ThenBy(name => name, StringComparer.Ordinal);
-        foreach (string name in classes.ToList())
-            Take(one => one.Classes.Contains(name), share);
+        foreach ((string name, int most) in wanted
+            .OrderBy(one => order.Count(candidate => candidate.Classes.Contains(one.Name)))
+            .ThenBy(one => one.Name, StringComparer.Ordinal))
+        {
+            Take(one => one.Classes.Contains(name), most);
+        }
+        Take(one => one.Classes.Any(IsTec), share);
         Take(_ => true, count);
-        return new ReplayPlan(seed, chosen);
+        return new ReplayPlan(seed, chosen)
+        {
+            Keep = keep,
+            Count = count,
+            Margin = margin,
+            Candidates = candidates.Count,
+            FirstLedger = candidates.Where(one => one.Ledger != 0).Select(one => one.Ledger).DefaultIfEmpty().Min(),
+            LastLedger = candidates.Select(one => one.Ledger).DefaultIfEmpty().Max(),
+        };
+    }
+
+    /// <summary>Every class that a run needs with its count, and what of it is short or above.</summary>
+    internal static IReadOnlyList<string> Describe(ReplayPlan plan)
+        => Shares(
+            plan.Cases.Select(one => (one.Account, one.Classes)).ToList(),
+            (Replay.ClassShare * (100 + plan.Margin) + 99) / 100);
+
+    internal static IReadOnlyList<string> Shares(
+        IReadOnlyList<(string Account, IReadOnlyList<string> Classes)> cases, int share)
+    {
+        static bool IsTec(string name) => name.StartsWith(Classes.Tec, StringComparison.Ordinal);
+        string Counted(string name, int count, int least) => $"{name}: {count}{(count < least ? " SHORT" : "")}";
+
+        List<string> said = Replay.RequiredClasses
+            .Select(name => Counted(name, cases.Count(one => one.Classes.Contains(name)), share))
+            .ToList();
+        said.Add(Counted("failed with a tec", cases.Count(one => one.Classes.Any(IsTec)), share));
+        said.Add(Counted(
+            "codes of tec", cases.SelectMany(one => one.Classes).Where(IsTec).Distinct().Count(), Replay.TecCodes));
+        int busiest = cases.GroupBy(one => one.Account).Select(group => group.Count()).DefaultIfEmpty(0).Max();
+        said.Add($"the account with the most cases: {busiest} of {cases.Count}"
+            + (busiest * 20 > cases.Count ? " ABOVE 5 %" : ""));
+        return said;
     }
 
     /// <summary>
@@ -126,7 +180,7 @@ internal static class Pick
                     "",
                     []))
             .ToList();
-        return new ReplayPlan(0, cases);
+        return new ReplayPlan(0, cases) { Keep = cases.Count, ByHashes = true };
     }
 
     /// <summary>The most cases of one account in a run of <paramref name="count"/>: 5 %, and one at least.</summary>

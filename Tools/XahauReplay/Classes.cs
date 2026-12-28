@@ -67,7 +67,8 @@ internal static class Classes
                     offer.GetProperty("Account").GetString()!, Asset(offer.GetProperty("TakerPays")),
                     Asset(offer.GetProperty("TakerGets")), directory[^16..]));
             }
-            else
+            // An offer of the sender's own goes also because the transaction cancels it: that is no unfunded one.
+            else if (final is not { } gone || gone.GetProperty("Account").GetString() != transaction.Account)
             {
                 removed = true;
             }

@@ -147,7 +147,9 @@ internal static class Crawl
 
         List<(int Size, XahauIssue TakerPays, XahauIssue TakerGets)> sized = new();
         foreach ((int _, XahauIssue pays, XahauIssue gets) in books.OrderByDescending(book => book.Value.Count)
-            .ThenBy(book => book.Key).Take(SeedBooks).Select(book => book.Value))
+            .ThenBy(book => book.Key.Pays, StringComparer.Ordinal)
+            .ThenBy(book => book.Key.Gets, StringComparer.Ordinal)
+            .Take(SeedBooks).Select(book => book.Value))
         {
             BookOffersResponse answer = (await StoreClient.Create(store, Replay.Scope(from)).Request<BookOffersResponse>(
                 new BookOffersRequest
@@ -162,6 +164,7 @@ internal static class Crawl
         }
         store.Flush();
 
+        // A book is read to 100 offers, so those that have more are of one size, and stay in the order of their trade.
         List<string> issuers = sized.OrderByDescending(book => book.Size)
             .Take(LargestBooks)
             .SelectMany(book => new[] { book.TakerPays.Issuer, book.TakerGets.Issuer })
