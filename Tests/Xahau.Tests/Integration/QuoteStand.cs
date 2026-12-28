@@ -38,6 +38,9 @@ namespace Xahau.Tests.Integration
         /// attempt knows, for a case about that edge.
         /// </summary>
         internal Func<XahauTransaction, uint, XahauTransaction>? AtParentClose { get; init; }
+
+        /// <summary>How the market is loaded, for a scene whose books are deeper than the usual depth.</summary>
+        internal XahauMarketOptions? Options { get; init; }
     }
 
     /// <summary>
@@ -145,6 +148,44 @@ namespace Xahau.Tests.Integration
         }
 
         /// <summary>
+        /// The library refuses to quote a transaction that may be more than a ledger takes from one, with its books read
+        /// whole, and the node is given it all the same: what the ledger then holds is for the caller to assert.
+        /// </summary>
+        /// <param name="client">The client.</param>
+        /// <param name="sender">The sender.</param>
+        /// <param name="draft">The transaction without <c>Fee</c> and <c>Sequence</c>.</param>
+        /// <returns>The <c>result</c> of <c>tx</c> for it, from a validated ledger.</returns>
+        internal static async Task<JsonObject> AboveBoundAsync(IXahauClient client, Party sender, XahauTransaction draft)
+        {
+            await NextLedgerAsync();
+            XahauMarket market = await XahauMarket.LoadAsync(
+                client, [draft], new XahauMarketOptions { BookDepth = 400 });
+            XahauTransaction filled = draft with
+            {
+                Fee = XahauAmount.Native(FeeDrops),
+                Sequence = market.NextSequence(draft.Account),
+                NetworkId = NetworkId,
+            };
+            XahauQuoteUnsupportedException refused =
+                Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(filled));
+            Assert.AreEqual(0, refused.Amendments.Count, refused.Message);
+            // The message names the bound on objects too, so this tells a refusal by size from the others, not which bound it was.
+            StringAssert.Contains(refused.Message, "918744 bytes");
+
+            XahauSignature signed = new XahauWallet(sender.Key, client.Network, filled.Account).Sign(filled);
+            JsonObject answer = await XahauStand.CallAsync("submit", new JsonObject { ["tx_blob"] = signed.Blob });
+            DateTimeOffset deadline = DateTimeOffset.UtcNow + WaitLimit;
+            while (true)
+            {
+                JsonObject found = await XahauStand.CallAsync("tx", new JsonObject { ["transaction"] = signed.Hash });
+                if (found["validated"]?.GetValue<bool>() == true)
+                    return found;
+                Assert.IsTrue(DateTimeOffset.UtcNow < deadline, $"{filled} was not validated: {answer.ToJsonString()}");
+                await Task.Delay(Poll);
+            }
+        }
+
+        /// <summary>
         /// The ledger differs from the quote of the last transaction because of a hook. The members that differ are exactly
         /// those of <paramref name="members"/>, <paramref name="how"/> asserts how, and every other member is equal. The
         /// transactions before the last are in the ledger as their quotes say. The last quote has a reservation of a hook,
@@ -236,7 +277,8 @@ namespace Xahau.Tests.Integration
 
                 // Just after a ledger closed, so that there is a whole interval for loading and sending.
                 await NextLedgerAsync();
-                XahauMarket start = await XahauMarket.LoadAsync(client, scene.Plan.Select(step => step.Transaction).ToList());
+                XahauMarket start = await XahauMarket.LoadAsync(
+                    client, scene.Plan.Select(step => step.Transaction).ToList(), scene.Options);
 
                 uint close = scene.AtParentClose is null ? 0 : await CloseTimeAsync(start.ForLedger - 1);
                 XahauMarket market = start;
