@@ -1,3 +1,5 @@
+using System;
+
 using Xahau.Protocol;
 using Xahau.Quotes;
 
@@ -9,6 +11,9 @@ namespace Xahau.Engine;
 internal static class EngineCodes
 {
     private const string Internal = "tecINTERNAL";
+
+    // What a node answers when it could not carry a transaction out. None of them says what a ledger will hold.
+    private static readonly string[] NoForecast = { "tefEXCEPTION", "tefINTERNAL", "telFAILED_PROCESSING" };
 
     /// <summary>The result of an offer, with what made it <c>tecINTERNAL</c> when it is one.</summary>
     /// <exception cref="XahauQuoteUnsupportedException">The result is no forecast.</exception>
@@ -23,10 +28,13 @@ internal static class EngineCodes
     /// <param name="check">Which check of the node made it <c>tecINTERNAL</c>.</param>
     /// <exception cref="XahauQuoteUnsupportedException">
     /// The code is <c>tecINTERNAL</c>, which says that something could not be computed or would not pass the node, or
-    /// Xahau has no such code.
+    /// <c>tefEXCEPTION</c>, <c>tefINTERNAL</c> or <c>telFAILED_PROCESSING</c>, or Xahau has no such code.
     /// </exception>
     internal static string Of(string code, LedgerCheck check = LedgerCheck.None)
     {
+        if (Array.IndexOf(NoForecast, code) >= 0)
+            throw new XahauQuoteUnsupportedException($"This cannot be quoted ({code}): something in it could not be computed.");
+
         string name = code switch
         {
             Internal => throw new XahauQuoteUnsupportedException(WhyInternal(check)),

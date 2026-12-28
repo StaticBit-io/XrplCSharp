@@ -481,7 +481,7 @@ internal static class MarketLoader
                     // runs the same engine, has its own say. A fault of the library's rules is not caught.
                 }
 
-                needs.AddRange(trace.Needs.Select(Need));
+                needs.AddRange(trace.Needs.Select(MarketNeed.From));
             }
 
             return needs;
@@ -508,17 +508,5 @@ internal static class MarketLoader
                     return snapshot;
             }
         }
-
-        private static MarketNeed Need(DexNeed need) => need.Kind switch
-        {
-            DexNeedKind.Account => MarketNeed.Account(need.First),
-            DexNeedKind.Line => MarketNeed.Line(need.First, need.Second, need.Currency),
-            DexNeedKind.Offer => MarketNeed.OfferToCancel(need.First),
-            DexNeedKind.Book => MarketNeed.Book(Issue(need.Book.TakerPays), Issue(need.Book.TakerGets)),
-            _ => MarketNeed.EndOfBook(Issue(need.Book.TakerPays), Issue(need.Book.TakerGets)),
-        };
-
-        private static XahauIssue Issue(IssuedCurrency asset)
-            => asset.Issuer is null ? XahauIssue.Native : XahauIssue.Read(asset.Currency, asset.Issuer);
     }
 }

@@ -3,6 +3,10 @@ using System.Globalization;
 
 using Xahau.Models.Common;
 
+using Xrpl.Amounts;
+
+using static Xrpl.Models.Common.Common;
+
 namespace Xahau.Quotes.Loading;
 
 /// <summary>What of a ledger a quote can need.</summary>
@@ -60,6 +64,19 @@ internal sealed record MarketNeed(MarketNeedKind Kind, string Key)
     internal static MarketNeed Hook(string account) => new(MarketNeedKind.Hook, account);
 
     internal static MarketNeed HookDefinition(string hash) => new(MarketNeedKind.HookDefinition, hash.ToUpperInvariant());
+
+    /// <summary>What the recorder of the engine asked for, as a thing of the ledger.</summary>
+    internal static MarketNeed From(DexNeed need) => need.Kind switch
+    {
+        DexNeedKind.Account => Account(need.First),
+        DexNeedKind.Line => Line(need.First, need.Second, need.Currency),
+        DexNeedKind.Offer => OfferToCancel(need.First),
+        DexNeedKind.Book => Book(Issue(need.Book.TakerPays), Issue(need.Book.TakerGets)),
+        _ => EndOfBook(Issue(need.Book.TakerPays), Issue(need.Book.TakerGets)),
+    };
+
+    private static XahauIssue Issue(IssuedCurrency asset)
+        => asset.Issuer is null ? XahauIssue.Native : XahauIssue.Read(asset.Currency, asset.Issuer);
 
     /// <summary>The parts of <see cref="Key"/>: the accounts and currency of a line, for one.</summary>
     internal string[] Parts() => Key.Split(Part);
