@@ -108,7 +108,8 @@ public class TestUEngineCurrency
         Assert.AreEqual(XahauAmount.Native(10_000_000), currency.Out(result.Paid));
     }
 
-    // A payment of XAH for the token XRP with no way but the path: a step that were taken for XAH would lead nowhere.
+    // A payment for the token XRP with no way but the path: a step that were taken for XAH would lead nowhere. A step
+    // without an issuer keeps the one before it, so that the sender pays with another token of the same gateway there.
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -120,7 +121,7 @@ public class TestUEngineCurrency
             Account = Taker,
             Destination = Receiver,
             Amount = XahauAmount.Issued("XRP", Gateway, "10"),
-            SendMax = XahauAmount.Native(10_000_000),
+            SendMax = withIssuer ? XahauAmount.Native(10_000_000) : XahauAmount.Issued("EUR", Gateway, "10"),
             Fee = XahauAmount.Native(10),
             TypeFlags = PaymentFlags.tfNoRippleDirect,
             Paths = new[] { new[] { XahauPathStep.Create(null, "XRP", withIssuer ? Gateway : null) } },
@@ -136,7 +137,11 @@ public class TestUEngineCurrency
             Accounts = new[] { Gateway, Maker, Taker, Receiver }
                 .Select(a => new DexAccount { Address = a, Balance = 100_000_000, Sequence = 5, DefaultRipple = a == Gateway })
                 .ToList(),
-            TrustLines = new[] { Line(Maker, gets), Line(Receiver, XrplAmount.Zero(gets.Asset)) },
+            TrustLines = new[] { Line(Maker, gets), Line(Receiver, XrplAmount.Zero(gets.Asset)) }
+                .Concat(withIssuer
+                    ? Array.Empty<DexTrustLine>()
+                    : new[] { Line(Taker, pays), Line(Maker, XrplAmount.Zero(pays.Asset)) })
+                .ToList(),
             Offers = new[] { Offer(Maker, pays, gets) },
         };
 
@@ -144,7 +149,7 @@ public class TestUEngineCurrency
 
         Assert.AreEqual("tesSUCCESS", result.EngineResult);
         Assert.AreEqual(XahauAmount.Issued("XRP", Gateway, "10"), currency.Out(result.DeliveredAmount.Value));
-        Assert.AreEqual(XahauAmount.Native(10_000_000), currency.Out(result.Paid.Value));
+        Assert.AreEqual(payment.SendMax, currency.Out(result.Paid.Value));
     }
 
     [TestMethod]
