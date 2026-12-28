@@ -100,9 +100,13 @@ namespace Xahau.Tests.Integration
         private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(100);
 
         /// <summary>Every transaction of the plan is in the ledger as its quote says.</summary>
+        /// <param name="client">The client.</param>
+        /// <param name="scene">The scene.</param>
+        /// <param name="ledger">What else the case asserts of the transactions as the ledger has them, in their order.</param>
         /// <returns>The quotes.</returns>
         internal static async Task<IReadOnlyList<XahauQuote>> AppliedAsync(
-            IXahauClient client, Func<Task<QuoteScene>> scene)
+            IXahauClient client, Func<Task<QuoteScene>> scene,
+            Action<IReadOnlyList<XahauTransactionResponse>>? ledger = null)
         {
             Run run = await RunAsync(client, scene, refusedLast: false);
             List<string> differences = Compare(run, run.Quotes.Count);
@@ -110,6 +114,7 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(0, differences.Count, Report(run, differences));
             AssertExpected(run);
             run.Scene.Touches(run.Quotes);
+            ledger?.Invoke(run.Read);
             return run.Quotes;
         }
 
@@ -135,19 +140,16 @@ namespace Xahau.Tests.Integration
         /// <summary>
         /// The ledger differs from the quote of the last transaction because of a hook. The members that differ are exactly
         /// those of <paramref name="members"/>, <paramref name="how"/> asserts how, and every other member is equal. The
-        /// transactions before the last are in the ledger as their quotes say.
+        /// transactions before the last are in the ledger as their quotes say. The last quote has a reservation of a hook,
+        /// or an uncertain account.
         /// </summary>
         /// <param name="client">The client.</param>
         /// <param name="scene">The scene.</param>
         /// <param name="members">The names that the lines of <see cref="QuoteComparison"/> begin with.</param>
         /// <param name="how">How the ledger differs.</param>
-        /// <param name="nobodyIsNamed">
-        /// The one case in which nothing announces the difference. Without it the last quote has to have a reservation of a
-        /// hook, or an uncertain account.
-        /// </param>
         internal static async Task HookDivergesAsync(
             IXahauClient client, Func<Task<QuoteScene>> scene, Func<XahauQuote, IReadOnlyList<string>> members,
-            Action<XahauQuote, XahauTransactionResponse> how, bool nobodyIsNamed = false)
+            Action<XahauQuote, XahauTransactionResponse> how)
         {
             Run run = await RunAsync(client, scene, refusedLast: false);
             List<string> differences = Compare(run, run.Quotes.Count - 1);
@@ -157,7 +159,7 @@ namespace Xahau.Tests.Integration
             XahauQuote last = run.Quotes[^1];
             bool isAnnounced = last.UncertainAccounts.Count > 0 || last.Reservations.Any(one =>
                 one.Kind is XahauReservationKind.HookCanRefuse or XahauReservationKind.HookCanChangeReserve);
-            Assert.AreEqual(!nobodyIsNamed, isAnnounced, "whether the quote warns\n" + Report(run, []));
+            Assert.IsTrue(isAnnounced, "The quote does not warn.\n" + Report(run, []));
             IReadOnlyList<string> diverged = QuoteComparison.Differences(last, run.Read[^1]);
             CollectionAssert.AreEquivalent(
                 members(last).ToList(),
@@ -516,15 +518,17 @@ namespace Xahau.Tests.Integration
                 }
                 Members(differences, $"After: line {key}", item, other);
             }
-            // A line that the state never had is one that the plan has lost only when it was loaded before the plan or a
-            // transaction of the plan writes it: the probes can ask for more lines than the plan did.
+            // A line that the state never had is one that the plan has lost only when it was loaded before the plan, a
+            // transaction of the plan writes it, or the state holds it as not there: the probes can ask for more lines
+            // than the plan did.
             HashSet<string> had = Index(run.Start.State.ToJson(), "lines", Line).Keys.ToHashSet(StringComparer.Ordinal);
             HashSet<string> written = run.Quotes.SelectMany(quote => quote.Lines)
                 .SelectMany(line => new[] { $"{line.Account} {line.Peer}", $"{line.Peer} {line.Account}" })
                 .ToHashSet(StringComparer.Ordinal);
             foreach ((string key, JsonObject item) in loadedLines.Where(one => !stated.ContainsKey(one.Key)))
             {
-                if (had.Contains(key) || written.Contains($"{Text(item, "account")} {Text(item, "peer")}"))
+                if (had.Contains(key) || written.Contains($"{Text(item, "account")} {Text(item, "peer")}")
+                    || after.IsKnown(MarketNeed.Line(Text(item, "account"), Text(item, "peer"), Text(item, "currency"))))
                     differences.Add($"After: line {key} is in the ledger only");
             }
 
