@@ -104,9 +104,15 @@ public sealed class XahauMarket
     /// What the account holds, locked amounts included; zero without a line; null when it was not loaded. It is
     /// <b>not what can be spent</b>: reserve, locks and freezes are not taken off.
     /// </summary>
-    /// <param name="account">The address.</param>
+    /// <remarks>
+    /// The amount of a token is the line between the account and the issuer of <paramref name="asset"/> as the account
+    /// sees it: negative when the account is the side that owes, as the issuing side of a line is. Zero for the issuer
+    /// asked about its own token, which it has no line for.
+    /// </remarks>
+    /// <param name="account">The address, classic or an X-address, whose tag is not looked at.</param>
     /// <param name="asset">XAH or a token.</param>
     /// <exception cref="ArgumentNullException">The account or the asset is null.</exception>
+    /// <exception cref="ArgumentException">The account is no address.</exception>
     public XahauAmount? BalanceOf(string account, XahauIssue asset) => State.BalanceOf(account, asset);
 
     /// <summary>The price at which the ledger would order this offer, tick size included.</summary>

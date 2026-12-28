@@ -1148,8 +1148,9 @@ public class TestUMarketLoader
 
         CollectionAssert.AreEqual(Ids(whole), Ids(state));
         Assert.AreEqual(whole.Book(end).IsWhole, state.Book(end).IsWhole);
+        string[] offers = Ids(ledger, 230);
         Assert.IsTrue(
-            ledger.Requests.Where(sent => sent.Command == "ledger_entry").GroupBy(sent => sent.What)
+            ledger.Requests.Where(sent => offers.Contains(sent.What)).GroupBy(sent => sent.What)
                 .All(group => group.Count() == 1),
             "No offer is read twice.");
         Assert.AreEqual(first < 100 ? 2 : 1, ledger.Requests.Count(sent => sent.Command == "book_offers"));
@@ -1167,8 +1168,9 @@ public class TestUMarketLoader
 
         await MarketLoader.DeepenAsync(reader, state, [MarketNeed.EndOfBook(XahauIssue.Native, UsdIssue)], 150, default);
 
-        // The directory of the 100th offer and its page, 50 offers, and the page that says there is more.
-        Assert.AreEqual(1 + 1 + 50 + 1, ledger.Requests.Count - before, string.Join('\n', ledger.Requests.Skip(before)));
+        // The directory of the 100th offer, the page that lists it, the next one, its 50 offers, and the page that says
+        // there is more.
+        Assert.AreEqual(1 + 1 + 1 + 50 + 1, ledger.Requests.Count - before, string.Join('\n', ledger.Requests.Skip(before)));
     }
 
     // ----- rounds, the engine on a state with gaps -----

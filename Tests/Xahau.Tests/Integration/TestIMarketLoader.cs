@@ -158,6 +158,15 @@ namespace Xahau.Tests.Integration
             await SendAsync(
                 client, issuer, new Payment { Account = issuer.Address, Destination = maker.Address, Amount = Usd(issuer, "500") });
 
+            // One offer in the book of the other direction, which nothing crosses.
+            await SendAsync(client, maker, new OfferCreate
+            {
+                Account = maker.Address,
+                TakerPays = Usd(issuer, "10"),
+                TakerGets = XahauAmount.Native(1_000_000),
+            });
+            string other = LedgerIds.Offer(maker.Address, (await AccountAsync(client, maker)).Sequence!.Value - 1);
+
             // 35 offers of a worse price first, then 70 of a better one: three pages of one directory, two of the other.
             uint first = (await AccountAsync(client, maker)).Sequence!.Value;
             List<XahauPendingTransaction> sent = new();
@@ -187,6 +196,15 @@ namespace Xahau.Tests.Integration
                 TakerPays = Usd(issuer, "1"),
                 TakerGets = XahauAmount.Native(1_000_000),
             };
+
+            // A book_offers answer shorter than asked: ledger_data from just before the directory shows the end.
+            XahauMarket sell = await XahauMarket.LoadAsync(client, new XahauTransaction[]
+            {
+                new OfferCreate { Account = taker.Address, TakerPays = XahauAmount.Native(1), TakerGets = Usd(issuer, "1") },
+            });
+            BookPart one = sell.State.Book(MarketNeed.Book(XahauIssue.Issued("USD", issuer.Address), XahauIssue.Native))!;
+            Assert.AreEqual(other, one.Offers.Single().Id.ToUpperInvariant());
+            Assert.IsTrue(one.IsWhole);
 
             foreach (int depth in new[] { 103, 400 })
             {

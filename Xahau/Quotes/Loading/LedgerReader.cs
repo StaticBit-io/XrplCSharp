@@ -27,10 +27,17 @@ internal interface ILedgerReader
 
     /// <summary>The first offers of a book, at most <paramref name="depth"/>, in the order of the ledger.</summary>
     /// <remarks>
-    /// When the requests run out while the book is read, what was read so far is given, and the book is not whole.
+    /// The book is whole only when the ledger shows that no directory holds another offer of it. When the requests run
+    /// out while the book is read, what was read so far is given, and the book is not whole.
     /// </remarks>
+    /// <param name="takerPays">What the offers ask for.</param>
+    /// <param name="takerGets">What the offers give.</param>
+    /// <param name="depth">The most offers.</param>
+    /// <param name="known">What was read of this book at this ledger before, to go on from; null for nothing.</param>
+    /// <param name="token">Ends the call early.</param>
     /// <exception cref="RequestLimitException">No request is left: nothing of the book is known.</exception>
-    Task<BookPart> BookAsync(XahauIssue takerPays, XahauIssue takerGets, int depth, CancellationToken token);
+    Task<BookPart> BookAsync(
+        XahauIssue takerPays, XahauIssue takerGets, int depth, BookPart? known, CancellationToken token);
 }
 
 /// <summary>The offers of a book from its first one on.</summary>
@@ -39,12 +46,14 @@ internal interface ILedgerReader
 internal sealed record BookPart(IReadOnlyList<LoadedOffer> Offers, bool IsWhole);
 
 /// <summary>An offer of the ledger, as it stands: nothing of what the node says about its funds.</summary>
+/// <remarks><c>Page</c> is the page of its directory that lists it.</remarks>
 internal sealed record LoadedOffer(
     string Id,
     string Owner,
     XahauAmount TakerPays,
     XahauAmount TakerGets,
     string BookDirectory,
+    ulong Page,
     uint? Expiration);
 
 /// <summary>The requests that the caller allowed are used up.</summary>
@@ -139,44 +148,64 @@ internal sealed class LedgerReader : ILedgerReader
         Require(answer, LedgerEntryCommand);
         if (answer.Index is null || !SameId(answer.Index, id))
             throw Refused($"The answer is about another object than {id}.", LedgerEntryCommand);
-        return answer.Entry is T entry
+        return answer.Entry is T entry && !IsUnreadable(answer.Entry)
             ? entry
             : throw Refused($"The object {id} is not what was asked for, or cannot be read.", LedgerEntryCommand);
     }
 
-    public async Task<BookPart> BookAsync(XahauIssue takerPays, XahauIssue takerGets, int depth, CancellationToken token)
+    public async Task<BookPart> BookAsync(
+        XahauIssue takerPays, XahauIssue takerGets, int depth, BookPart? known, CancellationToken token)
     {
-        int limit = Math.Min(depth, BookPage);
-        BookOffersResponse answer = await SendAsync<BookOffersResponse>(
-            new BookOffersRequest { TakerPays = takerPays, TakerGets = takerGets, Limit = (uint)limit, Ledger = At() },
-            token).ConfigureAwait(false);
-        Require(answer, BookOffersCommand);
-        if (answer.Offers is not { } listed || listed.Count > limit)
-            throw Refused("The answer is no list of at most as many offers as asked.", BookOffersCommand);
-
         Book book = new(takerPays, takerGets);
-        foreach (BookOffer offer in listed)
+        uint firstPage = DirectoryPageSize;
+
+        // Past what book_offers gives, the offers that are there already are not read one by one again.
+        if (known is not { Offers.Count: >= BookPage })
         {
-            if (offer.DecodeError is not null || offer.LedgerEntryType != "Offer" || offer.Index is null || offer.Account is null
-                || offer.TakerPays is null || offer.TakerGets is null || offer.BookDirectory is null)
+            int limit = Math.Min(depth, BookPage);
+            BookOffersResponse answer = await SendAsync<BookOffersResponse>(
+                new BookOffersRequest { TakerPays = takerPays, TakerGets = takerGets, Limit = (uint)limit, Ledger = At() },
+                token).ConfigureAwait(false);
+            Require(answer, BookOffersCommand);
+            if (answer.Offers is not { } listed || listed.Count > limit)
+                throw Refused("The answer is no list of at most as many offers as asked.", BookOffersCommand);
+
+            foreach (BookOffer offer in listed)
             {
-                throw Refused("An offer of the book is not in the form of an offer.", BookOffersCommand);
+                if (offer.DecodeError is not null || offer.LedgerEntryType != "Offer" || offer.Index is null
+                    || offer.Account is null || offer.TakerPays is null || offer.TakerGets is null || offer.BookDirectory is null)
+                {
+                    throw Refused("An offer of the book is not in the form of an offer.", BookOffersCommand);
+                }
+                book.Add(
+                    new LoadedOffer(
+                        offer.Index, offer.Account, offer.TakerPays, offer.TakerGets, offer.BookDirectory,
+                        offer.BookNode ?? 0, offer.Expiration),
+                    BookOffersCommand);
             }
-            book.Add(
-                new LoadedOffer(offer.Index, offer.Account, offer.TakerPays, offer.TakerGets, offer.BookDirectory, offer.Expiration),
-                BookOffersCommand);
+
+            if (listed.Count == limit && depth <= BookPage)
+                return new BookPart(book.Offers, false);
+
+            // Fewer than asked says nothing: an answer has no limit and no marker (BookOffers.cpp:181-201), and a server
+            // between the node and here may give fewer. The directories say where the book ends; one object or two of
+            // the ledger are enough when it ends here.
+            if (listed.Count < limit)
+                firstPage = listed.Count == 0 ? 1u : 2u;
         }
 
-        // Fewer than asked is the end of the book (NetworkOPs.cpp:4754-4776). As many as asked says nothing of the end.
-        if (listed.Count < limit)
-            return new BookPart(book.Offers, true);
-        if (depth <= BookPage)
-            return new BookPart(book.Offers, false);
+        if (known is not null && known.Offers.Count > book.Offers.Count)
+        {
+            book = new(takerPays, takerGets);
+            foreach (LoadedOffer offer in known.Offers)
+                book.Add(offer, BookOffersCommand);
+            firstPage = DirectoryPageSize;
+        }
 
         bool whole;
         try
         {
-            whole = await ReadOnAsync(book, listed[^1].BookNode ?? 0, depth, token).ConfigureAwait(false);
+            whole = await ReadOnAsync(book, firstPage, depth, token).ConfigureAwait(false);
         }
         catch (RequestLimitException)
         {
@@ -187,31 +216,31 @@ internal sealed class LedgerReader : ILedgerReader
     }
 
     /// <summary>
-    /// Reads what follows the last offer of <paramref name="book"/>: the rest of its page, the later pages of its
-    /// directory, and the directories of worse prices.
+    /// Reads what follows the last offer of <paramref name="book"/>, or the whole of a book that has none yet: the rest
+    /// of its page, the later pages of its directory, and the directories of worse prices.
     /// </summary>
+    /// <param name="book">What is there.</param>
+    /// <param name="firstPage">How many objects the first page of <c>ledger_data</c> is asked for.</param>
+    /// <param name="depth">The most offers.</param>
+    /// <param name="token">Ends the call early.</param>
     /// <returns>True at the end of the book; false when it has more offers than <paramref name="depth"/>.</returns>
-    private async Task<bool> ReadOnAsync(Book book, ulong page, int depth, CancellationToken token)
+    private async Task<bool> ReadOnAsync(Book book, uint firstPage, int depth, CancellationToken token)
     {
-        LoadedOffer last = book.Offers[^1];
-        string root = last.BookDirectory.ToUpperInvariant();
-        DirectoryNodeEntry node = await PageAsync(root, page, token).ConfigureAwait(false);
-        List<string> ids = node.Indexes?.ToList() ?? new List<string>();
-        int at = ids.FindIndex(id => SameId(id, last.Id));
-        if (at < 0)
-            throw Refused("The page of the last offer does not list it.", LedgerEntryCommand);
-        if (!await DirectoryAsync(book, root, node, ids.GetRange(at + 1, ids.Count - at - 1), page, depth, token).ConfigureAwait(false))
-            return false;
+        LoadedOffer? last = book.Offers.Count > 0 ? book.Offers[^1] : null;
+        // The directory of the last offer, until it is met.
+        string? resume = last?.BookDirectory.ToUpperInvariant();
 
-        // The next keys after a directory of the book are those of its worse prices.
-        string prefix = root[..BookPrefix];
-        string previous = root;
-        JsonElement? marker = JsonSerializer.SerializeToElement(root);
+        // ledger_data gives the objects after the marker in the order of their ids (LedgerData.cpp:103), and the
+        // directories of a book share the start of theirs, so from just before one the next are those of worse prices.
+        string previous = resume is null ? book.Prefix + new string('0', 64 - BookPrefix) : Before(resume);
+        JsonElement? marker = JsonSerializer.SerializeToElement(previous);
+        uint size = firstPage;
         while (marker is { } from)
         {
             LedgerDataResponse answer = await SendAsync<LedgerDataResponse>(
-                new LedgerDataRequest { Ledger = At(), Marker = from, Limit = DirectoryPageSize, Binary = false },
+                new LedgerDataRequest { Ledger = At(), Marker = from, Limit = size, Binary = false },
                 token).ConfigureAwait(false);
+            size = DirectoryPageSize;
             Require(answer, LedgerDataCommand);
             if (answer.State is not { } state)
                 throw Refused("The answer has no list of objects.", LedgerDataCommand);
@@ -219,18 +248,30 @@ internal sealed class LedgerReader : ILedgerReader
             foreach (XahauLedgerEntry entry in state)
             {
                 string id = entry.Id?.ToUpperInvariant() ?? throw Refused("An object has no id.", LedgerDataCommand);
-                if (!id.StartsWith(prefix, StringComparison.Ordinal))
-                    return true;
+                if (!id.StartsWith(book.Prefix, StringComparison.OrdinalIgnoreCase))
+                    return Ended(resume);
                 if (string.CompareOrdinal(id, previous) <= 0)
                     throw Refused("The objects are not in the order of their ids.", LedgerDataCommand);
                 previous = id;
 
-                if (entry is XahauLedgerEntryUnknown)
-                    throw Refused($"The object {id} cannot be read.", LedgerDataCommand);
-                if (entry is not DirectoryNodeEntry directory || (directory.RootIndex is { } rootOf && !SameId(rootOf, id)))
-                    continue;
-                if (!await DirectoryAsync(book, id, directory, directory.Indexes, 0, depth, token).ConfigureAwait(false))
-                    return false;
+                // Nothing but the directories of the book has an id that begins so.
+                if (entry is not DirectoryNodeEntry directory || directory.RootIndex is not { } rootOf || !SameId(rootOf, id))
+                    throw Refused($"The object {id} is not a directory of the book.", LedgerDataCommand);
+
+                IReadOnlyList<string> listed = Listed(directory);
+                if (resume is null)
+                {
+                    if (!await DirectoryAsync(book, id, directory, listed, 0, depth, token).ConfigureAwait(false))
+                        return false;
+                }
+                else
+                {
+                    if (id != resume)
+                        throw Refused("The directory of the last offer is not there.", LedgerDataCommand);
+                    resume = null;
+                    if (!await RestAsync(book, id, directory, last!, depth, token).ConfigureAwait(false))
+                        return false;
+                }
             }
 
             JsonElement? next = answer.Marker is { ValueKind: not JsonValueKind.Null } given ? given : null;
@@ -239,30 +280,68 @@ internal sealed class LedgerReader : ILedgerReader
             marker = next;
         }
 
-        return true;
+        return Ended(resume);
+
+        static bool Ended(string? missed)
+            => missed is null ? true : throw Refused("The directory of the last offer is not there.", LedgerDataCommand);
+    }
+
+    /// <summary>The offers of a directory that follow <paramref name="last"/>.</summary>
+    private async Task<bool> RestAsync(
+        Book book, string root, DirectoryNodeEntry first, LoadedOffer last, int depth, CancellationToken token)
+    {
+        DirectoryNodeEntry node = last.Page == 0 ? first : await PageAsync(root, last.Page, token).ConfigureAwait(false);
+        List<string> ids = Listed(node).ToList();
+        int at = ids.FindIndex(id => SameId(id, last.Id));
+        if (at < 0)
+            throw Refused("The page of the last offer does not list it.", LedgerEntryCommand);
+        return await DirectoryAsync(book, root, node, ids.GetRange(at + 1, ids.Count - at - 1), last.Page, depth, token)
+            .ConfigureAwait(false);
     }
 
     /// <summary>The offers listed by a page of a directory and by those after it.</summary>
     /// <returns>False when there are more offers than <paramref name="depth"/>.</returns>
     private async Task<bool> DirectoryAsync(
-        Book book, string root, DirectoryNodeEntry node, IReadOnlyList<string>? ids, ulong page, int depth, CancellationToken token)
+        Book book, string root, DirectoryNodeEntry node, IReadOnlyList<string> ids, ulong page, int depth, CancellationToken token)
     {
         HashSet<ulong> seen = new() { page };
         while (true)
         {
-            if (!await OffersAsync(book, root, ids ?? Array.Empty<string>(), depth, token).ConfigureAwait(false))
+            if (!await OffersAsync(book, root, ids, page, depth, token).ConfigureAwait(false))
                 return false;
             if (node.IndexNext is not { } next || next == 0)
                 return true;
             if (!seen.Add(next))
                 throw Refused("The pages of a directory go in a circle.", LedgerEntryCommand);
-            node = await PageAsync(root, next, token).ConfigureAwait(false);
-            ids = node.Indexes;
+            page = next;
+            node = await PageAsync(root, page, token).ConfigureAwait(false);
+            ids = Listed(node);
         }
     }
 
+    // A page always has its list, also an empty one: the member is required (ledger_entries.macro:270).
+    private static IReadOnlyList<string> Listed(DirectoryNodeEntry page)
+        => page.Indexes ?? throw Refused("A page of a directory has no list of what is in it.", LedgerEntryCommand);
+
+    // The id before one, in the order of the ids.
+    private static string Before(string id)
+    {
+        char[] digits = id.ToCharArray();
+        for (int i = digits.Length - 1; i >= 0; i--)
+        {
+            if (digits[i] != '0')
+            {
+                digits[i] = digits[i] == 'A' ? '9' : (char)(digits[i] - 1);
+                break;
+            }
+            digits[i] = 'F';
+        }
+        return new string(digits);
+    }
+
     /// <summary>Reads the offers of one page, as far as the depth goes, and adds them in their order.</summary>
-    private async Task<bool> OffersAsync(Book book, string root, IReadOnlyList<string> ids, int depth, CancellationToken token)
+    private async Task<bool> OffersAsync(
+        Book book, string root, IReadOnlyList<string> ids, ulong page, int depth, CancellationToken token)
     {
         int room = depth - book.Offers.Count;
         using CancellationTokenSource failed = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -295,7 +374,8 @@ internal sealed class LedgerReader : ILedgerReader
                 throw Refused($"The offer {ids[i]} is not one of the directory that lists it.", LedgerEntryCommand);
             }
             book.Add(
-                new LoadedOffer(ids[i], offer.Account, offer.TakerPays, offer.TakerGets, offer.BookDirectory, offer.Expiration),
+                new LoadedOffer(
+                    ids[i], offer.Account, offer.TakerPays, offer.TakerGets, offer.BookDirectory, page, offer.Expiration),
                 LedgerEntryCommand);
         }
 
@@ -308,6 +388,14 @@ internal sealed class LedgerReader : ILedgerReader
         return await EntryAsync<DirectoryNodeEntry>(XahauLedgerEntrySelector.Index(id), token).ConfigureAwait(false)
             ?? throw Refused($"The page {id} of a directory is not in the ledger.", LedgerEntryCommand);
     }
+
+    // The class of the unknown stands for two things: a type that was read and has no class here, and an object that
+    // could not be read, whose type is then nothing to go by.
+    private static bool IsUnreadable(XahauLedgerEntry entry)
+        => entry is XahauLedgerEntryUnknown unknown
+            && (unknown.DecodeError is not null
+                || unknown.Raw is not { ValueKind: JsonValueKind.Object } raw
+                || string.IsNullOrEmpty(Text(raw, "LedgerEntryType")));
 
     private async Task<T> SendAsync<T>(XahauRequest request, CancellationToken token)
     {
@@ -362,7 +450,7 @@ internal sealed class LedgerReader : ILedgerReader
             throw Refused("The answer that an object is not there is about another ledger.", LedgerEntryCommand);
         if (answer.TryGetProperty("validated", out JsonElement validated) && validated.ValueKind != JsonValueKind.True)
             throw Refused("The answer that an object is not there is about a ledger that is not validated.", LedgerEntryCommand);
-        if (Text(request, "index") is { } other && !SameId(other, id))
+        if (Text(request, "index") is not { } other || !SameId(other, id))
             throw Refused($"The answer that an object is not there is about another object than {id}.", LedgerEntryCommand);
     }
 
@@ -381,7 +469,6 @@ internal sealed class LedgerReader : ILedgerReader
     {
         private readonly XahauIssue _pays;
         private readonly XahauIssue _gets;
-        private readonly string _prefix;
         private readonly HashSet<string> _ids = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<LoadedOffer> _offers = new();
         private ulong _quality;
@@ -390,8 +477,11 @@ internal sealed class LedgerReader : ILedgerReader
         {
             _pays = pays;
             _gets = gets;
-            _prefix = LedgerIds.BookBase(pays.Currency, pays.Issuer, gets.Currency, gets.Issuer);
+            Prefix = LedgerIds.BookBase(pays.Currency, pays.Issuer, gets.Currency, gets.Issuer);
         }
+
+        /// <summary>The digits that the directories of the book begin with.</summary>
+        internal string Prefix { get; }
 
         internal IReadOnlyList<LoadedOffer> Offers => _offers;
 
@@ -399,7 +489,7 @@ internal sealed class LedgerReader : ILedgerReader
         {
             if (!IsOf(offer.TakerPays, _pays) || !IsOf(offer.TakerGets, _gets)
                 || offer.BookDirectory.Length != 64
-                || !offer.BookDirectory.StartsWith(_prefix, StringComparison.OrdinalIgnoreCase)
+                || !offer.BookDirectory.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
                 || offer.TakerPays.IsNegative || offer.TakerGets.IsNegative)
             {
                 throw Refused($"The offer {offer.Id} is of another book.", command);

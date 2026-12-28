@@ -213,6 +213,9 @@ internal static class MarketLoader
         // Asked for and not had. Asking again in this load would give the same.
         private readonly HashSet<MarketNeed> _failed = new();
 
+        // What an earlier load of this market did not get. It may be asked for again, and stays unknown until it is had.
+        private readonly List<MarketNeed> _missed = new();
+
         // The senders of the payments to each destination, whose preauthorization it may ask for.
         private readonly ILookup<string, string> _payers;
 
@@ -236,12 +239,15 @@ internal static class MarketLoader
                 _entries.Add(need, entry);
             foreach ((MarketNeed need, LoadedBook book) in state.Books)
                 _books.Add(need, book);
+            _missed.AddRange(state.Unknown);
         }
 
         internal MarketState State()
         {
             MarketState Of(IReadOnlyCollection<MarketNeed> unknown) => new(_context, _entries, _books, unknown);
-            return Of(_failed.Where(need => !_entries.ContainsKey(need) && !_books.ContainsKey(need)).ToList());
+            return Of(_failed.Union(_missed)
+                .Where(need => !_entries.ContainsKey(need) && !_books.ContainsKey(need))
+                .ToList());
         }
 
         /// <summary>Runs the engine and loads what it was missing, until it misses nothing that can be had.</summary>
@@ -303,7 +309,9 @@ internal static class MarketLoader
                 {
                     case MarketNeedKind.Book:
                         (XahauIssue pays, XahauIssue gets) = need.Assets();
-                        return new Answer(true, Book: await _reader.BookAsync(pays, gets, _depth, token).ConfigureAwait(false));
+                        BookPart? known = _books.GetValueOrDefault(need)?.Part;
+                        return new Answer(
+                            true, Book: await _reader.BookAsync(pays, gets, _depth, known, token).ConfigureAwait(false));
                     case MarketNeedKind.Account:
                         return await EntryAsync<AccountRootEntry>(LedgerIds.AccountRoot(need.Key), token).ConfigureAwait(false);
                     case MarketNeedKind.Line:
@@ -432,8 +440,11 @@ internal static class MarketLoader
             {
                 (_, null) => true,
                 (MarketNeedKind.Account, AccountRootEntry root) => root.Account == need.Key
-                    && root.Sequence is not null && root.Balance is { IsNative: true, IsNegative: false },
-                (MarketNeedKind.Line, RippleStateEntry line) => IsLine(need.Parts(), line),
+                    && root.Sequence is not null && root.Balance is { IsNative: true, IsNegative: false }
+                    // Required of every account: missing, they would read as no settings and nothing owned.
+                    && root.Flags is not null && root.OwnerCount is not null,
+                (MarketNeedKind.Line, RippleStateEntry line) => line.Flags is not null && IsLine(need.Parts(), line),
+                (MarketNeedKind.Hook, HookEntry hook) => hook.Hooks is not null,
                 (MarketNeedKind.Ticket, TicketEntry ticket) => ticket.Account == need.Parts()[0],
                 (MarketNeedKind.OfferToCancel, OfferEntry offer) => offer is
                 { Account: not null, TakerPays: not null, TakerGets: not null, BookDirectory.Length: 64 },
@@ -461,9 +472,13 @@ internal static class MarketLoader
                 {
                     snapshot = Run(state, snapshot, transaction, currency, trace);
                 }
-                catch (Exception error) when (trace.Needs.Count > 0 && error is KeyNotFoundException or ArgumentException)
+                catch (Exception error) when (error
+                    is KeyNotFoundException or ArgumentException or InvalidOperationException or ArithmeticException
+                    or FlowFailedException)
                 {
-                    // The engine reached something that is not there. What it asked for is recorded.
+                    // The engine reached something that is not there, or could not write the state that follows, as
+                    // for a number that a loaded offer has already. What it asked for is recorded, and the quote, which
+                    // runs the same engine, has its own say. A fault of the library's rules is not caught.
                 }
 
                 needs.AddRange(trace.Needs.Select(Need));

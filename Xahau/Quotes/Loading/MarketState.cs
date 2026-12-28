@@ -9,6 +9,7 @@ using Xahau.Models.Common;
 using Xahau.Models.Ledger;
 using Xahau.Models.Transactions;
 
+using Xrpl.AddressCodec;
 using Xrpl.Amounts;
 
 using static Xrpl.Models.Common.Common;
@@ -102,10 +103,15 @@ internal sealed class MarketState
         => _entries.GetValueOrDefault(MarketNeed.OfferToCancel(offerId)) is { } entry and not OfferEntry;
 
     /// <summary>See <see cref="XahauMarket.BalanceOf"/>. Read from the snapshot, which is what a quote goes by.</summary>
+    /// <exception cref="ArgumentException">The text is no address.</exception>
     internal XahauAmount? BalanceOf(string account, XahauIssue asset)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(asset);
+        string address = EngineOrders.Classic(account).Address;
+        if (!XrplCodec.IsValidClassicAddress(address))
+            throw new ArgumentException("This is not the address of an account.", nameof(account));
+        account = address;
 
         bool accountThere = _accounts.TryGetValue(account, out DexAccount? root);
         bool accountAbsent = !accountThere && Snapshot.Knowledge.IsAbsent(account);
@@ -211,7 +217,7 @@ internal sealed class MarketState
             {
                 offers.Add(Offer(
                     new LoadedOffer(
-                        need.Key, named.Account!, named.TakerPays!, named.TakerGets!, named.BookDirectory!, named.Expiration),
+                        need.Key, named.Account!, named.TakerPays!, named.TakerGets!, named.BookDirectory!, 0, named.Expiration),
                     enteredLater: true));
             }
         }
