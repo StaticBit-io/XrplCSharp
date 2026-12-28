@@ -611,6 +611,14 @@ public class TestUReplayTool
     }
 
     [TestMethod]
+    public void TestUFeeSettingsThatIsNotModifiedIsTouched()
+    {
+        JsonObject node = FeeSettings();
+
+        Assert.IsNotNull(WithFees().TouchedBy(new[] { Earlier(0, node, "DeletedNode") }, 1));
+    }
+
+    [TestMethod]
     public void TestUFeeSettingsWithAnotherPreviousFieldIsTouched()
     {
         JsonObject node = FeeSettings();
