@@ -308,13 +308,31 @@ public class TestUMarketLoader
         Assert.AreEqual(DateTimeOffset.FromUnixTimeSeconds(1_646_684_800), coming.MajoritySince);
     }
 
+    // As in the ledger the stand starts from: XRPFees is enabled and no vote on fees has written the object anew.
     [TestMethod]
-    public async Task TestUFeeSettingsWithoutDropsAreAnAmendmentThatIsOff()
+    public async Task TestUTheReservesAreReadInEitherForm()
     {
         ScriptedLedger ledger = Market();
-        ledger.Put(LedgerIds.FeeSettings(), "FeeSettings", new JsonObject { ["BaseFee"] = "A" });
+        ledger.Put(LedgerIds.FeeSettings(), "FeeSettings", new JsonObject
+        {
+            ["BaseFee"] = "A",
+            ["ReserveBase"] = 1_000_000,
+            ["ReserveIncrement"] = 200_000,
+        });
 
-        await Assert.ThrowsExactlyAsync<XahauQuoteUnsupportedException>(() => LoadAsync(ledger, BuyUsd()));
+        MarketState state = (await LoadAsync(ledger, BuyUsd())).State;
+
+        Assert.AreEqual(1_000_000ul, state.Snapshot.ReserveBase);
+        Assert.AreEqual(200_000ul, state.Snapshot.ReserveIncrement);
+    }
+
+    [TestMethod]
+    public async Task TestUFeeSettingsWithoutBothReservesEndTheLoad()
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Put(LedgerIds.FeeSettings(), "FeeSettings", new JsonObject { ["ReserveBaseDrops"] = "1000000" });
+
+        await Assert.ThrowsExactlyAsync<XahauMarketLoadException>(() => LoadAsync(ledger, BuyUsd()));
     }
 
     // ----- the limit of requests -----

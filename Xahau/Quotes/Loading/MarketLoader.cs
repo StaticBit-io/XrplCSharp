@@ -58,19 +58,14 @@ internal static class MarketLoader
         // Before anything else is read: under other rules there is nothing to load.
         EngineRules rules = EngineRules.From(
             amendments?.Amendments?.ToList() ?? new List<string>(), options.AcceptedAmendments);
-        if (fees?.ReserveBaseDrops is not { } reserveBase || fees.ReserveIncrementDrops is not { } reserveIncrement)
-        {
-            throw new XahauQuoteUnsupportedException(
-                "The fee settings of the ledger have no reserves in drops, as without the amendment XRPFees, which the "
-                + "library computes with.");
-        }
+        (ulong reserveBase, ulong reserveIncrement) = Reserves(fees);
 
         MarketContext context = new(
             reader.Ledger,
             MarketRules(amendments),
             rules,
-            Drops(reserveBase),
-            Drops(reserveIncrement),
+            reserveBase,
+            reserveIncrement,
             transactions.ToList().AsReadOnly());
         Work work = new(reader, context, options.BookDepth);
         await work.LoadAsync(Named(transactions), token).ConfigureAwait(false);
@@ -112,6 +107,17 @@ internal static class MarketLoader
             await others.CancelAsync().ConfigureAwait(false);
             throw;
         }
+    }
+
+    // The node takes either form (Ledger.cpp:660-706). The old one stays in a ledger until a vote on fees writes the
+    // object anew, so it can be there with XRPFees enabled.
+    private static (ulong Base, ulong Increment) Reserves(FeeSettingsEntry? fees)
+    {
+        if (fees?.ReserveBaseDrops is { } reserveBase && fees.ReserveIncrementDrops is { } reserveIncrement)
+            return (Drops(reserveBase), Drops(reserveIncrement));
+        if (fees is { ReserveBaseDrops: null, ReserveIncrementDrops: null, ReserveBase: { } old, ReserveIncrement: { } oldIncrement })
+            return (old, oldIncrement);
+        throw new XahauMarketLoadException("The ledger has no fee settings with both reserves.", "ledger_entry");
     }
 
     private static ulong Drops(XahauAmount amount)
