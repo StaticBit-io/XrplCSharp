@@ -28,7 +28,8 @@ internal sealed record QuoteValues
 /// <summary>What a transaction would do in <see cref="ForLedger"/>.</summary>
 /// <remarks>
 /// <b>Call <see cref="RequireSuccess"/> before you send.</b> A quote protects nothing: what protects the sender are the
-/// limits in the transaction itself.
+/// limits in the transaction itself. Whether the <c>Fee</c> is high enough for a node to take the transaction is not
+/// judged, nor who signs it. Hooks are not looked at: one of the sender or the destination can refuse the transaction.
 /// </remarks>
 public abstract class XahauQuote
 {

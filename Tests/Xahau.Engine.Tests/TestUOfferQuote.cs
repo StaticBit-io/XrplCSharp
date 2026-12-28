@@ -458,6 +458,26 @@ public class TestUOfferQuote
         Assert.AreEqual(InUsd("9.999999999999999"), quote.Received, "The line of the taker was not there.");
     }
 
+    // The same of an offer that leaves the book: the node takes the part off and then removes what is left.
+    [TestMethod]
+    public async Task TestUWhatARemovedOfferPaidIsTheDifferenceOfWhatItSaidWhenItLeft()
+    {
+        ScriptedLedger ledger = Ledger();
+        ledger.Account(Gateway);
+        ledger.Account(Taker);
+        ledger.Line(Taker, Gateway, "1000", "EUR");
+        ledger.Account(Maker, owners: 3);
+        ledger.Line(Maker, Gateway, "9999999999999999e-15");
+        ledger.Offer(Maker, 100, InEur("100"), InUsd("100"));
+
+        XahauOfferQuote quote = await QuoteAsync(ledger, Offer(InUsd("100"), InEur("100")));
+
+        XahauQuotedOffer offer = quote.Offers.Single();
+        Assert.AreEqual(XahauOfferChange.Unfunded, offer.Change);
+        Assert.AreEqual(InUsd("9.9999999999999"), offer.Paid);
+        Assert.AreEqual(InEur("9.9999999999999"), offer.Received);
+    }
+
     [TestMethod]
     public async Task TestUTheForecastAddsTheTransferFeeOfTheRestThatIsPlaced()
     {

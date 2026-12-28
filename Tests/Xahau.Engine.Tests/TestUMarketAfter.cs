@@ -165,6 +165,49 @@ public class TestUMarketAfter
     }
 
     [TestMethod]
+    public async Task TestUAnOfferThatThePlanPlacedCanBeCancelledByItsNext()
+    {
+        ScriptedLedger ledger = Market(offers: 0);
+        OfferCreate place = Buy("1", 500_000);
+        OfferCreate replace = Buy("1", 400_000, sequence: 6) with { OfferSequence = 5 };
+        XahauMarket market = await LoadAsync(ledger, place, replace);
+        XahauOfferQuote placed = market.Quote(place);
+
+        XahauOfferQuote replaced = placed.After.Quote(replace);
+
+        XahauQuotedOffer cancelled = replaced.Offers.Single();
+        Assert.AreEqual(placed.Placed.OfferId, cancelled.OfferId);
+        Assert.AreEqual(XahauOfferChange.Cancelled, cancelled.Change);
+        Assert.AreEqual(replaced.Placed.OfferId, replaced.After.State.Snapshot.Offers.Single().Index);
+        Assert.AreEqual(1u, AccountOf(placed, Taker).OwnerCount - 1);
+        Assert.AreEqual(2u, replaced.After.State.Snapshot.Accounts.Single(one => one.Address == Taker).OwnerCount);
+    }
+
+    // The plan places an offer into a book of which nothing was read. A transaction that was not loaded for must not take
+    // that offer for all there is: a better one stands in the ledger.
+    [TestMethod]
+    public async Task TestUAnOfferPlacedIntoABookThatWasNotReadDoesNotStandForTheBook()
+    {
+        ScriptedLedger ledger = Market(offers: 0);
+        ledger.Account(Maker, owners: 2);
+        ledger.Line(Maker, Gateway, "0");
+        // Asks for USD and gives XAH, at a better price than the offer that the plan places.
+        ledger.Offer(Maker, 100, InUsd("1"), Drops(2_000_000));
+        ledger.Account(Other, owners: 1);
+        ledger.Line(Other, Gateway, "10");
+        OfferCreate place = Buy("1");
+        OfferCreate take = Offer(Drops(1_000_000), InUsd("1"), account: Other);
+        XahauMarket market = await LoadAsync(ledger, place, Offer(InEur("1"), Drops(1), account: Other));
+
+        XahauOfferQuote placed = market.Quote(place);
+        Assert.IsNotNull(placed.Placed);
+        XahauOfferQuote taken = placed.After.Quote(take);
+
+        Assert.IsNull(taken.EngineResult, Text(taken));
+        Assert.AreEqual(XahauReservationKind.NotEnoughLoaded, taken.Reservations.Single().Kind);
+    }
+
+    [TestMethod]
     public async Task TestUAPlanOfTenIsWhatTheSameTenGiveOnTheLedgerTheyWouldLeave()
     {
         ScriptedLedger Start()
