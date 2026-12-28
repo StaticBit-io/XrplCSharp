@@ -6,8 +6,8 @@
 # Run by hand, from any folder of a checkout. It tests the commit that is checked out, with the patches as they are in the
 # folder, in a clone of its own in a temporary folder, which is removed at the end: the checkout is not touched.
 #
-# Without a patch every suite has to be green. For each patch then the unit tests run, and those of the stand only when no
-# unit test fails. The stand is one of its own, built anew for each patch that needs it, on the ports
+# Without a patch every suite has to be green. For each patch then the unit tests run, one project after the other until
+# one of them fails, and those of the stand only when no unit test fails. The stand is one of its own, built anew for each patch that needs it, on the ports
 # XAHAU_MUTATIONS_RPC_PORT (5135) and XAHAU_MUTATIONS_WS_PORT (6136). It needs Docker, the .NET SDK, git and Python.
 #
 # ENGINE_MUTATIONS_REPORT names a file that gets the table too.
@@ -206,7 +206,10 @@ for name in "${names[@]}"; do
     found=""
     where=unit
     code=0
-    collect engine_suite library_suite || code=$?
+    collect engine_suite || code=$?
+    if [ "$code" -eq 0 ] && [ -z "$found" ]; then
+        collect library_suite || code=$?
+    fi
     # The engine of a file of Xrpl is that of Xrpl too, which has tests of its own.
     if [ "$code" -eq 0 ] && [ -z "$found" ] && grep -q '^+++ b/Xrpl/' "$patches/$name.patch"; then
         collect xrpl_suite || code=$?
