@@ -30,7 +30,14 @@ internal sealed record MarketContext(
     EngineRules Rules,
     ulong ReserveBase,
     ulong ReserveIncrement,
-    IReadOnlyList<XahauTransaction> Transactions);
+    IReadOnlyList<XahauTransaction> Transactions)
+{
+    /// <summary>
+    /// Whether each of the transactions is one alone on the loaded ledger, as the ways of one payment are; else they are
+    /// a plan, each on the state that the one before leaves.
+    /// </summary>
+    internal bool AreAlternatives { get; init; }
+}
 
 /// <summary>
 /// What was loaded of one ledger: the snapshot of the engine, and what is outside it. Immutable. Each thing is there,

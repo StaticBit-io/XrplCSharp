@@ -168,20 +168,31 @@ public static partial class XahauQuoting
                 return quotes.AsReadOnly();
 
             MarketState state = market.State;
-            IReadOnlyList<MarketNeed> needs = Wanted(state, last.Missing);
-            bool readsFurther = needs.Any(need => BookOf(state, need) is not null);
-            int next = readsFurther ? Math.Min(depth * 2, options.MaxBookDepth) : depth;
-            if (!needs.Any(need => CanBeHad(state, need, next)))
+            if (await DeeperAsync(reader, state, Wanted(state, last.Missing), depth, options.MaxBookDepth, cancellationToken)
+                    .ConfigureAwait(false) is not { } deeper)
+            {
                 return quotes.AsReadOnly();
-
-            MarketState deeper = await MarketLoader.DeepenAsync(reader, state, needs, next, cancellationToken)
-                .ConfigureAwait(false);
-            // Nothing more was had, as when the requests are used up: the same quote would come again.
-            if (!HasMore(deeper, state))
-                return quotes.AsReadOnly();
-            depth = next;
-            market = XahauMarket.Loaded(deeper, network);
+            }
+            (MarketState further, depth) = deeper;
+            market = XahauMarket.Loaded(further, network);
         }
+    }
+
+    // The next load for what quotes lack, a book at twice the depth; null when it would bring nothing: what is lacking
+    // is past the greatest depth or cannot be had, or the requests are used up.
+    private static async Task<(MarketState State, int Depth)?> DeeperAsync(
+        ILedgerReader reader, MarketState state, IReadOnlyList<MarketNeed> needs, int depth, int maxDepth,
+        CancellationToken cancellationToken)
+    {
+        bool readsFurther = needs.Any(need => BookOf(state, need) is not null);
+        int next = readsFurther ? Math.Min(depth * 2, maxDepth) : depth;
+        if (!needs.Any(need => CanBeHad(state, need, next)))
+            return null;
+
+        MarketState deeper = await MarketLoader.DeepenAsync(reader, state, needs, next, cancellationToken)
+            .ConfigureAwait(false);
+        // Nothing more was had: the same quotes would come again.
+        return HasMore(deeper, state) ? (deeper, next) : null;
     }
 
     /// <summary>

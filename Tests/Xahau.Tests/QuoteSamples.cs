@@ -48,5 +48,20 @@ namespace Xahau.Tests
             foreach (XahauSubmitResult one in sent)
                 await client.WaitForOutcome(one.Pending);
         }
+
+        /// <summary>
+        /// Deliver an exact amount for the least, whatever the path. <paramref name="order"/> has no <c>Paths</c>, and
+        /// <paramref name="limit"/> is the most that may be paid.
+        /// </summary>
+        internal static async Task<XahauPathQuotes> DeliverForTheLeastAsync(
+            XahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
+            XahauSubmitOptions submitOptions)
+        {
+            Payment payment = await client.Autofill(order with { SendMax = limit }, options);
+            XahauPathQuotes paths = await client.QuotePathsAsync(payment);
+            if (paths.BestFullDelivery is { } best)
+                await client.SubmitAndWait(best.Transaction, wallet, submitOptions);
+            return paths;
+        }
     }
 }
