@@ -269,7 +269,9 @@ A hook cannot change amounts, paths or offers of the transaction. A hook of the 
 The library quotes the paths that a payment names, and default paths. Where they come from is up to the caller: `ripple_path_find` gives them, computed with
 other arithmetic than a transaction uses, so the quote and not the answer of the node is what the payment does. `client.QuotePathsAsync(payment)` does
 the two steps: it asks the node and quotes each alternative on one market. `BestFullDelivery` is the cheapest exact one that delivers the whole amount; partial deliveries are listed and
-not ranked, since which of them is best only the caller knows. A way that the library cannot quote, as one too large for a ledger, is listed with the
+not ranked, since which of them is best only the caller knows. A token is paid with a `SendMax`, unless the sender is its issuer: without one any
+of the sender's tokens of the code pays, one for one, so that only the number is limited and not the price. When the full deliveries pay with tokens of different issuers, as a
+`SendMax` in the sender's own name allows, none is the best. A way that the library cannot quote, as one too large for a ledger, is listed with the
 reason in `Unquoted` and takes nothing from the others; what stands in the way of all of them ends the call.
 
 A path finder of the library's own is a later feature. The present one calculates as outside a transaction, has the table of

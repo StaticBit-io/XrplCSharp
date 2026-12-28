@@ -24,23 +24,28 @@ public static partial class XahauQuoting
     /// <remarks>
     /// <para>
     /// The ledger is resolved first; <c>ripple_path_find</c> and the market are both of it. The node is asked for
-    /// <c>Amount</c>, paid with the asset of <c>SendMax</c>, or without one with the sender's tokens of the code of
-    /// <c>Amount</c>. It is not asked for XAH sent as XAH, which takes no paths. Of its answer only the paths are used:
-    /// its amounts are computed otherwise than a transaction computes them, so what a way costs is in its quote. A search
-    /// that the node refuses, as one that is too busy, ends the call.
+    /// <c>Amount</c>, paid with the asset of <c>SendMax</c>. It is not told the limit, so a way that it lists can cost
+    /// more than <c>SendMax</c>, which its quote shows. It is not asked for XAH sent as XAH, which takes no paths. Of its
+    /// answer only the paths are used: its amounts are computed otherwise than a transaction computes them, so what a way
+    /// costs is in its quote. A search that the node refuses, as one that is too busy, ends the call.
     /// </para>
     /// <para>
-    /// The node lists a way only when the sender's funds deliver the whole <c>Amount</c> over it at the time, and searches
-    /// less when it is loaded. So a partial payment can be left with the default path alone, and no list is complete.
+    /// <b>A token has to be paid with a <c>SendMax</c></b>, unless the sender is the issuer of <c>Amount</c>: without one
+    /// the sender pays with any of its tokens of the code, of whatever issuer, one for one. A <c>SendMax</c> in the
+    /// sender's own name says the same on purpose; ways that pay with different issuers are then not ranked, see
+    /// <see cref="XahauPathQuotes.BestFullDelivery"/>. <see cref="XahauMarket.Quote(Payment)"/> and <c>QuoteAsync</c>
+    /// quote a payment without <c>SendMax</c> as it is.
+    /// </para>
+    /// <para>
+    /// The node lists a set of paths only when the sender's funds deliver the whole <c>Amount</c> over it <b>together
+    /// with the default path</b>, and searches less when it is loaded. So a partial payment can be left with the default
+    /// path alone, and no list is complete. With <c>tfNoRippleDirect</c> a proposal can rely on the default path, which
+    /// the payment forbids: its quote then does not deliver in full.
     /// </para>
     /// <para>
     /// The default path is not tried with <c>tfNoRippleDirect</c>, nor for a payment to oneself in one currency, which
     /// needs paths. Each way is the payment with these <c>Paths</c> and everything else as given, its <c>Fee</c>
     /// included: the fee of a payment does not depend on its paths.
-    /// </para>
-    /// <para>
-    /// Without <c>SendMax</c> the ledger takes no more than the value of <c>Amount</c> from the sender. A way that costs
-    /// more, as by the fee of an issuer, does not deliver in full.
     /// </para>
     /// <para>
     /// A way that cannot be quoted is in <see cref="XahauPathQuotes.Unquoted"/> and takes nothing from the others. What
@@ -55,7 +60,8 @@ public static partial class XahauQuoting
     /// <param name="cancellationToken">Ends the call early.</param>
     /// <exception cref="ArgumentNullException">The client or the payment is null.</exception>
     /// <exception cref="ArgumentException">
-    /// <c>Paths</c> is set, since it would be thrown away; a <c>Fee</c> is missing, or both <c>Sequence</c> and
+    /// <c>Paths</c> is set, since it would be thrown away; <c>Amount</c> is a token, <c>SendMax</c> is missing and the
+    /// sender is not the issuer; a <c>Fee</c> is missing, or both <c>Sequence</c> and
     /// <c>TicketSequence</c>; or <see cref="XahauMarketOptions.MaxBookDepth"/> is below
     /// <see cref="XahauMarketOptions.BookDepth"/>.
     /// </exception>
@@ -89,6 +95,15 @@ public static partial class XahauQuoting
         // The wallet refuses such a payment without paths, which it has not yet.
         XahauMarket.CheckToQuote(
             needsPaths ? payment with { Paths = [[XahauPathStep.Create(null, "XAH", null)]] } : payment, network);
+        // Without a SendMax the most that leaves the sender is the value of Amount in any of its tokens of the code, one
+        // for one (Payment.cpp:49-64): a limit of the number and not of the price.
+        if (payment.SendMax is null && !payment.Amount.IsNative
+            && payment.Amount.Issuer != EngineOrders.Classic(payment.Account).Address)
+        {
+            throw new ArgumentException(
+                "Set SendMax in the token and issuer to pay with: without it any issuer's token of the code pays, one for one.",
+                nameof(payment));
+        }
 
         return PathsAsync(client, payment, needsPaths, network, options, cancellationToken);
     }
@@ -177,7 +192,7 @@ public static partial class XahauQuoting
             if (await DeeperAsync(reader, market.State, needs, depth, options.MaxBookDepth, cancellationToken)
                     .ConfigureAwait(false) is not { } deeper)
             {
-                return new XahauPathQuotes(market, quotes.AsReadOnly(), unquoted.AsReadOnly());
+                return new XahauPathQuotes(payment, market, quotes.AsReadOnly(), unquoted.AsReadOnly());
             }
             (MarketState further, depth) = deeper;
             market = XahauMarket.Loaded(further, network);
@@ -191,7 +206,7 @@ public static partial class XahauQuoting
     {
         string sender = EngineOrders.Classic(payment.Account).Address;
         XahauAmount paid = payment.SendMax ?? payment.Amount;
-        string? issuer = payment.SendMax is null || paid.IsNative || paid.Issuer == sender ? null : paid.Issuer;
+        string? issuer = paid.IsNative || paid.Issuer == sender ? null : paid.Issuer;
         RipplePathFindRequest request = new()
         {
             SourceAccount = sender,

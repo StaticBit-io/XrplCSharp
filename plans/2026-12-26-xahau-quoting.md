@@ -323,7 +323,8 @@ public sealed class XahauPathQuotes
     /// The ways that have no quote, with the reason. One of them can be better than every one in Quotes.
     public IReadOnlyList<XahauUnquotedPath> Unquoted { get; }
     /// The one with the smallest Spent among those without a reservation that deliver Amount whole; null when there is none.
-    /// Partial deliveries are never chosen: which of them is best is up to the caller.
+    /// Partial deliveries are never chosen: which of them is best is up to the caller. Null too when those deliveries do
+    /// not all pay with the token of one issuer (step 2 of 6.1).
     public XahauPaymentQuote? BestFullDelivery { get; }
 }
 
@@ -1008,11 +1009,11 @@ Nothing depends on it, not even the release. It is worth doing when somebody has
 
 ### Task 6.1: `QuotePathsAsync`
 
-**Owns:** `Xahau/Quotes/XahauPathQuotes.cs`, `XahauQuoting.Paths.cs` (a partial of `XahauQuoting`), two lines of `PublicTypes.txt`; `Tests/Xahau.Tests/TestUQuotePaths.cs`, `Integration/TestIQuotePaths.cs`; program 3 in `QuoteSamples.cs`.
+**Owns:** `Xahau/Quotes/XahauPathQuotes.cs`, `XahauQuoting.Paths.cs` (a partial of `XahauQuoting`), two lines of `PublicTypes.txt`; `Tests/Xahau.Engine.Tests/TestUQuotePaths.cs`, `Integration/TestIQuotePaths.cs`; program 3 in `QuoteSamples.cs`.
 **Reads:** section 9.
 
-- [ ] **Step 1:** The hash of the ledger first; `ripple_path_find` for this hash, with the asset of `SendMax`, or without one of `Amount`, as its only `source_currencies` (the node takes `send_max` only with a destination amount of -1, `xahaud: PathRequest.cpp:328-335`); then one market for the payment without `Paths` and with each `PathsComputed`; then a quote for each. `Transaction` of each is the payment with these paths, all else unchanged. The amounts in the answer of the node are not used: it computes them differently. With `tfNoRippleDirect` the default path is not tried, and without an alternative `Quotes` is empty.
-- [ ] **Step 2:** `ArgumentException`: `Paths` already set, since they would be thrown away. A missing `SendMax` is not refused: the ledger then takes no more than the value of `Amount` in the sender's own name (`xahaud: Payment.cpp:49-64`), so the price is limited.
+- [ ] **Step 1:** The hash of the ledger first; `ripple_path_find` for this hash, with the asset of `SendMax`, or without one (XAH, or the sender's own token) of `Amount`, as its only `source_currencies` (the node takes `send_max` only with a destination amount of -1, `xahaud: PathRequest.cpp:328-335`); then one market for the payment without `Paths` and with each `PathsComputed`; then a quote for each. `Transaction` of each is the payment with these paths, all else unchanged. The amounts in the answer of the node are not used: it computes them differently. With `tfNoRippleDirect` the default path is not tried, and without an alternative `Quotes` is empty.
+- [ ] **Step 2:** `ArgumentException`: `Paths` already set, since they would be thrown away; `SendMax` missing where `Amount` is a token and the sender is not its issuer. The ledger then takes at most the value of `Amount` in any of the sender's tokens of the code, one for one (`xahaud: Payment.cpp:49-64`): a limit of the number, not of the price. A `SendMax` in the sender's own name is allowed; when the full deliveries without a reservation do not all pay with the token of one issuer, read from the lines of the quotes, `BestFullDelivery` is `null`.
 - [ ] **Step 3:** Tests: no alternatives, with and without `tfNoRippleDirect`; two alternatives that take the same offer, each quoted alone; one that fails; the same path twice is quoted once; the answer of another ledger throws; two partial deliveries, 90 for 100 and 1 for 1: both in `Quotes` in the order of the node, `BestFullDelivery` is `null`; the cheaper of two full ones, also when it comes second; one with a reservation is not chosen.
 - [ ] **Step 4:** Stand: program 3 as it is, `Spent` and `Received` are those of the ledger. Another test compares the fee that the node asks for the payment without paths and with six; if they differ, the method asks for the fee of each alternative and this plan is changed.
 - [ ] **Step 5:** Commit `feat(xahau): quote the paths that the node finds`.
@@ -1023,9 +1024,10 @@ Nothing depends on it, not even the release. It is worth doing when somebody has
 
 **Left by task 6.1:**
 
-- XAH for XAH is quoted without asking the node. With one source asset the node gives at most one way, so `Quotes` has at most the default path and that one. The node lists a way only when the sender's funds deliver the whole `Amount` over it (`xahaud: PathRequest.cpp:556-612`): a partial payment can be left with the default path alone.
+- XAH for XAH is quoted without asking the node. With one source asset the node gives at most one way, so `Quotes` has at most the default path and that one. The node lists a set of paths only when the sender's funds deliver the whole `Amount` over it together with the default path (`xahaud: PathRequest.cpp:556-620`, `Pathfinder.cpp:419-441`): a partial payment can be left with the default path alone, and with `tfNoRippleDirect` a proposal can rely on the path that is forbidden and fall short.
 - A way that cannot be quoted is in `Unquoted` and `BestFullDelivery` is taken from the rest. The guide (6.2) shows that a program looks at it, and that with a hook of sender or destination `BestFullDelivery` is always `null`.
-- An answer of the node with an error ends the call, also the errors that only say that no path can pay, such as `actNotFound` for a token to an account that is not there. `QuoteAsync` gives the result code for such a payment.
+- An answer of the node with an error ends the call, also the errors that only say that no path can pay, such as `actNotFound` for a token to an account that is not there. `QuoteAsync` gives the result code for such a payment. The guide shows this way out: `QuoteAsync` quotes the default path when the search fails, as on a node that does not search paths or is too busy.
+- The guide says that a token needs a `SendMax`, and when `BestFullDelivery` is `null` for one in the sender's own name.
 - `QuoteSamples.DeliverForTheLeastAsync` returns the `XahauPathQuotes`, which the stand test reads.
 - "From task 2.2" above needs nothing: `Xahau` has no path finder of its own, and the quotes keep the arithmetic of a transaction.
 - `MarketContext.AreAlternatives` makes the loader run each transaction on the loaded ledger; `XahauQuoting.DeeperAsync` is the step of deepening that plans and paths share.
