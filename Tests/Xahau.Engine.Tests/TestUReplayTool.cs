@@ -1028,7 +1028,7 @@ public class TestUReplayTool
     private const string Fine = """{"result":{"status":"success"}}""";
 
     [TestMethod]
-    public async Task TestUTheNodeIsAskedAtMostFiveTimesASecondAndHalfAsOftenAfterARefusal()
+    public async Task TestUTheNodeIsAskedAtMostOnceASecondAndHalfAsOftenAfterARefusal()
     {
         List<TimeSpan> waits = new();
         using Server server = new(i => (HttpStatusCode.OK, i == 1 ? Busy : Fine));
@@ -1052,7 +1052,7 @@ public class TestUReplayTool
     [TestMethod]
     public async Task TestUThePaceComesBackAfterEnoughAnswersAndNoFurtherThanItWas()
     {
-        using Server server = new(i => (HttpStatusCode.OK, i is 1 or 2 ? Busy : Fine));
+        using Server server = new(i => (HttpStatusCode.OK, i < 2 ? Busy : Fine));
         using HttpClient http = new(server);
         HttpNode node = new(http, new Uri("http://node.invalid"), (_, _) => Task.CompletedTask);
         async Task Ask(int times)
