@@ -48,7 +48,7 @@ namespace Xrpl.Amounts
                 delta.RemovedCredentials.Add(credential);
             delta.PartialBooks = world.Index.PartialBooksWith(delta.Placed);
 
-            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence)
+            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence, KnowledgeAfter(world.Index, before.Knowledge, delta))
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,
@@ -69,7 +69,6 @@ namespace Xrpl.Amounts
                 ReadBooks = before.ReadBooks,
                 ReachedPartialBook = world.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
-                Knowledge = KnowledgeAfter(world.Index, before.Knowledge, delta),
             };
 
             DexIndex.Register(after, new DexIndex(world.Index, after, delta));
@@ -102,7 +101,7 @@ namespace Xrpl.Amounts
                 delta.Accounts[owner.Address] = WithState(owner, owner.Balance, owner.OwnerCount - 1, owner.Sequence);
             }
 
-            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence)
+            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence, KnowledgeAfter(index, before.Knowledge, delta))
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,
@@ -120,7 +119,6 @@ namespace Xrpl.Amounts
                 ReadBooks = before.ReadBooks,
                 ReachedPartialBook = before.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
-                Knowledge = KnowledgeAfter(index, before.Knowledge, delta),
             };
 
             DexIndex.Register(after, new DexIndex(index, after, delta));

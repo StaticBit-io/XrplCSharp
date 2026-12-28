@@ -151,7 +151,10 @@ public class TestUSnapshotCopies
         DexBook unrelated = new DexBook { TakerPays = Other, TakerGets = Native, DomainId = new string('F', 64), WorstReadQuality = XrplQuality.FromAmounts(gets, pays, Rules) };
         LineKey locked = LineKey.Of(Maker, Gateway, UsdCode);
         XrplAmount one = XrplAmount.Parse(Usd, "1");
-        return new DexSnapshot(new Dictionary<LineKey, XrplAmount> { [locked] = locked.IsFirst(Maker) ? one : -one }, newAccountSequence: 9)
+        return new DexSnapshot(
+            new Dictionary<LineKey, XrplAmount> { [locked] = locked.IsFirst(Maker) ? one : -one },
+            newAccountSequence: 9,
+            knowledge: new DexKnowledge(absentOffers: new[] { new string('B', 64) }))
         {
             ParentCloseTime = 800_000_000,
             LedgerSequence = 7,
@@ -221,7 +224,6 @@ public class TestUSnapshotCopies
             Credentials = new[] { new DexCredential { Issuer = Gateway, CredentialType = "AA" } },
             PartialBooks = new[] { unrelated },
             ApproximatedOwners = new[] { Bystander },
-            Knowledge = new DexKnowledge(absentOffers: new[] { new string('B', 64) }),
         };
     }
 }

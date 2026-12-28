@@ -92,7 +92,7 @@ internal static class TraceWorld
         IReadOnlyList<DexOffer> offers = null,
         IReadOnlyList<DexBook> books = null,
         DexKnowledge knowledge = null,
-        IReadOnlyList<DexBook> partial = null) => new DexSnapshot
+        IReadOnlyList<DexBook> partial = null) => new DexSnapshot(null, null, knowledge ?? new DexKnowledge())
         {
             ParentCloseTime = 800_000_000,
             LedgerSequence = 7,
@@ -103,7 +103,6 @@ internal static class TraceWorld
             Offers = offers,
             ReadBooks = books ?? AllBooks(),
             PartialBooks = partial,
-            Knowledge = knowledge ?? new DexKnowledge(),
         };
 
     internal static OfferCreateCrossing.Order Order(
