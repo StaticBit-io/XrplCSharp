@@ -8,7 +8,8 @@
 # qualified test name, so TestIBookCrossing does not also take TestIBookCrossingAmm.
 #
 # The list is integration-shards.txt and the base filter TestI, those of the XRPL shards, unless
-# given: integration-xahau passes xahau-integration-shards.txt and FullyQualifiedName~.TestI.
+# given: integration-xahau passes xahau-integration-shards.txt and
+# FullyQualifiedName~.TestI&TestCategory!=Large.
 set -euo pipefail
 
 shard="${1:?usage: integration-shard-filter.sh <shard> [list [base]]}"

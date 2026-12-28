@@ -277,11 +277,12 @@ jobs:
         restore-keys: xahau-nuget-${{ runner.os }}-
     - name: Build
       run: dotnet build Tests/Xahau.Tests/Xahau.Tests.csproj
-    # XahauStand itself waits until the node has validated its first ledgers.
+    # XahauStand itself waits until the node has validated its first ledgers. The category Large, books of hundreds of
+    # offers, is left to xahau-stand-large.yml.
     - name: Test Integration (Xahau)
       id: test
       run: |
-        filter=$(bash .ci-config/integration-shard-filter.sh ${{ matrix.shard }} .ci-config/xahau-integration-shards.txt 'FullyQualifiedName~.TestI')
+        filter=$(bash .ci-config/integration-shard-filter.sh ${{ matrix.shard }} .ci-config/xahau-integration-shards.txt 'FullyQualifiedName~.TestI&TestCategory!=Large')
         echo "Shard ${{ matrix.shard }}: $filter"
         dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build --verbosity normal \
           --settings test.runsettings --filter "$filter" \
