@@ -69,7 +69,12 @@ namespace Xrpl.Amounts
 
             // A failed strand still reports its inactive steps, so a strand that hit a step's offer
             // limit without filling is not run again.
-            StrandResult Failed() => new StrandResult { OffersToRemove = offersToRemove, OffersUsed = OffersUsed(strand), Inactive = IsInactive(strand) };
+            DexView sb = null;
+            StrandResult Failed()
+            {
+                sb?.Discard();
+                return new StrandResult { OffersToRemove = offersToRemove, OffersUsed = OffersUsed(strand), Inactive = IsInactive(strand) };
+            }
 
             // isDirectXrpToXrp: the engine does not move XRP straight from one account to another.
             if (strand.Count == 2 && @out.Kind == AmountKind.Xrp && strand[0] is XrpEndpointStep)
@@ -79,7 +84,7 @@ namespace Xrpl.Amounts
             {
                 int count = strand.Count;
                 int limitingStep = count;
-                DexView sb = new DexView(baseView);
+                sb = new DexView(baseView);
                 DexView afView = new DexView(baseView);
                 XrplAmount limitStepOut = default;
 
@@ -93,6 +98,7 @@ namespace Xrpl.Amounts
                     if (i == 0 && maxIn is { } max && max < r.In)
                     {
                         // The input is limited: throw the reverse pass away and run this step forward.
+                        sb.Discard();
                         sb = new DexView(baseView);
                         limitingStep = i;
                         r = strand[i].Fwd(sb, afView, offersToRemove, max);
@@ -103,6 +109,7 @@ namespace Xrpl.Amounts
                     else if (r.Out != stepOut)
                     {
                         // This step limits the strand: start again from what it can give.
+                        sb.Discard();
                         sb = new DexView(baseView);
                         afView = new DexView(baseView);
                         limitingStep = i;
@@ -332,6 +339,7 @@ namespace Xrpl.Amounts
                         // dry. Every such pass removes an offer, so this ends.
                         if (fix350 && ammContext.MultiPath && budgetLeft && !f.Inactive && f.OffersToRemove.Count > 0)
                         {
+                            f.Sandbox?.Discard();
                             Tried(strand, FlowPassOutcome.Reranked);
                             for (int rest = index; rest < current.Count; rest++)
                                 next.Add(current[rest]);
@@ -340,6 +348,7 @@ namespace Xrpl.Amounts
                         }
 
                         Tried(strand, FlowPassOutcome.Dry);
+                        f.Sandbox?.Discard();
                         continue;
                     }
 
@@ -348,6 +357,7 @@ namespace Xrpl.Amounts
                         (!adjustedRemainingOut || !XrplQuality.WithinRelativeDistance(quality, limit, new XrplNumber(1, -7), rules)))
                     {
                         Tried(strand, FlowPassOutcome.BelowLimitQuality, f.In.WithAsset(inAsset), f.Out.WithAsset(outAsset));
+                        f.Sandbox.Discard();
                         continue;
                     }
 

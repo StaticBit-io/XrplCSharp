@@ -626,6 +626,12 @@ internal static string EngineCodes.Of(string code);
 - [ ] **Step 3:** `OfferID` as in `CreateOffer.cpp:73-90,175-197,1024-1045`: an own offer is cancelled and frees its reserve before the crossing, like one named by `OfferSequence`; one that does not exist is no error; someone else's, and another object, give `tecNO_PERMISSION`; both fields give `temBAD_SEQUENCE`.
 - [ ] **Step 4:** `EngineCodes`: `tecNO_DST_INSUF_XRP` is `tecNO_DST_INSUF_NATIVE`; the five `temBAD_SEND_XRP_*` are `temBAD_SEND_NATIVE_*`; `tecINTERNAL` throws `XahauQuoteUnsupportedException`, since it says that something could not be computed. A test takes every code that the shared files can return, by reading the sources, and asserts that the result is a code of `definitions.json`.
 - [ ] **Step 5:** A new account: with `GenesisSequence` its `Sequence` is the close time of the parent, or 1 when that is 0; else with `LedgerSequenceForNewAccounts` the ledger; else 1 (`xahaud: ledger/View.h:1273-1284`).
+
+**Left by task 3.1:**
+
+- `tecINTERNAL` has three causes: a computation that failed, a line that would end below its lock, and a move of frozen funds. The reason goes into the exception (for a lock: "leaves less than is locked; sell slightly less"). It stays "unsupported" and is never reported as a definite `tecINVARIANT_FAILED`.
+- `NewAccountSequence` is copied in both places of `SnapshotRoll` and gets a value in `TestUSnapshotCopies`.
+
 - [ ] **Step 6:** Commit `feat(xahau): transactions of Xahau for the engine`.
 
 **Gate:** **unit**, **compare**.
@@ -670,6 +676,9 @@ internal sealed record TouchedCount(int Offers, int Accounts, int LinesChanged, 
 - [ ] **Step 6:** Tests of the trace: a payment through three accounts whose middle line is unknown names that line; the same line proven absent gives the node's code and no need; an unknown issuer in preclaim; an unknown destination; an unknown book; `NativeReads` with their stage for a sender who sells XAH, one who sells a token and places the rest, one who sells a token with `ImmediateOrCancel`, a payment of XAH, and a poor destination.
 - [ ] **Step 7:** Tests of the boundary, 50 offers of 100 loaded, two transactions: the first places an offer worse than the boundary, of the same quality, and better; it cancels the last loaded offer; the second takes 49, 50 and 51 offers. Needed or not needed in each of the twelve; with the whole book loaded never.
 - [ ] **Step 8:** `TestUStrands`: the cases of `PayStrand_test` as a table, steps that are implied, loops, missing and frozen lines, `NoRipple`; and of `TheoreticalQuality_test` its property over 1,000 seeded strands: the upper bound of the quality is never worse than what the strand gives. They call functions in the node and send nothing, so nothing else covers them.
+
+**Left by task 3.1:** `DexView.MovesFrozenFunds` takes an account that was not loaded as one without a global freeze: it records a need. A `tecINTERNAL` while needs are open is not final.
+
 - [ ] **Step 9:** In `Xrpl` nothing is recorded and nothing allocated. Commit `feat(amounts): what a result rested on`.
 
 **Gate:** **unit**, **compare** with memory and time.
@@ -749,6 +758,12 @@ How it loads:
 - [ ] **Step 4:** Commit `feat(xahau): load a market`.
 
 **Gate:** **unit**, **stand**.
+
+**Left by task 3.1:**
+
+- The key of `DexSnapshot.Locks` is `LineKey.Of`, whose first account is the first by the text of the address; the sign of `sfLockedBalance` follows the account ids. The loader turns the sign by the account id, and both orders are tested.
+- A line whose lock could not be read is unknown.
+- Both freeze flags of a line are loaded; one deep-freeze bit for both sides is enough.
 
 ### Task 4.3: Quotes and `After`
 
@@ -937,6 +952,11 @@ Nothing depends on it, not even the release. It is worth doing when somebody has
 **From task 2.2.** Outside a transaction the node uses the **new** arithmetic, whatever the ledger has enabled (`xahaud: IOUAmount.cpp:33-37`: the switch is on unless somebody sets it; only `apply`, `Transactor::operator()` and `TxQ` set it from the rules). So `LedgerRules.OutsideOfTransaction` has `AmountsBeforeNumber` off for path finding, while the quote of the payment itself keeps it on. A test shows both.
 
 **Gate:** **unit**, **stand**.
+
+**Left by task 3.1:**
+
+- A path found by ranking is still quoted through `PaymentFlow`, which makes the checks after the engine.
+- `Pathfinder.FreshView` makes every candidate on one `DexWorld`: each candidate gets debits of its own (`DexWorld.Debits`).
 
 ### Task 6.2: Guide and samples
 

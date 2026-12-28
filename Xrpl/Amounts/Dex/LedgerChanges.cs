@@ -160,6 +160,9 @@ namespace Xrpl.Amounts
                 .Select(entry => entry.fill.ToPublic())
                 .ToList();
 
+            // The flow is over, and what follows reads balances, never what may still be spent.
+            world.Debits = null;
+
             return new LedgerChanges(
                 offers, pools, balances, lines, mpTokens, world.ReachedPartialBook, fills, world.Passes.ToArray(),
                 new Lazy<DexSnapshot>(() => SnapshotRoll.After(world, final, placed)));

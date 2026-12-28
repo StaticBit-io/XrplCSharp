@@ -34,6 +34,9 @@ public class TestULocks
     private static readonly IssuedCurrency Native = new IssuedCurrency { Currency = "XRP" };
     private static readonly IssuedCurrency Usd = new IssuedCurrency { Currency = UsdCode, Issuer = Gateway };
 
+    /// <summary>USD of a second issuer.</summary>
+    private static readonly IssuedCurrency OtherUsd = new IssuedCurrency { Currency = UsdCode, Issuer = Receiver };
+
     private static readonly LedgerRules Rules = TestULayeredDebits.XahauRules();
 
     // accountHolds of the holder: balance - lock, zero when below zero or above the balance.
@@ -232,14 +235,12 @@ public class TestULocks
         Assert.AreEqual(Amount("40"), second.DeliveredAmount.Value.WithAsset(Usd));
     }
 
-    // The node compares the final balance of a line with its lock. accountHolds cuts the lock away when the balance is
-    // far larger, or takes a remainder of up to 10 units for zero: the engine then ends below the lock, the node
-    // refuses the transaction, and the engine answers tecINTERNAL, for which there is no quote.
+    // A line may not end with less than is locked on it (InvariantCheck.cpp:1981-1993); such a result is not quoted.
     [TestMethod]
-    // 1e15 - 0.5 is 1e15, all of which is sent: nothing is left for a lock of 0.5.
+    // The final balances: 0, below 0.5; 0, below 5; 33.3333333333333, below 33.33333333333333.
     [DataRow("1000000000000000", "0.5", "1000000000000000")]
-    // 1000000000000020 - 5 = 1000000000000015 is sent; what is left, 5 units, is taken for zero.
     [DataRow("1000000000000020", "5", "1000000000000015")]
+    [DataRow("100", "33.33333333333333", "66.6666666666667")]
     public void TestUAResultBelowALock_IsRefused(string balance, string locked, string amount)
     {
         foreach (string sender in new[] { Above, Below })
@@ -282,14 +283,20 @@ public class TestULocks
         Assert.AreEqual("tesSUCCESS", result.EngineResult);
     }
 
-    // A holder that froze its own side of a line can send as far as the steps go, and the node then refuses the
-    // transaction when the token passes through the issuer to someone else. Returning it to the issuer is allowed, and
-    // so is receiving on a line that the issuer froze.
+    // TransfersNotFrozen asks each account of a changed line as the issuer of the other one. A token of an issuer is
+    // looked at only when its lines have both a sender and a receiver (InvariantCheck.cpp:892-906); then for each of them
+    // the global freeze of the issuer and the flags that the ISSUER's side of the line has set are read: "high" is true
+    // when the issuer is the low account, and it selects lsfLowFreeze (InvariantCheck.cpp:914-916, :937-938). The freeze
+    // flag counts for a sender only, the deep freeze for both.
+
+    // The holder froze its own side and pays another holder. For the gateway, which has a sender and a receiver, the
+    // flags read are the gateway's: none. For the holder as issuer the only line is the one to the gateway: one side.
+    // The receiver that the gateway froze receives, and a freeze flag does not count for a receiver.
     [TestMethod]
-    [DataRow(true, false, false, "tecINTERNAL")]
-    [DataRow(true, false, true, "tesSUCCESS")]
-    [DataRow(false, true, false, "tesSUCCESS")]
-    public void TestUFrozenFunds_AreNotMovedInAQuote(bool senderFroze, bool issuerFrozeReceiver, bool toIssuer, string code)
+    [DataRow(true, false, false)]
+    [DataRow(true, false, true)]
+    [DataRow(false, true, false)]
+    public void TestUFreezesThatStopNoPayment(bool senderFroze, bool issuerFrozeReceiver, bool toIssuer)
     {
         foreach (string sender in new[] { Above, Below })
         {
@@ -300,12 +307,14 @@ public class TestULocks
 
             PaymentFlowResult result = PaymentFlow.Run(snapshot, Pay(sender, toIssuer ? Gateway : Receiver, "10", partial: false), Rules);
 
-            Assert.AreEqual(code, result.EngineResult, sender);
+            Assert.AreEqual("tesSUCCESS", result.EngineResult, sender);
         }
     }
 
+    // The owner of an offer froze its own side and sells: the gateway's group reads the gateway's flags, and the owner
+    // as issuer has one line.
     [TestMethod]
-    public void TestUAnOfferOfAnOwnerThatFrozeItsLine_IsRefused()
+    public void TestUAnOfferOfAnOwnerThatFrozeItsLine_IsTaken()
     {
         DexSnapshot snapshot = Snapshot(
             new[] { Line(Above, "20", frozenByAccount: true), Line(Taker, "0") },
@@ -314,8 +323,190 @@ public class TestULocks
 
         OfferCrossingResult result = OfferCreateCrossing.Run(snapshot, Buy("10", "10000000"), Rules);
 
-        Assert.AreEqual("tecINTERNAL", result.EngineResult);
+        Assert.AreEqual("tesSUCCESS", result.EngineResult);
+        Assert.AreEqual(Amount("10"), result.Received.WithAsset(Usd));
     }
+
+    // A market maker takes USD of the gateway and gives USD of a second issuer. As issuer of "USD" the market maker has
+    // two lines: the gateway's balance on the one falls and the second issuer's on the other rises, a sender and a
+    // receiver. So the flags that the market maker set and its global freeze are read on both, and the gateway, the
+    // sender in that group, is stopped by a freeze of the market maker.
+
+    // The gateway's ordinary freeze on the maker's line is the gateway's flag. In the gateway's group the maker only
+    // receives; in the maker's group it is not read.
+    [TestMethod]
+    public void TestUAMakerThatTheIssuerFroze_ReceivesItsToken()
+    {
+        foreach (string maker in new[] { Above, Below })
+        {
+            OfferCrossingResult result = CrossBetweenIssuers(maker, frozenByGateway: true);
+
+            Assert.AreEqual("tesSUCCESS", result.EngineResult, maker);
+            Assert.AreEqual(XrplAmount.Parse(OtherUsd, "10"), result.Received.WithAsset(OtherUsd), maker);
+        }
+    }
+
+    // The maker froze its own side of the line on which it receives: in its own group that is the issuer's flag and the
+    // gateway sends.
+    [TestMethod]
+    public void TestUAMakerThatFrozeTheLineItReceivesOn_IsRefused()
+    {
+        foreach (string maker in new[] { Above, Below })
+        {
+            AssertOnlyTheFee(CrossBetweenIssuers(maker, frozenByMaker: true), maker);
+        }
+    }
+
+    // The global freeze of the maker is that of the issuer of its group.
+    [TestMethod]
+    public void TestUAMakerUnderGlobalFreeze_BetweenTwoIssuers_IsRefused()
+    {
+        foreach (string maker in new[] { Above, Below })
+        {
+            AssertOnlyTheFee(CrossBetweenIssuers(maker, globalFreeze: true), maker);
+        }
+    }
+
+    // The seller holds 10, 4 of them locked, and sells 10 for 10 XAH. After crossing 3 it still has 3 to give, so the
+    // rest of the offer is placed, at its own price and not cut to the funds (CreateOffer.cpp:857-866, 915-924).
+    [TestMethod]
+    public void TestUALockedSeller_PlacesTheRest()
+    {
+        foreach (string sender in new[] { Above, Below })
+        {
+            OfferCrossingResult result = OfferCreateCrossing.Run(SellingTen(sender, "3", "3000000"), SellTen(sender), Rules);
+
+            Assert.AreEqual("tesSUCCESS", result.EngineResult, sender);
+            Assert.AreEqual(Amount("3"), result.Paid.WithAsset(Usd), sender);
+            Assert.AreEqual(XrplAmount.Parse(Native, "7000000"), result.PlacedTakerPays, sender);
+            Assert.AreEqual(Amount("7"), result.PlacedTakerGets.Value.WithAsset(Usd), sender);
+        }
+    }
+
+    // The bid takes all 6 that are free: accountFunds after the crossing is zero and nothing is placed
+    // (CreateOffer.cpp:857-866).
+    [TestMethod]
+    public void TestUALockedSeller_WithNothingLeftFree_PlacesNothing()
+    {
+        foreach (string sender in new[] { Above, Below })
+        {
+            OfferCrossingResult result = OfferCreateCrossing.Run(SellingTen(sender, "100", "100000000"), SellTen(sender), Rules);
+
+            Assert.AreEqual("tesSUCCESS", result.EngineResult, sender);
+            Assert.AreEqual(Amount("6"), result.Paid.WithAsset(Usd), sender);
+            Assert.IsNull(result.PlacedTakerPays, sender);
+            Assert.IsNull(result.PlacedTakerGets, sender);
+        }
+    }
+
+    // An offer whose owner had nothing free before the transaction is removed also when the order is killed; one that
+    // this transaction left without funds stays.
+    [TestMethod]
+    [DataRow("10", 2)]
+    [DataRow("4", 0)]
+    public void TestUAnOfferFoundUnfunded_AndOneThatBecameUnfunded(string locked, int removed)
+    {
+        foreach (string maker in new[] { Above, Below })
+        {
+            DexSnapshot snapshot = Snapshot(
+                new[] { Line(maker, "10"), Line(Taker, "0") },
+                new[] { Offer(maker, Native, "6000000", Usd, "6"), Offer(maker, Native, "5000000", Usd, "5", 'B') },
+                Locked(maker, locked));
+            OfferCreateCrossing.Order order = new OfferCreateCrossing.Order
+            {
+                Account = Taker,
+                TakerPays = Amount("20"),
+                TakerGets = XrplAmount.Parse(Native, "20000000"),
+                Flags = OfferOrderFlags.FillOrKill,
+                Fee = 10,
+                Sequence = 5,
+            };
+
+            OfferCrossingResult result = OfferCreateCrossing.Run(snapshot, order, Rules);
+
+            Assert.AreEqual("tecKILLED", result.EngineResult, maker);
+            Assert.AreEqual(removed, result.Offers.Count(o => o.Reason == OfferRemovalReason.Unfunded), maker);
+            Assert.AreEqual(removed, result.Offers.Count, maker);
+        }
+    }
+
+    [TestMethod]
+    public void TestUALock_IsCarriedThroughAChainOfSnapshots()
+    {
+        DexOffer unrelated = Offer(Taker, Native, "1000000", Usd, "1");
+        DexSnapshot snapshot = Snapshot(new[] { Line(Above, "100"), Line(Receiver, "0") }, new[] { unrelated }, Locked(Above, "30"));
+
+        DexSnapshot first = PaymentFlow.Run(snapshot, Pay(Above, Receiver, "10", partial: false), Rules).SnapshotAfter;
+        DexSnapshot second = PaymentFlow.Run(first, Pay(Above, Receiver, "10", partial: false, sequence: 6), Rules).SnapshotAfter;
+        PaymentFlowResult third = PaymentFlow.Run(second.WithoutOffer(unrelated.Index), Pay(Above, Receiver, "100", partial: true, sequence: 7), Rules);
+
+        // 80 held after two payments, 30 locked.
+        Assert.AreEqual(Amount("50"), third.DeliveredAmount.Value.WithAsset(Usd));
+    }
+
+    private static void AssertOnlyTheFee(OfferCrossingResult result, string maker)
+    {
+        Assert.AreEqual("tecINTERNAL", result.EngineResult, maker);
+        Assert.AreEqual(0, result.Offers.Count, maker);
+        Assert.AreEqual(0, result.TrustLines.Count, maker);
+        Assert.AreEqual(Taker, result.BalanceChanges.Single().Account, maker);
+        Assert.AreEqual(XrplAmount.Parse(Native, "10"), -result.BalanceChanges.Single().Change, maker);
+    }
+
+    /// <summary>
+    /// The maker offers 10 USD of the second issuer (<see cref="Receiver"/>) for 10 USD of the gateway; the taker takes
+    /// all of it.
+    /// </summary>
+    private static OfferCrossingResult CrossBetweenIssuers(string maker, bool frozenByGateway = false, bool frozenByMaker = false, bool globalFreeze = false)
+    {
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ParentCloseTime = 800_000_000,
+            ReserveBase = 1_000_000,
+            ReserveIncrement = 200_000,
+            Accounts = new List<DexAccount>
+            {
+                Account(Gateway),
+                Account(Receiver),
+                Account(Taker),
+                new DexAccount { Address = maker, Balance = 1_000_000_000, OwnerCount = 2, Sequence = 5, GlobalFreeze = globalFreeze },
+            },
+            TrustLines = new List<DexTrustLine>
+            {
+                new DexTrustLine { Account = maker, Balance = Amount("0"), Limit = Amount("1000"), Frozen = frozenByGateway, FrozenByAccount = frozenByMaker, Reserve = true },
+                new DexTrustLine { Account = maker, Balance = XrplAmount.Parse(OtherUsd, "20"), Limit = XrplAmount.Parse(OtherUsd, "1000"), Reserve = true },
+                Line(Taker, "20"),
+                new DexTrustLine { Account = Taker, Balance = XrplAmount.Zero(OtherUsd), Limit = XrplAmount.Parse(OtherUsd, "1000"), Reserve = true },
+            },
+            Offers = new List<DexOffer> { Offer(maker, Usd, "10", OtherUsd, "10") },
+        };
+        OfferCreateCrossing.Order order = new OfferCreateCrossing.Order
+        {
+            Account = Taker,
+            TakerPays = XrplAmount.Parse(OtherUsd, "10"),
+            TakerGets = Amount("10"),
+            Flags = OfferOrderFlags.ImmediateOrCancel,
+            Fee = 10,
+            Sequence = 5,
+        };
+        return OfferCreateCrossing.Run(snapshot, order, Rules);
+    }
+
+    /// <summary>A seller with 10, 4 of them locked, and a bid of the taker at 1 XAH for a USD.</summary>
+    private static DexSnapshot SellingTen(string seller, string bidUsd, string bidDrops) =>
+        Snapshot(
+            new[] { Line(seller, "10"), Line(Taker, "0") },
+            new[] { Offer(Taker, Usd, bidUsd, Native, bidDrops) },
+            Locked(seller, "4"));
+
+    private static OfferCreateCrossing.Order SellTen(string seller) => new OfferCreateCrossing.Order
+    {
+        Account = seller,
+        TakerPays = XrplAmount.Parse(Native, "10000000"),
+        TakerGets = Amount("10"),
+        Fee = 10,
+        Sequence = 5,
+    };
 
     private static XrplAmount Amount(string value) => XrplAmount.Parse(Usd, value);
 
@@ -354,13 +545,13 @@ public class TestULocks
             Offers = offers,
         };
 
-    private static DexOffer Offer(string owner, IssuedCurrency paysAsset, string pays, IssuedCurrency getsAsset, string gets)
+    private static DexOffer Offer(string owner, IssuedCurrency paysAsset, string pays, IssuedCurrency getsAsset, string gets, char id = 'A')
     {
         XrplAmount takerPays = XrplAmount.Parse(paysAsset, pays);
         XrplAmount takerGets = XrplAmount.Parse(getsAsset, gets);
         return new DexOffer
         {
-            Index = new string('A', 64),
+            Index = new string(id, 64),
             Account = owner,
             TakerPays = takerPays,
             TakerGets = takerGets,

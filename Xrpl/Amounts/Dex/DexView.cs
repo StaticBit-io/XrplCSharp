@@ -687,12 +687,15 @@ namespace Xrpl.Amounts
     /// <summary>
     /// The debits of the trust lines for each view, as the node keeps them in each <c>PaymentSandbox</c>
     /// (xahaud: PaymentSandbox.cpp:45-170). Without <c>fixUniversalNumber</c> a sum of amounts cuts digits, so the
-    /// order in which they are added shows, and one running sum is not enough. A view that is thrown away is never read
-    /// again, so what it sent goes with it. XRP needs none of this: drops are whole numbers, whose sum has one value.
+    /// order in which they are added shows, and one running sum is not enough. The entries of a view go when it is
+    /// applied or thrown away. XRP needs none of this: drops are whole numbers, whose sum has one value.
     /// </summary>
     internal sealed class LayeredDebits
     {
         private readonly Dictionary<(DexView View, LineKey Line), LineDebits> _entries = new Dictionary<(DexView View, LineKey Line), LineDebits>();
+
+        /// <summary>How many views and lines have an entry.</summary>
+        internal int Count => _entries.Count;
 
         internal bool TryGet(DexView view, LineKey line, out LineDebits debits) => _entries.TryGetValue((view, line), out debits);
 
@@ -711,6 +714,13 @@ namespace Xrpl.Amounts
                 : debits with { Second = StepMath.Add(debits.Second, amount, rules) };
         }
 
+        /// <summary>Forgets what <paramref name="view"/> sent over its lines.</summary>
+        internal void Remove(DexView view, IEnumerable<LineKey> lines)
+        {
+            foreach (LineKey line in lines)
+                _entries.Remove((view, line));
+        }
+
         /// <summary>
         /// <c>apply</c>: what <paramref name="from"/> sent over its lines is added to what <paramref name="to"/> sent,
         /// whose amounts stand on the left of each sum and whose first balance stays.
@@ -719,7 +729,7 @@ namespace Xrpl.Amounts
         {
             foreach (LineKey line in lines)
             {
-                if (!_entries.TryGetValue((from, line), out LineDebits added))
+                if (!_entries.Remove((from, line), out LineDebits added))
                     continue;
 
                 _entries[(to, line)] = _entries.TryGetValue((to, line), out LineDebits debits)
@@ -1210,7 +1220,10 @@ namespace Xrpl.Amounts
             World.RemovedCredentials.RemoveAll(removed => removed.View == this);
         }
 
-        /// <summary>Writes this layer's changes into its parent.</summary>
+        /// <summary>Ends a layer that is not applied: nothing reads it again.</summary>
+        internal void Discard() => World.Debits?.Remove(this, _lines.Keys);
+
+        /// <summary>Writes this layer's changes into its parent. The layer is not read afterwards.</summary>
         internal void ApplyTo(DexView parent)
         {
             foreach (KeyValuePair<string, Holding> entry in _xrp)
@@ -1749,14 +1762,14 @@ namespace Xrpl.Amounts
         }
 
         /// <summary>
-        /// Whether the lines this view leaves are ones that the node's checks after the engine refuse, with
-        /// <c>tecINVARIANT_FAILED</c>. Such a result is not one to quote.
+        /// Whether the lines this view leaves are ones that the node's checks after the engine refuse. Such a result is
+        /// not quoted.
         /// </summary>
         /// <remarks>
-        /// <c>ValidLockedBalance</c> (xahaud: InvariantCheck.cpp:1960-1996): a line that ends with less than is locked
-        /// on it, which cutting arithmetic can do. <c>TransfersNotFrozen</c> (xahaud: InvariantCheck.cpp:700-958): a
-        /// frozen balance that moved where the same token was both sent and received. A snapshot does not say which side
-        /// deep-froze a line, so a deep freeze of either side counts.
+        /// <c>ValidLockedBalance</c> (xahaud: InvariantCheck.cpp:1960-1996): a line may not end with less than is locked
+        /// on it. <c>TransfersNotFrozen</c> (xahaud: InvariantCheck.cpp:700-958): where the same token of an account was
+        /// both sent and received, that account's global freeze and the freeze flags of its own side of each line forbid
+        /// the move. A snapshot does not say which side deep-froze a line, so a deep freeze of either side counts.
         /// </remarks>
         internal bool EndsAgainstLedgerChecks()
         {
@@ -1782,19 +1795,21 @@ namespace Xrpl.Amounts
             return false;
         }
 
-        // Each account of a line is asked as the issuer for the other one, the holder, whose own flags count.
+        // Each account of a line is asked as the issuer of the other one, and the flags of its own side count
+        // (xahaud: InvariantCheck.cpp:914-916, :937-938).
         private bool MovesFrozenFunds(LineKey key, LineState state, IEnumerable<LineKey> lines)
         {
             int change = BalanceChangeOf(key, state);
             if (change == 0)
                 return false;
 
-            return Refused(key.Second, state.First, change < 0) || Refused(key.First, state.Second, change > 0);
+            // The second account as the issuer: the first one sends when the balance falls. And the other way round.
+            return Refused(key.Second, state.Second, change < 0) || Refused(key.First, state.First, change > 0);
 
-            bool Refused(string issuer, LineSide holder, bool sends)
+            bool Refused(string issuer, LineSide issuerSide, bool sends)
             {
                 bool globalFreeze = World.Accounts.TryGetValue(issuer, out DexAccount account) && account.GlobalFreeze;
-                return (globalFreeze || state.DeepFrozen || (sends && holder.Freeze)) && SendsAndReceives(issuer, key.Currency, lines);
+                return (globalFreeze || state.DeepFrozen || (sends && issuerSide.Freeze)) && SendsAndReceives(issuer, key.Currency, lines);
             }
         }
 

@@ -52,9 +52,16 @@ namespace Xrpl.Amounts
         /// <summary>A snapshot of a ledger on whose trust lines balances are locked.</summary>
         /// <param name="locks">What <see cref="Locks"/> gives; null for none.</param>
         internal DexSnapshot(IReadOnlyDictionary<LineKey, XrplAmount> locks) =>
-            Locks = locks == null || locks is ReadOnlyDictionary<LineKey, XrplAmount>
-                ? locks
-                : new ReadOnlyDictionary<LineKey, XrplAmount>(new Dictionary<LineKey, XrplAmount>(locks));
+            Locks = locks == null || locks is OwnedLocks ? locks : new OwnedLocks(locks);
+
+        /// <summary>The copy that a snapshot made of the locks it was given, which a derived snapshot shares.</summary>
+        private sealed class OwnedLocks : ReadOnlyDictionary<LineKey, XrplAmount>
+        {
+            internal OwnedLocks(IReadOnlyDictionary<LineKey, XrplAmount> locks)
+                : base(new Dictionary<LineKey, XrplAmount>(locks))
+            {
+            }
+        }
 
         /// <summary>
         /// The close time of the ledger before the one the transaction lands in, in seconds since
