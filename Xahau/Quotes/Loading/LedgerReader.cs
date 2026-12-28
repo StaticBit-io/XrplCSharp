@@ -92,6 +92,7 @@ internal sealed class LedgerReader : ILedgerReader
     private const string BookOffersCommand = "book_offers";
     private const string LedgerDataCommand = "ledger_data";
     private const string LedgerEntryCommand = "ledger_entry";
+    private const string PathFindCommand = "ripple_path_find";
 
     private readonly IXahauClient _client;
     private readonly SemaphoreSlim _gate;
@@ -132,6 +133,30 @@ internal sealed class LedgerReader : ILedgerReader
 
         reader.Ledger = new XahauMarketLedger(sequence, hash, LedgerTime.Read(closeTime)!.Value);
         return reader;
+    }
+
+    /// <summary>The ways that <c>ripple_path_find</c> finds in the ledger: the paths of each.</summary>
+    /// <remarks>
+    /// An answer for a named ledger says which it is about (<c>RipplePathFind.cpp:160-171</c>). A way that cannot be
+    /// read ends the call: the list would be shorter than the node's.
+    /// </remarks>
+    /// <exception cref="RequestLimitException">No request is left.</exception>
+    internal async Task<IReadOnlyList<IReadOnlyList<IReadOnlyList<XahauPathStep>>>> PathsAsync(
+        RipplePathFindRequest request, CancellationToken token)
+    {
+        request.Ledger = At();
+        RipplePathFindResponse answer = await SendAsync<RipplePathFindResponse>(request, token).ConfigureAwait(false);
+        Require(answer.LedgerHash, answer.LedgerIndex, answer.Validated, PathFindCommand);
+        if (answer.SourceAccount != request.SourceAccount || answer.DestinationAccount != request.DestinationAccount)
+            throw Refused("The answer is about a payment of other accounts.", PathFindCommand);
+        if (answer.Alternatives is not { } alternatives)
+            throw Refused("The answer has no list of ways.", PathFindCommand);
+
+        return alternatives
+            .Select(way => way is { DecodeError: null, PathsComputed: { } paths }
+                ? paths
+                : throw Refused($"A way of the answer cannot be read. {way.DecodeError}", PathFindCommand))
+            .ToList();
     }
 
     public async Task<T?> EntryAsync<T>(XahauLedgerEntrySelector selector, CancellationToken token)
@@ -429,13 +454,13 @@ internal sealed class LedgerReader : ILedgerReader
     private XahauLedgerSpecifier At() => XahauLedgerSpecifier.Hash(Ledger.Hash);
 
     private void Require(XahauLedgerResponse answer, string command)
+        => Require(answer.LedgerHash, answer.LedgerIndex, answer.Validated, command);
+
+    private void Require(string? ledgerHash, uint? ledgerIndex, bool? validated, string command)
     {
-        if (answer.LedgerHash is null || !SameId(answer.LedgerHash, Ledger.Hash)
-            || (answer.LedgerIndex is { } index && index != Ledger.Index))
-        {
+        if (ledgerHash is null || !SameId(ledgerHash, Ledger.Hash) || (ledgerIndex is { } index && index != Ledger.Index))
             throw Refused("The answer is about another ledger, or about none that it names.", command);
-        }
-        if (answer.Validated != true)
+        if (validated != true)
             throw Refused("The ledger of the answer is not validated.", command);
     }
 
