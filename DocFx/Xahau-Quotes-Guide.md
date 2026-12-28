@@ -53,7 +53,9 @@ using Xahau.Wallet;               // XahauWallet
 using Xrpl.Core;                  // LedgerKey
 ```
 
-Each program takes `XahauSubmitOptions`. For money, give options that store a record before anything is sent, and see [Records of what was sent](#records-of-what-was-sent).
+The [README](https://github.com/StaticBit-io/XrplCSharp#xahau) shows how to connect and to make a wallet. A client is made for one network and refuses a node of another one. `Autofill` fills in `NetworkID`, `Sequence`, `LastLedgerSequence` and `Fee`, each only when it is missing: what you set stays.
+
+Each program takes `XahauSubmitOptions`. For money, give options that store a record before anything is sent, see [Records of what was sent](#records-of-what-was-sent). To **settle** a record is to find out what became of its transaction.
 
 ### Buy with a limit for everything it can cost
 
@@ -78,7 +80,14 @@ A market reads 50 offers of a book by default. When that is not enough for a tra
 
 ### Replace two offers in one ledger
 
-`OfferSequence` cancels an old offer in the same transaction that places the new one. It is the `Sequence` of the transaction that placed the old offer, which `account_offers` shows as `seq`. The two transactions get consecutive numbers, both are quoted as a plan, and both are sent before anything is waited for.
+`OfferSequence` cancels an old offer in the same transaction that places the new one. It is the `Sequence` of the transaction that placed the old offer, which `account_offers` shows as `seq`. The two transactions get consecutive numbers, both are quoted as a plan (`QuoteAsync` returns an `IReadOnlyList<XahauQuote>`), and both are sent before anything is waited for.
+
+**Know what `OfferSequence` does before you rely on it.**
+
+- The old offer is there: what is left of it is cancelled. The quote lists it in `Offers` with `XahauOfferChange.Cancelled`.
+- The old offer is gone, taken whole, expired or cancelled: **nothing is cancelled, that is no error, and the new offer is placed all the same, in its full size.** The quote has no `Cancelled` entry then.
+- The old offer was partly taken: the rest is cancelled, and the new offer is as large as you wrote it. It is not reduced by what was taken. To keep the total, read what is left (`account_offers`) and size the new offer by it. More can be taken before the ledger closes, and a transaction cannot be made to depend on that.
+- `OfferSequence` has to be below the number of the transaction itself, or the transaction is refused with `temBAD_SEQUENCE`.
 
 ```csharp
 internal static async Task ReplaceTwoOffersAsync(
@@ -124,32 +133,79 @@ internal static async Task ReplaceTwoOffersAsync(
 }
 ```
 
-Each offer can land without the other: see [Plans of several transactions](#plans-of-several-transactions).
+Each offer can land without the other: see [Plans of several transactions](#plans-of-several-transactions). **Both in one ledger is likely, not certain.** They are sent together with consecutive numbers, but a busy node can queue one or ask for a higher fee, and `Autofill` leaves 20 ledgers for it. To allow the quoted ledger only, load the market yourself, set `LastLedgerSequence = market.ForLedger` on both before you quote on it. Each of the two can still miss that ledger on its own.
 
-The whole program around it connects, settles what an earlier run left open, and builds the two offers:
+The whole program around it connects and builds the two offers:
 
 ```csharp
 internal static async Task ReplaceMyOffersAsync(string seed, string issuer, uint oldBid, uint oldAsk)
 {
-    const string records = "xahau-quotes.pending";
+    // A full path: started elsewhere, the program would not find what it sent.
+    string records = Path.Combine(AppContext.BaseDirectory, "xahau-quotes.pending");
     using LedgerKey key = LedgerKey.FromSeed(seed);
     XahauWallet wallet = new(key, XahauNetwork.Testnet);
     await using XahauClient client = new("wss://xahau-test.net", XahauNetwork.Testnet);
     await client.Connect();
-
-    // It throws while an outcome is open: then nothing new is sent.
-    XahauSubmitOptions submitOptions = RecordsIn(records);
-    await SettleAsync(client, records);
 
     // An offer says what its owner gets (TakerPays) and what it gives for that (TakerGets).
     XahauAmount tenUsd = XahauAmount.Issued("USD", issuer, "10");
     OfferCreate bid = new() { Account = wallet.Account, TakerPays = tenUsd, TakerGets = XahauAmount.Xah(4m) };
     OfferCreate ask = new() { Account = wallet.Account, TakerPays = XahauAmount.Xah(6m), TakerGets = tenUsd };
 
-    await ReplaceTwoOffersAsync(
-        client, wallet, bid, ask, oldBid, oldAsk, AutofillOptions.SignedBy(key), submitOptions);
+    await ReplaceOpenOffersAsync(
+        client, wallet, bid, ask, oldBid, oldAsk, AutofillOptions.SignedBy(key), records);
 }
 ```
+
+Before it sends anything it settles what an earlier run sent, and stops when something of it was applied. It stops also when an old offer is not open any more:
+
+```csharp
+internal static async Task ReplaceOpenOffersAsync(
+    IXahauClient client, XahauWallet wallet, OfferCreate newBid, OfferCreate newAsk, uint oldBid, uint oldAsk,
+    AutofillOptions options, string records)
+{
+    XahauSubmitOptions submitOptions = RecordsIn(records);
+    List<XahauTransactionOutcome> earlier = [];
+    await SettleAsync(client, records, earlier.Add);
+    if (earlier.Count > 0)
+    {
+        throw new InvalidOperationException(
+            "An earlier run was applied, so nothing is sent. Look at the offers of the account, and if they are "
+            + "still to be replaced, start again with their numbers.");
+    }
+
+    // Also for a run whose records are gone. It is no proof: an offer can be taken before the ledger closes.
+    HashSet<uint> open = await OpenOffersAsync(client, wallet.Account);
+    if (!open.Contains(oldBid) || !open.Contains(oldAsk))
+    {
+        throw new InvalidOperationException(
+            $"Offer {oldBid} or {oldAsk} is not open any more, so nothing is sent.");
+    }
+
+    await ReplaceTwoOffersAsync(client, wallet, newBid, newAsk, oldBid, oldAsk, options, submitOptions);
+    // Both landed: their records have nothing left to say.
+    await SettleAsync(client, records, _ => { });
+}
+```
+
+```csharp
+private static async Task<HashSet<uint>> OpenOffersAsync(IXahauClient client, string account)
+{
+    HashSet<uint> open = [];
+    AccountOffersRequest request = new() { Account = account };
+    await foreach (XahauResponse<AccountOffersResponse> page in client.RequestPages(request))
+    {
+        foreach (AccountOffer offer in page.Result.Offers ?? [])
+        {
+            if (offer.Sequence is uint sequence)
+                open.Add(sequence);
+        }
+    }
+    return open;
+}
+```
+
+**The check of the open offers is no proof.** An offer can be taken between the check and the ledger, and the new one is placed all the same.
 
 ### Deliver an exact amount for the least
 
@@ -170,6 +226,20 @@ internal static async Task<XahauPathQuotes> DeliverForTheLeastAsync(
 
 Look at `paths.Unquoted` too, and know when `BestFullDelivery` is `null`: see [Paths](#paths).
 
+### What the sending calls tell you
+
+| Call | Returns | Nothing was sent | It may still land |
+|------|---------|------------------|-------------------|
+| `Submit` | At once, without waiting for a ledger: the preliminary answer of one node, with any code (`tes`, `tec`, `tem`, `tef`, `ter`, `tel`). It is no outcome: also a refused transaction can still be applied | Any exception that is not a `XahauSubmittedException` | `XahauOutcomeUnknownException`, and every returned result |
+| `SubmitAndWait` | The outcome, once the transaction is in a validated ledger | Any exception that is not a `XahauSubmittedException` | `XahauOutcomeUnknownException` |
+| `WaitForOutcome` | The same | It sends nothing. An `ArgumentException` says that the record cannot be used, and nothing about the transaction | `XahauOutcomeUnknownException` |
+
+The other two kinds of `XahauSubmittedException` are final. `XahauTransactionFailedException`: it failed, in a ledger with a `tec` and the fee taken, or refused for good. `XahauTransactionExpiredException`: it was not applied and never will be; look at `SequenceWasUsed`. All of these derive from `XrplException`.
+
+- `XahauDuplicateTransactionException`: this call sent nothing, but another call of the same client may be sending the very same transaction.
+- **A step of `RecordWith` that throws stops the send.** Nothing is sent, and the caller gets its exception.
+- `WaitForOutcome` waits until the transaction is validated, or until its last ledger has passed and the ledgers show that they do not have it. It gives up as unknown when the node cannot show that, for example because it lacks one of the ledgers. It also gives up as unknown when the node validates nothing for about a minute, after ten failed reads in a row, or after five minutes of a busy node. A request waits for a reconnect, so there is no fixed limit: pass a `CancellationToken`. Cancelling gives `XahauOutcomeUnknownException`, and the record stays.
+
 ### Records of what was sent
 
 A program can die between sending a transaction and learning its outcome. It can find out later only with a record that it stored **before** the transaction was sent. `XahauSubmitOptions.RecordWith` is the step that stores it. The options below write one file for each transaction:
@@ -186,18 +256,22 @@ internal static XahauSubmitOptions RecordsIn(string folder)
 }
 ```
 
-The programs above leave their records on disk. At the start, and before a transaction for the same purpose is sent again, settle them. A record goes away only when its outcome is final:
+The programs do not remove their records, also after a success: `SettleAsync` does. It gives you every transaction that succeeded, before its record goes. **Applied means done: do not send it again.** A record goes only when its outcome is final:
 
 ```csharp
 internal static async Task SettleAsync(
-    IXahauClient client, string folder, CancellationToken cancellationToken = default)
+    IXahauClient client, string folder, Action<XahauTransactionOutcome> applied,
+    CancellationToken cancellationToken = default)
 {
     foreach (string file in Directory.GetFiles(folder, "*.json"))
     {
         XahauPendingTransaction pending = Read<XahauPendingTransaction>(file);
         try
         {
-            await client.WaitForOutcome(pending, cancellationToken);
+            XahauTransactionOutcome outcome = await client.WaitForOutcome(pending, cancellationToken);
+            Console.WriteLine(
+                $"Applied: {pending.Hash}, {outcome.Outcome}, in ledger {outcome.Transaction.LedgerIndex}.");
+            applied(outcome);
         }
         catch (XahauTransactionFailedException failed)
         {
@@ -218,9 +292,20 @@ internal static async Task SettleAsync(
 }
 ```
 
-An unknown outcome is not a failure: the transaction can be in a ledger already, or get into one. An expired transaction whose `SequenceWasUsed` is `true` stays on disk too, because another transaction took its number and may have done the same thing already. Look at the transactions of the account before you remove that file.
+For a payment, that looks like this. Use one folder for one purpose, here for this one payment:
 
-Both use these two helpers. A file is written beside the old one and moved over it, so that it is never half written:
+```text
+bool isPaid = false;
+await SettleAsync(client, records, _ => isPaid = true);
+if (!isPaid)
+    await DeliverForTheLeastAsync(client, wallet, order, limit, options, RecordsIn(records));
+```
+
+Give a folder to one account and one process, by a full path: a program started elsewhere finds nothing in a relative one. The records are on this machine, and another one does not see them.
+
+An unknown outcome is not a failure: the transaction can be in a ledger already, or get into one. An expired transaction whose `SequenceWasUsed` is `true` stays on disk too, because another transaction took its number and may have done the same thing already. Look for the transaction with that number (`expired.Pending.Sequence`) among those of the account (`AccountTransactionsRequest`, `account_tx`), and at its offers and balances. Remove the file when you know what happened. Of two numbers in a row, the second expires with its number unused when the first was never applied.
+
+Both use these two helpers. A file is written beside the old one and moved over it, so that it is never half written. The record survives the end of the process. Whether it survives a loss of power depends on the file system: the content is flushed to the disk, the move over the old file is not guaranteed by every one.
 
 ```csharp
 private static T Read<T>(string file)
@@ -237,6 +322,9 @@ private static void Write<T>(string file, T content)
         next.Flush(flushToDisk: true);
     }
     File.Move(file + ".new", file, overwrite: true);
+    // The move too, as far as the file system takes it along with the file.
+    using FileStream moved = new(file, FileMode.Open, FileAccess.Write);
+    moved.Flush(flushToDisk: true);
 }
 ```
 
@@ -263,12 +351,12 @@ The network holds to these. A quote does not replace them.
 
 A program that quotes again in each new ledger must not send a second order while the first is on its way. The new quote cannot know about the first one: it is not in any ledger yet.
 
-**Rule: as long as the outcome of an order is not final, do not send the next one, whatever a new quote says.** An order that the node has not applied after one ledger is not lost.
+**Rule: as long as the outcome of an order is not final, do not send the next one, whatever a new quote says.** An order that is not in the next ledger can still be applied in a later one.
 
 The sample buys a token until it has what you wanted. Its file holds what is still wanted and the record of the order that is on its way:
 
 ```csharp
-internal sealed record OpenOrder(decimal Wanted, XahauPendingTransaction? Pending);
+internal sealed record OpenOrder(string Currency, string Issuer, decimal Wanted, XahauPendingTransaction? Pending);
 ```
 
 ```csharp
@@ -279,7 +367,15 @@ internal static async Task OneOpenOrderAsync(
 {
     // One process for the file: two would each see no order on its way.
     using FileStream only = new(file + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-    OpenOrder state = File.Exists(file) ? Read<OpenOrder>(file) : new OpenOrder(Number(wanted), null);
+    OpenOrder state = File.Exists(file)
+        ? Read<OpenOrder>(file)
+        : new OpenOrder(wanted.Currency, wanted.Issuer!, Number(wanted), null);
+    // What was bought is read from the lines of this account and token: with others it would not be counted.
+    if (XahauIssue.Issued(state.Currency, state.Issuer) != XahauIssue.Issued(wanted.Currency, wanted.Issuer!)
+        || (state.Pending is { Account: { } owner } && owner != wallet.Account))
+    {
+        throw new InvalidOperationException($"{file} is of another token or account.");
+    }
     while (true)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -306,13 +402,23 @@ internal static async Task OneOpenOrderAsync(
             catch (XahauOutcomeUnknownException unknown)
             {
                 // Unknown is not failed. Keep what the wait has learned, and ask again.
+                Console.WriteLine(unknown.Message);
                 state = state with { Pending = unknown.Pending };
                 Write(file, state);
+                cancellationToken.ThrowIfCancellationRequested();
+                // Some outcomes can never be told. Long after the last ledger there is nothing to wait for.
+                if (await ValidatedIndexAsync(client, cancellationToken) > unknown.Pending.LastLedgerSequence + 10)
+                {
+                    throw new InvalidOperationException(
+                        $"What became of order {unknown.Pending.Hash} cannot be told. Look at the transactions of "
+                        + $"the account, then set Pending in {file} to null and Wanted to what is still wanted.",
+                        unknown);
+                }
                 await Task.Delay(TimeSpan.FromSeconds(4), cancellationToken);
                 continue;
             }
             // One write says both what was bought and that the order is over.
-            state = new OpenOrder(Math.Max(0, state.Wanted - bought), null);
+            state = state with { Wanted = Math.Max(0, state.Wanted - bought), Pending = null };
             Write(file, state);
         }
 
@@ -349,7 +455,7 @@ internal static async Task OneOpenOrderAsync(
         XahauSignature signed = wallet.Sign(quote.Transaction);
         XahauSubmitOptions record = XahauSubmitOptions.RecordWith((sending, _) =>
         {
-            // On the disk before anything is sent.
+            // Stored before anything is sent.
             OpenOrder open = state with { Pending = sending };
             Write(file, open);
             state = open;
@@ -400,14 +506,18 @@ internal static decimal Bought(XahauTransactionResponse transaction, string acco
 ```csharp
 private static async Task NextLedgerAsync(IXahauClient client, uint index, CancellationToken cancellationToken)
 {
-    XahauResponse<LedgerResponse> last;
     do
-    {
         await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
-        last = await client.Request<LedgerResponse>(
-            new LedgerRequest { Ledger = XahauLedgerSpecifier.Validated }, cancellationToken);
-    }
-    while (!(last.Result.LedgerIndex >= index));
+    while (!(await ValidatedIndexAsync(client, cancellationToken) >= index));
+}
+```
+
+```csharp
+private static async Task<uint?> ValidatedIndexAsync(IXahauClient client, CancellationToken cancellationToken)
+{
+    XahauResponse<LedgerResponse> last = await client.Request<LedgerResponse>(
+        new LedgerRequest { Ledger = XahauLedgerSpecifier.Validated }, cancellationToken);
+    return last.Result.LedgerIndex;
 }
 ```
 
@@ -447,13 +557,17 @@ What it does in each case:
 | Failed for good | Removed; nothing was bought | Quote again |
 | Expired, its `Sequence` unused | Removed | Quote again |
 | Expired, its `Sequence` used | Stays; the sample throws | Look at the account first |
-| Outcome unknown | Stays, with what the wait has learned | Ask again, send nothing |
-| Recorded, then the program stopped | Stays | The next run asks first; if the order was never sent, it expires after its last ledger |
+| Outcome unknown | Stays, with what the wait has learned | Ask again, send nothing. Ten ledgers after its last one, the sample throws |
+| Recorded, then the program stopped | Stays | The next run asks first. An order that was never sent expires after its last ledger. After a long stop the node may not have the ledgers any more, and then the outcome stays unknown |
+| A read failed: a busy node, a lost connection | Stays as it is | The sample ends with the exception; start it again with the same file |
+
+When the sample stops at a record, look at the transactions and balances of the account. Then set `Pending` in the file to `null` and `Wanted` to what is still wanted.
 
 - The order has `tfImmediateOrCancel`, so nothing of it stays in the book and its outcome says all that it buys. An order that rests in the book can be taken later: a program that places such offers has to watch them too.
 - It sends nothing while the quote says that nothing would be bought, so that no fee is spent.
-- A file is for one purchase. Once it is there, the argument `wanted` is not read.
-- Use an account for one such loop. A transaction of another program takes the `Sequence` of the order, which then stops at "Expired, its `Sequence` used".
+- A file is for one purchase. Once it is there, the amount of `wanted` is not read; another token, or a stored order of another account, is refused.
+- Use an account for one such loop. A transaction of another program takes the `Sequence` of the order, which then stops at "Expired, its `Sequence` used" or at "Outcome unknown".
+- An account whose hook listens to offers has `HookCanRefuse` on every quote: the sample prints it and never buys. Accept it in the sample with `XahauAccepted`, if you know the hook: see [Reservations](#reservations).
 - A `decimal` holds the amounts of the sample. For an amount that does not fit it throws.
 
 ## Reservations
@@ -496,13 +610,13 @@ What you take on yourself:
 - **Send with `Submit` for each step, then `WaitForOutcome` for each.** `SubmitAndWait` waits for a ledger, so the second transaction would miss the ledger that the plan is about.
 - A plan loads for all its steps. A transaction that may be too large for one ledger has no quote: `QuoteAsync` throws `XahauQuoteUnsupportedException` for the whole plan and gives none of the steps before it. A refusal that depends on how much was loaded, as for an offer that finds no reserve for its rest among very many offers, can happen in a plan and not to the same transaction alone.
 
-**When a step in the middle was not sent**, the steps before it are still on their way. The program above waits for them and then throws. Do not run the plan again as it is: the offers that landed are new offers now.
+**When a step in the middle was not sent**, the steps before it are still on their way. `ReplaceTwoOffersAsync` sends no further step after a `Submit` that threw, waits for what was sent and then throws. A refusal that `Submit` only returns does not stop it: the wait tells what became of that step. Do not call it again with the same arguments: the offers that landed are new offers now.
 
 1. Settle the records.
 2. Read what the account has: its offers and balances.
 3. Load again and quote only what is still missing.
 
-A step whose number was never used can be sent again with the same `Sequence`. A step after a gap in the numbers waits for the missing one and expires if nothing fills it.
+While the outcome of a transaction is open, its signed bytes (`Pending.Blob`) can be submitted again. After it expired, only a new transaction can work; when its number was not used, give it the same `Sequence`. A step after a gap in the numbers waits for the missing one and expires if nothing fills it.
 
 ## The order inside a ledger
 
@@ -510,7 +624,7 @@ The node decides the order of the transactions of a ledger. You cannot choose it
 
 - Transactions of **one account** are applied by `Sequence`, then those with tickets by ticket number. Give tickets in the order of the plan.
 - The order between **different accounts** depends on a hash and cannot be predicted. A plan of several senders lands in the planned order only now and then.
-- A transaction with a `tec` result other than `tecKILLED` is not settled at once: the node tries it again after the other transactions of the ledger. With one sender and `Sequence` numbers the order stays. With tickets, or several senders, a later step can come first, and then the earlier one meets another state.
+- A transaction with a `tec` result is mostly not final at once: the node tries it again after the other transactions of the ledger. `tecKILLED` and `tecEXPIRED` are taken at once. With one sender and `Sequence` numbers the order stays. With tickets, or several senders, a later step can come first, and then the earlier one meets another state.
 - `tecKILLED` removes offers that it found unfunded or expired. Any other `tec` takes the fee and uses the number, and changes nothing else.
 
 So a plan with tickets cannot rely on its order after a `tec`.
@@ -532,6 +646,8 @@ A market is one ledger. `ForLedger`, the rules and the time stay those of the ne
 | Payment with `tfPartialPayment` | `IsDeliveredInFull` | Less than `Amount` arrives. `Received` is what arrives |
 | Offer | `IsFilled` | It did not exchange all it was for: the rest is in the book (`Placed`) or was dropped, for example because the funds ran out, the tick size rounded it to zero, or there was no reserve to place it |
 
+So a successful offer can place nothing, or take all it wants at once. `Placed` says whether anything rests in the book, `Received` whether anything was taken. A program that means to rest an offer and not to trade requires `Placed` and a `Received` of zero. The quote is of one ledger: the offer can be taken later.
+
 An offer that was only placed also passes: `Received` is zero then. After sending a partial payment, read the delivered amount from the metadata, never `Amount`.
 
 ## Paths
@@ -548,7 +664,8 @@ A quote follows the paths that the payment names, and the default path. `client.
 
 - no quote delivers in full;
 - the sender or the destination has a hook that listens, since every way then has a reservation;
-- the full deliveries do not all pay with the token of one issuer, which a `SendMax` in the sender's own name allows, or a way takes an offer of the sender's own. Name the issuer in `SendMax` to have the ways ranked.
+- a token is paid, and the full deliveries do not all pay with the token of one issuer, which a `SendMax` in the sender's own name allows: name the issuer in `SendMax` to have the ways ranked;
+- a token is paid, and a way takes an offer of the sender's own.
 
 A node that does not search paths, or is too busy, refuses the search, and `QuotePathsAsync` throws. The search also fails when no path can pay, as a token to an account that does not exist. `QuoteAsync` still quotes the default path, and gives the result code:
 
@@ -608,10 +725,11 @@ All derive from `XrplException`.
 
 | Exception | Thrown by | Meaning |
 |-----------|-----------|---------|
-| `XahauQuoteNotExactException` | `RequireExact`, `RequireSuccess` | A reservation is left that you did not accept |
+| `XahauQuoteNotExactException` | `RequireExact`, `RequireSuccess` | A reservation is left that you did not accept, `NotEnoughLoaded` included |
 | `XahauQuoteNotSuccessfulException` | `RequireSuccess` | The result is not `tesSUCCESS` |
-| `XahauQuoteUnsupportedException` | `LoadAsync`, `Quote`, `QuoteAsync` | The library cannot say what would happen: an amendment, an `AccountTxnID`, or a transaction too large for a ledger |
-| `XahauMarketLoadException` | loading | An answer was about another ledger or object, or about a ledger that is not validated |
+| `XahauQuoteUnsupportedException` | `LoadAsync`, `Quote`, `QuoteAsync`, `QuotePathsAsync` | The library cannot say what would happen: an amendment, an `AccountTxnID`, or a transaction too large for a ledger |
+| `XahauMarketLoadException` | loading | An answer was about another ledger or object, or about a ledger that is not validated, or `MaxRequests` does not reach to the amendments and fees |
 | `XahauNodeException` | loading | The node refused a request |
+| `XrplException` itself | loading | There was no usable answer: no connection, or no time |
 
 A missing `Fee`, or neither `Sequence` nor `TicketSequence`, is an `ArgumentException`. A transaction that the wallet would not sign is a `XahauTransactionException`.
