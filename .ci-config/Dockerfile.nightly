@@ -18,8 +18,8 @@ RUN apt-get update \
 # binary rejects feature names it does not know. bump-nightly-pin.sh rewrites all three ARGs
 # together and reads the commit out of the version string.
 ARG XRPLD_MIRROR=https://github.com/StaticBit-io/XrplCSharp/releases/download
-ARG XRPLD_VERSION=0.0.0~dev-1435.20261205gitd91e747
-ARG XRPLD_DEB_SHA256=fe3d00ac0507ec5367869509d2e6daeafde6c655d8f2eaddad0a103e897eb734
+ARG XRPLD_VERSION=0.0.0~dev-1537.20261224git11de3ab
+ARG XRPLD_DEB_SHA256=f0c048bb0470ecac9389d7c08193ac2d7fb39c23484e1e9810baaf5f50e9f3cc
 RUN set -eu; \
     build=$(printf '%s' "$XRPLD_VERSION" | sed -n -E 's/^.*-([0-9]+)\.[0-9]{8}git[0-9a-f]+$/\1/p'); \
     [ -n "$build" ] || { echo "cannot read the build number from XRPLD_VERSION=$XRPLD_VERSION" >&2; exit 1; }; \
