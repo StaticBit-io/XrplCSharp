@@ -126,8 +126,8 @@ public class TestUMarketLoader
         Assert.IsNotNull(Account(state, Gateway).Value);
         Assert.AreEqual(0, state.Unknown.Count);
         Assert.AreEqual(1, ledger.Requests.Count(sent => sent.Command == "book_offers"));
-        // An offer of XAH for a token against one maker.
-        Assert.AreEqual(10, ledger.Requests.Count, string.Join('\n', ledger.Requests));
+        // An offer of XAH for a token against one maker, with the request that proves the end of the book.
+        Assert.AreEqual(11, ledger.Requests.Count, string.Join('\n', ledger.Requests));
     }
 
     [TestMethod]
@@ -490,7 +490,7 @@ public class TestUMarketLoader
 
         CollectionAssert.AreEqual(Ids(ledger, read), Ids(state));
         Assert.AreEqual(whole, state.Book(TheBook).IsWhole);
-        if (depth <= 100)
+        if (depth <= 100 && inBook >= depth)
         {
             Assert.IsFalse(ledger.Requests.Any(sent => sent.Command == "ledger_data"), "No request beyond the depth.");
         }
@@ -647,7 +647,7 @@ public class TestUMarketLoader
     }
 
     /// <summary>What the payment above costs.</summary>
-    private const int Requests = 16;
+    private const int Requests = 18;
 
     [TestMethod]
     public async Task TestUNoMoreRequestsAreOpenThanAllowed()
@@ -874,5 +874,421 @@ public class TestUMarketLoader
         Assert.IsFalse(deeper.IsKnown(end));
         Assert.AreEqual(50, deeper.Book(end).Offers.Count);
         Assert.AreEqual(measured.Requests.Count, ledger.Requests.Count);
+    }
+
+    // ----- an answer of book_offers that is shorter than asked proves nothing by itself -----
+
+    /// <summary>A gateway that gives at most <paramref name="cap"/> offers, whatever it is asked.</summary>
+    private static Func<Sent, JsonObject, JsonObject> Capped(int cap) => (sent, answer) =>
+    {
+        if (sent.Command == "book_offers")
+        {
+            JsonArray offers = answer["offers"].AsArray();
+            while (offers.Count > cap)
+                offers.RemoveAt(offers.Count - 1);
+        }
+        return answer;
+    };
+
+    [TestMethod]
+    [DataRow(32, 20, 50, 50, false)]
+    [DataRow(32, 20, 400, 60, true)]
+    [DataRow(32, 0, 400, 60, true)]
+    [DataRow(32, 0, 50, 50, false)]
+    // The last offer that was given is on a later page of its directory, and the directory has several.
+    [DataRow(8, 20, 400, 60, true)]
+    public async Task TestUAShortAnswerDoesNotEndABook(int pageSize, int cap, int depth, int read, bool whole)
+    {
+        ScriptedLedger ledger = Market(60);
+        ledger.PageSize = pageSize;
+        ledger.Tamper = Capped(cap);
+
+        MarketState state = (await LoadAsync(ledger, new XahauMarketOptions { BookDepth = depth }, BuyUsd())).State;
+
+        CollectionAssert.AreEqual(Ids(ledger, read), Ids(state));
+        Assert.AreEqual(whole, state.Book(TheBook).IsWhole);
+        Assert.AreEqual(whole ? 0 : 1, state.Snapshot.PartialBooks.Count);
+    }
+
+    [TestMethod]
+    public async Task TestUABookWithoutOffersIsProvenEmptyByTheLedger()
+    {
+        ScriptedLedger ledger = Market(0);
+
+        MarketState state = (await LoadAsync(ledger, BuyUsd())).State;
+
+        Assert.IsTrue(state.Book(TheBook).IsWhole);
+        Assert.AreEqual(0, state.Book(TheBook).Offers.Count);
+        Assert.AreEqual(1, ledger.Requests.Count(sent => sent.Command == "ledger_data"));
+    }
+
+    [TestMethod]
+    [DataRow(20)]
+    [DataRow(0)]
+    public async Task TestUAShortAnswerWithoutARequestLeftIsNotTheWholeBook(int cap)
+    {
+        XahauMarketOptions options = new() { MaxParallelRequests = 1 };
+        ScriptedLedger measured = Market(60);
+        measured.Tamper = Capped(cap);
+        await LoadAsync(measured, options, BuyUsd());
+        int book = measured.Requests.Select(sent => sent.Command).ToList().IndexOf("book_offers");
+
+        ScriptedLedger ledger = Market(60);
+        ledger.Tamper = Capped(cap);
+        MarketState state = (await LoadAsync(ledger, options with { MaxRequests = book + 1 }, BuyUsd())).State;
+
+        Assert.IsFalse(state.IsKnown(MarketNeed.EndOfBook(XahauIssue.Native, UsdIssue)));
+        if (cap == 0)
+        {
+            Assert.IsFalse(state.IsKnown(TheBook), "Nothing of it is known.");
+            Assert.AreEqual(0, state.Snapshot.ReadBooks.Count);
+        }
+        else
+        {
+            Assert.AreEqual(cap, state.Book(TheBook).Offers.Count);
+            Assert.AreEqual(
+                XrplQuality.FromBookDirectory(state.Book(TheBook).Offers[^1].BookDirectory),
+                state.Snapshot.PartialBooks.Single().WorstReadQuality);
+        }
+    }
+
+    // ----- what cannot be read, and what is missing -----
+
+    [TestMethod]
+    [DataRow("a member that cannot be read", true)]
+    [DataRow("no type", true)]
+    [DataRow("a type that is no name", true)]
+    [DataRow("a type the library has no class for", false)]
+    public async Task TestUOnlyAnObjectOfAReadTypeIsForeignToOfferId(string fault, bool refused)
+    {
+        ScriptedLedger ledger = Market();
+        string named = ledger.Offer(Taker, 2, InEur("1"), Drops(1_000_000));
+        JsonObject entry = ledger.Entry(named);
+        switch (fault)
+        {
+            case "a member that cannot be read":
+                entry["TakerPays"] = "much";
+                break;
+            case "no type":
+                entry.Remove("LedgerEntryType");
+                break;
+            case "a type that is no name":
+                entry["LedgerEntryType"] = 111;
+                break;
+            default:
+                entry["LedgerEntryType"] = "SomethingNew";
+                break;
+        }
+        ledger.Tamper = (sent, answer) =>
+        {
+            // The offer is not listed by a book here.
+            if (sent.Command == "book_offers")
+                answer["offers"] = new JsonArray();
+            return answer;
+        };
+        OfferCreate offer = Offer(InUsd("1"), Drops(10_000_000), offerId: named);
+
+        if (refused)
+        {
+            XahauMarketLoadException error = await Assert.ThrowsExactlyAsync<XahauMarketLoadException>(
+                () => LoadAsync(ledger, offer));
+            Assert.AreEqual("ledger_entry", error.Command);
+        }
+        else
+        {
+            Assert.IsTrue((await LoadAsync(ledger, offer)).State.IsForeignOffer(named));
+        }
+    }
+
+    [TestMethod]
+    [DataRow("Flags of an account")]
+    [DataRow("OwnerCount of an account")]
+    [DataRow("Flags of a line")]
+    [DataRow("Hooks of a hook object")]
+    [DataRow("Indexes of the first page")]
+    [DataRow("Indexes of the page of the last offer")]
+    [DataRow("Indexes of a later page")]
+    public async Task TestUAMissingRequiredMemberEndsTheLoad(string missing)
+    {
+        // 130 offers of one price in pages of 50: book_offers ends on the second page, the third follows it.
+        ScriptedLedger ledger = Market(130);
+        ledger.PageSize = 50;
+        ledger.Hook(Taker, HookHash);
+        string root = ledger.Book(XahauIssue.Native, UsdIssue)[0]["BookDirectory"].GetValue<string>();
+        (string id, string member) = missing switch
+        {
+            "Flags of an account" => (LedgerIds.AccountRoot(Maker), "Flags"),
+            "OwnerCount of an account" => (LedgerIds.AccountRoot(Maker), "OwnerCount"),
+            "Flags of a line" => (LedgerIds.RippleState(Maker, Gateway, "USD"), "Flags"),
+            "Hooks of a hook object" => (LedgerIds.Hook(Taker), "Hooks"),
+            "Indexes of the first page" => (root, "Indexes"),
+            "Indexes of the page of the last offer" => (LedgerIds.DirectoryPage(root, 1), "Indexes"),
+            _ => (LedgerIds.DirectoryPage(root, 2), "Indexes"),
+        };
+        ledger.Tamper = (sent, answer) =>
+        {
+            if (sent.What == id)
+                answer["node"].AsObject().Remove(member);
+            foreach (JsonNode entry in answer["state"]?.AsArray() ?? new JsonArray())
+            {
+                if (entry["index"].GetValue<string>() == id)
+                    entry.AsObject().Remove(member);
+            }
+            return answer;
+        };
+
+        await Assert.ThrowsExactlyAsync<XahauMarketLoadException>(
+            () => LoadAsync(ledger, new XahauMarketOptions { BookDepth = 200 }, BuyUsd()));
+    }
+
+    [TestMethod]
+    [DataRow("no directory")]
+    [DataRow("another root")]
+    [DataRow("no directory of the last offer")]
+    public async Task TestUTheWalkOfABookRefusesWhatItCannotPlace(string fault)
+    {
+        ScriptedLedger ledger = Market(1);
+        ledger.Tamper = (sent, answer) =>
+        {
+            if (sent.Command != "ledger_data")
+                return answer;
+
+            JsonArray state = answer["state"].AsArray();
+            string directory = ledger.Book(XahauIssue.Native, UsdIssue)[0]["BookDirectory"].GetValue<string>();
+            // An object of the prefix of the book, behind its one directory.
+            JsonObject other = new()
+            {
+                ["index"] = directory[..48] + new string('F', 16),
+                ["LedgerEntryType"] = "DirectoryNode",
+                ["RootIndex"] = directory[..48] + new string('F', 16),
+                ["Indexes"] = new JsonArray(),
+            };
+            switch (fault)
+            {
+                case "no directory":
+                    other["LedgerEntryType"] = "Ticket";
+                    break;
+                case "another root":
+                    other["RootIndex"] = directory;
+                    break;
+                default:
+                    state.Clear();
+                    break;
+            }
+            if (fault != "no directory of the last offer")
+                state.Add(other);
+            answer.Remove("marker");
+            return answer;
+        };
+
+        XahauMarketLoadException error = await Assert.ThrowsExactlyAsync<XahauMarketLoadException>(
+            () => LoadAsync(ledger, BuyUsd()));
+
+        Assert.AreEqual("ledger_data", error.Command);
+    }
+
+    [TestMethod]
+    public async Task TestUAnAnswerThatAnObjectIsNotThereRepeatsWhichOne()
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Tamper = (sent, answer) =>
+        {
+            if (answer.ContainsKey("error"))
+                answer["request"].AsObject().Remove("index");
+            return answer;
+        };
+
+        XahauMarketLoadException error = await Assert.ThrowsExactlyAsync<XahauMarketLoadException>(
+            () => LoadAsync(ledger, BuyUsd()));
+
+        Assert.AreEqual("ledger_entry", error.Command);
+    }
+
+    // ----- deeper -----
+
+    [TestMethod]
+    public async Task TestUADeepenedStateStillSaysWhatIsUnknown()
+    {
+        (ScriptedLedger measured, XahauTransaction[] plan) = Everything();
+        XahauMarketOptions options = new() { MaxParallelRequests = 1 };
+        await LoadAsync(measured, options, plan);
+        int before = measured.Requests.Select(sent => sent.What).ToList().IndexOf(LedgerIds.Hook(Taker));
+
+        (ScriptedLedger ledger, plan) = Everything();
+        LedgerReader reader = await LedgerReader.OpenAsync(ledger.Client(), options with { MaxRequests = before }, default);
+        MarketState state = await MarketLoader.LoadAsync(reader, plan, options, default);
+        CollectionAssert.Contains(state.Unknown.ToArray(), MarketNeed.Hook(Taker));
+
+        MarketState deeper = await MarketLoader.DeepenAsync(reader, state, [TheBook], 400, default);
+
+        CollectionAssert.Contains(deeper.Unknown.ToArray(), MarketNeed.Hook(Taker));
+        Assert.IsFalse(deeper.Unknown.Any(need => deeper.IsKnown(need)));
+    }
+
+    [TestMethod]
+    // Below 100 one more book_offers gives what is new; from 100 on the directories are walked from the last offer.
+    [DataRow(50, 100, 200, 32)]
+    [DataRow(100, 400, 400, 32)]
+    [DataRow(100, 200, 200, 8)]
+    [DataRow(150, 400, 400, 50)]
+    public async Task TestUADeeperReadGoesOnFromWhatIsThere(int first, int second, int third, int pageSize)
+    {
+        ScriptedLedger fresh = Market(230);
+        fresh.PageSize = pageSize;
+        MarketState whole = (await LoadAsync(fresh, new XahauMarketOptions { BookDepth = third }, BuyUsd())).State;
+
+        ScriptedLedger ledger = Market(230);
+        ledger.PageSize = pageSize;
+        XahauMarketOptions options = new() { BookDepth = first };
+        LedgerReader reader = await LedgerReader.OpenAsync(ledger.Client(), options, default);
+        MarketState state = await MarketLoader.LoadAsync(reader, [BuyUsd()], options, default);
+        MarketNeed end = MarketNeed.EndOfBook(XahauIssue.Native, UsdIssue);
+        foreach (int depth in new[] { second, third }.Distinct())
+            state = await MarketLoader.DeepenAsync(reader, state, [end], depth, default);
+
+        CollectionAssert.AreEqual(Ids(whole), Ids(state));
+        Assert.AreEqual(whole.Book(end).IsWhole, state.Book(end).IsWhole);
+        Assert.IsTrue(
+            ledger.Requests.Where(sent => sent.Command == "ledger_entry").GroupBy(sent => sent.What)
+                .All(group => group.Count() == 1),
+            "No offer is read twice.");
+        Assert.AreEqual(first < 100 ? 2 : 1, ledger.Requests.Count(sent => sent.Command == "book_offers"));
+    }
+
+    [TestMethod]
+    public async Task TestUADeeperReadCostsTheNewOffersAlone()
+    {
+        ScriptedLedger ledger = Market(230);
+        ledger.PageSize = 50;
+        XahauMarketOptions options = new() { BookDepth = 100 };
+        LedgerReader reader = await LedgerReader.OpenAsync(ledger.Client(), options, default);
+        MarketState state = await MarketLoader.LoadAsync(reader, [BuyUsd()], options, default);
+        int before = ledger.Requests.Count;
+
+        await MarketLoader.DeepenAsync(reader, state, [MarketNeed.EndOfBook(XahauIssue.Native, UsdIssue)], 150, default);
+
+        // The directory of the 100th offer and its page, 50 offers, and the page that says there is more.
+        Assert.AreEqual(1 + 1 + 50 + 1, ledger.Requests.Count - before, string.Join('\n', ledger.Requests.Skip(before)));
+    }
+
+    // ----- rounds, the engine on a state with gaps -----
+
+    [TestMethod]
+    public async Task TestUWhatTheLastRoundStillMissesIsUnknown()
+    {
+        (ScriptedLedger ledger, Payment payment) = ThroughTwoBooks();
+        XahauMarketOptions options = new();
+        LedgerReader reader = await LedgerReader.OpenAsync(ledger.Client(), options, default);
+
+        MarketState state = await MarketLoader.LoadAsync(reader, [payment], options, default, maxRounds: 1);
+
+        Assert.IsTrue(state.Unknown.Count > 0);
+        foreach (MarketNeed need in state.Unknown)
+        {
+            Assert.IsFalse(state.IsKnown(need), need.ToString());
+            Assert.IsFalse(ledger.Requests.Any(sent => sent.What.Contains(need.Key, StringComparison.Ordinal)), need.ToString());
+        }
+    }
+
+    // The engine cannot write the state after an offer whose id a loaded offer has already, as with a Sequence that
+    // was used. What the quote says about that number is its own matter; the market loads.
+    [TestMethod]
+    public async Task TestUATransactionTheEngineCannotCarryOnDoesNotEndTheLoad()
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Line(Taker, Gateway, "100");
+        ledger.Offer(Taker, 2, InUsd("1"), Drops(100_000));
+        OfferCreate again = Offer(InUsd("1"), Drops(100_000)) with { Sequence = 2 };
+        OfferCreate next = Offer(Drops(1_000_000), InEur("1"));
+
+        XahauMarket market = await LoadAsync(ledger, Offer(Drops(200_000), InUsd("1")), again, next);
+
+        Assert.IsTrue(market.State.IsKnown(MarketNeed.Line(Taker, Gateway, "EUR")), "The next one is still run.");
+    }
+
+    // ----- balances -----
+
+    [TestMethod]
+    public async Task TestUBalancesAreAskedByAnAddress()
+    {
+        ScriptedLedger ledger = Market();
+        XahauMarket market = await LoadAsync(ledger, BuyUsd());
+        string extended = Xrpl.AddressCodec.XrplAddressCodec.ClassicAddressToXAddress(Maker, null, true);
+
+        Assert.AreEqual(InUsd("1000"), market.BalanceOf(extended, UsdIssue));
+        Assert.ThrowsExactly<ArgumentException>(() => market.BalanceOf("Maker", UsdIssue));
+        Assert.ThrowsExactly<ArgumentException>(() => market.BalanceOf("rMaker", XahauIssue.Native));
+    }
+
+    // ----- every limit of requests -----
+
+    private static IEnumerable<object[]> Limits() =>
+        from scenario in new[] { "everything", "long book", "capped book" }
+        from parallel in new[] { 1, 4 }
+        select new object[] { scenario, parallel };
+
+    private static (ScriptedLedger Ledger, XahauTransaction[] Plan, int Depth) Scenario(string name)
+    {
+        if (name == "everything")
+        {
+            (ScriptedLedger all, XahauTransaction[] plan) = Everything();
+            return (all, plan, 50);
+        }
+
+        ScriptedLedger ledger = Market(name == "long book" ? 110 : 30);
+        ledger.PageSize = 8;
+        if (name == "capped book")
+            ledger.Tamper = Capped(12);
+        return (ledger, new XahauTransaction[] { BuyUsd() }, 200);
+    }
+
+    [TestMethod]
+    [DynamicData(nameof(Limits))]
+    public async Task TestUNoLimitOfRequestsMakesAnythingOtherThanItIs(string scenario, int parallel)
+    {
+        (ScriptedLedger ledger, XahauTransaction[] plan, int depth) = Scenario(scenario);
+        XahauMarketOptions options = new() { MaxParallelRequests = parallel, BookDepth = depth };
+        MarketState full = (await LoadAsync(ledger, options, plan)).State;
+        int all = ledger.Requests.Count;
+
+        for (int limit = 3; limit <= all; limit++)
+        {
+            (ledger, plan, _) = Scenario(scenario);
+            ledger.Yields = parallel > 1;
+
+            MarketState part = (await LoadAsync(ledger, options with { MaxRequests = limit }, plan)).State;
+
+            AssertAPartOf(full, part, $"{scenario}, {limit} of {all}");
+        }
+    }
+
+    private static void AssertAPartOf(MarketState full, MarketState part, string at)
+    {
+        foreach ((MarketNeed need, XahauLedgerEntry entry) in part.Entries)
+        {
+            Assert.IsTrue(full.IsKnown(need), $"{at}: {need}");
+            Assert.AreEqual(full.Entries[need] is null, entry is null, $"{at}: {need}");
+        }
+
+        foreach ((MarketNeed need, LoadedBook book) in part.Books)
+        {
+            BookPart whole = full.Books[need].Part;
+            CollectionAssert.AreEqual(
+                whole.Offers.Take(book.Part.Offers.Count).Select(offer => offer.Id).ToArray(),
+                book.Part.Offers.Select(offer => offer.Id).ToArray(),
+                $"{at}: {need}");
+            if (book.Part.IsWhole)
+            {
+                Assert.IsTrue(whole.IsWhole, $"{at}: {need}");
+                Assert.AreEqual(whole.Offers.Count, book.Part.Offers.Count, $"{at}: {need}");
+            }
+        }
+
+        foreach (DexAccount account in part.Snapshot.Accounts)
+        {
+            DexAccount other = full.Snapshot.Accounts.Single(one => one.Address == account.Address);
+            CollectionAssert.IsSubsetOf(
+                account.DepositPreauthorized.ToArray(), other.DepositPreauthorized.ToArray(), $"{at}: {account.Address}");
+        }
     }
 }

@@ -67,6 +67,9 @@ internal sealed class ScriptedLedger
     /// <summary>How long an answer takes; none by default, so that requests are answered in the order they are made.</summary>
     internal TimeSpan Delay { get; set; }
 
+    /// <summary>Whether an answer comes after the caller has gone on, so that requests can be open together.</summary>
+    internal bool Yields { get; set; }
+
     /// <summary>Changes an answer before it is given: the request, and the answer as the node would write it.</summary>
     internal Func<Sent, JsonObject, JsonObject> Tamper { get; set; }
 
@@ -361,6 +364,8 @@ internal sealed class ScriptedLedger
         try
         {
             OnRequest?.Invoke(sent);
+            if (Yields)
+                await Task.Yield();
             if (Delay > TimeSpan.Zero)
                 await Task.Delay(Delay, token);
             token.ThrowIfCancellationRequested();

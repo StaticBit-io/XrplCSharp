@@ -32,8 +32,13 @@ internal static class MarketLoader
     /// <param name="transactions">Offers and payments that the wallet would sign, in the order of the plan.</param>
     /// <param name="options">The limits and the accepted amendments.</param>
     /// <param name="token">Ends the call early.</param>
+    /// <param name="maxRounds">How often the engine is run for more; fewer than <see cref="MaxRounds"/> only in tests.</param>
     internal static async Task<MarketState> LoadAsync(
-        ILedgerReader reader, IReadOnlyList<XahauTransaction> transactions, XahauMarketOptions options, CancellationToken token)
+        ILedgerReader reader,
+        IReadOnlyList<XahauTransaction> transactions,
+        XahauMarketOptions options,
+        CancellationToken token,
+        int maxRounds = MaxRounds)
     {
         AmendmentsEntry? amendments;
         FeeSettingsEntry? fees;
@@ -69,7 +74,7 @@ internal static class MarketLoader
             transactions.ToList().AsReadOnly());
         Work work = new(reader, context, options.BookDepth);
         await work.LoadAsync(Named(transactions), token).ConfigureAwait(false);
-        await work.RunAsync(token).ConfigureAwait(false);
+        await work.RunAsync(maxRounds, token).ConfigureAwait(false);
         return work.State();
     }
 
@@ -92,7 +97,7 @@ internal static class MarketLoader
         Work work = new(reader, state.Context, depth);
         work.Take(state);
         await work.LoadAsync(needs, token).ConfigureAwait(false);
-        await work.RunAsync(token).ConfigureAwait(false);
+        await work.RunAsync(MaxRounds, token).ConfigureAwait(false);
         return work.State();
     }
 
@@ -240,9 +245,9 @@ internal static class MarketLoader
         }
 
         /// <summary>Runs the engine and loads what it was missing, until it misses nothing that can be had.</summary>
-        internal async Task RunAsync(CancellationToken token)
+        internal async Task RunAsync(int rounds, CancellationToken token)
         {
-            for (int round = 0; round < MaxRounds; round++)
+            for (int round = 0; round < rounds; round++)
             {
                 token.ThrowIfCancellationRequested();
                 MarketState state = State();
