@@ -292,7 +292,8 @@ jobs:
         XAHAU_EXAMPLES_LOG: ${{ github.workspace }}/xahau-examples.log
     - name: Show what the examples printed
       if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-      run: if [ -f xahau-examples.log ]; then cat xahau-examples.log; fi
+      # The example tests run in shard 2, which has to have written the file.
+      run: if [ "${{ matrix.shard }}" = 2 ] || [ -f xahau-examples.log ]; then cat xahau-examples.log; fi
     # coverage.json names unit tests too, so integration-xahau needs their results beside those of the stands.
     - name: Test Unit (Xahau)
       if: ${{ !cancelled() && steps.test.outcome != 'skipped' && matrix.shard == 1 }}

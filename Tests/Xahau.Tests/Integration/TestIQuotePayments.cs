@@ -150,7 +150,7 @@ namespace Xahau.Tests.Integration
                     (maker, Offer(maker, Drops(1_000_000), Token("LQA", issuer, "10"))),
                     (maker, Offer(maker, Drops(2_000_000), Token("LQA", issuer, "10"))),
                     (maker, Offer(maker, Drops(1_000_000), Token("LQB", issuer, "10"))),
-                    (maker, Offer(maker, Drops(2_000_000), Token("LQB", issuer, "10"))));
+                    (maker, Offer(maker, Drops(2_000_000), Token("LQB", issuer, "9.876543210987653"))));
 
                 XahauTransaction Partial(string code, PaymentFlags flags)
                     => Pay(sender, destination, Token(code, issuer, "20")) with
@@ -170,8 +170,9 @@ namespace Xahau.Tests.Integration
                     {
                         Assert.AreEqual(Token("LQA", issuer, "10"), quotes[0].Received);
                         Assert.AreEqual(Drops(1_000_000), quotes[0].Spent);
-                        // The 1500000 left after the first offer buy 7.5 of the second.
-                        Assert.AreEqual(Token("LQB", issuer, "17.5"), quotes[1].Received);
+                        // The 1500000 left after the first offer buy of the second 1500000 / 202499.9999772188, rounded down:
+                        // 7.407407408240738, and the sum is cut to 16 digits.
+                        Assert.AreEqual(Token("LQB", issuer, "17.40740740824073"), quotes[1].Received);
                         Assert.AreEqual(Drops(2_500_000), quotes[1].Spent);
                     });
             });
@@ -218,8 +219,7 @@ namespace Xahau.Tests.Integration
         }
 
         // To oneself in another currency the balances show both numbers. In one code, here the sender's own CHF for the
-        // issuer's, they show only the difference of its lines, so the two numbers are what the offers gave and got. One
-        // asset for itself cannot be paid: the path through the book comes back to it, which is a loop.
+        // issuer's, they show only the difference of its lines, so the two numbers are what the offers gave and got.
         [TestMethod]
         public async Task TestIQuote_APaymentToOneselfThroughTwoBooks()
         {
@@ -277,7 +277,52 @@ namespace Xahau.Tests.Integration
             });
         }
 
-        // The second time through the book from the token to XAH is a loop (BookStep.cpp, check): no fee is taken.
+        // The sender's own token for itself, through XAH: no direct step is made, since the sender is the issuer at both
+        // ends. One maker buys its CHF at 100000 drops, the other sells it at 125000.
+        [TestMethod]
+        public async Task TestIQuote_APaymentToOneselfInItsOwnToken()
+        {
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            using QuoteWorld world = new(client);
+
+            await AppliedAsync(client, async () =>
+            {
+                Party sender = await world.IssuerAsync();
+                Party[] makers = await world.AccountsAsync(2);
+                (Party buys, Party sells) = (makers[0], makers[1]);
+                XahauAmount Chf(string value) => Token("CHF", sender, value);
+                await world.DoAsync((sells, Trust(sells, "CHF", sender)));
+                await world.DoAsync((sender, Pay(sender, sells, Chf("8"))));
+                uint[] made = await world.DoAsync(
+                    (buys, Offer(buys, Chf("10"), Drops(1_000_000))),
+                    (sells, Offer(sells, Drops(1_000_000), Chf("8"))));
+
+                return new QuoteScene(
+                    [
+                        (sender, Pay(sender, sender, Chf("8")) with
+                        {
+                            SendMax = Chf("10"),
+                            Paths = [[XahauPathStep.Create(null, "XAH", null)]],
+                            TypeFlags = PaymentFlags.tfNoRippleDirect,
+                        }),
+                    ],
+                    [
+                        Expect.Payment(true,
+                            (Id(buys, made[0]), XahauOfferChange.Taken),
+                            (Id(sells, made[1]), XahauOfferChange.Taken)),
+                    ],
+                    quotes =>
+                    {
+                        Assert.AreEqual(Chf("10"), quotes[0].Spent);
+                        Assert.AreEqual(Chf("8"), quotes[0].Received);
+                        Assert.AreEqual(10m, Line(quotes[0], buys, sender, "CHF").After);
+                        Assert.AreEqual(0m, Line(quotes[0], sells, sender, "CHF").After);
+                    });
+            });
+        }
+
+        // XAH is sent, so no direct step comes first: the books are XAH for USD, USD for GBP and GBP for USD, and the third
+        // is refused only because a second book would give USD (BookStep.cpp, check): no fee is taken.
         [TestMethod]
         public async Task TestIQuote_APathThatVisitsABookTwiceIsNotApplied()
         {
@@ -289,20 +334,19 @@ namespace Xahau.Tests.Integration
                 Party issuer = await world.IssuerAsync();
                 Party[] parties = await world.AccountsAsync(2);
                 (Party sender, Party destination) = (parties[0], parties[1]);
-                await world.HoldAsync(issuer, "10", [sender], "USD");
                 await world.DoAsync((destination, Trust(destination, "EUR", issuer)));
 
                 return new QuoteScene(
                     [
                         (sender, Pay(sender, destination, Eur(issuer, "1")) with
                         {
-                            SendMax = Usd(issuer, "10"),
+                            SendMax = Drops(1_000_000),
                             Paths =
                             [
                                 [
-                                    XahauPathStep.Create(null, "XAH", null),
                                     XahauPathStep.Create(null, "USD", issuer.Address),
-                                    XahauPathStep.Create(null, "XAH", null),
+                                    XahauPathStep.Create(null, "GBP", issuer.Address),
+                                    XahauPathStep.Create(null, "USD", issuer.Address),
                                 ],
                             ],
                         }),

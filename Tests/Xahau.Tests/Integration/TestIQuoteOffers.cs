@@ -70,8 +70,8 @@ namespace Xahau.Tests.Integration
                 Party[] parties = await world.AccountsAsync(2);
                 (Party maker, Party taker) = (parties[0], parties[1]);
                 string[] codes = ["PAS", "PSL", "SEL", "IOC", "FKS"];
-                await world.HoldAsync(issuer, "20", [maker], codes);
-                await world.HoldAsync(issuer, "20", [taker], "FOK");
+                await world.HoldAsync(issuer, "20", [maker], [.. codes, "FKT"]);
+                await world.HoldAsync(issuer, "20", [taker], "FOK", "FOR");
                 uint[] made = await world.DoAsync(codes
                     .SelectMany(code => new[]
                     {
@@ -84,6 +84,13 @@ namespace Xahau.Tests.Integration
                 uint[] giving = await world.DoAsync(
                     (maker, Offer(maker, Token("FOK", issuer, "10"), Drops(1_000_000))),
                     (maker, Offer(maker, Token("FOK", issuer, "10"), Drops(900_000))));
+                // Two books of which a fill or kill takes a part of the second offer, so that something is rounded: one
+                // that gives drops, and one that gives the token.
+                uint[] parted = await world.DoAsync(
+                    (maker, Offer(maker, Token("FOR", issuer, "10.00000000000003"), Drops(1_000_000))),
+                    (maker, Offer(maker, Token("FOR", issuer, "10.00000000000007"), Drops(900_000))),
+                    (maker, Offer(maker, Drops(900_000), Token("FKT", issuer, "9.999999999999997"))),
+                    (maker, Offer(maker, Drops(1_000_000), Token("FKT", issuer, "10.00000000000007"))));
                 // The better and the worse offer of a book, and the reason for each of the two being taken whole.
                 (string, XahauOfferChange)[] Both(int book) =>
                 [
@@ -110,6 +117,8 @@ namespace Xahau.Tests.Integration
                         // With tfSell all that is given has to go: the book takes 1900000 drops and not one more.
                         (taker, Buy("FKS", "1", 1_900_001, OfferCreateFlags.tfFillOrKill | OfferCreateFlags.tfSell)),
                         (taker, Buy("FKS", "1", 1_900_000, OfferCreateFlags.tfFillOrKill | OfferCreateFlags.tfSell)),
+                        (taker, Offer(taker, Drops(1_850_000), Token("FOR", issuer, "30"), OfferCreateFlags.tfFillOrKill)),
+                        (taker, Buy("FKT", "1", 1_850_000, OfferCreateFlags.tfFillOrKill | OfferCreateFlags.tfSell)),
                     ],
                     [
                         // 900000 taken and 10 left at 100000 to be placed.
@@ -125,6 +134,15 @@ namespace Xahau.Tests.Integration
                             (Id(maker, giving[1]), XahauOfferChange.Taken)),
                         Expect.Offer(null, null),
                         Expect.Offer(true, Drops(1_900_000), Both(4)),
+                        // The first offer whole and 850000 drops of the second at its rate, 1.111111111111119e-5 for a drop,
+                        // rounded up: 9.444444444444512. The balance of 20 less both leaves 0.555555555555458, so
+                        // 19.444444444444542 are spent, which the forecast rounds up.
+                        Expect.Offer(true, Token("FOR", issuer, "19.44444444444455"),
+                            (Id(maker, parted[0]), XahauOfferChange.Taken),
+                            (Id(maker, parted[1]), XahauOfferChange.TakenInPart)),
+                        Expect.Offer(true, Drops(1_850_000),
+                            (Id(maker, parted[2]), XahauOfferChange.Taken),
+                            (Id(maker, parted[3]), XahauOfferChange.TakenInPart)),
                     ],
                     quotes =>
                     {
@@ -132,7 +150,7 @@ namespace Xahau.Tests.Integration
                             new[]
                             {
                                 "tesSUCCESS", "tesSUCCESS", "tesSUCCESS", "tesSUCCESS", "tecKILLED", "tecKILLED",
-                                "tesSUCCESS", "tecKILLED", "tesSUCCESS",
+                                "tesSUCCESS", "tecKILLED", "tesSUCCESS", "tesSUCCESS", "tesSUCCESS",
                             },
                             quotes.Select(quote => quote.EngineResult).ToArray());
                         XahauPlacedOffer passive = ((XahauOfferQuote)quotes[0]).Placed!;
@@ -143,6 +161,10 @@ namespace Xahau.Tests.Integration
                         Assert.AreEqual(Drops(1_100_000), selling.TakerGets);
                         Assert.AreEqual(Token("SEL", issuer, "20"), quotes[2].Received);
                         Assert.IsNull(((XahauOfferQuote)quotes[3]).Placed);
+                        // What is spent is cut to 16 digits and not rounded up.
+                        Assert.AreEqual(Token("FOR", issuer, "19.44444444444454"), quotes[9].Spent);
+                        // 950000 drops at 1000000 for 10.00000000000007 give 9.500000000000066, rounded down.
+                        Assert.AreEqual(Token("FKT", issuer, "19.50000000000006"), quotes[10].Received);
                     });
             });
         }
@@ -169,6 +191,10 @@ namespace Xahau.Tests.Integration
                 await LedgerClock.WaitPastAsync(expiring);
                 uint now = await LedgerClock.NowAsync();
 
+                // Given the close time of the parent of the quoted ledger by the harness, and one second more.
+                XahauTransaction atTheEdge = Offer(sender, Usd(issuer, "1"), Drops(10_001));
+                XahauTransaction pastIt = Offer(sender, Usd(issuer, "1"), Drops(10_002));
+
                 return new QuoteScene(
                     [
                         // Refused before it is applied, so the offer that it names stays.
@@ -178,11 +204,15 @@ namespace Xahau.Tests.Integration
                             OfferSequence = own,
                         }),
                         (sender, Offer(sender, Usd(issuer, "1"), Drops(10_000)) with { Expiration = now + 3600 }),
+                        (sender, atTheEdge),
+                        (sender, pastIt),
                         (sender, Offer(sender, Usd(issuer, "10"), Drops(1_000_000), OfferCreateFlags.tfImmediateOrCancel)),
                     ],
                     [
                         Expect.Offer(null, null),
                         Expect.Offer(false, Drops(10_000)),
+                        Expect.Offer(null, null),
+                        Expect.Offer(false, Drops(10_002)),
                         Expect.Offer(true, Drops(1_000_000),
                             (Id(maker, made[0]), XahauOfferChange.Expired),
                             (Id(maker, made[1]), XahauOfferChange.Taken)),
@@ -191,8 +221,15 @@ namespace Xahau.Tests.Integration
                     {
                         Assert.AreEqual("tecEXPIRED", quotes[0].EngineResult);
                         Assert.IsNotNull(((XahauOfferQuote)quotes[1]).Placed);
-                        Assert.AreEqual(Usd(issuer, "10"), quotes[2].Received);
-                    });
+                        Assert.AreEqual("tecEXPIRED", quotes[2].EngineResult);
+                        Assert.IsNotNull(((XahauOfferQuote)quotes[3]).Placed);
+                        Assert.AreEqual(Usd(issuer, "10"), quotes[4].Received);
+                    })
+                {
+                    AtParentClose = (draft, close) => ReferenceEquals(draft, atTheEdge)
+                        ? (OfferCreate)draft with { Expiration = close }
+                        : ReferenceEquals(draft, pastIt) ? (OfferCreate)draft with { Expiration = close + 1 } : draft,
+                };
             });
         }
 

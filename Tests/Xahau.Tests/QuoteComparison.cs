@@ -22,7 +22,8 @@ namespace Xahau.Tests
     /// makes a quote is called. Not compared, because the metadata do not have it: the reason of an offer's change,
     /// <c>IsFilled</c> and <c>ForecastTotal</c>. Where one line of the sender can carry both assets of an offer, or of a
     /// payment to oneself, the balances show only what left less what came back: that difference is compared, and the two
-    /// numbers themselves are for the case to say.
+    /// numbers themselves are for the case to say. <see cref="ComparesSpentAndReceivedApart"/> tells a caller without
+    /// such numbers that it has to count the transaction as compared in part.
     /// </remarks>
     internal static class QuoteComparison
     {
@@ -42,6 +43,22 @@ namespace Xahau.Tests
             Placed(found, quote, ledger, transaction.Account!);
             Amounts(found, quote, ledger, transaction);
             return found;
+        }
+
+        /// <summary>
+        /// Whether <see cref="Differences"/> holds <c>Spent</c> and <c>Received</c> each against the ledger. It does not for
+        /// an offer whose two assets one line of the sender can carry: the balances show their difference, and what the
+        /// offers in the book gave and got does not give the two numbers to the last digit. A payment to oneself has its
+        /// <c>Received</c> in the delivered amount, so there the two are known.
+        /// </summary>
+        internal static bool ComparesSpentAndReceivedApart(XahauTransactionResponse transaction)
+        {
+            if (transaction is not OfferCreateResponse offer || offer.Meta?.TransactionResult != "tesSUCCESS")
+                return true;
+
+            Assets gets = Assets.Of(offer.TakerGets!);
+            Assets pays = Assets.Of(offer.TakerPays!);
+            return !(gets.Currency == pays.Currency && (gets.Issuer == offer.Account || pays.Issuer == offer.Account));
         }
 
         // ----- accounts -----
@@ -181,7 +198,8 @@ namespace Xahau.Tests
                     bool anyPays = pays.Issuer == sender;
                     if (gets.Currency == pays.Currency && (anyGets || anyPays))
                     {
-                        Net(found, quote, gets, pays, ledger.Flow(sender, gets, anyIssuer: true, fee));
+                        Net(found, quote, gets, pays, WithOwnOffers(
+                            ledger.Flow(sender, gets, anyIssuer: true, fee), own, gets, anyGets, pays, anyPays));
                         break;
                     }
                     Number spent = ledger.Flow(sender, gets, anyGets, fee);
@@ -217,7 +235,10 @@ namespace Xahau.Tests
                     if (payment.Destination == sender && assets.Issuer is not null && assets.Currency == wanted.Currency
                         && (any || assets.Issuer == wanted.Issuer || wanted.Issuer == sender))
                     {
-                        Net(found, quote, assets, wanted, ledger.Flow(sender, assets, anyIssuer: true, fee));
+                        // An Amount that names the sender as issuer is any of its tokens of the code.
+                        Net(found, quote, assets, wanted, WithOwnOffers(
+                            ledger.Flow(sender, assets, anyIssuer: true, fee), own, assets, any,
+                            wanted, wanted.Issuer == sender));
                         break;
                     }
 
@@ -234,6 +255,21 @@ namespace Xahau.Tests
                     found.Add($"a {transaction.TransactionType} is neither an offer nor a payment");
                     break;
             }
+        }
+
+        // What left the lines, with what the sender's own offers got of the given asset and without what they gave of
+        // the received one: the totals that the transaction paid and got, as with any other offer.
+        private static Number WithOwnOffers(
+            Number net, List<OfferChangeSeen> own, Assets given, bool anyGiven, Assets received, bool anyReceived)
+        {
+            foreach (OfferChangeSeen one in own)
+            {
+                if (given.Takes(one.Got.Asset, anyGiven))
+                    net = net.Plus(one.Got.Value);
+                if (received.Takes(one.Gave.Asset, anyReceived))
+                    net = net.Minus(one.Gave.Value);
+            }
+            return net.Cut();
         }
 
         // One line for both assets: what the quote spends less what it gets is what the lines of the code have less.

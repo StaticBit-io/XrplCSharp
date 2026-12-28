@@ -292,7 +292,7 @@ namespace Xahau.Tests.Integration
         private static EscrowCreate Create(Party owner, Party receiver)
             => new() { Account = owner.Address, Destination = receiver.Address, Amount = XahauAmount.Native(Locked) };
 
-        private static Task<EscrowEntry?> EscrowAsync(IXahauClient client, string id)
+        internal static Task<EscrowEntry?> EscrowAsync(IXahauClient client, string id)
             => EntryAsync<EscrowEntry>(client, XahauLedgerEntrySelector.Index(id));
 
         /// <summary>The id the node gave the object that a transaction created.</summary>
@@ -336,7 +336,8 @@ namespace Xahau.Tests.Integration
 
             XahauTransactionResponse first = (await SendAsync(client, owner, create))!;
 
-            EscrowEntry entry = (await EscrowAsync(client, LedgerIds.Escrow(owner.Address, first.Sequence!.Value)))!;
+            EscrowEntry entry =
+                (await TestIEscrow.EscrowAsync(client, LedgerIds.Escrow(owner.Address, first.Sequence!.Value)))!;
             Assert.AreEqual(Usd(issuer, "10"), entry.Amount);
             Assert.AreEqual(1_250_000_000u, entry.TransferRate);
             Assert.AreEqual((10m, 1u), await LockedAsync(client, owner, issuer));
@@ -415,9 +416,6 @@ namespace Xahau.Tests.Integration
             Assert.AreEqual(3m, await HeldAsync(client, receiver, issuer));
             Assert.AreEqual(2m, await HeldAsync(client, owner, issuer));
         }
-
-        private static Task<EscrowEntry?> EscrowAsync(IXahauClient client, string id)
-            => EntryAsync<EscrowEntry>(client, XahauLedgerEntrySelector.Index(id));
 
         /// <summary>The locked part of the line of a holder, and how many hold it.</summary>
         private static async Task<(decimal Locked, uint? Count)> LockedAsync(IXahauClient client, Party holder, Party issuer)

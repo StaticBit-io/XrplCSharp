@@ -44,9 +44,9 @@ namespace Xahau.Tests.Integration
                     (maker, Offer(maker, A(1, "12.5"), B(1, "10"))),
                     (maker, Offer(maker, A(1, "8"), Drops(1_000_000))),
                     (maker, Offer(maker, Drops(1_000_000), B(1, "10"))),
-                    // The direct book has 4 at 1, the bridge 8 at 1.25.
-                    (maker, Offer(maker, A(2, "4"), B(2, "4"))),
-                    (maker, Offer(maker, A(2, "10"), Drops(1_000_000))),
+                    // The direct book has a little more than 4 for 4, the bridge 8 at 1.25.
+                    (maker, Offer(maker, A(2, "4"), B(2, "4.123456789012345"))),
+                    (maker, Offer(maker, A(2, "10.00000000000003"), Drops(1_000_000))),
                     (maker, Offer(maker, Drops(1_000_000), B(2, "8"))));
 
                 return new QuoteScene(
@@ -60,8 +60,10 @@ namespace Xahau.Tests.Integration
                         Expect.Offer(true, A(1, "8"),
                             (Id(maker, made[4]), XahauOfferChange.Taken),
                             (Id(maker, made[5]), XahauOfferChange.Taken)),
-                        // 4 of the direct book, then 6 of the bridge: 750000 drops for them, which cost 7.5.
-                        Expect.Offer(true, A(2, "11.5"),
+                        // The direct offer whole, then 5.876543210987655 through the bridge: at 125000 drops each, 734568 drops
+                        // rounded up, which cost 7.345680000000023, rounded up too. With the 4, cut to what the balance of
+                        // 100 keeps.
+                        Expect.Offer(true, A(2, "11.34568000000002"),
                             (Id(maker, made[6]), XahauOfferChange.Taken),
                             (Id(maker, made[7]), XahauOfferChange.TakenInPart),
                             (Id(maker, made[8]), XahauOfferChange.TakenInPart)),
@@ -70,7 +72,7 @@ namespace Xahau.Tests.Integration
                     {
                         Assert.AreEqual(A(0, "10"), quotes[0].Spent);
                         Assert.AreEqual(A(1, "8"), quotes[1].Spent);
-                        Assert.AreEqual(A(2, "11.5"), quotes[2].Spent);
+                        Assert.AreEqual(A(2, "11.34568000000002"), quotes[2].Spent);
                         Assert.AreEqual(B(2, "10"), quotes[2].Received);
                     });
             });
@@ -94,23 +96,25 @@ namespace Xahau.Tests.Integration
                 uint[] made = await world.DoAsync(
                     // The sender's own offers are better than the maker's.
                     (sender, Offer(sender, Drops(1_000_000), A("10"))),
-                    (maker, Offer(maker, Drops(1_100_000), A("10"))),
+                    (maker, Offer(maker, Drops(1_100_000), A("10.00000000000003"))),
                     (sender, Offer(sender, Drops(1_000_000), B("10"))));
 
                 return new QuoteScene(
                     [
-                        (sender, Offer(sender, A("10"), Drops(1_200_000))),
+                        (sender, Offer(sender, A("7.123456789012345"), Drops(900_000))),
                         (sender, Offer(sender, B("10"), Drops(1_200_000), OfferCreateFlags.tfImmediateOrCancel)),
                     ],
                     [
-                        Expect.Offer(true, Drops(1_100_000),
+                        // 7.123456789012345 at 1100000 drops for 10.00000000000003 is 783580.25 drops, rounded up.
+                        Expect.Offer(true, Drops(783_581),
                             (Id(sender, made[0]), XahauOfferChange.SelfCrossed),
-                            (Id(maker, made[1]), XahauOfferChange.Taken)),
+                            (Id(maker, made[1]), XahauOfferChange.TakenInPart)),
                         Expect.Offer(null, null, (Id(sender, made[2]), XahauOfferChange.SelfCrossed)),
                     ],
                     quotes =>
                     {
-                        Assert.AreEqual(A("10"), quotes[0].Received);
+                        // The balance of 100 keeps 13 decimals of what comes to it.
+                        Assert.AreEqual(A("7.1234567890123"), quotes[0].Received);
                         Assert.AreEqual("tecKILLED", quotes[1].EngineResult);
                     });
             });
@@ -137,14 +141,14 @@ namespace Xahau.Tests.Integration
                 uint[] made = await world.DoAsync(
                     (maker, Offer(maker, Drops(1_000_000), Xrp("10"))),
                     (maker, Offer(maker, Usd(issuer, "5"), Xrp("10"))),
-                    (maker, Offer(maker, Token("GBP", issuer, "10"), Xrp("20"))),
-                    (maker, Offer(maker, Xrp("20"), Eur(issuer, "5"))));
+                    (maker, Offer(maker, Token("GBP", issuer, "10.00000000000007"), Xrp("20"))),
+                    (maker, Offer(maker, Xrp("20.00000000000003"), Eur(issuer, "7"))));
 
                 return new QuoteScene(
                     [
                         (taker, Offer(taker, Xrp("10"), Drops(1_000_000))),
                         (taker, Offer(taker, Xrp("10"), Usd(issuer, "5"))),
-                        (taker, Pay(taker, destination, Eur(issuer, "5")) with
+                        (taker, Pay(taker, destination, Eur(issuer, "3.000000000000001")) with
                         {
                             SendMax = Token("GBP", issuer, "20"),
                             Paths = [[XahauPathStep.Create(null, "XRP", issuer.Address)]],
@@ -155,15 +159,17 @@ namespace Xahau.Tests.Integration
                         Expect.Offer(true, Drops(1_000_000), (Id(maker, made[0]), XahauOfferChange.Taken)),
                         Expect.Offer(true, Usd(issuer, "5"), (Id(maker, made[1]), XahauOfferChange.Taken)),
                         Expect.Payment(true,
-                            (Id(maker, made[2]), XahauOfferChange.Taken),
-                            (Id(maker, made[3]), XahauOfferChange.Taken)),
+                            (Id(maker, made[2]), XahauOfferChange.TakenInPart),
+                            (Id(maker, made[3]), XahauOfferChange.TakenInPart)),
                     ],
                     quotes =>
                     {
                         Assert.AreEqual(Xrp("10"), quotes[0].Received);
                         Assert.AreEqual(Xrp("10"), quotes[1].Received);
-                        Assert.AreEqual(Token("GBP", issuer, "10"), quotes[2].Spent);
-                        Assert.AreEqual(Eur(issuer, "5"), quotes[2].Received);
+                        // Back from the EUR: 8.571428571428586 of the token XRP, rounded up, and for them 4.285714285714324
+                        // GBP, rounded up, of which the balance of 100 keeps 13 decimals.
+                        Assert.AreEqual(Token("GBP", issuer, "4.2857142857143"), quotes[2].Spent);
+                        Assert.AreEqual(Eur(issuer, "3.000000000000001"), quotes[2].Received);
                     });
             });
         }
@@ -200,7 +206,7 @@ namespace Xahau.Tests.Integration
                     {
                         Assert.AreEqual(10m, Value(quotes[0].Received));
                         Assert.AreEqual(10m, Value(quotes[1].Received));
-                        Assert.AreEqual(0m, Line(quotes[1], maker, issuer).After - 90m);
+                        Assert.AreEqual(90m, Line(quotes[1], maker, issuer).After);
                     });
             });
         }

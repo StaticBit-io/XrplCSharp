@@ -31,7 +31,14 @@ namespace Xahau.Tests.Integration
     /// <param name="Touches">Asserts the rest of what the case says, about the quotes in the order of the plan.</param>
     internal sealed record QuoteScene(
         IReadOnlyList<(Party Sender, XahauTransaction Transaction)> Plan, IReadOnlyList<Expect> Expected,
-        Action<IReadOnlyList<XahauQuote>> Touches);
+        Action<IReadOnlyList<XahauQuote>> Touches)
+    {
+        /// <summary>
+        /// Changes a transaction of the plan by the close time of the parent of the ledger that is quoted, which only an
+        /// attempt knows, for a case about that edge.
+        /// </summary>
+        internal Func<XahauTransaction, uint, XahauTransaction>? AtParentClose { get; init; }
+    }
 
     /// <summary>
     /// What a quote says that the ledger cannot be held against: whether it is filled or delivers in full, the forecast,
@@ -229,12 +236,13 @@ namespace Xahau.Tests.Integration
                 await NextLedgerAsync();
                 XahauMarket start = await XahauMarket.LoadAsync(client, scene.Plan.Select(step => step.Transaction).ToList());
 
+                uint close = scene.AtParentClose is null ? 0 : await CloseTimeAsync(start.ForLedger - 1);
                 XahauMarket market = start;
                 List<XahauQuote> quotes = new();
                 List<XahauSignature> signed = new();
                 foreach ((Party sender, XahauTransaction draft) in scene.Plan)
                 {
-                    XahauTransaction filled = draft with
+                    XahauTransaction filled = (scene.AtParentClose?.Invoke(draft, close) ?? draft) with
                     {
                         Fee = draft.Fee ?? XahauAmount.Native(FeeDrops),
                         Sequence = draft.TicketSequence is null ? market.NextSequence(draft.Account) : 0u,
@@ -388,6 +396,12 @@ namespace Xahau.Tests.Integration
             return null;
         }
 
+        private static async Task<uint> CloseTimeAsync(uint index)
+        {
+            JsonObject answer = await XahauStand.CallAsync("ledger", new JsonObject { ["ledger_index"] = index });
+            return answer["ledger"]!["close_time"]!.GetValue<uint>();
+        }
+
         private static async Task<uint> ValidatedAsync()
         {
             JsonObject answer = await XahauStand.CallAsync("ledger", new JsonObject { ["ledger_index"] = "validated" });
@@ -508,11 +522,20 @@ namespace Xahau.Tests.Integration
                 else
                     Members(differences, $"After: line {key}", item, other);
             }
-            // A line of the ledger alone between two accounts of the state is one that the state has lost. The new market
-            // reads books whole and with them the lines of owners that the plan only names by an offer.
+            // Both read the lines of the same transactions, so a line of the ledger alone is one that the state has lost.
+            // But for one owner: of an offer that the plan names by its id the state has the offer and not the account,
+            // while the new market reads its book and with it its lines.
+            HashSet<string> named = run.Quotes
+                .Select(quote => (quote.Transaction as OfferCreate)?.OfferId)
+                .OfType<string>()
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> onlyNamed = after.Snapshot.Offers
+                .Where(offer => named.Contains(offer.Index) && !accounts.Contains(offer.Account))
+                .Select(offer => offer.Account)
+                .ToHashSet(StringComparer.Ordinal);
             foreach ((string key, JsonObject item) in loadedLines.Where(one => !stated.ContainsKey(one.Key)))
             {
-                if (accounts.Contains(Text(item, "account")) && accounts.Contains(Text(item, "peer")))
+                if (!onlyNamed.Contains(Text(item, "account")) && !onlyNamed.Contains(Text(item, "peer")))
                     differences.Add($"After: line {key} is in the ledger only");
             }
 

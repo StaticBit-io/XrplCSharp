@@ -57,7 +57,7 @@ namespace Xahau.Tests.Integration
             {
                 Party frozen = await world.IssuerAsync();
                 Party other = await world.IssuerAsync();
-                Party[] parties = await world.AccountsAsync(2, frozen, IssuerIsLow);
+                Party[] parties = await world.AccountsAsync(2, IssuerIsLow, frozen, other);
                 (Party sender, Party peer) = (parties[0], parties[1]);
                 await world.HoldAsync(frozen, "100", [sender], "USD");
                 await world.DoAsync((peer, Trust(peer, "USD", frozen)));
@@ -310,8 +310,8 @@ namespace Xahau.Tests.Integration
                 // Without DefaultRipple a line that others make with them has NoRipple on their side.
                 Party[] middles = await world.AccountsAsync(2);
                 (Party closed, Party open) = (middles[0], middles[1]);
-                Party sender = (await world.AccountsAsync(1, closed, IssuerIsLow))[0];
-                Party destination = (await world.AccountsAsync(1, closed, IssuerIsLow))[0];
+                Party[] ends = await world.AccountsAsync(2, IssuerIsLow, closed, open);
+                (Party sender, Party destination) = (ends[0], ends[1]);
                 await world.DoAsync(
                     (sender, Trust(sender, "USD", closed)), (sender, Trust(sender, "USD", open)),
                     (destination, Trust(destination, "USD", closed)), (destination, Trust(destination, "USD", open)));
@@ -351,7 +351,8 @@ namespace Xahau.Tests.Integration
                 Party issuer = await world.IssuerAsync();
                 Party sender = (await world.AccountsAsync(1, issuer, IssuerIsLow))[0];
                 Party[] holders = await world.AccountsAsync(2, issuer, IssuerIsLow);
-                Party[] middles = await world.AccountsAsync(2, issuer, IssuerIsLow);
+                // On the same side of the sender as of the issuer: each of the two issues to them.
+                Party[] middles = await world.AccountsAsync(2, IssuerIsLow, issuer, sender);
                 (Party low, Party high) = (holders[0], holders[1]);
                 (Party charging, Party cheap) = (middles[0], middles[1]);
                 // Set before the lines of the two are made, which then let their debts pass through.
@@ -385,7 +386,8 @@ namespace Xahau.Tests.Integration
                     (charging, Trust(charging, "USD", sender)),
                     (cheap, Trust(cheap, "USD", sender)));
 
-                XahauTransaction Through(Party middle) => Pay(sender, issuer, Usd(issuer, "100")) with
+                const string Sent = "12.34567890123457";
+                XahauTransaction Through(Party middle) => Pay(sender, issuer, Usd(issuer, Sent)) with
                 {
                     SendMax = Token("USD", sender, "200"),
                     Paths = [[XahauPathStep.Create(middle.Address, null, null)]],
@@ -393,23 +395,26 @@ namespace Xahau.Tests.Integration
                 };
                 return new QuoteScene(
                     [
-                        (sender, Pay(sender, low, Usd(issuer, "99")) with { SendMax = Usd(issuer, "200") }),
-                        (sender, Pay(sender, high, Usd(issuer, "99")) with { SendMax = Usd(issuer, "200") }),
+                        (sender, Pay(sender, low, Usd(issuer, Sent)) with { SendMax = Usd(issuer, "200") }),
+                        (sender, Pay(sender, high, Usd(issuer, Sent)) with { SendMax = Usd(issuer, "200") }),
                         (sender, Through(charging)),
                         (sender, Through(cheap)),
                     ],
                     [Expect.Payment(true), Expect.Payment(true), Expect.Payment(true), Expect.Payment(true)],
                     quotes =>
                     {
-                        // 99 at 99 % take 100 of the token.
-                        Assert.AreEqual(100m, Value(quotes[0].Spent));
-                        Assert.AreEqual(1100m, Line(quotes[0], low, issuer).After);
-                        Assert.AreEqual(99m, Value(quotes[1].Spent));
-                        Assert.AreEqual(1099m, Line(quotes[1], high, issuer).After);
-                        Assert.AreEqual(101m, Value(quotes[2].Spent));
-                        Assert.AreEqual(100m, Value(quotes[3].Spent));
-                        CollectionAssert.AreEqual(
-                            new[] { 99m, 99m, 100m, 100m }, quotes.Select(quote => Value(quote.Received)).ToArray());
+                        // At 99 % it takes 12.34567890123457 / 0.99, rounded up: 12.47038272851977. The sender's balance of
+                        // 1000 has 12 decimals, and what it spends is cut to them; so is what the holder gets.
+                        Assert.AreEqual(12.470382728519m, Value(quotes[0].Spent));
+                        Assert.AreEqual(1012.470382728519m, Line(quotes[0], low, issuer).After);
+                        // Above 1 the quality changes nothing on the last step: the same less its last two decimals.
+                        Assert.AreEqual(12.3456789012345m, Value(quotes[1].Spent));
+                        Assert.AreEqual(1012.345678901234m, Line(quotes[1], high, issuer).After);
+                        // Times 1.01 and to 16 digits, of the sender's own token.
+                        Assert.AreEqual(12.46913569024691m, Value(quotes[2].Spent));
+                        Assert.AreEqual(12.34567890123457m, Value(quotes[3].Spent));
+                        foreach (XahauQuote quote in quotes)
+                            Assert.AreEqual(Usd(issuer, Sent), quote.Received);
                     });
             });
         }
@@ -430,6 +435,8 @@ namespace Xahau.Tests.Integration
                 await world.HoldAsync(issuer, "100", [maker], "EUR");
                 await world.DoAsync(
                     (holder, Trust(holder, "USD", issuer, "50")), (sender, Trust(sender, "EUR", issuer, "5")));
+                // What it holds has more decimals than the limit less it can keep.
+                await world.DoAsync((issuer, Pay(issuer, holder, Usd(issuer, "0.1234567890123457"))));
                 uint made = (await world.DoAsync((maker, Offer(maker, Drops(1_000_000), Eur(issuer, "10")))))[0];
 
                 return new QuoteScene(
@@ -446,7 +453,10 @@ namespace Xahau.Tests.Integration
                     quotes =>
                     {
                         Assert.AreEqual("tecPATH_PARTIAL", quotes[0].EngineResult);
-                        Assert.AreEqual(Usd(issuer, "50"), quotes[1].Received);
+                        // 50 less 0.1234567890123457 is cut to 14 decimals; the sender's balance of 200 keeps 13.
+                        Assert.AreEqual(Usd(issuer, "49.87654321098766"), quotes[1].Received);
+                        Assert.AreEqual(Usd(issuer, "49.8765432109876"), quotes[1].Spent);
+                        Assert.AreEqual(50m, Line(quotes[1], holder, issuer).After);
                         Assert.AreEqual(10m, Line(quotes[2], sender, issuer, "EUR").After, "above the limit of 5");
                     });
             });

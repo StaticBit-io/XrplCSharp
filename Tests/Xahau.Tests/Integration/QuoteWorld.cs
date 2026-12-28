@@ -75,14 +75,17 @@ namespace Xahau.Tests.Integration
         /// New funded accounts on one side of another: their ids are above its id, so that it is the low account of their
         /// lines, or below it.
         /// </summary>
-        internal async Task<Party[]> AccountsAsync(int count, Party other, bool above)
+        internal Task<Party[]> AccountsAsync(int count, Party other, bool above) => AccountsAsync(count, above, other);
+
+        /// <summary>The same on one side of each of several accounts.</summary>
+        internal async Task<Party[]> AccountsAsync(int count, bool above, params Party[] others)
         {
             List<TestAccount> chosen = new();
             while (chosen.Count < count)
             {
                 TestAccount account = Replayed() ?? await XahauStand.NewAccountAsync();
-                if (XrplCodec.DecodeAccountID(account.Address).AsSpan()
-                    .SequenceCompareTo(XrplCodec.DecodeAccountID(other.Address)) > 0 == above)
+                if (others.All(other => XrplCodec.DecodeAccountID(account.Address).AsSpan()
+                    .SequenceCompareTo(XrplCodec.DecodeAccountID(other.Address)) > 0 == above))
                 {
                     chosen.Add(account);
                 }

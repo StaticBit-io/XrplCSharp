@@ -395,6 +395,64 @@ namespace Xahau.Tests
             AssertDiffers(Quote("8", "10", Maker), Read(response), "Spent asset");
         }
 
+        // The sender pays itself the gateway's USD with its own, and the offer that gives the gateway's is its own too:
+        // those 12 go from the sender to the sender, and its lines show the 10 that left.
+        [TestMethod]
+        public void TestUOnOneLineWhatAnOwnOfferGaveAndGotCounts()
+        {
+            JsonObject response = PaymentJson();
+            response["Destination"] = Sender;
+            response["Amount"] = Token(Gateway, "12");
+            response["SendMax"] = Token(Sender, "10");
+            response["meta"]!["delivered_amount"] = Token(Gateway, "12");
+            JsonArray nodes = Nodes(response);
+            nodes.Clear();
+            nodes.Add(Modified("AccountRoot", "B1",
+                Root(Sender, "49999000", 1, 6),
+                new JsonObject { ["Balance"] = "50000000", ["OwnerCount"] = 2, ["Sequence"] = 5 }));
+            nodes.Add(Line("ModifiedNode", "C1", Gateway, Sender, "10", "0"));
+            nodes.Add(new JsonObject
+            {
+                ["DeletedNode"] = new JsonObject
+                {
+                    ["LedgerEntryType"] = "Offer",
+                    ["LedgerIndex"] = OfferOwn,
+                    ["FinalFields"] = new JsonObject
+                    {
+                        ["Account"] = Sender, ["TakerPays"] = "0", ["TakerGets"] = Token(Gateway, "0"),
+                    },
+                    ["PreviousFields"] = new JsonObject { ["TakerPays"] = "1000000", ["TakerGets"] = Token(Gateway, "12") },
+                },
+            });
+
+            Parts parts = new() { Placed = null };
+            parts.Accounts = [new(Sender, false, Xah(50_000_000), Xah(49_999_000), 1, 6)];
+            parts.Lines = [GatewayLine("0", "10")];
+            parts.Offers = [new(OfferOwn, Sender, XahauOfferChange.Taken, null, null, Xah(1_000_000), Usd("12"))];
+            XahauQuote Quote(string spent)
+            {
+                parts.Spent = XahauAmount.Issued("USD", Sender, spent);
+                parts.Received = Usd("12");
+                return parts.Payment();
+            }
+
+            AssertEqualTo(Quote("10"), Read(response));
+            AssertDiffers(Quote("22"), Read(response), "Spent less Received");
+        }
+
+        // An offer of one line is the one whose two numbers the ledger does not give each.
+        [TestMethod]
+        public void TestUACallerIsToldWhereOnlyTheDifferenceIsCompared()
+        {
+            Assert.IsTrue(QuoteComparison.ComparesSpentAndReceivedApart(OfferResponse()));
+            Assert.IsTrue(QuoteComparison.ComparesSpentAndReceivedApart(PaymentResponse()));
+
+            JsonObject response = OfferJson();
+            response["TakerPays"] = Token(Gateway, "10");
+            response["TakerGets"] = Token(Sender, "8");
+            Assert.IsFalse(QuoteComparison.ComparesSpentAndReceivedApart(Read(response)));
+        }
+
         private static void AssertEqualTo(XahauQuote quote, XahauTransactionResponse response)
         {
             IReadOnlyList<string> differences = QuoteComparison.Differences(quote, response);
