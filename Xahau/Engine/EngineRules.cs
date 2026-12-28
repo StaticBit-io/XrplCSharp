@@ -118,6 +118,16 @@ internal sealed record EngineRules(
         return new EngineRules(rules, Enabled("XahauGenesis"), Enabled("DeletableAccounts"), taken);
     }
 
+    /// <summary>The <c>Sequence</c> of an account that a transaction creates (<c>View.h:1270-1284</c>).</summary>
+    /// <param name="parentCloseTime">When the ledger before that of the transaction closed.</param>
+    /// <param name="ledgerSequence">The ledger of the transaction.</param>
+    internal uint NewAccountSequence(uint parentCloseTime, uint ledgerSequence)
+    {
+        if (GenesisSequence)
+            return parentCloseTime == 0 ? 1 : parentCloseTime;
+        return LedgerSequenceForNewAccounts ? ledgerSequence : 1;
+    }
+
     /// <summary>Whether the node behaves as with the amendment: a retired one it has in any ledger.</summary>
     internal static bool IsOn(AmendmentEntry entry, IReadOnlySet<string> enabled)
         => entry.Retired || enabled.Contains(entry.Id);

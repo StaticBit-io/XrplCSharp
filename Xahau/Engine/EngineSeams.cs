@@ -1,10 +1,22 @@
 #nullable disable
 using System;
 
+using Xahau.Models.Common;
 using Xahau.Utils;
 
 namespace Xrpl.Amounts
 {
+    internal readonly partial struct XrplAmount
+    {
+        /// <summary>
+        /// Whether a token code, as 40 hex digits, is one that looks like XAH: <c>isBadCurrency</c> of the node
+        /// (<c>UintTypes.h</c>). The token <c>XRP</c> is an ordinary one.
+        /// </summary>
+        internal static bool IsReservedCode(string currency) => LedgerText.IsBadCurrency(currency);
+
+        internal static bool IsReservedCodeOfPayment(string currency) => LedgerText.IsBadCurrency(currency);
+    }
+
     /// <summary>The ids the engine computes, with the functions of this library.</summary>
     internal static class DexIds
     {

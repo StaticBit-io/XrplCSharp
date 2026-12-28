@@ -70,6 +70,18 @@ namespace Xrpl.Amounts
 
             internal uint? OfferSequence { get; init; }
 
+            /// <summary>
+            /// <c>OfferID</c>, which the XRP Ledger does not have: the ledger index of an offer to cancel; null for none.
+            /// </summary>
+            internal string OfferId { get; init; }
+
+            /// <summary>
+            /// Whether <see cref="OfferId"/> names a ledger object that is not an offer, which a snapshot, holding
+            /// offers alone, cannot show: whoever loads it says so. An offer of somebody else is not marked here: it is
+            /// in the snapshot with its owner, and is refused as long as it is there.
+            /// </summary>
+            internal bool OfferIdIsForeign { get; set; }
+
             internal uint? TicketSequence { get; init; }
 
             internal uint? Expiration { get; init; }
@@ -95,6 +107,9 @@ namespace Xrpl.Amounts
                 return "temBAD_EXPIRATION";
             if (order.OfferSequence == 0)
                 return "temBAD_SEQUENCE";
+            // One way at most to name the offer to cancel (xahaud: CreateOffer.cpp:82-87).
+            if (order.OfferId != null && order.OfferSequence != null)
+                return "temBAD_SEQUENCE";
             if (order.TakerPays.Kind == AmountKind.Xrp && order.TakerGets.Kind == AmountKind.Xrp)
                 return "temBAD_OFFER";
             if (StepMath.IsNotPositive(order.TakerPays) || StepMath.IsNotPositive(order.TakerGets))
@@ -107,9 +122,9 @@ namespace Xrpl.Amounts
             return null;
         }
 
-        /// <summary>An issued currency may not use the code <c>XRP</c>.</summary>
+        /// <summary>An issued currency may not use the code that stands for the native one.</summary>
         private static bool IsBadCurrency(XrplAmount amount) =>
-            amount.Kind == AmountKind.Iou && string.Equals(amount.Asset.Currency, "XRP", StringComparison.Ordinal);
+            amount.Kind == AmountKind.Iou && XrplAmount.IsReservedCode(amount.Asset.Currency);
 
         /// <summary><c>OfferCreate::preclaim</c>, against the ledger before the fee.</summary>
         private static string Preclaim(DexSnapshot snapshot, Order order, DexAccount creator, LedgerRules rules)
@@ -124,6 +139,14 @@ namespace Xrpl.Amounts
                                string.Equals(DexAssets.MptIssuer(order.TakerGets.Asset.MptIssuanceId), order.Account, StringComparison.Ordinal);
             if (!issuerOfMpt && StepMath.IsNotPositive(view.AccountFunds(order.Account, order.TakerGets)))
                 return "tecUNFUNDED_OFFER";
+
+            // OfferID names an offer of the account, or nothing at all (xahaud: CreateOffer.cpp:181-198).
+            if (order.OfferId != null &&
+                (order.OfferIdIsForeign ||
+                 (world.Offers.TryGetValue(order.OfferId, out DexOffer named) && !string.Equals(named.Account, order.Account, StringComparison.Ordinal))))
+            {
+                return "tecNO_PERMISSION";
+            }
 
             uint accountSequence = creator.Sequence != 0 ? creator.Sequence : order.Sequence;
             if (order.OfferSequence is { } cancel && accountSequence != 0 && accountSequence <= cancel)
@@ -228,10 +251,12 @@ namespace Xrpl.Amounts
             DexView ledger = WithoutExpiredCredentials(world, rules, order);
             DexView cancel = WithoutExpiredCredentials(world, rules, order);
 
-            // The offer named by OfferSequence goes first; not finding it is no error.
-            if (order.OfferSequence is { } cancelSequence)
+            // The offer named by OfferSequence, or by OfferID (xahaud: CreateOffer.cpp:1024-1042), goes first; not
+            // finding it is no error.
+            string cancelled = order.OfferId ?? (order.OfferSequence is { } cancelSequence ? DexIds.Offer(account, cancelSequence) : null);
+            if (cancelled != null)
             {
-                if (world.Offers.TryGetValue(DexIds.Offer(account, cancelSequence), out DexOffer existing) &&
+                if (world.Offers.TryGetValue(cancelled, out DexOffer existing) &&
                     string.Equals(existing.Account, account, StringComparison.Ordinal))
                 {
                     ledger.DeleteOffer(existing.Index, OfferRemovalReason.Cancelled);
@@ -261,8 +286,12 @@ namespace Xrpl.Amounts
             XrplAmount got = flow?.Succeeded == true ? flow.Out : XrplAmount.Zero(takerPays.Asset);
             if (result != "tesSUCCESS")
                 return FeeOnly(world, rules, result, order);
-            if (ledger.EndsAgainstLedgerChecks())
-                return FeeOnly(world, rules, "tecINTERNAL", order);
+            if (ledger.EndsAgainstLedgerChecks() is var check && check != LedgerCheck.None)
+            {
+                OfferCrossingResult against = FeeOnly(world, rules, "tecINTERNAL", order);
+                against.FailedCheck = check;
+                return against;
+            }
 
             bool crossed = placeOffer != takerAmount;
             if (placeOffer.In.IsZero || placeOffer.Out.IsZero)
@@ -657,6 +686,9 @@ namespace Xrpl.Amounts
         }
 
         private readonly Lazy<DexSnapshot> _after;
+
+        /// <summary>The check of the node that made the result <c>tecINTERNAL</c>.</summary>
+        internal LedgerCheck FailedCheck { get; set; }
 
         /// <summary>
         /// The snapshot as the offer leaves it, to evaluate the next transaction against: the

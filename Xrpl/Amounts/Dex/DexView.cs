@@ -739,6 +739,19 @@ namespace Xrpl.Amounts
         }
     }
 
+    /// <summary>Which of the node's checks after the engine a result would end against.</summary>
+    internal enum LedgerCheck : byte
+    {
+        /// <summary>None: a <c>tecINTERNAL</c> says that something could not be computed.</summary>
+        None,
+
+        /// <summary><c>ValidLockedBalance</c>: a line would end with less on it than is locked.</summary>
+        LockedBalance,
+
+        /// <summary><c>TransfersNotFrozen</c>: frozen funds would move.</summary>
+        FrozenFunds,
+    }
+
     /// <summary>
     /// One evaluation's world: the shared <see cref="DexIndex"/> of the snapshot, and what belongs
     /// to this evaluation alone - the fee, the accounts it created, the passes it recorded and
@@ -1762,8 +1775,7 @@ namespace Xrpl.Amounts
         }
 
         /// <summary>
-        /// Whether the lines this view leaves are ones that the node's checks after the engine refuse. Such a result is
-        /// not quoted.
+        /// The check of the node after the engine that refuses the lines this view leaves. Such a result is not quoted.
         /// </summary>
         /// <remarks>
         /// <c>ValidLockedBalance</c> (xahaud: InvariantCheck.cpp:1960-1996): a line may not end with less than is locked
@@ -1771,10 +1783,10 @@ namespace Xrpl.Amounts
         /// both sent and received, that account's global freeze and the freeze flags of its own side of each line forbid
         /// the move. A snapshot does not say which side deep-froze a line, so a deep freeze of either side counts.
         /// </remarks>
-        internal bool EndsAgainstLedgerChecks()
+        internal LedgerCheck EndsAgainstLedgerChecks()
         {
             if (!Rules.LockedBalances && !Rules.LayeredDebits)
-                return false;
+                return LedgerCheck.None;
 
             IEnumerable<LineKey> lines = TouchedLines();
             foreach (LineKey key in lines)
@@ -1784,15 +1796,15 @@ namespace Xrpl.Amounts
                 {
                     XrplAmount balance = state.Balance.WithAsset(locked.Asset);
                     if (locked.IsNegative ? balance > locked : balance < locked)
-                        return true;
+                        return LedgerCheck.LockedBalance;
                 }
 
                 // The rules that keep debits by layer are those of the node that makes these checks.
                 if (Rules.LayeredDebits && MovesFrozenFunds(key, state, lines))
-                    return true;
+                    return LedgerCheck.FrozenFunds;
             }
 
-            return false;
+            return LedgerCheck.None;
         }
 
         // Each account of a line is asked as the issuer of the other one, and the flags of its own side count
