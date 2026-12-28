@@ -274,6 +274,7 @@ namespace Xahau.Tests.Integration
 
                 // Just after a ledger closed, so that there is a whole interval for loading and sending.
                 await NextLedgerAsync();
+                System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
                 XahauMarket start = await XahauMarket.LoadAsync(
                     client, scene.Plan.Select(step => step.Transaction).ToList(), scene.Options);
 
@@ -299,6 +300,9 @@ namespace Xahau.Tests.Integration
                     signed.Add(new XahauWallet(sender.Key, client.Network, filled.Account).Sign(quote.Transaction));
                     market = quote.After;
                 }
+                Console.WriteLine($"DBG loaded and quoted in {watch.ElapsedMilliseconds} ms");
+                foreach (XahauQuote q in quotes)
+                    Console.WriteLine($"DBG {q.EngineResult} spent {(q as XahauOfferQuote)?.Spent ?? (q as XahauPaymentQuote)?.Spent} got {(q as XahauOfferQuote)?.Received} forecast {(q as XahauOfferQuote)?.ForecastTotal} filled {(q as XahauOfferQuote)?.IsFilled} placed {(q as XahauOfferQuote)?.Placed} offers {q.Offers.Count} {string.Join(";", q.Offers.Take(3).Select(o => $"{o.Change} paid {o.Paid} got {o.Received} left {o.TakerPays}/{o.TakerGets}"))}");
                 AssertItCanLandInItsOrder(senders, quotes);
 
                 List<string> submitted = new();

@@ -6,6 +6,9 @@ name: Xahau stand, large books
 
 on:
   workflow_dispatch:
+  # TEMPORARY, removed before review.
+  push:
+    branches: [ claude/quoting-4-5c-large ]
 
 permissions:
   contents: read
