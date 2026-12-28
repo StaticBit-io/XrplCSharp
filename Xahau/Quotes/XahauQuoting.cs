@@ -44,7 +44,8 @@ public static partial class XahauQuoting
     /// The library cannot say what the network would do: by the amendments of the ledger, or by the transaction.
     /// </exception>
     /// <exception cref="XahauMarketLoadException">
-    /// An answer was about another ledger or object than asked, or about a ledger that is not validated.
+    /// An answer was about another ledger or object than asked, or about a ledger that is not validated, or
+    /// <see cref="XahauMarketOptions.MaxRequests"/> does not reach to the amendments and fees of the ledger.
     /// </exception>
     /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
@@ -72,7 +73,8 @@ public static partial class XahauQuoting
     /// The library cannot say what the network would do: by the amendments of the ledger, or by the transaction.
     /// </exception>
     /// <exception cref="XahauMarketLoadException">
-    /// An answer was about another ledger or object than asked, or about a ledger that is not validated.
+    /// An answer was about another ledger or object than asked, or about a ledger that is not validated, or
+    /// <see cref="XahauMarketOptions.MaxRequests"/> does not reach to the amendments and fees of the ledger.
     /// </exception>
     /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
@@ -105,7 +107,8 @@ public static partial class XahauQuoting
     /// The library cannot say what the network would do: by the amendments of the ledger, or by the transaction.
     /// </exception>
     /// <exception cref="XahauMarketLoadException">
-    /// An answer was about another ledger or object than asked, or about a ledger that is not validated.
+    /// An answer was about another ledger or object than asked, or about a ledger that is not validated, or
+    /// <see cref="XahauMarketOptions.MaxRequests"/> does not reach to the amendments and fees of the ledger.
     /// </exception>
     /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
