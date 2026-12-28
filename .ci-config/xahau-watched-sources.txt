@@ -104,12 +104,16 @@ src/xrpld/rpc/detail/Handler.cpp
 src/xrpld/rpc/detail/Handler.h
 src/xrpld/rpc/detail/RPCHandler.cpp
 src/xrpld/rpc/detail/ServerHandler.cpp
+src/xrpld/rpc/detail/Tuning.h
 src/xrpld/rpc/detail/TransactionSign.cpp
 src/xrpld/rpc/handlers/Handlers.h
+src/xrpld/rpc/handlers/LedgerData.cpp
+src/xrpld/rpc/handlers/LedgerEntry.cpp
 src/xrpld/rpc/handlers/AccountInfo.cpp
 src/xrpld/rpc/handlers/AccountNamespace.cpp
 src/xrpld/rpc/handlers/AccountObjects.cpp
 src/xrpld/rpc/handlers/AccountTx.cpp
+src/xrpld/rpc/handlers/BookOffers.cpp
 src/xrpld/rpc/handlers/Feature1.cpp
 src/xrpld/rpc/handlers/Fee1.cpp
 src/xrpld/rpc/handlers/PayChanClaim.cpp

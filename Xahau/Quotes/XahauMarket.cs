@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Xahau.Client;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
+using Xahau.Quotes.Loading;
+using Xahau.Wallet;
 
 namespace Xahau.Quotes;
 
@@ -16,12 +18,19 @@ namespace Xahau.Quotes;
 /// <remarks>It is the state of that ledger and does not follow the network: load again for each ledger.</remarks>
 public sealed class XahauMarket
 {
-    internal XahauMarket(XahauMarketLedger ledger, XahauMarketRules rules, IEnumerable<XahauTransaction> applied)
+    private readonly MarketState? _state;
+
+    internal XahauMarket(
+        XahauMarketLedger ledger, XahauMarketRules rules, IEnumerable<XahauTransaction> applied, MarketState? state = null)
     {
         Base = ledger;
         Rules = rules;
         Applied = applied.ToList().AsReadOnly();
+        _state = state;
     }
+
+    /// <summary>What was loaded, or what a quote left of it. Without it a market holds no accounts and offers.</summary>
+    internal MarketState State => _state ?? throw new InvalidOperationException("This market was made without a state.");
 
     /// <summary>Loads what the transactions can touch. They need neither Fee nor a number yet. Only offers and payments.</summary>
     /// <param name="client">The client.</param>
@@ -33,11 +42,13 @@ public sealed class XahauMarket
     /// The list is empty or has another type than an offer or a payment, or
     /// <see cref="XahauMarketOptions.MaxBookDepth"/> is below <see cref="XahauMarketOptions.BookDepth"/>.
     /// </exception>
+    /// <exception cref="XahauTransactionException">The wallet would not sign one of the transactions.</exception>
     /// <exception cref="XahauQuoteUnsupportedException">
     /// The amendments of the ledger need behaviour that the library does not have.
     /// </exception>
     /// <exception cref="XahauMarketLoadException">
-    /// An answer was about another ledger or object than asked, or about a ledger that is not validated.
+    /// An answer was about another ledger or object than asked, or about a ledger that is not validated, or
+    /// <see cref="XahauMarketOptions.MaxRequests"/> does not reach to the amendments and fees of the ledger.
     /// </exception>
     /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
@@ -45,8 +56,26 @@ public sealed class XahauMarket
     public static Task<XahauMarket> LoadAsync(IXahauClient client, IReadOnlyList<XahauTransaction> transactions,
         XahauMarketOptions? options = null, CancellationToken cancellationToken = default)
     {
-        options?.CheckDepths();
-        throw new NotImplementedException();
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(transactions);
+        options ??= new XahauMarketOptions();
+        options.CheckDepths();
+
+        // Looked at once: the list is the caller's and may change while the market loads.
+        XahauTransaction[] given = transactions.ToArray();
+        if (given.Length == 0 || given.Any(transaction => transaction is not (OfferCreate or Payment)))
+            throw new ArgumentException("A market is loaded for offers and payments, one at least.", nameof(transactions));
+        foreach (XahauTransaction transaction in given)
+            XahauWallet.Check(transaction, client.Network);
+
+        return Load();
+
+        async Task<XahauMarket> Load()
+        {
+            LedgerReader reader = await LedgerReader.OpenAsync(client, options, cancellationToken).ConfigureAwait(false);
+            MarketState state = await MarketLoader.LoadAsync(reader, given, options, cancellationToken).ConfigureAwait(false);
+            return new XahauMarket(reader.Ledger, state.Context.MarketRules, Array.Empty<XahauTransaction>(), state);
+        }
     }
 
     /// <summary>The validated ledger that was loaded, also on a market that follows a quote.</summary>
@@ -75,9 +104,16 @@ public sealed class XahauMarket
     /// What the account holds, locked amounts included; zero without a line; null when it was not loaded. It is
     /// <b>not what can be spent</b>: reserve, locks and freezes are not taken off.
     /// </summary>
-    /// <param name="account">The address.</param>
+    /// <remarks>
+    /// The amount of a token is the line between the account and the issuer of <paramref name="asset"/> as the account
+    /// sees it: negative when the account is the side that owes, as the issuing side of a line is. Zero for the issuer
+    /// asked about its own token, which it has no line for.
+    /// </remarks>
+    /// <param name="account">The address, classic or an X-address, whose tag is not looked at.</param>
     /// <param name="asset">XAH or a token.</param>
-    public XahauAmount? BalanceOf(string account, XahauIssue asset) => throw new NotImplementedException();
+    /// <exception cref="ArgumentNullException">The account or the asset is null.</exception>
+    /// <exception cref="ArgumentException">The account is no address.</exception>
+    public XahauAmount? BalanceOf(string account, XahauIssue asset) => State.BalanceOf(account, asset);
 
     /// <summary>The price at which the ledger would order this offer, tick size included.</summary>
     /// <param name="offer">The offer.</param>

@@ -53,7 +53,10 @@ public sealed record XahauMarketOptions
         init => _maxParallelRequests = InRange(value, 16, nameof(MaxParallelRequests));
     }
 
-    /// <summary>Requests in all, 1 and up. What is missing when they are used up is unknown.</summary>
+    /// <summary>
+    /// Requests in all, 1 and up. What is missing when they are used up is unknown. A market takes three before anything
+    /// else: the ledger, its amendments and its fees; with fewer the load fails.
+    /// </summary>
     public int MaxRequests
     {
         get => _maxRequests;

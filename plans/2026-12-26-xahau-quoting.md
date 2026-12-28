@@ -730,7 +730,7 @@ internal static Task<MarketState> MarketLoader.DeepenAsync(ILedgerReader reader,
 How it loads:
 
 1. The hash of the ledger, from `ledger`. An answer without `validated: true` ends the load. Every later request has this hash.
-2. `Amendments` and `FeeSettings`. The rules are decided **here**, before a book is read. A `FeeSettings` without the fields in drops, or an `Amendments` that is absent, is an amendment that is off.
+2. `Amendments` and `FeeSettings`. The rules are decided **here**, before a book is read. `FeeSettings` is read in either form, the fields in drops or `ReserveBase` and `ReserveIncrement`, as the node reads it (`Ledger.cpp:660-706`); without both reserves of one form the load fails. An `Amendments` that is absent enables nothing.
 3. What the transaction names: sender, destination, issuers, the ticket, the offer to cancel by `OfferSequence` or `OfferID`, the entry of `DepositPreauth` when the destination asks for it, `Hook` and its definitions of sender and destination, the books of an offer and, for two tokens, both books to XAH.
 4. The owners of the offers read: account and line of what the offer gives, line of what it asks for.
 5. Then in rounds: run the engine on each transaction in turn; load what the trace needs; repeat until there is no need or a limit is reached, at most 20 rounds. The path of a payment is never worked out a second time in the loader.
@@ -741,7 +741,7 @@ How it loads:
 
 | Test | Asserts |
 | --- | --- |
-| absent account, line, offer, ticket, hook (`entryNotFound`, answer with the hash) | proven absent |
+| absent account, line, offer, ticket, hook (`entryNotFound`; the answer names no ledger, the request that it repeats does, with its `index`) | proven absent |
 | `lgrNotFound`, `tooBusy`, a lost connection, a time-out | the load ends with the client's exception; nothing counts as absent |
 | `MaxRequests` used up just before the lookup of **each** `MarketNeedKind` | that object is unknown, not absent; the load ends without an exception |
 | an answer with another `ledger_hash`, with none, for another index, not validated | `XahauMarketLoadException` |
@@ -810,6 +810,14 @@ How it loads:
 
 **Gate:** **unit**.
 
+**Left by task 4.2:**
+
+- The constructor of `XahauMarket` takes the `MarketState` as an optional last argument; make it required.
+- Set `Order.OfferIdIsForeign` from `MarketState.IsForeignOffer`.
+- A `MarketState` builds its snapshot from the loaded entries. A state after a transaction holds the `SnapshotAfter` instead; `Find` and `Book` then still answer about the loaded ledger. `BalanceOf` reads the snapshot only.
+- The rounds of the loader run the transactions in their order only: one of a plan, quoted alone on the market, may miss something.
+- `ILedgerReader.BookAsync` takes the part of the book that is there. `DeepenAsync` has to be given the reader of the state, whose requests are counted on.
+
 ### Task 4.4: Hooks, reservations, `QuoteAsync`
 
 **Owns:** `Xahau/Quotes/Loading/HookListeners.cs`, `Loading/Reservations.cs`, `XahauQuoting.cs`; the files of 4.3 for `Reservations`, `UncertainAccounts`, `LoadedPart`; `Tests/Xahau.Engine.Tests/TestUQuoteReservations.cs`, `TestUQuoteAsync.cs`, `TestUQuoteApi.cs`.
@@ -837,6 +845,11 @@ How it loads:
 **Left by task 3.3:**
 
 - A `tem` of the engine's preflight has no hook reservation either, as a refusal of `TransactionChecks` and of preclaim has none: no hook runs. A row for it in step 4. `RefusedInPreclaim` is `false` for such a result, so `IsApplied` and the code tell it.
+
+**Left by task 4.2:**
+
+- An unknown `DepositPreauth` is an empty list in the snapshot, and the engine answers `tecNO_PERMISSION` without a need. Ask `MarketState.Find` for the entry of destination and sender when the destination has `DepositAuth` or is itself unknown, and give `NotEnoughLoaded` when it is unknown.
+- The same for the hooks and definitions of sender, destination and accounts with `lsfTshCollect`: ask `IsKnown`, and give `NotEnoughLoaded` when they are unknown.
 
 ### Task 4.5: Stand: the comparison, amounts and rules
 

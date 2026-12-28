@@ -58,7 +58,7 @@ internal static class EngineOrders
     }
 
     // What is no X-address passes as it is: the rules of the wallet refuse what is no address at all.
-    private static (string Address, uint? Tag) Classic(string address)
+    internal static (string Address, uint? Tag) Classic(string address)
     {
         // As TransactionShape.Account: a classic address begins with "r" and is taken without decoding.
         if (address.StartsWith('r'))
