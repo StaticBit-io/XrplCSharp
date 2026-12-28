@@ -995,6 +995,14 @@ Unlike the scripts of the trial it starts from the issuers of the largest books 
 
 **Gate:** the numbers of steps 1 to 3; the sample in **unit**.
 
+**Left by task 5.1:**
+
+- The tool links `Tests/Xahau.Tests/QuoteComparison.cs`: that file has to stay without other files of the tests. A quote whose sender has one line that carries both assets is compared only once the comparison handles it (task 4.5).
+- `pick --count` is the number of cases in the plan, those that will be left out included: a fifth to two fifths were. A plan for 3,000 kept cases needs about 4,000. The 5 % of an account is of the plan's size.
+- `crawl --pages 30` gave 2,004 candidates, of which 896 only placed, 4 token against token, 17 with the token `XRP` and two codes of `tec`. The classes of step 1 need many more pages.
+- `FeeSettings` of Xahau counts the accounts (`AccountCount`), so an account that is made earlier in a ledger leaves a case out as touched before. So does any change of the `AccountRoot` of a busy issuer.
+- `run --depth 50` gives the requests of step 4; it needs a report of its own, and the store answers what it has.
+
 ### Task 5.3: Records of the node's own tests (optional)
 
 Nothing depends on it, not even the release. It is worth doing when somebody has time: the transactions of `Flow_test`, `Offer_test`, `CrossingLimits_test` and `ReducedOffer_test` in both states of the arithmetic, among them the one with `fixUniversalNumber` on, which neither stand nor mainnet has today.
