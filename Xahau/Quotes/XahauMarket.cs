@@ -18,14 +18,19 @@ namespace Xahau.Quotes;
 /// <remarks>It is the state of that ledger and does not follow the network: load again for each ledger.</remarks>
 public sealed class XahauMarket
 {
-    internal XahauMarket(MarketState state, IEnumerable<XahauTransaction> applied)
+    private readonly MarketState? _state;
+
+    internal XahauMarket(
+        XahauMarketLedger ledger, XahauMarketRules rules, IEnumerable<XahauTransaction> applied, MarketState? state = null)
     {
-        State = state;
+        Base = ledger;
+        Rules = rules;
         Applied = applied.ToList().AsReadOnly();
+        _state = state;
     }
 
-    /// <summary>What was loaded, or what a quote left of it.</summary>
-    internal MarketState State { get; }
+    /// <summary>What was loaded, or what a quote left of it. Without it a market holds no accounts and offers.</summary>
+    internal MarketState State => _state ?? throw new InvalidOperationException("This market was made without a state.");
 
     /// <summary>Loads what the transactions can touch. They need neither Fee nor a number yet. Only offers and payments.</summary>
     /// <param name="client">The client.</param>
@@ -69,18 +74,18 @@ public sealed class XahauMarket
         {
             LedgerReader reader = await LedgerReader.OpenAsync(client, options, cancellationToken).ConfigureAwait(false);
             MarketState state = await MarketLoader.LoadAsync(reader, given, options, cancellationToken).ConfigureAwait(false);
-            return new XahauMarket(state, Array.Empty<XahauTransaction>());
+            return new XahauMarket(reader.Ledger, state.Context.MarketRules, Array.Empty<XahauTransaction>(), state);
         }
     }
 
     /// <summary>The validated ledger that was loaded, also on a market that follows a quote.</summary>
-    public XahauMarketLedger Base => State.Context.Ledger;
+    public XahauMarketLedger Base { get; }
 
     /// <summary>The ledger that quotes on this market are about: the one after <see cref="Base"/>.</summary>
     public uint ForLedger => Base.Index + 1;
 
     /// <summary>The amendments of <see cref="Base"/>, which decide about <see cref="ForLedger"/>.</summary>
-    public XahauMarketRules Rules => State.Context.MarketRules;
+    public XahauMarketRules Rules { get; }
 
     /// <summary>
     /// The transactions quoted since <see cref="Base"/>, in their order. When it is not empty, this state is in no ledger.
