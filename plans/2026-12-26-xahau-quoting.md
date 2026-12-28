@@ -968,7 +968,7 @@ internal static IReadOnlyList<string> QuoteComparison.Differences(XahauQuote quo
 
 ```text
 XahauReplay crawl <node> <store> [--from <ledger>] [--account <address>]...   history of trading accounts; from ledger 23,980,101 on
-XahauReplay pick <store> <plan.json> [--hashes <file>]                        by class, with a fixed seed, or exactly these
+XahauReplay pick <store> <plan.json> [--hashes <file>]                        by class, with a fixed seed, for --keep cases, or exactly these
 XahauReplay run <store> <plan.json> <report.md>                               loads, quotes, compares; can be stopped and goes on
 XahauReplay quality <store> <count>                                           BookDirectory of placed offers
 XahauReplay sample <store> <plan.json> <folder>                               answers of chosen cases for the unit tests
@@ -976,24 +976,32 @@ XahauReplay sample <store> <plan.json> <folder>                               an
 
 Unlike the scripts of the trial it starts from the issuers of the largest books at the start ledger; loads with `BookDepth` 20 and `MaxBookDepth` 400 and never takes a depth from the metadata; reads the amendments through the library; and keeps the answers in a folder of compressed JSON lines, one file for each ledger, so that nothing is asked twice.
 
-- [ ] **Step 1:** Left out, by these reasons and no others, each with its number: emitted by a hook; an earlier transaction of the ledger touched an object of the market **or a directory of one of its books**, made an object that was proven absent, or placed an offer in one of its books, unless the transaction is the first of its ledger; its rules are refused (section 5); its fields have no class in the library, or the wallet refuses it; its account has 5 % of the run already. This is decided before the engine's result is looked at.
+- [ ] **Step 1:** Left out, by these reasons and no others, each with its number: emitted by a hook; an earlier transaction of the ledger touched an object of the market **or a directory of one of its books**, made an object that was proven absent, or placed an offer in one of its books, unless the transaction is the first of its ledger; its rules are refused (section 5); its fields have no class in the library, or the wallet refuses it; its account has 5 % of `keep`, the number of cases that the run is for, already, in the order of the plan. This is decided before the engine's result is looked at. One thing that an earlier transaction touches does not count: `FeeSettings`, when its node is a `ModifiedNode` whose `FinalFields` have `ReserveBaseDrops`, `ReserveIncrementDrops`, `ReserveBase` and `ReserveIncrement` as the object loaded from the parent has them, absent ones included, and whose `PreviousFields` name nothing but `AccountCount`. Xahau counts its accounts in that object, so every account that is made changes it, while a quote reads the reserves alone, and those of the ledger before hold for the whole ledger. The report gives the number of cases let in by this.
 - [ ] **Step 2:** `run` first writes the prediction to the report file and only then reads the metadata. Failed transactions are replayed too, with their code.
 - [ ] **Step 3:** Pace: at most five requests a second, one at a time, half as fast after each `slowDown` or `tooBusy`, stop after eight. The user agent is generic.
 - [ ] **Step 4:** Tests: the rule for "touched before" with a line, a page of a book, a new offer, a new line, a first transaction; the same seed and store give the same plan; a changed digit, a line and an offer that only one side has are reported; the store never asks twice; a run that was stopped goes on without repeating. Commit `feat(tools): replay transactions of mainnet`.
 
-**Gate:** **unit**; the 142 transactions of the trial by `--hashes`: of these, those that are not left out are equal, and the others are listed by reason.
+**Gate:** **unit**; the 142 transactions of the trial by `--hashes`: of these, those that are not left out are equal, and the others are listed by reason. A run by `--hashes` has no gates for classes and shares.
 
 ### Task 5.2: The run and its sample
 
 **Owns:** `Tools/XahauReplay/runs/`, `Tests/Xahau.Engine.Tests/Fixtures/Replay/*.gz`, `TestUReplaySample.cs`.
 
-- [ ] **Step 1:** The plan is committed **before** the run: 3,000 transactions. At least 100 each: several offers in one crossing; token against token; an unfunded offer removed; a payment through a book; a book of the token `XRP`; placed without crossing; failed with a `tec`, at least five codes. The first look at `pick` shows what cannot be reached; that is written down before the run, not after it. It takes some days at the pace of 5.1.
-- [ ] **Step 2:** Run. **No difference is accepted among quotes without a reservation, and quotes with one are at most 5 %.** A difference stops the run: the cause is found, corrected with a unit test in a pull request of its own, and the whole plan runs again on the stored answers. A quote with a reservation is compared too, and its differences are listed apart.
+- [ ] **Step 1:** The plan is committed **before** the run: `keep` is 3,000 compared transactions, and the plan lists more, since some are left out. At least 100 each: several offers in one crossing; token against token; an unfunded offer removed; a payment through a book; a book of the token `XRP`; placed without crossing; failed with a `tec`, at least five codes. The first look at `pick` shows what cannot be reached; that is written down before the run, not after it. It takes some days at the pace of 5.1.
+- [ ] **Step 2:** Run. **No difference is accepted among quotes without a reservation, and quotes with one, those without a result included, are at most 5 %.** The summary of the report says `met` or `NOT MET` for these, for no failed and no unquoted case, for the classes of step 1, for no account above 5 % of what was compared, for something compared, and for no case refused by the wallet, which stays `NOT MET` until a person has judged each such case. A difference stops the run: the cause is found, corrected with a unit test in a pull request of its own, and the whole plan runs again on the stored answers. A quote with a reservation is compared too, and its differences are listed apart.
 - [ ] **Step 3:** 5,000 placed offers: the last 16 digits of `BookDirectory` equal `QualityOf`, tick sizes included.
 - [ ] **Step 4:** The report has the counts by class, by code and by reason for leaving out; how often each reservation and each entry of `UncertainAccounts` stood; the depth needed; requests for each quote, median and highest, at depth 20 and, for 100 of them, at 50. If more than 5 % needed more than 50, the default of `BookDepth` is raised.
 - [ ] **Step 5:** The sample: 60 cases, three or more of each class, the largest among them, at most 3 MB; the unit test feeds the recorded answers to the loader. Commit `test(xahau): replay of mainnet`.
 
 **Gate:** the numbers of steps 1 to 3; the sample in **unit**.
+
+**Left by task 5.1:**
+
+- The tool links `Tests/Xahau.Tests/QuoteComparison.cs`: that file has to stay without other files of the tests. A quote whose sender has one line that carries both assets is compared only once the comparison handles it (task 4.5).
+- `pick --keep 3000` lists 4,500 cases by default and chooses 170 of each class (`--margin 70`); a fifth to two fifths were left out. What it prints as `SHORT` or `ABOVE 5 %` is settled before the plan is committed.
+- `crawl --pages 30` gave 2,004 candidates, of which 896 only placed, 4 token against token, 17 with the token `XRP` and two codes of `tec`. The classes of step 1 need many more pages.
+- A change of the `AccountRoot` of a busy issuer earlier in a ledger leaves a case out as touched before.
+- `run --depth 50` gives the requests of step 4; it needs a report of its own, and the store answers what it has. The summary gives the depth that the loader asked, which is what step 4 decides the default by.
 
 ### Task 5.3: Records of the node's own tests (optional)
 

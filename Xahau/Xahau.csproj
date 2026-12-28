@@ -35,6 +35,7 @@
     <!-- Tools/XahauProtocol writes the two embedded files with the types that read them. -->
     <InternalsVisibleTo Include="XahauProtocol" />
     <InternalsVisibleTo Include="Xahau.Engine.Tests" />
+    <InternalsVisibleTo Include="XahauReplay" />
   </ItemGroup>
 
   <ItemGroup>
