@@ -16,17 +16,23 @@ using static Xrpl.Models.Common.Common;
 namespace Xahau.Engine.Tests;
 
 /// <summary>
-/// That nothing the engine reads of the ledger goes unrecorded. A read that the recorder does not see makes a wrong
-/// quote look exact, so it is held from two sides: the places of the code that reach the loaded state are listed with
-/// the reason for each, and on a number of ledgers every account, line, book and offer is taken away, and every
-/// account's XAH and owner count changed, to see that whatever changes a result has been recorded.
+/// Holds the engine to recording what it reads of the ledger: a read that the recorder does not see makes a wrong
+/// quote look exact. It is held from two sides: the places of the code that reach the loaded state are listed with the
+/// reason for each, and on a number of ledgers accounts, lines, books and offers are taken away, and accounts' XAH and
+/// owner counts changed, to see that whatever changes a result has been recorded.
 /// </summary>
+/// <remarks>
+/// What is not seen: a new use of a value that was read already (the list counts calls, not what is done with their
+/// results); the properties of <see cref="DexAccount"/> other than its balance and owner count; and whatever only a
+/// scenario that is not in the list would reach.
+/// </remarks>
 [TestClass]
 public class TestUEngineReads
 {
     /// <summary>
     /// The places of the engine that call a member which hands out loaded entries, a balance or an owner count past
     /// the recorder. A new one fails here: see that it records what it asks for, and write it into the list with why.
+    /// A new use of what such a place has read already is not seen, nor another property of an account.
     /// </summary>
     [TestMethod]
     public void TestUEveryReadOfTheState_HasBeenLookedAt()
@@ -74,9 +80,12 @@ public class TestUEngineReads
         IEnumerable<MethodInfo> snapshot = typeof(DexSnapshot).GetMethods(all).Where(m => entries.Any(e => m.Name == "get_" + e));
         IEnumerable<MethodInfo> account = typeof(DexAccount).GetMethods(all).Where(m => m.Name is "get_Balance" or "get_OwnerCount");
         IEnumerable<MethodInfo> view = typeof(DexView).GetMethods(all)
-            .Where(m => m.Name is "Read" or "Initial" or "SnapshotBalance" or "OwnerCount" or "ReserveOwnerCount" or "ReadXrp" or "InitialXrp" or "Counts");
+            .Where(m => m.Name is "Read" or "Initial" or "SnapshotBalance" or "OwnerCount" or "ReserveOwnerCount" or "ReadXrp" or "InitialXrp" or "Counts" or "XrpForWrite");
 
-        return index.Concat(world).Concat(snapshot).Concat(account).Concat(view);
+        // What hands the offers of a book, and the writable XRP of an account, to whoever calls it.
+        IEnumerable<MethodInfo> books = typeof(BookCrossingStep).GetMethods(all).Where(m => m.Name == "Offers");
+
+        return index.Concat(world).Concat(snapshot).Concat(account).Concat(view).Concat(books);
     }
 
     /// <summary>The method of the source a body belongs to: local functions and lambdas count for the one they stand in.</summary>
@@ -146,13 +155,14 @@ public class TestUEngineReads
         DexTrustLine[] Lines,
         DexOffer[] Offers,
         string Sender,
-        Func<DexSnapshot, DexTrace, string> Run);
+        Func<DexSnapshot, DexTrace, (string Signature, bool RefusedInPreclaim)> Run,
+        IReadOnlyDictionary<LineKey, XrplAmount> Locks = null);
 
     private static Scenario Crossing(string name, OfferCreateCrossing.Order order, DexAccount[] accounts, DexTrustLine[] lines, DexOffer[] offers) =>
-        new Scenario(name, accounts, lines, offers, order.Account, (s, t) => Signature(OfferCreateCrossing.Run(s, order, Rules, t)));
+        new Scenario(name, accounts, lines, offers, order.Account, (s, t) => (Signature(OfferCreateCrossing.Run(s, order, Rules, t)), t.RefusedInPreclaim));
 
     private static Scenario Paying(string name, PaymentFlow.PaymentOrder payment, DexAccount[] accounts, DexTrustLine[] lines, DexOffer[] offers) =>
-        new Scenario(name, accounts, lines, offers, payment.Account, (s, t) => Signature(PaymentFlow.Run(s, payment, Rules, t)));
+        new Scenario(name, accounts, lines, offers, payment.Account, (s, t) => (Signature(PaymentFlow.Run(s, payment, Rules, t)), t.RefusedInPreclaim));
 
     private static IEnumerable<Scenario> Scenarios()
     {
@@ -205,6 +215,19 @@ public class TestUEngineReads
             Lines(),
             Book());
         yield return Paying("a frozen issuer", Payment(Taker, Other, Amount(Usd(), "3")), Accounts(frozen: true), Lines(), Book());
+
+        // Every holder of the gateway's USD but the other is authorized.
+        DexAccount[] authorizing = Accounts().Select(a => a.Address == Gateway ? Account(Gateway, requireAuth: true) : a).ToArray();
+        DexTrustLine[] authorized = Lines().Select(l => l.Account == Other ? l : Authorized(l)).ToArray();
+        yield return Crossing("an issuer that requires authorization", Order(Taker, Amount(Usd(), "20"), Xah(20_000_000)), authorizing, authorized, Book());
+
+        // Of the maker's 100 USD all but 4 are locked: her offer is funded in part.
+        LineKey line = LineKey.Of(Maker, Gateway, UsdCode);
+        XrplAmount locked = Amount(Usd(), "96");
+        yield return Crossing("a locked line", Order(Taker, Amount(Usd(), "20"), Xah(20_000_000)), Accounts(), Lines(), Book()) with
+        {
+            Locks = new Dictionary<LineKey, XrplAmount> { [line] = line.IsFirst(Maker) ? locked : -locked },
+        };
     }
 
     /// <summary>
@@ -238,11 +261,20 @@ public class TestUEngineReads
         }
     }
 
+    private static DexTrustLine Authorized(DexTrustLine line) => new DexTrustLine
+    {
+        Account = line.Account,
+        Balance = line.Balance,
+        Limit = line.Limit,
+        Reserve = line.Reserve,
+        PeerAuthorized = true,
+    };
+
     private static DexSnapshot Loaded(Scenario scenario, DexKnowledge knowledge, DexAccount[] accounts = null, DexTrustLine[] lines = null, DexOffer[] offers = null, DexBook[] books = null)
     {
         IssuedCurrency[] assets = { Native, Usd(), Theirs };
         books ??= (from pays in assets from gets in assets where pays != gets select TraceWorld.Book(pays, gets)).ToArray();
-        return Snapshot(accounts ?? scenario.Accounts, lines ?? scenario.Lines, offers ?? scenario.Offers, books, knowledge);
+        return Snapshot(accounts ?? scenario.Accounts, lines ?? scenario.Lines, offers ?? scenario.Offers, books, knowledge, locks: scenario.Locks);
     }
 
     [TestMethod]
@@ -253,13 +285,13 @@ public class TestUEngineReads
         foreach (Scenario scenario in Scenarios())
         {
             DexKnowledge knowledge = Proven(scenario);
-            string expected = scenario.Run(Loaded(scenario, knowledge), new DexTrace());
+            string expected = scenario.Run(Loaded(scenario, knowledge), new DexTrace()).Signature;
 
             // Any of the needs named will do: a book may take the offer a transaction names along with it.
             void Without(DexSnapshot snapshot, params string[] needs)
             {
                 DexTrace trace = new DexTrace();
-                string result = scenario.Run(snapshot, trace);
+                string result = scenario.Run(snapshot, trace).Signature;
                 if (result == expected)
                     return;
 
@@ -309,7 +341,7 @@ public class TestUEngineReads
         foreach (Scenario scenario in Scenarios())
         {
             DexKnowledge knowledge = Proven(scenario);
-            string expected = scenario.Run(Loaded(scenario, knowledge), new DexTrace());
+            string expected = scenario.Run(Loaded(scenario, knowledge), new DexTrace()).Signature;
             foreach (DexAccount account in scenario.Accounts)
             {
                 // The sender keeps the fee: whether it can be paid is asked before the engine.
@@ -322,13 +354,15 @@ public class TestUEngineReads
                 {
                     DexAccount other = With(account, balance, count);
                     DexTrace trace = new DexTrace();
-                    string result = scenario.Run(Loaded(scenario, knowledge, accounts: scenario.Accounts.Select(a => a == account ? other : a).ToArray()), trace);
+                    (string result, bool refused) = scenario.Run(Loaded(scenario, knowledge, accounts: scenario.Accounts.Select(a => a == account ? other : a).ToArray()), trace);
                     if (result == expected)
                         continue;
 
                     changed++;
-                    if (trace.NativeReads.All(r => r.Account != account.Address))
-                        missed.Add($"{scenario.Name}: {account.Address} with {balance} and {count} objects gives {result.Split('|')[0]} and not {expected.Split('|')[0]}");
+                    // What refuses in preclaim read there; whatever else changes a result is read after the fee.
+                    DexStage stage = refused ? DexStage.Preclaim : DexStage.Apply;
+                    if (!trace.NativeReads.Contains((account.Address, stage)))
+                        missed.Add($"{scenario.Name}: {account.Address} with {balance} and {count} objects gives {result.Split('|')[0]} and not {expected.Split('|')[0]}, not read at {stage}");
                 }
             }
         }

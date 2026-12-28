@@ -60,6 +60,65 @@ public class TestUBookBoundary
         Assert.IsFalse(all.NeedsDeeperBooks);
     }
 
+    // Offers 50 to 70 have one price, and offers 1 to 50 are read. A transaction names offer 70, is refused and
+    // leaves it; the next takes 50 offers and half of one. Offers 51 to 69 stand before offer 70.
+    [TestMethod]
+    public void TestUANamedOfferOfTheBoundaryPrice_StandsBehindWhatWasNotRead()
+    {
+        DexOffer named = TraceWorld.Offer(Maker, 170, Xah(Price(Loaded)), Amount(Usd(), "1"));
+        named = named.With(named.TakerPays, named.TakerGets, enteredLater: true);
+        List<DexOffer> offers = Enumerable.Range(1, Loaded)
+            .Select(n => TraceWorld.Offer(Maker, (uint)(100 + n), Xah(Price(n)), Amount(Usd(), "1")))
+            .Append(named)
+            .ToList();
+        DexSnapshot snapshot = Snapshot(
+            new[]
+            {
+                Account(Gateway),
+                Account(Maker, 1_000_000_000, owners: 101, sequence: 500),
+                Account(Other, 1_000_000_000, owners: 2),
+                Account(Taker, 1_000_000_000, owners: 2),
+            },
+            new[] { Line(Maker, Usd(), "1000"), Line(Other, Usd(), "10") },
+            offers,
+            partial: new[] { new DexBook { TakerPays = Native, TakerGets = Usd(), WorstReadQuality = named.Quality } });
+
+        OfferCrossingResult refused = OfferCreateCrossing.Run(
+            snapshot, Order(Other, Amount(Eur(), "1"), Amount(Usd(), "1"), offerId: named.Index), Rules, new DexTrace());
+        Assert.AreEqual("tecNO_PERMISSION", refused.EngineResult);
+        DexTrace trace = new DexTrace();
+        OfferCrossingResult taken = OfferCreateCrossing.Run(
+            refused.SnapshotAfter,
+            Order(Taker, Amount(Usd(), "50.5"), Xah(101_000_000), OfferOrderFlags.ImmediateOrCancel),
+            Rules,
+            trace);
+
+        Assert.AreEqual("tesSUCCESS", taken.EngineResult);
+        Assert.AreEqual(Amount(Usd(), "0.5"), taken.Offers.Single(o => o.Index == named.Index).TakerGets);
+        CollectionAssert.AreEqual(new[] { $"EndOfBook XRP/ {UsdCode}/{Gateway}" }, Books(trace));
+    }
+
+    // A book with a price it was read down to is one read in part, however it is listed.
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void TestUABookWithAReadPrice_IsReadInPart(bool amongTheReadOnes)
+    {
+        DexOffer offer = TraceWorld.Offer(Maker, 101, Xah(Price(1)), Amount(Usd(), "1"));
+        DexBook[] others = { Book(Usd(), Native) };
+        DexSnapshot snapshot = Snapshot(
+            new[] { Account(Gateway), Account(Maker, owners: 2), Account(Taker, 1_000_000_000) },
+            new[] { Line(Maker, Usd(), "1000") },
+            new[] { offer },
+            amongTheReadOnes ? others.Append(Book(Native, Usd())).ToArray() : others,
+            partial: new[] { new DexBook { TakerPays = Native, TakerGets = Usd(), WorstReadQuality = offer.Quality } });
+        DexTrace trace = new DexTrace();
+
+        OfferCreateCrossing.Run(snapshot, Order(Taker, Amount(Usd(), "2"), Xah(4_000_000)), Rules, trace);
+
+        CollectionAssert.AreEqual(new[] { $"EndOfBook XRP/ {UsdCode}/{Gateway}" }, Books(trace));
+    }
+
     // The taker has no line for USD yet, which is asked for and is not what this is about.
     private static string[] Books(DexTrace trace) =>
         Needs(trace).Where(need => need.StartsWith("Book", System.StringComparison.Ordinal) || need.StartsWith("EndOfBook", System.StringComparison.Ordinal)).ToArray();

@@ -207,12 +207,13 @@ public class TestUTrace
     // The exception of the deposit authorization: a small payment to a poor account passes it.
     [TestMethod]
     [DataRow(500_000UL, 500_000L, true, "tesSUCCESS", "Apply")]
+    [DataRow(500_000UL, 500_000L, true, "tesSUCCESS", "", Taker)]
     [DataRow(5_000_000UL, 500_000L, true, "tecNO_PERMISSION", "Apply")]
     [DataRow(500_000UL, 2_000_000L, true, "tecNO_PERMISSION", "")]
     [DataRow(500_000UL, 500_000L, false, "tesSUCCESS", "")]
-    public void TestUNativeReads_OfAPoorDestination(ulong balance, long drops, bool depositAuth, string expected, string reads)
+    public void TestUNativeReads_OfAPoorDestination(ulong balance, long drops, bool depositAuth, string expected, string reads, string preauthorized = null)
     {
-        DexSnapshot snapshot = Snapshot(new[] { Account(Taker), Account(Fourth, balance, depositAuth: depositAuth) });
+        DexSnapshot snapshot = Snapshot(new[] { Account(Taker), Account(Fourth, balance, depositAuth: depositAuth, preauthorized: preauthorized) });
         DexTrace trace = new DexTrace();
 
         Assert.AreEqual(expected, PaymentFlow.Run(snapshot, Payment(Taker, Fourth, Xah(drops)), Rules, trace).EngineResult);
@@ -271,12 +272,15 @@ public class TestUTrace
         Assert.IsFalse(trace.RefusedInPreclaim);
     }
 
-    // An account that was not loaded is not taken for one without a global freeze without saying so.
+    // An account that was not loaded is not taken for one without a global freeze without saying so: the issuer of a
+    // token of which one holder sends and another receives. A holder issues nothing that moved.
     [TestMethod]
-    public void TestUTheFrozenFundsCheck_AsksForAnAccountItDoesNotHave()
+    [DataRow(Gateway, true)]
+    [DataRow(Maker, false)]
+    public void TestUTheFrozenFundsCheck_AsksForAnIssuerItDoesNotHave(string unknown, bool asked)
     {
         DexSnapshot snapshot = Snapshot(
-            new[] { Account(Gateway), Account(Taker) },
+            new[] { Account(Gateway), Account(Taker), Account(Maker) }.Where(a => a.Address != unknown).ToArray(),
             new[] { Line(Taker, Usd(), "10"), Line(Maker, Usd(), "10") });
         DexTrace trace = new DexTrace();
         DexView view = new DexView(new DexWorld(snapshot) { Trace = trace }, Rules);
@@ -286,7 +290,45 @@ public class TestUTrace
 
         view.EndsAgainstLedgerChecks();
 
-        CollectionAssert.AreEqual(new[] { "account " + Maker }, Needs(trace));
+        CollectionAssert.AreEqual(asked ? new[] { "account " + Gateway } : Array.Empty<string>(), Needs(trace));
+    }
+
+    // Without knowledge nothing is proven: whatever is not there is asked for.
+    [TestMethod]
+    public void TestUASnapshotWithoutKnowledge_ProvesNothing()
+    {
+        DexSnapshot snapshot = new DexSnapshot
+        {
+            ReserveBase = 1_000_000,
+            ReserveIncrement = 200_000,
+            Accounts = new[] { Account(Taker), Account(Gateway) },
+        };
+
+        DexTrace account = new DexTrace();
+        PaymentFlow.Run(snapshot, Payment(Taker, Fourth, Xah(5_000_000)), Rules, account);
+        CollectionAssert.AreEqual(new[] { "account " + Fourth }, Needs(account));
+
+        DexTrace line = new DexTrace();
+        OfferCreateCrossing.Run(snapshot, Order(Taker, Xah(10), Amount(Usd(), "1")), Rules, line);
+        CollectionAssert.AreEqual(new[] { LineNeed(Taker, Gateway, UsdCode) }, Needs(line));
+
+        DexTrace offer = new DexTrace();
+        string own = Xahau.Utils.LedgerIds.Offer(Taker, 3);
+        OfferCreateCrossing.Run(snapshot, Order(Taker, Amount(Usd(), "1"), Xah(100), offerSequence: 3), Rules, offer);
+        CollectionAssert.Contains(Needs(offer), "offer " + own);
+    }
+
+    // What a step both takes away and makes is there.
+    [TestMethod]
+    public void TestUWhatIsRemovedAndMadeInOneStep_IsNotProvenAbsent()
+    {
+        string index = new string('C', 64);
+        LineKey line = LineKey.Of(Taker, Gateway, UsdCode);
+
+        DexKnowledge after = new DexKnowledge().With(new[] { line }, new[] { line }, new[] { index }, index, Array.Empty<string>());
+
+        Assert.IsFalse(after.IsAbsentOffer(index));
+        Assert.IsFalse(after.IsAbsent(line));
     }
 
     [TestMethod]

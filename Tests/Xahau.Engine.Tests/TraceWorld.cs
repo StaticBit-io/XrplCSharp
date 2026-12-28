@@ -45,7 +45,8 @@ internal static class TraceWorld
         bool requireAuth = false,
         bool noRipple = false,
         uint transferRate = 0,
-        uint sequence = 5) => new DexAccount
+        uint sequence = 5,
+        string preauthorized = null) => new DexAccount
         {
             Address = address,
             Balance = balance,
@@ -53,6 +54,7 @@ internal static class TraceWorld
             Sequence = sequence,
             DefaultRipple = !noRipple,
             DepositAuth = depositAuth,
+            DepositPreauthorized = preauthorized == null ? Array.Empty<string>() : new[] { preauthorized },
             GlobalFreeze = globalFreeze,
             RequireAuth = requireAuth,
             TransferRate = transferRate,
@@ -92,7 +94,8 @@ internal static class TraceWorld
         IReadOnlyList<DexOffer> offers = null,
         IReadOnlyList<DexBook> books = null,
         DexKnowledge knowledge = null,
-        IReadOnlyList<DexBook> partial = null) => new DexSnapshot(null, null, knowledge ?? new DexKnowledge())
+        IReadOnlyList<DexBook> partial = null,
+        IReadOnlyDictionary<LineKey, XrplAmount> locks = null) => new DexSnapshot(locks, null, knowledge ?? new DexKnowledge())
         {
             ParentCloseTime = 800_000_000,
             LedgerSequence = 7,
