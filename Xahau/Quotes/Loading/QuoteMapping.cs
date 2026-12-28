@@ -430,15 +430,19 @@ internal static class QuoteMapping
     }
 
     /// <summary>
-    /// The accounts at either end of the lines that the transaction writes: those that differ after it, and those that
-    /// end as they began, which the node writes all the same.
+    /// The accounts at either end of the lines that the transaction writes and leaves: those it makes or changes, also a
+    /// line that ends as it began, which the node writes all the same. A deleted line gives none: the node looks for it
+    /// in the view that no longer has it (<c>Transactor.cpp:2739-2742</c>, <c>ApplyStateTable.cpp:437-438</c>,
+    /// <c>ApplyViewBase.cpp:201-204</c>).
     /// </summary>
     internal static IEnumerable<string> WrittenLineAccounts(
         MarketState state, DexSnapshot after, IReadOnlyList<FinalBalance> written)
-        => Changes.Lines(state, after).SelectMany(line => new[] { line.Key.First, line.Key.Second })
+        => Changes.Lines(state, after)
+            .Where(line => line.After is not null)
+            .SelectMany(line => new[] { line.Key.First, line.Key.Second })
             .Concat(written
-                .Where(balance => (balance.Before ?? balance.After) is { Asset.Issuer: not null })
-                .SelectMany(balance => new[] { balance.Account, (balance.Before ?? balance.After)!.Value.Asset.Issuer }))
+                .Where(balance => balance.After is { Asset.Issuer: not null })
+                .SelectMany(balance => new[] { balance.Account, balance.After!.Value.Asset.Issuer }))
             .Distinct(StringComparer.Ordinal);
 
     // ----- too large for a ledger -----

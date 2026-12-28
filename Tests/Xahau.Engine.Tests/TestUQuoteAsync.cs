@@ -13,6 +13,8 @@ using Xahau.Models.Common;
 using Xahau.Models.Methods;
 using Xahau.Models.Transactions;
 using Xahau.Quotes;
+using Xahau.Quotes.Loading;
+using Xahau.Utils;
 
 using static Xahau.Engine.Tests.QuoteWorld;
 using static Xahau.Engine.Tests.TraceWorld;
@@ -169,6 +171,64 @@ public class TestUQuoteAsync
 
         await Assert.ThrowsAsync<OperationCanceledException>(
             () => ledger.Client().QuoteAsync(Buy("120"), cancellationToken: source.Token));
+    }
+
+    // A line that holds locked XAH but does not say how much is unknown; here the node gives it whole the second time,
+    // which the deeper load asks for. No book is lacking.
+    [TestMethod]
+    public async Task TestUAnObjectThatIsLackingIsAskedForAgain()
+    {
+        ScriptedLedger ledger = Market();
+        string line = LedgerIds.RippleState(Maker, Gateway, "USD");
+        ledger.Tamper = (sent, answer) =>
+        {
+            if (sent.What == line && ledger.Requests.Count(one => one.What == line) == 1)
+                answer["node"]["LockCount"] = 1;
+            return answer;
+        };
+
+        XahauOfferQuote quote = await ledger.Client().QuoteAsync(Buy());
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.AreEqual(0, quote.Reservations.Count);
+        Assert.AreEqual(2, ledger.Requests.Count(sent => sent.What == line));
+    }
+
+    [TestMethod]
+    [DataRow("Account")]
+    [DataRow("Line")]
+    [DataRow("Hook")]
+    public async Task TestUAnObjectCanBeHadUntilItIsThere(string kind)
+    {
+        XahauMarket market = await LoadAsync(Market(), Buy());
+        MarketNeed Need(string account) => kind switch
+        {
+            "Account" => MarketNeed.Account(account),
+            "Line" => MarketNeed.Line(account, Gateway, "USD"),
+            _ => MarketNeed.Hook(account),
+        };
+
+        // Of the maker the account and the line are loaded; its hooks are not, as it does not collect.
+        Assert.IsTrue(XahauQuoting.CanBeHad(market.State, Need(Fourth), 50));
+        string loaded = kind == "Hook" ? Taker : Maker;
+        Assert.IsFalse(XahauQuoting.CanBeHad(market.State, Need(loaded), 400));
+    }
+
+    // The engine can say that a book has to be read further without naming one. No quote of the library comes to that:
+    // the recorder names the book wherever the engine says it.
+    [TestMethod]
+    public async Task TestUWithoutANameEveryBookReadInPartIsReadFurther()
+    {
+        ScriptedLedger ledger = Deep();
+        ledger.Account(Other);
+        XahauMarket market = await LoadAsync(ledger, Buy("1"), Offer(InEur("1"), Drops(1_000_000), sequence: 6));
+        MarketNeed partial = MarketNeed.EndOfBook(XahauIssue.Native, UsdIssue);
+
+        CollectionAssert.AreEqual(new[] { partial }, XahauQuoting.Wanted(market.State, []).ToArray());
+        Assert.IsTrue(XahauQuoting.CanBeHad(market.State, partial, 100));
+        Assert.IsFalse(XahauQuoting.CanBeHad(market.State, partial, 50));
+        MarketNeed[] named = [MarketNeed.Account(Fourth)];
+        CollectionAssert.AreEqual(named, XahauQuoting.Wanted(market.State, named).ToArray());
     }
 
     // Above the bound on the bytes of the metadata a quote throws, also one that was read deeper to get there.

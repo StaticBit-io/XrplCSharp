@@ -437,8 +437,8 @@ public class TestUQuoteReservations
     }
 
     // The maker takes and gives the same USD in one payment, so that its line of it ends as it began. The node writes
-    // the line all the same and names one side of it (ApplyViewBase.cpp:179-272), which can be the issuer of the USD,
-    // whose only lines are that one.
+    // the line all the same and names both ends of it (ApplyViewBase.cpp:283-296), the issuer of the USD too, whose
+    // only line that is.
     [TestMethod]
     public async Task TestUTheIssuerOfALineThatEndsAsItBeganIsUncertain()
     {

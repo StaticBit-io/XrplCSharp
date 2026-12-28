@@ -168,12 +168,7 @@ public static partial class XahauQuoting
                 return quotes.AsReadOnly();
 
             MarketState state = market.State;
-            // The engine can say that a book has to be read further without naming it: then every book read in part.
-            IReadOnlyList<MarketNeed> needs = last.Missing.Count > 0
-                ? last.Missing
-                : state.Books.Where(pair => !pair.Value.Part.IsWhole)
-                    .Select(pair => pair.Key with { Kind = MarketNeedKind.EndOfBook })
-                    .ToList();
+            IReadOnlyList<MarketNeed> needs = Wanted(state, last.Missing);
             bool readsFurther = needs.Any(need => BookOf(state, need) is not null);
             int next = readsFurther ? Math.Min(depth * 2, options.MaxBookDepth) : depth;
             if (!needs.Any(need => CanBeHad(state, need, next)))
@@ -189,13 +184,28 @@ public static partial class XahauQuoting
         }
     }
 
+    /// <summary>
+    /// What a deeper load is asked for: what the quote lacks, and where the engine says that a book has to be read
+    /// further without naming it, the end of every book read in part.
+    /// </summary>
+    internal static IReadOnlyList<MarketNeed> Wanted(MarketState state, IReadOnlyList<MarketNeed> missing)
+        => missing.Count > 0
+            ? missing
+            : state.Books.Where(pair => !pair.Value.Part.IsWhole)
+                .Select(pair => pair.Key with { Kind = MarketNeedKind.EndOfBook })
+                .ToList();
+
     // What was read of the book that a need is about; null for another need, and for a book of which nothing was read.
     private static LoadedBook? BookOf(MarketState state, MarketNeed need)
         => need.Kind is MarketNeedKind.Book or MarketNeedKind.EndOfBook
             ? state.Books.GetValueOrDefault(need with { Kind = MarketNeedKind.Book })
             : null;
 
-    private static bool CanBeHad(MarketState state, MarketNeed need, int depth)
+    /// <summary>
+    /// Whether a load at this depth can bring what a need names: an object that is not there yet, or a book that was
+    /// not read, or was read in part and less far.
+    /// </summary>
+    internal static bool CanBeHad(MarketState state, MarketNeed need, int depth)
     {
         if (need.Kind is not (MarketNeedKind.Book or MarketNeedKind.EndOfBook))
             return !state.Entries.ContainsKey(need);

@@ -98,9 +98,10 @@ internal static class Reservations
         return Sorted(accounts);
     }
 
-    // After the engine the node runs the collecting hooks of the accounts whose lines it wrote and takes their fee from
-    // their own XAH (Transactor.cpp:1915-1940, 2043-2083). It names one side of each line (ApplyViewBase.cpp:179-272);
-    // both are named here. The sender runs no such hook (Transactor.cpp:2003-2010).
+    // After the engine the node runs the collecting hooks of the accounts whose lines it made or changed and takes their
+    // fee from their own XAH (Transactor.cpp:1915-1940, 2043-2083). It names both ends of each such line
+    // (ApplyViewBase.cpp:283-296) and neither of a deleted one. The sender runs no such hook
+    // (Transactor.cpp:2003-2010).
     private static IEnumerable<string> Collectors(
         MarketState state, XahauTransaction transaction, string sender, IEnumerable<string> written)
         => written.Where(account => account != sender

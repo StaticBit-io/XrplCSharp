@@ -44,11 +44,29 @@ internal sealed record QuoteValues
 /// (<see cref="UncertainAccounts"/>).
 /// </para>
 /// <para>
-/// <b>What is not looked at:</b> an account can grant the hook of another one the right to write its state
-/// (<c>HookGrants</c>, <c>HookAPI.cpp:2160-2215</c>). A hook of the sender or the destination can so change the owner
-/// count of a third account, for example of an offer owner near its reserve. Whose grants exist is not loaded, and
-/// nobody can tell from the ledger whether a hook uses one. Before the engine the reservation about the hook stands,
-/// and names the account of the hook, not the third one.
+/// <b>A limit of the quote: grants of hooks are not looked at.</b> An account can grant a hook of another account the
+/// right to write its state (<c>HookGrants</c>, <c>HookAPI.cpp:2160-2215</c>), and such a write can change the owner
+/// count of the granting account, and with it what it can spend of its XAH. This holds for every hook that runs for a
+/// transaction. Nobody can tell from the ledger whether a hook uses a grant. No quote names the granting account on
+/// account of the grant:
+/// </para>
+/// <list type="bullet">
+/// <item>
+/// A hook of the sender or the destination runs before the engine. The quote has
+/// <see cref="XahauReservationKind.HookCanRefuse"/> for the account of the hook, and the following steps of a plan have
+/// <see cref="XahauReservationKind.StateNotExact"/>.
+/// </item>
+/// <item>
+/// A hook of an account that collects runs after the engine. The quote has no reservation for it and names that account
+/// in <see cref="UncertainAccounts"/>. <b>A following step of a plan that rests on the granting account can have no
+/// reservation at all</b>, and <see cref="RequireSuccess"/> passes.
+/// </item>
+/// </list>
+/// <para>
+/// A grant is kept in the hooks of the account that gives it. The hooks of senders, destinations and accounts that
+/// collect are loaded, their grants with them; those of other accounts are not loaded. A caller who has to rest on the
+/// XAH of an account that may have given a grant sends one transaction for a ledger, and loads the market again once
+/// that ledger has closed.
 /// </para>
 /// </remarks>
 public abstract class XahauQuote
@@ -160,7 +178,8 @@ public abstract class XahauQuote
     /// <summary>
     /// Accounts whose XAH and owner count can end differently because of hooks, after this transaction and those before
     /// it in <see cref="RestsOn"/>. No reservation; a quote that rests on one of them has
-    /// <see cref="XahauReservationKind.StateNotExact"/>.
+    /// <see cref="XahauReservationKind.StateNotExact"/>. An account whose state a hook writes by a grant is not in it:
+    /// see the remarks of <see cref="XahauQuote"/>.
     /// </summary>
     public IReadOnlyList<string> UncertainAccounts { get; }
 
