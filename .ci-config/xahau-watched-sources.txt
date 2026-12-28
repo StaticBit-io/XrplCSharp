@@ -92,6 +92,7 @@ src/xrpld/app/ledger/detail/LedgerToJson.cpp
 src/xrpld/app/ledger/detail/TransactionMaster.cpp
 src/xrpld/app/rdb/backend/detail/Node.cpp
 src/xrpld/app/paths/PathRequest.cpp
+src/xrpld/rpc/handlers/RipplePathFind.cpp
 src/xrpld/app/paths/detail/BookStep.cpp
 src/xrpld/app/paths/detail/DirectStep.cpp
 src/xrpld/app/paths/detail/PaySteps.cpp

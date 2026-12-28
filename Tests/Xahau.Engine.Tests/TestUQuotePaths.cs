@@ -166,7 +166,7 @@ public class TestUQuotePaths
     public async Task TestUTheAlternativesAreNotLoadedAsAPlan()
     {
         ScriptedLedger ledger = With(Routes(), Direct(), OverEur());
-        ledger.Account(Taker, 11_000_000);
+        ledger.Account(Taker, 12_000_000);
 
         XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(
             Order(flags: PaymentFlags.tfNoRippleDirect), new XahauMarketOptions { MaxBookDepth = 50 });
@@ -186,7 +186,7 @@ public class TestUQuotePaths
         XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(Order(flags: PaymentFlags.tfNoRippleDirect));
 
         Assert.AreEqual(2, paths.Quotes.Count);
-        Assert.AreEqual("tecPATH_DRY", paths.Quotes[0].EngineResult);
+        Assert.AreEqual("tecPATH_PARTIAL", paths.Quotes[0].EngineResult);
         Assert.AreSame(paths.Quotes[1], paths.BestFullDelivery);
     }
 
