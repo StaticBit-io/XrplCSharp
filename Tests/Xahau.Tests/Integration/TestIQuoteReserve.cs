@@ -85,7 +85,7 @@ namespace Xahau.Tests.Integration
         }
 
         [TestMethod]
-        public async Task TestIQuote_ALineThatTheCrossingMakesCountsForTheRestOfTheOffer()
+        public async Task TestIQuote_ALineThatTheCrossingMakesCountsForWhatIsLeftToSpend()
         {
             await using XahauClient client = await RpcStand.ConnectAsync();
             using QuoteWorld world = new(client);
@@ -112,6 +112,34 @@ namespace Xahau.Tests.Integration
                         Assert.IsNull(((XahauOfferQuote)quotes[0]).Placed, "nothing is placed");
                         Assert.AreEqual(2u, quotes[0].Accounts.Single(one => one.Account == taker.Address).OwnerCount);
                     });
+            });
+        }
+
+        [TestMethod]
+        [DataRow(-1, false, "100000", DisplayName = "one drop short of the reserve for the rest")]
+        [DataRow(0, true, "2000000", DisplayName = "the reserve for the rest")]
+        public async Task TestIQuote_PlacingTheRestOfAnOfferCountsTheLineThatItsCrossingMade(
+            int extra, bool isPlaced, string forecast)
+        {
+            await using XahauClient client = await RpcStand.ConnectAsync();
+            using QuoteWorld world = new(client);
+
+            await AppliedAsync(client, async () =>
+            {
+                Party issuer = await world.IssuerAsync();
+                Party[] parties = await world.AccountsAsync(3);
+                (Party maker, Party taker, Party sink) = (parties[0], parties[1], parties[2]);
+                await world.IssueAsync(issuer, 0, "USD", (maker, "100"));
+                await world.IssueAsync(issuer, 0, "EUR", (taker, "1"));
+                uint made = (await world.DoAsync((maker, Offer(maker, Drops(100_000), Usd(issuer, "0.2")))))[0];
+                // The reserve for two lines and an offer. What is left after taking for 100000 drops, 1498999 or one more, is
+                // above the reserve of the two lines, so the rest is funded and only the reserve for placing decides.
+                await world.LeaveAsync(taker, Reserve(3) + extra, sink);
+
+                return new QuoteScene(
+                    [(taker, Offer(taker, Usd(issuer, "4"), Drops(2_000_000)))],
+                    [Expect.Offer(false, Drops(long.Parse(forecast)), (Id(maker, made), XahauOfferChange.Taken))],
+                    quotes => Assert.AreEqual(isPlaced, ((XahauOfferQuote)quotes[0]).Placed is not null));
             });
         }
 

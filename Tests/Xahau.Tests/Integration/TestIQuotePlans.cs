@@ -34,15 +34,15 @@ namespace Xahau.Tests.Integration
                 (Party unfunded, Party expiring, Party maker, Party taker, Party destination) =
                     (parties[0], parties[1], parties[2], parties[3], parties[4]);
                 await world.IssueAsync(issuer, 0, "USD",
-                    (unfunded, "5"), (expiring, "5"), (maker, "4"), (taker, "3"), (destination, "1"));
+                    (unfunded, "5"), (expiring, "5"), (maker, "5.123456789012345"), (taker, Held), (destination, "1"));
 
                 uint expiration = await CloseTimeAsync() + 25;
-                // By price: 400000, 450000, 500000 and 600000 drops for one.
+                // By price: 400000, 450000, just below 500000 and just below 600000 drops for one.
                 uint[] made = await world.DoAsync(
                     (unfunded, Offer(unfunded, Drops(2_000_000), Usd(issuer, "5"))),
                     (expiring, Offer(expiring, Drops(2_250_000), Usd(issuer, "5")) with { Expiration = expiration }),
-                    (maker, Offer(maker, Drops(2_000_000), Usd(issuer, "4"))),
-                    (taker, Offer(taker, Drops(1_800_000), Usd(issuer, "3"))));
+                    (maker, Offer(maker, Drops(1_999_999), Usd(issuer, "4.000000000000007"))),
+                    (taker, Offer(taker, Drops(1_799_999), Usd(issuer, "3"))));
                 await world.DoAsync((unfunded, Pay(unfunded, issuer, Usd(issuer, "5"))));
                 await ClosedAsync(expiration);
                 string gone = Id(unfunded, made[0]), expired = Id(expiring, made[1]), live = Id(maker, made[2]),
@@ -59,15 +59,17 @@ namespace Xahau.Tests.Integration
                         // neither cancels the named offer nor keeps what it took.
                         (taker, Offer(taker, Usd(issuer, "10"), Drops(5_000_000), OfferCreateFlags.tfFillOrKill)
                             with { OfferSequence = made[3] }),
-                        // What is left: the maker's 4 USD, and the sender's own offer, which it comes to and removes.
-                        (taker, Offer(taker, Usd(issuer, "6"), Drops(3_600_000), OfferCreateFlags.tfImmediateOrCancel)),
+                        // What is left: the maker's offer, and the sender's own, which it comes to and removes. Before what
+                        // it gets is added to the 1234.567890123457 it holds, its digits past the twelfth decimal are cut.
+                        (taker, Offer(taker, Usd(issuer, "6.000000000000001"), Drops(3_600_000),
+                            OfferCreateFlags.tfImmediateOrCancel)),
                     ],
                     [
                         Expect.Payment(null),
                         Expect.Offer(null, null),
                         Expect.Offer(null, null,
                             (gone, XahauOfferChange.Unfunded), (expired, XahauOfferChange.Expired)),
-                        Expect.Offer(false, Drops(2_000_000),
+                        Expect.Offer(false, Drops(1_999_999),
                             (live, XahauOfferChange.Taken), (own, XahauOfferChange.SelfCrossed)),
                     ],
                     quotes =>
@@ -75,13 +77,14 @@ namespace Xahau.Tests.Integration
                         Assert.AreEqual("tecPATH_PARTIAL", quotes[0].EngineResult);
                         Assert.AreEqual("tecUNFUNDED_OFFER", quotes[1].EngineResult);
                         Assert.AreEqual("tecKILLED", quotes[2].EngineResult);
+                        // The maker gives 4.000000000000007, of which the taker's line keeps 4.
                         Assert.AreEqual(Usd(issuer, "4"), quotes[3].Received);
                     });
             });
         }
 
         [TestMethod]
-        public async Task TestIQuote_ThreeTransactionsOfOneSenderEachOnTheOneBefore()
+        public async Task TestIQuote_TheSecondSellsWhatTheFirstBoughtAndTheThirdReplacesWhatItPlaced()
         {
             await using XahauClient client = await RpcStand.ConnectAsync();
             using QuoteWorld world = new(client);
@@ -91,23 +94,33 @@ namespace Xahau.Tests.Integration
                 Party issuer = await world.IssuerAsync();
                 Party[] parties = await world.AccountsAsync(2);
                 (Party maker, Party taker) = (parties[0], parties[1]);
-                await world.IssueAsync(issuer, 0, "USD", (maker, "100"), (taker, "100"));
-                uint made = (await world.DoAsync((maker, Offer(maker, Drops(4_000_000), Usd(issuer, "8")))))[0];
+                await world.IssueAsync(issuer, 1_002_500_000, "USD", (maker, "100"));
+                await world.IssueAsync(issuer, 0, "EUR", (maker, "100"), (taker, "1"));
+                // The taker holds no USD until it buys some.
+                await world.DoAsync((taker, Trust(taker, "USD", issuer)));
+                uint[] made = await world.DoAsync(
+                    (maker, Offer(maker, Drops(3_000_001), Usd(issuer, "7.123456789012345"))),
+                    (maker, Offer(maker, Usd(issuer, "11.98765432109876"), Eur(issuer, "9.000000000000007"))));
                 uint sequence = await world.SequenceAsync(taker);
                 string placed = Id(taker, sequence);
 
                 return new QuoteScene(
                     [
-                        // It sells at 1000000 drops for one, above everything, so it is only placed.
-                        (taker, Offer(taker, Drops(2_000_000), Usd(issuer, "2"))),
-                        (taker, Offer(taker, Usd(issuer, "2"), Drops(1_000_000))),
-                        // It replaces the offer of the first transaction.
-                        (taker, Offer(taker, Drops(2_400_000), Usd(issuer, "3")) with { OfferSequence = sequence }),
+                        // It takes the maker's offer whole and places the rest, at 500000 drops for one.
+                        (taker, Offer(taker, Usd(issuer, "9.000000000000001"), Drops(4_500_000))),
+                        // It sells 5 of the USD it has just got, and the issuer takes 0.25 % on top.
+                        (taker, Offer(taker, Eur(issuer, "3"), Usd(issuer, "5"),
+                            OfferCreateFlags.tfImmediateOrCancel | OfferCreateFlags.tfSell)),
+                        // It replaces what the first one placed.
+                        (taker, Offer(taker, Usd(issuer, "1.500000000000001"), Drops(700_000))
+                            with { OfferSequence = sequence }),
                     ],
                     [
-                        Expect.Offer(false, Usd(issuer, "2")),
-                        Expect.Offer(true, Drops(1_000_000), (Id(maker, made), XahauOfferChange.TakenInPart)),
-                        Expect.Offer(false, Usd(issuer, "3"), (placed, XahauOfferChange.Cancelled)),
+                        // 3000001 drops, and 1.876543210987656 left to buy at 4500000 for 9.000000000000001, rounded up:
+                        // 938272 drops.
+                        Expect.Offer(false, Drops(3_938_273), (Id(maker, made[0]), XahauOfferChange.Taken)),
+                        Expect.Offer(true, Usd(issuer, "5.0125"), (Id(maker, made[1]), XahauOfferChange.TakenInPart)),
+                        Expect.Offer(false, Drops(700_000), (placed, XahauOfferChange.Cancelled)),
                     ],
                     quotes => Assert.AreEqual(placed, ((XahauOfferQuote)quotes[0]).Placed!.OfferId, ignoreCase: true));
             });

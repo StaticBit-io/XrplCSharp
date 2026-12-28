@@ -1,6 +1,7 @@
-using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -12,8 +13,7 @@ using Xahau.Models.Metadata;
 using Xahau.Models.Transactions;
 using Xahau.Quotes;
 
-using Xrpl.AddressCodec;
-
+using static Xahau.Tests.Integration.QuoteLedger;
 using static Xahau.Tests.Integration.QuoteStand;
 using static Xahau.Tests.Integration.QuoteWorld;
 
@@ -23,8 +23,6 @@ namespace Xahau.Tests.Integration
     [TestClass]
     public class TestIQuoteHooks
     {
-        private const string Usd40 = "0000000000000000000000005553440000000000";
-
         [TestMethod]
         public async Task TestIQuote_AHookOfTheSenderThatRejectsIsAnnounced()
         {
@@ -92,6 +90,10 @@ namespace Xahau.Tests.Integration
         {
             await using XahauClient client = await RpcStand.ConnectAsync();
             using QuoteWorld world = new(client);
+            Party? from = null;
+            Party? to = null;
+            (string Balance, uint OwnerCount) untouched = default;
+            IReadOnlyList<XahauQuote>? quoted = null;
 
             await AppliedAsync(client, async () =>
             {
@@ -104,6 +106,8 @@ namespace Xahau.Tests.Integration
                 // After the lines and the offer: from here the hooks see what comes.
                 await HookFixtures.InstallAsync(sender.Address, world.Secret(sender), HookFixture.Accept);
                 await HookFixtures.InstallAsync(destination.Address, world.Secret(destination), HookFixture.Accept);
+                (from, to) = (sender, destination);
+                untouched = await RootAsync(destination);
 
                 return new QuoteScene(
                     [
@@ -128,7 +132,25 @@ namespace Xahau.Tests.Integration
                             Uncertain = [sender.Address, destination.Address],
                         },
                     ],
-                    quotes => { });
+                    quotes => quoted = quotes);
+            },
+            // Each hook ran, and the two accounts are as quoted: they are uncertain, so the comparison leaves their XAH and
+            // owner count out.
+            ledger =>
+            {
+                CollectionAssert.AreEqual(
+                    new[] { from!.Address }, ledger[0].Meta!.HookExecutions!.Select(one => one.HookAccount).ToArray());
+                CollectionAssert.AreEquivalent(
+                    new[] { from.Address, to!.Address },
+                    ledger[1].Meta!.HookExecutions!.Select(one => one.HookAccount).ToArray());
+
+                XahauQuotedAccount sender = quoted![1].Accounts.Single(one => one.Account == from.Address);
+                (JsonElement _, JsonElement after) = Root(ledger[1], from);
+                Assert.AreEqual((long)Value(sender.Balance), BalanceIn(after), "the sender");
+                Assert.AreEqual(sender.OwnerCount, OwnerCountIn(after), "what the sender owns");
+                // The quote changes nothing of the destination, and the ledger must not either.
+                Assert.IsFalse(quoted.SelectMany(quote => quote.Accounts).Any(one => one.Account == to.Address));
+                Assert.AreEqual(untouched, RootAsync(to).GetAwaiter().GetResult(), "the destination");
             });
         }
 
@@ -234,7 +256,7 @@ namespace Xahau.Tests.Integration
                 Assert.AreEqual("tesSUCCESS", transaction.Meta!.TransactionResult);
                 (JsonElement before, JsonElement after) = Root(transaction, buyer!);
                 Assert.AreEqual(800_000, BalanceIn(before) - BalanceIn(after) - FeeDrops);
-                Assert.AreEqual(3u, after.GetProperty("OwnerCount").GetUInt32());
+                Assert.AreEqual(3u, OwnerCountIn(after));
             });
         }
 
@@ -264,24 +286,34 @@ namespace Xahau.Tests.Integration
                 await world.IssueAsync(issuer, 0, "USD", (maker, "1"), (sender, "10"), (destination, "1"));
                 uint made = (await world.DoAsync((maker, Offer(maker, Usd(issuer, "8"), Drops(4_000_000)))))[0];
 
-                // These two definitions listen to everything, so that only the installation keeps them quiet.
+                // One account makes all the definitions, so that the two that are asserted have no triggers of their own in
+                // any attempt and on a stand that has the codes already. The first two listen to everything, so that only the
+                // installation keeps them quiet; the others say in the definition that they do not.
                 await HookFixtures.InstallAsync(
                     creator.Address, world.Secret(creator),
-                    HookFixtures.Create(installedByDirection, all), HookFixtures.Create(installedHookOn, all));
+                    HookFixtures.Create(installedByDirection, all),
+                    HookFixtures.Create(installedHookOn, all),
+                    HookFixtures.Create(definedForSender, HookTriggers.ByDirection(incoming: all, outgoing: none)),
+                    HookFixtures.Create(definedForDestination, HookTriggers.ByDirection(incoming: none, outgoing: all)),
+                    HookFixtures.Create(definedHookOn, none));
                 await HookFixtures.InstallAsync(
                     sender.Address, world.Secret(sender),
                     HookOperation.Install(
-                        HookHashes.OfCode(installedByDirection.Code), HookTriggers.ByDirection(all, none)),
+                        HookHashes.OfCode(installedByDirection.Code),
+                        HookTriggers.ByDirection(incoming: all, outgoing: none)),
                     HookOperation.Install(HookHashes.OfCode(installedHookOn.Code), none),
-                    HookFixtures.Create(definedForSender, HookTriggers.ByDirection(all, none)),
-                    HookFixtures.Create(definedHookOn, none));
+                    HookOperation.Install(HookHashes.OfCode(definedForSender.Code)),
+                    HookOperation.Install(HookHashes.OfCode(definedHookOn.Code)));
                 await HookFixtures.InstallAsync(
                     destination.Address, world.Secret(destination),
                     HookOperation.Install(
-                        HookHashes.OfCode(installedByDirection.Code), HookTriggers.ByDirection(none, all)),
+                        HookHashes.OfCode(installedByDirection.Code),
+                        HookTriggers.ByDirection(incoming: none, outgoing: all)),
                     HookOperation.Install(HookHashes.OfCode(installedHookOn.Code), none),
-                    HookFixtures.Create(definedForDestination, HookTriggers.ByDirection(none, all)),
+                    HookOperation.Install(HookHashes.OfCode(definedForDestination.Code)),
                     HookOperation.Install(HookHashes.OfCode(definedHookOn.Code)));
+                await AssertDefinitionsDecideAsync(sender);
+                await AssertDefinitionsDecideAsync(destination);
 
                 return new QuoteScene(
                     [
@@ -296,23 +328,27 @@ namespace Xahau.Tests.Integration
             });
         }
 
-        // The root of an account before and after a transaction.
-        private static (JsonElement Before, JsonElement After) Root(XahauTransactionResponse transaction, Party party)
+        // The third and fourth positions have no triggers of their own, so that those of the definitions decide.
+        private static async Task AssertDefinitionsDecideAsync(Party party)
         {
-            AffectedNode node = transaction.Meta!.AffectedNodes!.Single(one => one.LedgerEntryTypeName == "AccountRoot"
-                && one.FinalFields!.Json.GetProperty("Account").GetString() == party.Address);
-            return (node.PreviousFields!.Json, node.FinalFields!.Json);
+            JsonObject answer = await XahauStand.CallAsync("account_objects", new JsonObject
+            {
+                ["account"] = party.Address, ["type"] = "hook", ["ledger_index"] = "validated",
+            });
+            JsonArray hooks = answer["account_objects"]![0]!["Hooks"]!.AsArray();
+            foreach (JsonNode? position in new[] { hooks[2], hooks[3] })
+            {
+                JsonObject hook = position!["Hook"]!.AsObject();
+                Assert.IsTrue(hook.ContainsKey("HookHash"), hook.ToJsonString());
+                foreach (string mask in new[] { "HookOn", "HookOnIncoming", "HookOnOutgoing" })
+                    Assert.IsFalse(hook.ContainsKey(mask), hook.ToJsonString());
+            }
         }
 
-        private static long BalanceIn(JsonElement root) => long.Parse(root.GetProperty("Balance").GetString()!);
-
-        // As the comparison names a line: the low account first, which is the one with the smaller id.
-        private static string LineName(Party one, Party two)
+        private static async Task<(string Balance, uint OwnerCount)> RootAsync(Party party)
         {
-            Party[] ordered = new[] { one, two }
-                .OrderBy(party => Convert.ToHexString(XrplCodec.DecodeAccountID(party.Address)), StringComparer.Ordinal)
-                .ToArray();
-            return $"line {ordered[0].Address} {ordered[1].Address} {Usd40}";
+            JsonNode root = await XahauStand.AccountAsync(party.Address);
+            return (root["Balance"]!.GetValue<string>(), root["OwnerCount"]!.GetValue<uint>());
         }
     }
 }

@@ -25,7 +25,7 @@ namespace Xahau.Tests.Integration
             Party issuer = await world.IssuerAsync();
             Party[] parties = await world.AccountsAsync(2);
             (Party maker, Party taker) = (parties[0], parties[1]);
-            // 0.25 %: a limit of 10.025 lets the offer give 10.
+            // 0.25 %: a limit of 10.025 lets the offer give 10, less the margin below.
             await world.IssueAsync(issuer, 1_002_500_000, "USD", (maker, "1"), (taker, "100"));
             // It buys 20 USD at 500000 drops for one.
             await world.DoAsync((maker, Offer(maker, Usd(issuer, "20"), Drops(10_000_000))));
@@ -48,8 +48,8 @@ namespace Xahau.Tests.Integration
             decimal held = await HeldAsync(taker);
             Assert.IsTrue(held is >= 89.975m and < 89.975000001m, $"all but the margin of the limit, no more: {held}");
             long got = await BalanceAsync(taker) - before;
-            // 4999999 drops less the fee that autofill gave it.
-            Assert.IsTrue(got is > 4_990_000 and < 4_999_999, got.ToString());
+            // 9.99999999999 at 500000 drops for one, rounded down, less the fee that autofill gave the transaction.
+            Assert.AreEqual(4_999_999 - await LastFeeAsync(taker), got);
             Assert.AreEqual(0, (await OffersAsync(taker)).Length, "nothing is left to place");
         }
 
@@ -84,6 +84,15 @@ namespace Xahau.Tests.Integration
 
         private static async Task<long> BalanceAsync(Party party)
             => long.Parse((await XahauStand.AccountAsync(party.Address))["Balance"]!.GetValue<string>());
+
+        // The fee of the last transaction that touched an account.
+        private static async Task<long> LastFeeAsync(Party party)
+        {
+            string last = (await XahauStand.AccountAsync(party.Address))["PreviousTxnID"]!.GetValue<string>();
+            JsonObject transaction = await XahauStand.CallAsync("tx", new JsonObject { ["transaction"] = last });
+            Assert.AreEqual(party.Address, transaction["Account"]!.GetValue<string>());
+            return long.Parse(transaction["Fee"]!.GetValue<string>());
+        }
 
         // What an account holds on its one line.
         private static async Task<decimal> HeldAsync(Party party)

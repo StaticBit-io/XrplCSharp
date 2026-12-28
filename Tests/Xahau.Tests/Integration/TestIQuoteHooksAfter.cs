@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,12 +10,12 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xahau.Client;
 using Xahau.Hooks;
 using Xahau.Models.Common;
-using Xahau.Models.Metadata;
 using Xahau.Models.Transactions;
 using Xahau.Quotes;
 
 using Xrpl.AddressCodec;
 
+using static Xahau.Tests.Integration.QuoteLedger;
 using static Xahau.Tests.Integration.QuoteStand;
 using static Xahau.Tests.Integration.QuoteWorld;
 
@@ -28,6 +29,8 @@ namespace Xahau.Tests.Integration
     {
         private static readonly HookMask All = HookMask.RunOnAllExcept(XahauTransactionType.SetHook);
 
+        // The result, the lines and the offer are as quoted, and so is the state after it. What a quote does not say of the
+        // two uncertain accounts is asserted in the metadata.
         [TestMethod]
         public async Task TestIQuote_CollectingHooksTakeTheirFeeAndAreNamed()
         {
@@ -36,43 +39,45 @@ namespace Xahau.Tests.Integration
             Party? gateway = null;
             Party? seller = null;
             long fee = 0;
+            IReadOnlyList<XahauQuote>? quoted = null;
 
-            await HookDivergesAsync(client, async () =>
+            await AppliedAsync(client, async () =>
             {
                 Party issuer = await world.IssuerAsync();
                 Party[] parties = await world.AccountsAsync(2);
                 (Party owner, Party taker) = (parties[0], parties[1]);
-                await world.IssueAsync(issuer, 0, "USD", (owner, "10"), (taker, "1"));
-                uint made = (await world.DoAsync((owner, Offer(owner, Drops(4_000_000), Usd(issuer, "8")))))[0];
+                await world.IssueAsync(issuer, 0, "USD", (owner, "10"), (taker, Held));
+                uint made = (await world.DoAsync(
+                    (owner, Offer(owner, Drops(3_000_001), Usd(issuer, "7.123456789012345")))))[0];
                 await CollectAsync(world, issuer, HookFixtures.Create(HookFixture.Count, All, collect: true));
                 await CollectAsync(world, owner, HookFixtures.Create(HookFixture.Count, All, collect: true));
                 (gateway, seller) = (issuer, owner);
                 fee = await CountFeeAsync();
 
                 return new QuoteScene(
-                    [(taker, Offer(taker, Usd(issuer, "2"), Drops(1_000_000), OfferCreateFlags.tfImmediateOrCancel))],
+                    [(taker, Offer(taker, Usd(issuer, "2.000000000000001"), Drops(1_000_000),
+                        OfferCreateFlags.tfImmediateOrCancel))],
                     [
-                        Expect.Offer(true, Drops(1_000_000), (Id(owner, made), XahauOfferChange.TakenInPart)) with
+                        // 2.000000000000001 at 3000001 for 7.123456789012345, rounded up.
+                        Expect.Offer(true, Drops(842_288), (Id(owner, made), XahauOfferChange.TakenInPart)) with
                         {
                             Uncertain = [owner.Address, issuer.Address],
                         },
                     ],
-                    quotes => { });
+                    quotes => quoted = quotes);
             },
-            // The result, the lines and the offer are as quoted. What a quote does not say of the two is all that differs.
-            quote => [],
-            (quote, transaction) =>
+            ledger =>
             {
                 Assert.IsTrue(fee > 0);
                 // The owner got the XAH of the offer and paid for its hook, the issuer only paid.
-                (JsonElement before, JsonElement after) = Root(transaction, seller!);
-                Assert.AreEqual(1_000_000 - fee, BalanceIn(after) - BalanceIn(before), "the owner");
-                Assert.AreEqual(Count(before) + 1, Count(after), "the entry of the owner");
-                XahauQuotedAccount quoted = quote.Accounts.Single(one => one.Account == seller!.Address);
-                Assert.AreEqual(Value(quoted.Balance) - fee, BalanceIn(after));
-                (before, after) = Root(transaction, gateway!);
+                (JsonElement before, JsonElement after) = Root(ledger[0], seller!);
+                Assert.AreEqual(842_288 - fee, BalanceIn(after) - BalanceIn(before), "the owner");
+                Assert.AreEqual(OwnerCountIn(before) + 1, OwnerCountIn(after), "the entry of the owner");
+                XahauQuotedAccount account = quoted![0].Accounts.Single(one => one.Account == seller!.Address);
+                Assert.AreEqual(Value(account.Balance) - fee, BalanceIn(after));
+                (before, after) = Root(ledger[0], gateway!);
                 Assert.AreEqual(fee, BalanceIn(before) - BalanceIn(after), "the issuer");
-                Assert.AreEqual(Count(before) + 1, Count(after), "the entry of the issuer");
+                Assert.AreEqual(OwnerCountIn(before) + 1, OwnerCountIn(after), "the entry of the issuer");
             });
         }
 
@@ -100,7 +105,8 @@ namespace Xahau.Tests.Integration
                 // Only what others send: its own transaction runs no hook.
                 await CollectAsync(world, owner, HookFixtures.Create(
                     HookFixture.Count,
-                    HookTriggers.ByDirection(All, HookMask.RunOn(XahauTransactionType.Invoke)), collect: true));
+                    HookTriggers.ByDirection(
+                        incoming: All, outgoing: HookMask.RunOn(XahauTransactionType.Invoke)), collect: true));
                 // Two lines, an offer and a hook.
                 Assert.AreEqual(4u, await world.OwnerCountAsync(owner));
                 await world.LeaveAsync(owner, FeeDrops + Reserve(4), sink);
@@ -186,7 +192,7 @@ namespace Xahau.Tests.Integration
         }
 
         [TestMethod]
-        public async Task TestIQuote_AWriteByAGrantIsNamedForNobody()
+        public async Task TestIQuote_AWriteByAGrantDoesNotNameTheAccountThatGaveIt()
         {
             await using XahauClient client = await RpcStand.ConnectAsync();
             using QuoteWorld world = new(client);
@@ -248,7 +254,7 @@ namespace Xahau.Tests.Integration
             (quote, transaction) =>
             {
                 (JsonElement before, JsonElement after) = Root(transaction, granting!);
-                Assert.AreEqual(Count(before) + 1, Count(after), "the entry");
+                Assert.AreEqual(OwnerCountIn(before) + 1, OwnerCountIn(after), "the entry");
             });
         }
 
@@ -274,33 +280,6 @@ namespace Xahau.Tests.Integration
                 ["hook_definition"] = HookHashes.OfCode(HookFixture.Count.Code), ["ledger_index"] = "validated",
             });
             return long.Parse(answer["node"]!["Fee"]!.GetValue<string>());
-        }
-
-        // The root of an account before and after a transaction. A field that did not change is not among those before.
-        private static (JsonElement Before, JsonElement After) Root(XahauTransactionResponse transaction, Party party)
-        {
-            AffectedNode node = transaction.Meta!.AffectedNodes!.Single(one => one.LedgerEntryTypeName == "AccountRoot"
-                && one.FinalFields!.Json.GetProperty("Account").GetString() == party.Address);
-            JsonElement after = node.FinalFields!.Json;
-            JsonObject before = JsonNode.Parse(after.GetRawText())!.AsObject();
-            foreach (JsonProperty changed in node.PreviousFields!.Json.EnumerateObject())
-                before[changed.Name] = JsonNode.Parse(changed.Value.GetRawText());
-            return (JsonSerializer.SerializeToElement(before), after);
-        }
-
-        private static long BalanceIn(JsonElement root) => long.Parse(root.GetProperty("Balance").GetString()!);
-
-        private static uint Count(JsonElement root)
-            => root.TryGetProperty("OwnerCount", out JsonElement count) ? count.GetUInt32() : 0;
-
-        // As the comparison names a line: the low account first, which is the one with the smaller id.
-        private static string LineName(Party one, Party two, string currency)
-        {
-            string code = new string('0', 24) + RpcStand.Hex(currency) + new string('0', 10);
-            Party[] ordered = new[] { one, two }
-                .OrderBy(party => Convert.ToHexString(XrplCodec.DecodeAccountID(party.Address)), StringComparer.Ordinal)
-                .ToArray();
-            return $"line {ordered[0].Address} {ordered[1].Address} {code}";
         }
     }
 }
