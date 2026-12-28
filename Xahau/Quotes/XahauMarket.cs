@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using Xahau.Client;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
+using Xahau.Quotes.Loading;
+using Xahau.Wallet;
 
 namespace Xahau.Quotes;
 
@@ -16,12 +18,14 @@ namespace Xahau.Quotes;
 /// <remarks>It is the state of that ledger and does not follow the network: load again for each ledger.</remarks>
 public sealed class XahauMarket
 {
-    internal XahauMarket(XahauMarketLedger ledger, XahauMarketRules rules, IEnumerable<XahauTransaction> applied)
+    internal XahauMarket(MarketState state, IEnumerable<XahauTransaction> applied)
     {
-        Base = ledger;
-        Rules = rules;
+        State = state;
         Applied = applied.ToList().AsReadOnly();
     }
+
+    /// <summary>What was loaded, or what a quote left of it.</summary>
+    internal MarketState State { get; }
 
     /// <summary>Loads what the transactions can touch. They need neither Fee nor a number yet. Only offers and payments.</summary>
     /// <param name="client">The client.</param>
@@ -33,11 +37,13 @@ public sealed class XahauMarket
     /// The list is empty or has another type than an offer or a payment, or
     /// <see cref="XahauMarketOptions.MaxBookDepth"/> is below <see cref="XahauMarketOptions.BookDepth"/>.
     /// </exception>
+    /// <exception cref="XahauTransactionException">The wallet would not sign one of the transactions.</exception>
     /// <exception cref="XahauQuoteUnsupportedException">
     /// The amendments of the ledger need behaviour that the library does not have.
     /// </exception>
     /// <exception cref="XahauMarketLoadException">
-    /// An answer was about another ledger or object than asked, or about a ledger that is not validated.
+    /// An answer was about another ledger or object than asked, or about a ledger that is not validated, or
+    /// <see cref="XahauMarketOptions.MaxRequests"/> does not reach to the amendments and fees of the ledger.
     /// </exception>
     /// <exception cref="XahauNodeException">The node refused a request, as for a ledger it does not have.</exception>
     /// <exception cref="Xrpl.Client.Exceptions.XrplException">There was no usable answer: no connection, or no time.</exception>
@@ -45,18 +51,36 @@ public sealed class XahauMarket
     public static Task<XahauMarket> LoadAsync(IXahauClient client, IReadOnlyList<XahauTransaction> transactions,
         XahauMarketOptions? options = null, CancellationToken cancellationToken = default)
     {
-        options?.CheckDepths();
-        throw new NotImplementedException();
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(transactions);
+        options ??= new XahauMarketOptions();
+        options.CheckDepths();
+
+        // Looked at once: the list is the caller's and may change while the market loads.
+        XahauTransaction[] given = transactions.ToArray();
+        if (given.Length == 0 || given.Any(transaction => transaction is not (OfferCreate or Payment)))
+            throw new ArgumentException("A market is loaded for offers and payments, one at least.", nameof(transactions));
+        foreach (XahauTransaction transaction in given)
+            XahauWallet.Check(transaction, client.Network);
+
+        return Load();
+
+        async Task<XahauMarket> Load()
+        {
+            LedgerReader reader = await LedgerReader.OpenAsync(client, options, cancellationToken).ConfigureAwait(false);
+            MarketState state = await MarketLoader.LoadAsync(reader, given, options, cancellationToken).ConfigureAwait(false);
+            return new XahauMarket(state, Array.Empty<XahauTransaction>());
+        }
     }
 
     /// <summary>The validated ledger that was loaded, also on a market that follows a quote.</summary>
-    public XahauMarketLedger Base { get; }
+    public XahauMarketLedger Base => State.Context.Ledger;
 
     /// <summary>The ledger that quotes on this market are about: the one after <see cref="Base"/>.</summary>
     public uint ForLedger => Base.Index + 1;
 
     /// <summary>The amendments of <see cref="Base"/>, which decide about <see cref="ForLedger"/>.</summary>
-    public XahauMarketRules Rules { get; }
+    public XahauMarketRules Rules => State.Context.MarketRules;
 
     /// <summary>
     /// The transactions quoted since <see cref="Base"/>, in their order. When it is not empty, this state is in no ledger.
@@ -77,7 +101,8 @@ public sealed class XahauMarket
     /// </summary>
     /// <param name="account">The address.</param>
     /// <param name="asset">XAH or a token.</param>
-    public XahauAmount? BalanceOf(string account, XahauIssue asset) => throw new NotImplementedException();
+    /// <exception cref="ArgumentNullException">The account or the asset is null.</exception>
+    public XahauAmount? BalanceOf(string account, XahauIssue asset) => State.BalanceOf(account, asset);
 
     /// <summary>The price at which the ledger would order this offer, tick size included.</summary>
     /// <param name="offer">The offer.</param>

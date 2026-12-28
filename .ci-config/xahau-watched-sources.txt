@@ -104,8 +104,10 @@ src/xrpld/rpc/detail/Handler.cpp
 src/xrpld/rpc/detail/Handler.h
 src/xrpld/rpc/detail/RPCHandler.cpp
 src/xrpld/rpc/detail/ServerHandler.cpp
+src/xrpld/rpc/detail/Tuning.h
 src/xrpld/rpc/detail/TransactionSign.cpp
 src/xrpld/rpc/handlers/Handlers.h
+src/xrpld/rpc/handlers/LedgerEntry.cpp
 src/xrpld/rpc/handlers/AccountInfo.cpp
 src/xrpld/rpc/handlers/AccountNamespace.cpp
 src/xrpld/rpc/handlers/AccountObjects.cpp

@@ -38,6 +38,7 @@ public static class LedgerIds
         Amendments = 'f',
         Check = 'C',
         DepositPreauth = 'p',
+        BookDirectory = 'B',
         DirectoryPage = 'd',
         FeeSettings = 'e',
         LedgerHashes = 's',
@@ -314,6 +315,21 @@ public static class LedgerIds
     /// <param name="ledgerIndex">The index of a ledger.</param>
     public static string LedgerHashes(uint ledgerIndex)
         => Hash(Space.LedgerHashes, Number(ledgerIndex >> 16));
+
+    /// <summary>A page of the directory with this root.</summary>
+    internal static string DirectoryPage(string root, ulong page) => Page(Hash256(root, nameof(root)), page);
+
+    /// <summary>
+    /// The 48 hex digits with which the directories of a book begin; the other 16 are the price
+    /// (<c>Indexes.cpp:114-129</c>). The book of the offers that ask for one asset and give the other.
+    /// </summary>
+    internal static string BookBase(string paysCurrency, string? paysIssuer, string getsCurrency, string? getsIssuer)
+        => Hash(
+            Space.BookDirectory,
+            Convert.FromHexString(LedgerText.CurrencyBytes(paysCurrency)),
+            Convert.FromHexString(LedgerText.CurrencyBytes(getsCurrency)),
+            paysIssuer is null ? new byte[CurrencyBytes] : AccountId(paysIssuer, nameof(paysIssuer)),
+            getsIssuer is null ? new byte[CurrencyBytes] : AccountId(getsIssuer, nameof(getsIssuer)))[..48];
 
     // The first page of a directory is at the directory's own id; only the later ones are hashed with their number.
     private static string Page(byte[] root, ulong page)
