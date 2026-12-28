@@ -18,11 +18,56 @@ using static Xahau.Tests.Integration.QuoteWorld;
 namespace Xahau.Tests.Integration
 {
     /// <summary>
-    /// The programs of <see cref="QuoteSamples"/> that replace two offers, when answers are lost or the program dies.
+    /// The programs of <see cref="QuoteSamples"/> that replace two offers and that pay once, when answers are lost or
+    /// the program dies.
     /// </summary>
     [TestClass]
-    public class TestIQuoteReplacing
+    public class TestIQuoteRestarts
     {
+        [TestMethod]
+        public async Task TestIPayOnce_AfterARunThatDiedBeforeItsWaitNothingIsPaidAgain()
+        {
+            await using OrderMarket market = await OrderMarket.OpenAsync(offered: "100");
+            (Party payer, Party issuer) = (market.Taker, market.Issuer);
+            Party destination = (await market.World.AccountsAsync(1))[0];
+            await market.World.IssueAsync(issuer, 0, "USD", (destination, "1"));
+            uint before = await market.World.SequenceAsync(payer);
+            string records = market.File("payment");
+            int submissions = 0;
+            bool isDead = false;
+            IXahauClient dying = Faulty.Over(
+                market.Client,
+                async (_, deliver) =>
+                {
+                    XahauResponse<SubmitResponse> answer = await deliver();
+                    submissions++;
+                    isDead = true;
+                    return answer;
+                },
+                () => isDead);
+            Task Run(IXahauClient client) => QuoteSamples.PayOnceAsync(
+                client, new XahauWallet(payer.Key, market.Client.Network, payer.Address),
+                Pay(payer, destination, Usd(issuer, "5")), Drops(3_000_000),
+                AutofillOptions.SignedBy(payer.Key), records);
+
+            await Assert.ThrowsAsync<XahauOutcomeUnknownException>(() => Run(dying));
+            IXahauClient counted = Faulty.Over(market.Client, (_, deliver) =>
+            {
+                submissions++;
+                return deliver();
+            });
+            // The first of these learns that the payment is made, the second reads that it was.
+            await Run(counted);
+            await Run(counted);
+
+            Assert.AreEqual(1, submissions);
+            Assert.AreEqual(before + 1, await market.World.SequenceAsync(payer));
+            JsonObject lines = await XahauStand.CallAsync(
+                "account_lines", new JsonObject { ["account"] = destination.Address, ["ledger_index"] = "validated" });
+            Assert.AreEqual("6", lines["lines"]!.AsArray().Single()!["balance"]!.GetValue<string>(), "5 once");
+            Assert.AreEqual(0, Directory.GetFiles(records, "*.json").Length);
+        }
+
         [TestMethod]
         [DataRow(2, DisplayName = "the answer of the second submission is lost")]
         [DataRow(1, DisplayName = "the answer of the first submission is lost")]

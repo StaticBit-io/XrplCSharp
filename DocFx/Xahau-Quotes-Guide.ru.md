@@ -213,7 +213,7 @@ private static async Task<HashSet<uint>> OpenOffersAsync(IXahauClient client, st
 
 ```csharp
 internal static async Task<XahauPathQuotes> DeliverForTheLeastAsync(
-    XahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
+    IXahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
     XahauSubmitOptions submitOptions)
 {
     Payment payment = await client.Autofill(order with { SendMax = limit }, options);
@@ -292,13 +292,23 @@ internal static async Task SettleAsync(
 }
 ```
 
-Для платежа это выглядит так. Одна папка — одна цель, здесь один этот платёж:
+Для платежа нужно ещё одно: когда запись применённого платежа удалена, папка ничего не говорит, и следующий запуск заплатил бы снова. Поэтому запишите, что платёж сделан, пока запись ещё на месте. Одна папка — одна цель, здесь один этот платёж:
 
-```text
-bool isPaid = false;
-await SettleAsync(client, records, _ => isPaid = true);
-if (!isPaid)
-    await DeliverForTheLeastAsync(client, wallet, order, limit, options, RecordsIn(records));
+```csharp
+internal static async Task PayOnceAsync(
+    IXahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
+    string records)
+{
+    XahauSubmitOptions submitOptions = RecordsIn(records);
+    string paid = Path.Combine(records, "paid");
+    void Remember(XahauTransactionOutcome outcome) => File.WriteAllText(paid, outcome.Transaction.Hash);
+
+    await SettleAsync(client, records, Remember);
+    if (File.Exists(paid))
+        return;
+    await DeliverForTheLeastAsync(client, wallet, order, limit, options, submitOptions);
+    await SettleAsync(client, records, Remember);
+}
 ```
 
 Отводите папку одному счёту и одному процессу и задавайте полный путь: в относительной программа, запущенная из другого места, ничего не найдёт. Записи лежат на этой машине, другая их не видит.

@@ -213,7 +213,7 @@ private static async Task<HashSet<uint>> OpenOffersAsync(IXahauClient client, st
 
 ```csharp
 internal static async Task<XahauPathQuotes> DeliverForTheLeastAsync(
-    XahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
+    IXahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
     XahauSubmitOptions submitOptions)
 {
     Payment payment = await client.Autofill(order with { SendMax = limit }, options);
@@ -292,13 +292,23 @@ internal static async Task SettleAsync(
 }
 ```
 
-For a payment, that looks like this. Use one folder for one purpose, here for this one payment:
+For a payment there is one thing more: once the record of an applied payment is gone, the folder says nothing, and the next run would pay again. So write down that it is made while the record is still there. Use one folder for one purpose, here for this one payment:
 
-```text
-bool isPaid = false;
-await SettleAsync(client, records, _ => isPaid = true);
-if (!isPaid)
-    await DeliverForTheLeastAsync(client, wallet, order, limit, options, RecordsIn(records));
+```csharp
+internal static async Task PayOnceAsync(
+    IXahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
+    string records)
+{
+    XahauSubmitOptions submitOptions = RecordsIn(records);
+    string paid = Path.Combine(records, "paid");
+    void Remember(XahauTransactionOutcome outcome) => File.WriteAllText(paid, outcome.Transaction.Hash);
+
+    await SettleAsync(client, records, Remember);
+    if (File.Exists(paid))
+        return;
+    await DeliverForTheLeastAsync(client, wallet, order, limit, options, submitOptions);
+    await SettleAsync(client, records, Remember);
+}
 ```
 
 Give a folder to one account and one process, by a full path: a program started elsewhere finds nothing in a relative one. The records are on this machine, and another one does not see them.

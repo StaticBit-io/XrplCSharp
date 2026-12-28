@@ -100,7 +100,7 @@ namespace Xahau.Tests
         /// <paramref name="limit"/> is the most that may be paid.
         /// </summary>
         internal static async Task<XahauPathQuotes> DeliverForTheLeastAsync(
-            XahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
+            IXahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
             XahauSubmitOptions submitOptions)
         {
             Payment payment = await client.Autofill(order with { SendMax = limit }, options);
@@ -197,6 +197,25 @@ namespace Xahau.Tests
                 Write(Path.Combine(folder, pending.Hash + ".json"), pending);
                 return Task.CompletedTask;
             });
+        }
+
+        /// <summary>
+        /// <see cref="DeliverForTheLeastAsync"/> once, however often it is started with this folder. That the payment
+        /// is made is written down before its record goes.
+        /// </summary>
+        internal static async Task PayOnceAsync(
+            IXahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
+            string records)
+        {
+            XahauSubmitOptions submitOptions = RecordsIn(records);
+            string paid = Path.Combine(records, "paid");
+            void Remember(XahauTransactionOutcome outcome) => File.WriteAllText(paid, outcome.Transaction.Hash);
+
+            await SettleAsync(client, records, Remember);
+            if (File.Exists(paid))
+                return;
+            await DeliverForTheLeastAsync(client, wallet, order, limit, options, submitOptions);
+            await SettleAsync(client, records, Remember);
         }
 
         /// <summary>
