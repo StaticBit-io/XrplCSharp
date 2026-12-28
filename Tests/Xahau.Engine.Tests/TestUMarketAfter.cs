@@ -251,6 +251,25 @@ public class TestUMarketAfter
         }
     }
 
+    // An account that was not read is not one that collects nothing.
+    [TestMethod]
+    public async Task TestUAnUnknownAccountOfAChangedLineIsAskedFor()
+    {
+        ScriptedLedger ledger = Market();
+        XahauMarket market = await LoadAsync(ledger, Buy());
+        var after = market.Quote(Buy()).After.State.Snapshot;
+        var entries = market.State.Entries
+            .Where(pair => pair.Key != Quotes.Loading.MarketNeed.Account(Maker))
+            .ToDictionary(pair => pair.Key, pair => pair.Value);
+        Quotes.Loading.MarketState without = new(
+            market.State.Context, entries, market.State.Books, Array.Empty<Quotes.Loading.MarketNeed>());
+        List<Quotes.Loading.MarketNeed> needs = new();
+
+        Quotes.Loading.QuoteMapping.Collectors(without, after, needs);
+
+        CollectionAssert.Contains(needs, Quotes.Loading.MarketNeed.Account(Maker));
+    }
+
     [TestMethod]
     public async Task TestUQuotesOnOneMarketRunSideBySide()
     {
@@ -290,7 +309,11 @@ public class TestUMarketAfter
         foreach (XahauQuotedLine line in quote.Lines)
         {
             string index = LedgerIds.RippleState(line.Account, line.Peer, line.Currency);
-            if (line.BalanceBefore is null)
+            if (line.Balance is null)
+            {
+                ledger.Remove(index);
+            }
+            else if (line.BalanceBefore is null)
             {
                 // A line made by a crossing: held by who is paid, with no limit.
                 bool accountHolds = !line.Balance!.Value.StartsWith('-');

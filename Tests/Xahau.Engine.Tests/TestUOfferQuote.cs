@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -10,6 +11,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xahau.Engine;
 using Xahau.Models.Common;
 using Xahau.Models.Transactions;
+using Xahau.Protocol;
 using Xahau.Quotes;
 using Xahau.Quotes.Loading;
 using Xahau.Utils;
@@ -530,6 +532,19 @@ public class TestUOfferQuote
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TestUSidesTooFarApartHaveNoPrice(bool sell)
+    {
+        ScriptedLedger ledger = Market(offers: 0);
+        ledger.Entry(LedgerIds.AccountRoot(Gateway))["TickSize"] = 5;
+        XahauMarket market = await LoadAsync(ledger, Buy());
+        OfferCreate offer = Offer(InUsd("1e-80"), InEur("1e80"), flags: sell ? OfferCreateFlags.tfSell : 0);
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => market.QualityOf(offer));
+    }
+
+    [TestMethod]
     public async Task TestUTheQualityNeedsTheTickSizeOfEveryIssuer()
     {
         XahauMarket market = await LoadAsync(Market(), Buy());
@@ -551,11 +566,19 @@ public class TestUOfferQuote
     }
 
     // The offer is taken in parts, each debited as the node debits an owner: the part grossed up by the rate, rounded up,
-    // and taken off the line with the arithmetic of the ledger. The issuer as taker pays no fee for its part.
+    // and taken off the line with the arithmetic of the ledger. The line holds the total or more. Without
+    // fixUniversalNumber the balance is cut, so that it falls by no more than the parts; with it the balance is rounded
+    // to nearest, and each part can cost a unit of the balance's last digit on top.
     [TestMethod]
-    public async Task TestUTheLargestTakerGetsNeverCostsMoreThanTheTotal()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TestUTheLargestTakerGetsNeverCostsMoreThanTheTotal(bool universal)
     {
-        LedgerRules rules = TraceWorld.Rules;
+        LedgerRules rules = EngineRules.From(
+            XahauSource.Current.Amendments.Where(a => a.EnabledInLedger).Select(a => a.Id)
+                .Concat(universal ? new[] { AmendmentClasses.Named("fixUniversalNumber").Id } : Array.Empty<string>())
+                .ToList(),
+            Array.Empty<string>()).Rules;
         uint[] rates = { 0, 1_000_000_001, 1_001_000_000, 1_002_500_000, 1_100_000_000, 1_333_333_333, 2_000_000_000 };
         Dictionary<uint, XahauMarket> markets = new();
         foreach (uint rate in rates)
@@ -577,11 +600,15 @@ public class TestUOfferQuote
 
             XrplAmount allowed = Amount(Usd(), total.Value);
             XrplAmount left = Amount(Usd(), largest.Value);
-            XrplAmount spent = XrplAmount.Zero(Usd());
-            XrplAmount gross = StepMath.RateAmount(rate == 0 ? OfferCrossing.QualityOne : rate);
+            // As much as the total, or up to a million times as much.
+            XrplAmount start = random.Next(2) == 0
+                ? allowed
+                : XrplAmountMath.Multiply(
+                    allowed, Amount(Usd(), (1 + random.Next(1_000_000)).ToString(CultureInfo.InvariantCulture)), Usd(), rules);
             bool feeAlways = random.Next(2) == 0;
             int parts = random.Next(1, 201);
-            XrplAmount balance = allowed;
+            XrplAmount balance = start;
+            int debits = 0;
             for (int part = 1; part <= parts && !left.IsZero; part++)
             {
                 XrplAmount taken = part == parts
@@ -595,15 +622,19 @@ public class TestUOfferQuote
                     : OfferCrossing.MulRatio(taken, rate, OfferCrossing.QualityOne, roundUp: true, rules);
                 balance = StepMath.Subtract(balance, debit, rules);
                 left = StepMath.Subtract(left, taken, rules);
+                debits++;
             }
 
-            Assert.IsFalse(balance.IsNegative, $"case {number}: rate {rate}, total {text}, {parts} parts");
+            // In units of the last digit of what the line held.
+            int exponent = start.StExponent;
+            BigInteger cost = Units(start, exponent) - Units(balance, exponent);
+            BigInteger bound = Units(allowed, exponent);
+            string said = $"case {number}: rate {rate}, total {text}, start {start}, {debits} parts, left {balance}";
+            Assert.IsTrue(cost <= bound + (universal ? debits : 0) + 1, said);
             if (feeAlways)
             {
-                // What is left of the total: at most three parts in 10^12 of it, or one unit of its last digit.
-                BigInteger bound = BigInteger.Max(Units(allowed, allowed.StExponent) * 3 / 1_000_000_000_000, 1);
-                Assert.IsTrue(
-                    Units(balance, allowed.StExponent) <= bound, $"case {number}: rate {rate}, total {text}, left {balance}");
+                // What is left of the total: at most three parts in 10^12 of it, and a unit of the balance for each part.
+                Assert.IsTrue(bound - cost <= (bound * 3 / 1_000_000_000_000) + debits + 1, said);
             }
         }
 
@@ -674,22 +705,6 @@ public class TestUOfferQuote
         Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => after.Quote(second));
     }
 
-    // The node counts what a failed run changed, the unfunded offers it removed included, which a quote does not see:
-    // with this many offers loaded a tec cannot be told from tecOVERSIZE.
-    [TestMethod]
-    public async Task TestUAFailureOverManyLoadedOffersIsNotQuoted()
-    {
-        ScriptedLedger ledger = Bridge(250);
-        OfferCreate offer = Offer(InUsd("250"), InEur("1"), flags: OfferCreateFlags.tfFillOrKill);
-        OfferCreate failing = Offer(Drops(1), InUsd("1"));
-        XahauMarket market = await XahauMarket.LoadAsync(
-            ledger.Client(), new[] { offer, failing }, new XahauMarketOptions { BookDepth = 400 });
-
-        Assert.AreEqual("tecKILLED", market.Quote(offer).EngineResult, "A tecKILLED counts its removals alone.");
-        // The taker has no USD to give.
-        Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(failing));
-    }
-
     [TestMethod]
     public async Task TestUAnOfferWhoseOwnerRunsOutSaysWhatItGave()
     {
@@ -725,6 +740,285 @@ public class TestUOfferQuote
         XahauMarket partial = new(market.Base, market.Rules, Array.Empty<XahauTransaction>(), Client.XahauNetwork.Testnet, without);
 
         AssertNotLoaded(partial.Quote(Buy()));
+    }
+
+    // ----- the sender's own offers, and tokens of one code -----
+
+    [TestMethod]
+    public async Task TestUAnOfferThatTakesTheSendersOwnOfferOnTheBridgeReceivesWhatItExchanges()
+    {
+        // The offer from XAH to USD is the sender's own.
+        ScriptedLedger ledger = OwnOnTheBridge(ownIsSecond: true, out string own);
+
+        XahauOfferQuote quote = await QuoteAsync(ledger, Offer(InUsd("50"), InEur("50")));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.AreEqual(true, quote.IsFilled);
+        Assert.AreEqual(InEur("50"), quote.Spent);
+        Assert.AreEqual(InUsd("50"), quote.Received);
+        Assert.AreEqual(InEur("50"), quote.ForecastTotal);
+        Assert.IsTrue(quote.Offers.Any(offer => offer.OfferId == own));
+    }
+
+    [TestMethod]
+    public async Task TestUAnOfferThatTakesTheSendersOwnOfferInTheFirstBookSpendsWhatItExchanges()
+    {
+        // The offer from EUR to XAH is the sender's own.
+        ScriptedLedger ledger = OwnOnTheBridge(ownIsSecond: false, out string own);
+
+        XahauOfferQuote quote = await QuoteAsync(ledger, Offer(InUsd("50"), InEur("50")));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.AreEqual(InEur("50"), quote.Spent);
+        Assert.AreEqual(InUsd("50"), quote.Received);
+        Assert.AreEqual(InEur("50"), quote.ForecastTotal);
+        Assert.IsTrue(quote.Offers.Any(offer => offer.OfferId == own));
+    }
+
+    // The two assets have one code and one of them is the sender's own token: a line of his can carry both.
+    [TestMethod]
+    public async Task TestUAnOfferOfOnesOwnTokenForAnotherOfTheSameCode()
+    {
+        ScriptedLedger ledger = Ledger();
+        ledger.Account(Gateway);
+        ledger.Account(Taker);
+        ledger.Line(Taker, Gateway, "0");
+        ledger.Account(Maker, owners: 3);
+        ledger.Line(Maker, Gateway, "10");
+        ledger.Line(Maker, Taker, "0");
+        ledger.Offer(Maker, 100, InUsd("1", Taker), InUsd("1"));
+
+        XahauOfferQuote quote = await QuoteAsync(ledger, Offer(InUsd("1"), InUsd("1", Taker)));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.AreEqual(InUsd("1", Taker), quote.Spent);
+        Assert.AreEqual(InUsd("1"), quote.Received);
+    }
+
+    [TestMethod]
+    public async Task TestUTheIssuerWhoseOfferIsTakenSpendsItsOwnToken()
+    {
+        ScriptedLedger ledger = Ledger();
+        ledger.Account(Gateway);
+        ledger.Account(Maker, owners: 2);
+        ledger.Line(Maker, Gateway, "0");
+        ledger.Offer(Maker, 100, InUsd("2"), Drops(2_000_000));
+
+        XahauOfferQuote quote = await QuoteAsync(ledger, Offer(Drops(2_000_000), InUsd("2"), account: Gateway));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.AreEqual(InUsd("2"), quote.Spent);
+        Assert.AreEqual(Drops(2_000_000), quote.Received);
+    }
+
+    [TestMethod]
+    public async Task TestUATicketThatATecUsedIsGone()
+    {
+        ScriptedLedger ledger = Market(offers: 0, takerDrops: 1_300_000);
+        ledger.Account(Taker, 1_300_000, owners: 1);
+        ledger.Ticket(Taker, 3);
+        OfferCreate offer = Buy("1", 500_000, flags: OfferCreateFlags.tfFillOrKill) with { Sequence = null, TicketSequence = 3 };
+
+        XahauOfferQuote quote = await QuoteAsync(ledger, offer);
+
+        Assert.AreEqual("tecKILLED", quote.EngineResult);
+        Assert.AreEqual(0u, AccountOf(quote, Taker).OwnerCount);
+        Assert.AreEqual(5u, AccountOf(quote, Taker).Sequence);
+        AssertRefused(quote.After.Quote(offer), "tefNO_TICKET");
+    }
+
+    // Engine totals and the balances say the same when the sender has no offer in the way. What differs is the last
+    // digits of the balances, which the ledger rounds at every write.
+    [TestMethod]
+    public async Task TestUTheTotalsOfTheEngineAgreeWithTheBalancesWithoutOwnOffers()
+    {
+        uint[] rates = { 0, 1_000_000_001, 1_002_500_000, 1_333_333_333 };
+        Random random = new(20261228);
+        double worst = 0;
+        int taken = 0;
+        for (int number = 0; number < 300; number++)
+        {
+            bool sell = random.Next(2) == 0;
+            bool bridge = random.Next(2) == 0;
+            uint rate = rates[random.Next(rates.Length)];
+            string start = (1 + random.NextInt64(1_000_000_000)).ToString(CultureInfo.InvariantCulture) + ".1234567";
+            ScriptedLedger ledger = Ledger();
+            ledger.Account(Gateway, transferRate: rate);
+            ledger.Account(Taker);
+            ledger.Line(Taker, Gateway, start, "EUR", holderLimit: "9000000000000000");
+            ledger.Line(Taker, Gateway, start, holderLimit: "9000000000000000");
+            ledger.Account(Maker, 1_000_000_000, owners: 20);
+            ledger.Line(Maker, Gateway, "1000000", holderLimit: "9000000000000000");
+            ledger.Line(Maker, Gateway, "0", "EUR", holderLimit: "9000000000000000");
+            int offers = random.Next(1, 8);
+            for (uint i = 0; i < offers; i++)
+            {
+                string usd = "0." + random.Next(1, 999_999_999).ToString("000000000", CultureInfo.InvariantCulture) + "1";
+                long drops = 1 + random.Next(2_000_000);
+                if (bridge)
+                {
+                    ledger.Offer(Maker, 100 + i, InEur(usd), Drops(drops));
+                    ledger.Offer(Maker, 200 + i, Drops(drops), InUsd(usd));
+                }
+                else
+                {
+                    ledger.Offer(Maker, 100 + i, InEur(usd), InUsd("0." + random.Next(1, 999_999).ToString("000000", CultureInfo.InvariantCulture)));
+                }
+            }
+
+            OfferCreate offer = Offer(
+                InUsd("5"), InEur("5.000000000000001"),
+                flags: (sell ? OfferCreateFlags.tfSell : 0) | OfferCreateFlags.tfImmediateOrCancel);
+            XahauMarket market = await LoadAsync(ledger, offer);
+            XahauOfferQuote quote = market.Quote(offer);
+            if (quote.EngineResult != "tesSUCCESS")
+                continue;
+
+            EngineCurrency currency = new();
+            OfferCrossingResult totals = OfferCreateCrossing.Run(
+                market.State.Snapshot, EngineOrders.Of(offer, 0, currency), market.State.Context.Rules.Rules);
+            taken += quote.Offers.Count;
+            foreach ((XahauAmount shown, XrplAmount total) in new[] { (quote.Spent, totals.Paid), (quote.Received, totals.Received) })
+            {
+                // Units of the sixteenth digit of the larger of the two balances of the line.
+                double unit = Math.Pow(10, Math.Floor(Math.Log10(double.Parse(start, CultureInfo.InvariantCulture) + 10)) - 15);
+                double difference = Math.Abs(
+                    double.Parse(shown.Value, NumberStyles.Float, CultureInfo.InvariantCulture)
+                    - double.Parse(total.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture)) / unit;
+                worst = Math.Max(worst, difference / Math.Max(1, quote.Offers.Count));
+            }
+        }
+
+        Assert.IsTrue(taken > 300, "The cases take offers.");
+        Assert.IsTrue(worst <= 1, $"The most is {worst} units for each offer taken, of {taken}.");
+    }
+
+    // ----- a failure that the node may find too large -----
+
+    [TestMethod]
+    [DataRow("tecUNFUNDED_PAYMENT")]
+    [DataRow("tecPATH_PARTIAL")]
+    public async Task TestUAFailureThatChangesLittleIsAnsweredOverManyLoadedOffers(string code)
+    {
+        ScriptedLedger ledger = Bridge(300);
+        ledger.Account(Other);
+        ledger.Line(Other, Gateway);
+        Payment through = Through("1", "1000");
+        Payment failing = code == "tecUNFUNDED_PAYMENT" ? Pay(Drops(200_000_000)) : Through("300", "0.5");
+        XahauMarket market = await XahauMarket.LoadAsync(
+            ledger.Client(), new XahauTransaction[] { through, failing }, new XahauMarketOptions { BookDepth = 400 });
+        Assert.AreEqual(600, market.State.Snapshot.Offers.Count);
+
+        XahauPaymentQuote quote = market.Quote(failing);
+
+        Assert.AreEqual(code, quote.EngineResult);
+        Assert.AreEqual(1, quote.After.Applied.Count);
+    }
+
+    // The node has removed what it found unfunded before it looks at the reserve, which the quote does not see.
+    [TestMethod]
+    public async Task TestUNoReserveOverManyLoadedOffersIsNotQuoted()
+    {
+        ScriptedLedger ledger = Bridge(300);
+        ledger.Account(Other, 1_000_001, owners: 2);
+        ledger.Line(Other, Gateway, "10");
+        OfferCreate loads = Offer(InUsd("1"), InEur("1"));
+        OfferCreate refused = Offer(InEur("1"), InUsd("1"), account: Other);
+        XahauMarket market = await XahauMarket.LoadAsync(
+            ledger.Client(), new[] { loads, refused }, new XahauMarketOptions { BookDepth = 400 });
+        Assert.AreEqual(600, market.State.Snapshot.Offers.Count);
+
+        Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(refused));
+    }
+
+    // Less than DeliverMin: the node has made the whole run before it says so, and counts it.
+    [TestMethod]
+    [DataRow(200, false)]
+    [DataRow(250, true)]
+    public async Task TestUADeliveryBelowTheMinimumCountsItsRun(int offers, bool tooLarge)
+    {
+        ScriptedLedger ledger = Bridge(offers);
+        ledger.Account(Other);
+        ledger.Line(Other, Gateway);
+        Payment payment = Through((offers + 1).ToString(CultureInfo.InvariantCulture), "1000") with
+        {
+            DeliverMin = InUsd((offers + 1).ToString(CultureInfo.InvariantCulture)),
+            TypeFlags = PaymentFlags.tfPartialPayment,
+        };
+        XahauMarket market = await XahauMarket.LoadAsync(
+            ledger.Client(), new[] { payment }, new XahauMarketOptions { BookDepth = 400 });
+
+        if (tooLarge)
+            Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(payment));
+        else
+            Assert.AreEqual("tecPATH_PARTIAL", market.Quote(payment).EngineResult);
+    }
+
+    // ----- the bytes of the metadata -----
+
+    // Notes on an object are written with it: up to 32 of 512 bytes each.
+    [TestMethod]
+    public async Task TestURemarksOfTheOffersAndLinesCountTowardsTheBytes()
+    {
+        ScriptedLedger ledger = Market(offers: 60, takerDrops: 1_000_000_000);
+        OfferCreate offer = Buy("60");
+        XahauMarketOptions options = new() { BookDepth = 100 };
+        Assert.AreEqual(
+            "tesSUCCESS", (await XahauMarket.LoadAsync(ledger.Client(), new[] { offer }, options)).Quote(offer).EngineResult);
+
+        JsonArray remarks = new(Enumerable.Range(0, 32).Select(number => (JsonNode)new JsonObject
+        {
+            ["Remark"] = new JsonObject
+            {
+                ["RemarkName"] = number.ToString("X2", CultureInfo.InvariantCulture) + new string('A', 510),
+                ["RemarkValue"] = new string('B', 512),
+            },
+        }).ToArray());
+        foreach (JsonObject entry in ledger.Book(XahauIssue.Native, UsdIssue))
+            entry["Remarks"] = remarks.DeepClone();
+        XahauMarket market = await XahauMarket.LoadAsync(ledger.Client(), new[] { offer }, options);
+
+        Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(offer));
+    }
+
+    [TestMethod]
+    public void TestUTheBytesOfARunAreBounded()
+    {
+        TouchedCount count = new(Offers: 2, Accounts: 3, LinesChanged: 4, LinesMadeOrDeleted: 5);
+
+        Assert.AreEqual(2 * 2_130L + 5 * 2_100L + 4 * 500L + 12_000 + 777, QuoteMapping.ByteBound(count, read: 777));
+        Assert.IsFalse(QuoteMapping.HasTooManyBytes(918_744));
+        Assert.IsTrue(QuoteMapping.HasTooManyBytes(918_745));
+    }
+
+    // Offers of many owners: below the bound on objects, and too many bytes with a page of a directory for each.
+    [TestMethod]
+    [DataRow(200, false)]
+    [DataRow(320, true)]
+    public async Task TestUTheBytesOfManyOwnersAreTooLargeBeforeTheirObjects(int owners, bool tooLarge)
+    {
+        ScriptedLedger ledger = Ledger();
+        ledger.Account(Gateway);
+        ledger.Account(Taker, 1_000_000_000);
+        for (int i = 0; i < owners; i++)
+        {
+            byte[] id = new byte[20];
+            id[0] = 9;
+            id[18] = (byte)(i >> 8);
+            id[19] = (byte)i;
+            string owner = Xrpl.AddressCodec.XrplCodec.EncodeAccountID(id);
+            ledger.Account(owner, owners: 2);
+            ledger.Line(owner, Gateway, "10");
+            ledger.Offer(owner, 100, Drops(1_000_000), InUsd("1"));
+        }
+        OfferCreate offer = Buy(owners.ToString(CultureInfo.InvariantCulture));
+        XahauMarket market = await XahauMarket.LoadAsync(
+            ledger.Client(), new[] { offer }, new XahauMarketOptions { BookDepth = 400 });
+
+        if (tooLarge)
+            Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(offer));
+        else
+            Assert.AreEqual("tesSUCCESS", market.Quote(offer).EngineResult);
     }
 
     // ----- what was not loaded is not answered -----
@@ -815,6 +1109,27 @@ public class TestUOfferQuote
             ledger.Offer(Maker, 100 + i, Drops(1_000_000), InUsd("1"));
             ledger.Offer(Fourth, 100 + i, InEur("1"), Drops(1_000_000));
         }
+        return ledger;
+    }
+
+    /// <summary>EUR to USD through the bridge of <see cref="Bridge"/>, to another account.</summary>
+    private static Payment Through(string usd, string eur)
+        => Pay(InUsd(usd), InEur(eur), paths: new[] { XahauPathStep.Create(null, "XAH", null) });
+
+    /// <summary>EUR against XAH against USD, with one of the two offers the sender's own.</summary>
+    private static ScriptedLedger OwnOnTheBridge(bool ownIsSecond, out string own)
+    {
+        ScriptedLedger ledger = Ledger();
+        ledger.Account(Gateway);
+        ledger.Account(Taker, owners: 4);
+        ledger.Line(Taker, Gateway, "100", "EUR");
+        ledger.Line(Taker, Gateway, "100");
+        ledger.Account(Maker, 1_000_000_000, owners: 4);
+        ledger.Line(Maker, Gateway, "1000");
+        ledger.Line(Maker, Gateway, "0", "EUR");
+        string first = ledger.Offer(ownIsSecond ? Maker : Taker, 3, InEur("100"), Drops(100_000_000));
+        string second = ledger.Offer(ownIsSecond ? Taker : Maker, 4, Drops(100_000_000), InUsd("100"));
+        own = ownIsSecond ? second : first;
         return ledger;
     }
 

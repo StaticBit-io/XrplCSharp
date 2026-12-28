@@ -23,6 +23,7 @@ public class TestUPaymentQuote
 {
     private const uint RequireDestTag = 0x00020000;
     private const uint DepositAuth = 0x01000000;
+    private const uint DefaultRipple = 0x00800000;
 
     [TestMethod]
     public async Task TestUXahToAnAccount()
@@ -275,6 +276,71 @@ public class TestUPaymentQuote
         Assert.AreEqual("tesSUCCESS", quote.EngineResult);
         Assert.AreEqual(InUsd("-0.9", Fourth), LineOf(quote, Taker, Fourth).Balance);
         Assert.AreEqual(InUsd("1000000000000000", Taker), quote.Spent);
+    }
+
+    // A payment to oneself through the issuer: one line goes out and comes back, whichever of the two the Amount names.
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task TestUAPaymentToOneselfThroughTheIssuerSpendsWhatItPays(bool ofOwnIssue)
+    {
+        ScriptedLedger ledger = Accounts();
+        ledger.Line(Taker, Gateway, "100");
+
+        XahauPaymentQuote quote = await QuoteAsync(
+            ledger,
+            Pay(
+                InUsd("100", ofOwnIssue ? Taker : Gateway), InUsd("100"), destination: Taker,
+                paths: new[] { XahauPathStep.Create(Gateway, null, null) }));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.AreEqual(InUsd("100"), quote.Spent);
+        Assert.AreEqual(InUsd("100", ofOwnIssue ? Taker : Gateway), quote.Received);
+    }
+
+    // The sender's own offer is the best of the book: the exchange is what is spent and received, not what is left of it
+    // in the balances.
+    [TestMethod]
+    public async Task TestUAPaymentThatTakesTheSendersOwnOfferSpendsWhatItExchanges()
+    {
+        ScriptedLedger ledger = Accounts();
+        ledger.Account(Taker, owners: 4);
+        ledger.Line(Taker, Gateway, "100");
+        ledger.Line(Taker, Gateway, "100", "EUR");
+        ledger.Line(Other, Gateway, currency: "EUR");
+        string own = ledger.Offer(Taker, 3, InUsd("100"), InEur("100"));
+
+        XahauPaymentQuote quote = await QuoteAsync(ledger, Pay(InEur("50"), InUsd("50")));
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        Assert.AreEqual(InUsd("50"), quote.Spent);
+        Assert.AreEqual(InEur("50"), quote.Received);
+        XahauQuotedOffer taken = quote.Offers.Single(offer => offer.OfferId == own);
+        Assert.AreEqual(InUsd("50"), taken.Received);
+        Assert.AreEqual(InEur("50"), taken.Paid);
+        // The balances show the net.
+        Assert.AreEqual(0, quote.Lines.Count(line => line.Account == Taker && line.Currency == "USD" || line.Peer == Taker && line.Currency == "USD"));
+        Assert.AreEqual(InEur("50"), LineOf(quote, Taker, currency: "EUR").Balance);
+    }
+
+    [TestMethod]
+    public async Task TestUALineThatGoesBackToNothingIsDeleted()
+    {
+        ScriptedLedger ledger = Accounts();
+        ledger.Account(Taker, flags: DefaultRipple);
+        ledger.Account(Gateway, flags: DefaultRipple);
+        string index = ledger.Line(Taker, Gateway, "10", holderLimit: "0");
+        Payment payment = Pay(InUsd("10"), destination: Gateway);
+
+        XahauPaymentQuote quote = (await LoadAsync(ledger, payment)).Quote(payment);
+
+        Assert.AreEqual("tesSUCCESS", quote.EngineResult);
+        XahauQuotedLine line = LineOf(quote, Taker);
+        Assert.AreEqual(InUsd("10"), line.BalanceBefore);
+        Assert.IsNull(line.Balance);
+        Assert.AreEqual(0u, AccountOf(quote, Taker).OwnerCount);
+        Assert.AreEqual(InUsd("0"), quote.After.BalanceOf(Taker, UsdIssue));
+        Assert.IsFalse(quote.After.State.Snapshot.TrustLines.Any(), index);
     }
 
     [TestMethod]

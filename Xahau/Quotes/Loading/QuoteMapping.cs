@@ -43,6 +43,13 @@ internal static class QuoteMapping
     internal static long SizeBound(TouchedCount count)
         => (long)ObjectAndPages * (count.Offers + count.LinesMadeOrDeleted) + count.LinesChanged + count.Accounts + OfItself;
 
+    internal static long ByteBound(TouchedCount count, long read) => throw new NotImplementedException();
+
+    internal static bool HasTooManyBytes(long bytes) => throw new NotImplementedException();
+
+    internal static void Collectors(MarketState state, DexSnapshot after, List<MarketNeed> needs)
+        => throw new NotImplementedException();
+
     /// <summary>Whether the node might answer <c>tecOVERSIZE</c>.</summary>
     internal static bool IsTooLarge(TouchedCount count) => SizeBound(count) > MetadataLimit;
 
