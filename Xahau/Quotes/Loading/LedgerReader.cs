@@ -46,7 +46,10 @@ internal interface ILedgerReader
 internal sealed record BookPart(IReadOnlyList<LoadedOffer> Offers, bool IsWhole);
 
 /// <summary>An offer of the ledger, as it stands: nothing of what the node says about its funds.</summary>
-/// <remarks><c>Page</c> is the page of its directory that lists it.</remarks>
+/// <remarks>
+/// <c>Page</c> is the page of its directory that lists it. <c>RemarkBytes</c> is what its notes take in the metadata of a
+/// transaction that changes it.
+/// </remarks>
 internal sealed record LoadedOffer(
     string Id,
     string Owner,
@@ -54,7 +57,13 @@ internal sealed record LoadedOffer(
     XahauAmount TakerGets,
     string BookDirectory,
     ulong Page,
-    uint? Expiration);
+    uint? Expiration,
+    long RemarkBytes = 0)
+{
+    // A name and a value of up to 256 bytes each, and the headers of the two and of the object around them.
+    internal static long SizeOf(IReadOnlyList<Remark>? remarks)
+        => remarks?.Sum(remark => (long)((remark.RemarkName?.Length ?? 0) + (remark.RemarkValue?.Length ?? 0)) / 2 + 8) ?? 0;
+}
 
 /// <summary>The requests that the caller allowed are used up.</summary>
 internal sealed class RequestLimitException : Exception
@@ -180,7 +189,7 @@ internal sealed class LedgerReader : ILedgerReader
                 book.Add(
                     new LoadedOffer(
                         offer.Index, offer.Account, offer.TakerPays, offer.TakerGets, offer.BookDirectory,
-                        offer.BookNode ?? 0, offer.Expiration),
+                        offer.BookNode ?? 0, offer.Expiration, LoadedOffer.SizeOf(offer.Remarks)),
                     BookOffersCommand);
             }
 
@@ -375,7 +384,8 @@ internal sealed class LedgerReader : ILedgerReader
             }
             book.Add(
                 new LoadedOffer(
-                    ids[i], offer.Account, offer.TakerPays, offer.TakerGets, offer.BookDirectory, page, offer.Expiration),
+                    ids[i], offer.Account, offer.TakerPays, offer.TakerGets, offer.BookDirectory, page, offer.Expiration,
+                    LoadedOffer.SizeOf(offer.Remarks)),
                 LedgerEntryCommand);
         }
 

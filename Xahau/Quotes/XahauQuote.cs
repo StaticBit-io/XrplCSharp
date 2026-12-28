@@ -28,7 +28,8 @@ internal sealed record QuoteValues
 /// <summary>What a transaction would do in <see cref="ForLedger"/>.</summary>
 /// <remarks>
 /// <b>Call <see cref="RequireSuccess"/> before you send.</b> A quote protects nothing: what protects the sender are the
-/// limits in the transaction itself.
+/// limits in the transaction itself. Whether the <c>Fee</c> is high enough for a node to take the transaction is not
+/// judged, nor who signs it. Hooks are not looked at: one of the sender or the destination can refuse the transaction.
 /// </remarks>
 public abstract class XahauQuote
 {
@@ -85,8 +86,22 @@ public abstract class XahauQuote
     /// result is <c>tesSUCCESS</c>, and zero for an offer that is only placed.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// When the transaction takes an offer of the sender's own, this is what the transaction as a whole paid, as it
+    /// would be if the offer were somebody else's: what came back to the sender through that offer is not taken off.
+    /// That offer's part is in <see cref="Offers"/>, and <see cref="Accounts"/> and <see cref="Lines"/> have the
+    /// balances that are left.
+    /// </para>
+    /// <para>
+    /// The asset is that of <c>SendMax</c>, or of <c>Amount</c> in a payment without it, and of <c>TakerGets</c> in an
+    /// offer; comparing it with another asset throws. A payment without <c>SendMax</c>, or with one that names the
+    /// sender as issuer, pays with any of the sender's tokens of that code: the sum is over all of them, under that one
+    /// issuer.
+    /// </para>
+    /// <para>
     /// It is no limit: a placed rest of an offer can be taken later and costs on top. Of two ways to pay, the smaller
     /// <c>Spent</c> is the better one only when both have the same <see cref="Received"/>.
+    /// </para>
     /// </remarks>
     public XahauAmount? Spent { get; }
 
@@ -94,6 +109,10 @@ public abstract class XahauQuote
     /// What the sender of an offer, or the destination of a payment, receives; null unless <c>tesSUCCESS</c>, and zero
     /// for an offer that is only placed.
     /// </summary>
+    /// <remarks>
+    /// Where an offer of the sender's own is taken, this is what the transaction as a whole got, not what the balance of
+    /// the sender gained: see <see cref="Spent"/>.
+    /// </remarks>
     public XahauAmount? Received { get; }
 
     /// <summary>Offers that were taken, changed or removed, in the order of the ledger object id.</summary>
@@ -138,7 +157,8 @@ public abstract class XahauQuote
     /// <see cref="RequireExact"/>, and <see cref="XahauQuoteNotSuccessfulException"/> when the result is not
     /// <c>tesSUCCESS</c>. A partial success passes: see <see cref="XahauOfferQuote.IsFilled"/> and
     /// <see cref="XahauPaymentQuote.IsDeliveredInFull"/>. An offer passes also when nothing was taken and it was only
-    /// placed: <see cref="Received"/> is then zero.
+    /// placed: <see cref="Received"/> is then zero. It is not zero because the sender's own offers were taken: see
+    /// <see cref="Spent"/>.
     /// </summary>
     /// <param name="accepted">What the caller takes on himself, for one account each.</param>
     /// <exception cref="ArgumentNullException">The list or one of its entries is null.</exception>
@@ -151,10 +171,8 @@ public abstract class XahauQuote
     /// <see cref="RequireSuccess"/> on each step of a plan.
     /// </summary>
     /// <exception cref="InvalidOperationException">The result is not known.</exception>
-    public XahauMarket After => EngineResult is null
-        ? throw new InvalidOperationException(
-            "Not enough was loaded to say what the transaction does, so there is no state after it.")
-        : _after ?? throw new NotImplementedException();
+    public XahauMarket After => _after ?? throw new InvalidOperationException(
+        "Not enough was loaded to say what the transaction does, so there is no state after it.");
 
     /// <summary>Whether the result is <c>tesSUCCESS</c>, the only one with amounts.</summary>
     private protected bool IsSuccess => EngineResult == "tesSUCCESS";
@@ -200,6 +218,7 @@ public abstract class XahauQuote
                 && Offers.Count == 0 && Accounts.Count == 0 && Lines.Count == 0 && UncertainAccounts.Count == 0
                 && _after is null),
             "A quote without a result says nothing about what would change.");
+        Require(isNotLoaded || _after is not null, "A known result has the state after it.");
         Require(isNotLoaded || LoadedPart is null, "A loaded part is given only when not enough was loaded.");
         Require(
             IsSuccess == (Spent is not null) && IsSuccess == (Received is not null),

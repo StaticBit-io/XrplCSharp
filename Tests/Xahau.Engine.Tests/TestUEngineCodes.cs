@@ -218,7 +218,9 @@ public class TestUEngineCodes
             }
         }
 
-        CollectionAssert.AreEqual(new[] { "tecINTERNAL", "terLOCKED" }, refused, string.Join(", ", refused));
+        CollectionAssert.AreEqual(
+            new[] { "tecINTERNAL", "tefEXCEPTION", "tefINTERNAL", "telFAILED_PROCESSING", "terLOCKED" }, refused,
+            string.Join(", ", refused));
     }
 
     private static string Root()

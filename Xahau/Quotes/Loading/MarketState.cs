@@ -42,6 +42,7 @@ internal sealed class MarketState
     private readonly Dictionary<MarketNeed, LoadedBook> _books;
     private readonly Dictionary<string, DexAccount> _accounts;
     private readonly Dictionary<LineKey, DexTrustLine> _lines;
+    private readonly HashSet<MarketNeed> _usedTickets;
 
     internal MarketState(
         MarketContext context,
@@ -53,10 +54,49 @@ internal sealed class MarketState
         _entries = new Dictionary<MarketNeed, XahauLedgerEntry?>(entries);
         _books = new Dictionary<MarketNeed, LoadedBook>(books);
         Unknown = unknown.ToList().AsReadOnly();
+        _usedTickets = new HashSet<MarketNeed>();
         Snapshot = Build();
-        _accounts = Snapshot.Accounts.ToDictionary(account => account.Address, StringComparer.Ordinal);
-        _lines = Snapshot.TrustLines.ToDictionary(line => LineKey.Of(line.Account, line.Balance.Asset.Issuer, line.Balance.Asset.Currency));
+        _accounts = Index(Snapshot.Accounts);
+        _lines = Index(Snapshot.TrustLines);
     }
+
+    // What was loaded is shared and never changed; the snapshot and the tickets that are gone are what differs.
+    private MarketState(MarketState before, DexSnapshot after, MarketNeed? usedTicket)
+    {
+        Context = before.Context;
+        _entries = before._entries;
+        _books = before._books;
+        Unknown = before.Unknown;
+        _usedTickets = new HashSet<MarketNeed>(before._usedTickets);
+        if (usedTicket is not null)
+            _usedTickets.Add(usedTicket);
+        Snapshot = after;
+        _accounts = Index(after.Accounts);
+        _lines = Index(after.TrustLines);
+    }
+
+    /// <summary>
+    /// The state that a transaction leaves. <see cref="Find{T}"/> and <see cref="Book"/> still answer about the loaded
+    /// ledger; what the transaction changed is in the snapshot and in <see cref="IsUsedTicket"/>.
+    /// </summary>
+    /// <param name="after">The snapshot that the engine gives.</param>
+    /// <param name="usedTicket">The ticket that the transaction used; null when it used none.</param>
+    internal MarketState Followed(DexSnapshot after, MarketNeed? usedTicket) => new(this, after, usedTicket);
+
+    /// <summary>Whether a transaction since the loaded ledger used this ticket.</summary>
+    internal bool IsUsedTicket(MarketNeed ticket) => _usedTickets.Contains(ticket);
+
+    /// <summary>The account in the snapshot; null when it is not there, absent or unknown.</summary>
+    internal DexAccount? Account(string address) => _accounts.GetValueOrDefault(address);
+
+    /// <summary>The line in the snapshot; null when it is not there, absent or unknown.</summary>
+    internal DexTrustLine? Line(LineKey key) => _lines.GetValueOrDefault(key);
+
+    private static Dictionary<string, DexAccount> Index(IReadOnlyList<DexAccount> accounts)
+        => accounts.ToDictionary(account => account.Address, StringComparer.Ordinal);
+
+    private static Dictionary<LineKey, DexTrustLine> Index(IReadOnlyList<DexTrustLine> lines)
+        => lines.ToDictionary(line => LineKey.Of(line.Account, line.Balance.Asset.Issuer, line.Balance.Asset.Currency));
 
     internal MarketContext Context { get; }
 
@@ -217,7 +257,8 @@ internal sealed class MarketState
             {
                 offers.Add(Offer(
                     new LoadedOffer(
-                        need.Key, named.Account!, named.TakerPays!, named.TakerGets!, named.BookDirectory!, 0, named.Expiration),
+                        need.Key, named.Account!, named.TakerPays!, named.TakerGets!, named.BookDirectory!, 0, named.Expiration,
+                        LoadedOffer.SizeOf(named.Remarks)),
                     enteredLater: true));
             }
         }
