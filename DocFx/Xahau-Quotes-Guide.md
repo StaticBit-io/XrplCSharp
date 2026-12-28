@@ -226,18 +226,9 @@ Both use these two helpers. A file is written beside the old one and moved over 
 private static T Read<T>(string file)
     => JsonSerializer.Deserialize<T>(File.ReadAllText(file))
         ?? throw new InvalidOperationException($"{file} holds nothing. Find out what was sent before you remove it.");
+```
 
-// Written beside and moved over: the file holds the old content or the new one, never a part of it.
-private static void Write<T>(string file, T content)
-{
-    using (FileStream next = new(file + ".new", FileMode.Create, FileAccess.Write))
-    {
-        JsonSerializer.Serialize(next, content);
-        next.Flush(flushToDisk: true);
-    }
-    File.Move(file + ".new", file, overwrite: true);
-}
-
+```csharp
 private static void Write<T>(string file, T content)
 {
     using (FileStream next = new(file + ".new", FileMode.Create, FileAccess.Write))
@@ -418,23 +409,16 @@ private static async Task NextLedgerAsync(IXahauClient client, uint index, Cance
     }
     while (!(last.Result.LedgerIndex >= index));
 }
+```
 
+```csharp
 private static decimal Number(XahauAmount amount)
     => amount.TryGetDecimal(out decimal value)
         ? value
         : throw new InvalidOperationException($"{amount} does not fit into a decimal.");
+```
 
-/// <summary>A number cut to the 16 significant digits of a token amount, never rounded up.</summary>
-private static string SixteenDigits(decimal value)
-{
-    decimal unit = 1m;
-    while (value / unit >= 10_000_000_000_000_000m)
-        unit *= 10;
-    while (unit > 0.0000000000000000000000000001m && value / unit < 1_000_000_000_000_000m)
-        unit /= 10;
-    return (decimal.Floor(value / unit) * unit).ToString("0.############################", CultureInfo.InvariantCulture);
-}
-
+```csharp
 private static string SixteenDigits(decimal value)
 {
     decimal unit = 1m;
