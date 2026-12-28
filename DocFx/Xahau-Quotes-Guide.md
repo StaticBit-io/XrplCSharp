@@ -6,9 +6,9 @@ Everything here is in the namespace `Xahau.Quotes`.
 
 | Type | What it is |
 |------|------------|
-| [`XahauMarket`](reference/Xahau.Quotes.XahauMarket.html) | Accounts, lines and offers at one validated ledger. It does not change and does not follow the network |
-| [`XahauOfferQuote`](reference/Xahau.Quotes.XahauOfferQuote.html), [`XahauPaymentQuote`](reference/Xahau.Quotes.XahauPaymentQuote.html) | What one transaction would do |
-| [`XahauQuoting`](reference/Xahau.Quotes.XahauQuoting.html) | `QuoteAsync` loads and quotes in one call, `QuotePathsAsync` adds the paths that the node finds |
+| [`XahauMarket`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Quotes.XahauMarket.html) | Accounts, lines and offers at one validated ledger. It does not change and does not follow the network |
+| [`XahauOfferQuote`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Quotes.XahauOfferQuote.html), [`XahauPaymentQuote`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Quotes.XahauPaymentQuote.html) | What one transaction would do |
+| [`XahauQuoting`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Quotes.XahauQuoting.html) | `QuoteAsync` loads and quotes in one call, `QuotePathsAsync` adds the paths that the node finds |
 
 ## Table of Contents
 

@@ -6,9 +6,9 @@
 
 | Тип | Что это |
 |-----|---------|
-| [`XahauMarket`](reference/Xahau.Quotes.XahauMarket.html) | Счета, линии и офферы в одном валидированном леджере. Не меняется и за сетью не следит |
-| [`XahauOfferQuote`](reference/Xahau.Quotes.XahauOfferQuote.html), [`XahauPaymentQuote`](reference/Xahau.Quotes.XahauPaymentQuote.html) | Что сделала бы одна транзакция |
-| [`XahauQuoting`](reference/Xahau.Quotes.XahauQuoting.html) | `QuoteAsync` загружает и котирует одним вызовом, `QuotePathsAsync` добавляет пути, найденные нодой |
+| [`XahauMarket`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Quotes.XahauMarket.html) | Счета, линии и офферы в одном валидированном леджере. Не меняется и за сетью не следит |
+| [`XahauOfferQuote`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Quotes.XahauOfferQuote.html), [`XahauPaymentQuote`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Quotes.XahauPaymentQuote.html) | Что сделала бы одна транзакция |
+| [`XahauQuoting`](https://staticbit-io.github.io/XrplCSharp/reference/Xahau.Quotes.XahauQuoting.html) | `QuoteAsync` загружает и котирует одним вызовом, `QuotePathsAsync` добавляет пути, найденные нодой |
 
 ## Содержание
 

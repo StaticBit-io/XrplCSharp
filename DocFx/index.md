@@ -100,7 +100,7 @@ await client.Disconnect();
 | Mainnet Node | [English](MainnetNode-Guide.html) | [Русский](MainnetNode-Guide.ru.html) |
 | Error Classifier | [English](ErrorClassifier.html) | [Русский](ErrorClassifier.ru.html) |
 | Cross-Chain Bridge | [English](XChainBridge-Guide.html) | [Русский](XChainBridge-Guide.ru.html) |
-| Quoting on Xahau | [English](Xahau-Quotes-Guide.html) | [Русский](Xahau-Quotes-Guide.ru.html) |
+| Quoting on Xahau | [English](Xahau-Quotes-Guide.md) | [Русский](Xahau-Quotes-Guide.ru.md) |
 | Vault Guide | [English](Vault-Guide.html) | [Русский](Vault-Guide.ru.html) |
 | Amounts & Offer Crossing | [English](Amounts-Guide.html) | [Русский](Amounts-Guide.ru.html) |
 | Utilities | [English](Utilities-Guide.html) | [Русский](Utilities-Guide.ru.html) |
