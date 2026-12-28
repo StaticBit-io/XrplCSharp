@@ -12,6 +12,7 @@
     <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/BookCrossingStep.cs" />
     <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/DexAssets.cs" />
     <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/DexSnapshot.cs" />
+    <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/DexTrace.cs" />
     <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/DexView.cs" />
     <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/FlowOffer.cs" />
     <SharedEngineFile Include="$(MSBuildThisFileDirectory)Xrpl/Amounts/Dex/FlowSteps.cs" />

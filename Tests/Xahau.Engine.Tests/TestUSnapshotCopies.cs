@@ -72,7 +72,10 @@ public class TestUSnapshotCopies
         DexSnapshot after = before.WithoutOffer(before.Offers.Single().Index, releaseOwnerReserve: true);
 
         Assert.AreEqual(0, after.Offers.Count);
-        Carried(before, after, new[] { nameof(DexSnapshot.Accounts), nameof(DexSnapshot.Offers) });
+        // The offer taken out is proven absent.
+        Carried(before, after, new[] { nameof(DexSnapshot.Accounts), nameof(DexSnapshot.Offers), nameof(DexSnapshot.Knowledge) });
+        Assert.IsTrue(after.Knowledge.IsAbsentOffer(before.Offers.Single().Index));
+        Assert.IsTrue(after.Knowledge.IsAbsentOffer(new string('B', 64)));
         Carried(Account(before, Maker), Account(after, Maker), new[] { nameof(DexAccount.OwnerCount) });
     }
 
@@ -148,7 +151,10 @@ public class TestUSnapshotCopies
         DexBook unrelated = new DexBook { TakerPays = Other, TakerGets = Native, DomainId = new string('F', 64), WorstReadQuality = XrplQuality.FromAmounts(gets, pays, Rules) };
         LineKey locked = LineKey.Of(Maker, Gateway, UsdCode);
         XrplAmount one = XrplAmount.Parse(Usd, "1");
-        return new DexSnapshot(new Dictionary<LineKey, XrplAmount> { [locked] = locked.IsFirst(Maker) ? one : -one }, newAccountSequence: 9)
+        return new DexSnapshot(
+            new Dictionary<LineKey, XrplAmount> { [locked] = locked.IsFirst(Maker) ? one : -one },
+            newAccountSequence: 9,
+            knowledge: new DexKnowledge(absentOffers: new[] { new string('B', 64) }))
         {
             ParentCloseTime = 800_000_000,
             LedgerSequence = 7,

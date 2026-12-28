@@ -250,10 +250,11 @@ namespace Xrpl.Amounts
                 }
             }
 
-            if (snapshot.ReadBooks != null)
+            // A snapshot that says what it knows takes no book for read that it does not list.
+            if (snapshot.ReadBooks != null || snapshot.Knowledge != null)
             {
                 _readBooks = new HashSet<BookKey>();
-                foreach (DexBook book in snapshot.ReadBooks)
+                foreach (DexBook book in snapshot.ReadBooks ?? Array.Empty<DexBook>())
                     _readBooks.Add(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId));
 
                 foreach (DexOffer offer in _offers.Values)
@@ -658,16 +659,23 @@ namespace Xrpl.Amounts
     /// </summary>
     internal sealed class DexAccounts
     {
-        private readonly IReadOnlyDictionary<string, DexAccount> _snapshot;
+        private readonly DexWorld _world;
         private Dictionary<string, DexAccount> _created;
 
-        internal DexAccounts(IReadOnlyDictionary<string, DexAccount> snapshot) => _snapshot = snapshot;
+        internal DexAccounts(DexWorld world) => _world = world;
 
         internal DexAccount this[string address] =>
             TryGetValue(address, out DexAccount account) ? account : throw new KeyNotFoundException($"The account {address} is not in the snapshot.");
 
-        internal bool TryGetValue(string address, out DexAccount account) =>
-            (_created != null && _created.TryGetValue(address, out account)) || _snapshot.TryGetValue(address, out account);
+        /// <summary>The one lookup of an account: what it does not find, it tells the recorder.</summary>
+        internal bool TryGetValue(string address, out DexAccount account)
+        {
+            if ((_created != null && _created.TryGetValue(address, out account)) || _world.Index.Accounts.TryGetValue(address, out account))
+                return true;
+
+            _world.Trace?.MissedAccount(_world.Snapshot.Knowledge, address);
+            return false;
+        }
 
         internal bool ContainsKey(string address) => TryGetValue(address, out _);
 
@@ -771,7 +779,7 @@ namespace Xrpl.Amounts
             FeeAccount = feeAccount;
             FeePayer = feePayer ?? feeAccount;
             Fee = fee;
-            Accounts = new DexAccounts(index.Accounts);
+            Accounts = new DexAccounts(this);
             ReachedPartialBook = index.Snapshot.ReachedPartialBook;
         }
 
@@ -799,6 +807,9 @@ namespace Xrpl.Amounts
         internal uint? TicketSequence { get; init; }
 
         internal DexAccounts Accounts { get; }
+
+        /// <summary>The recorder of what this evaluation rests on; null when nobody asked.</summary>
+        internal DexTrace Trace { get; init; }
 
         /// <summary>The debits of the trust lines for each view; null until a payment under rules that keep them.</summary>
         internal LayeredDebits Debits { get; set; }
@@ -863,6 +874,33 @@ namespace Xrpl.Amounts
 
         internal IReadOnlyList<DexOffer> Book(IssuedCurrency @in, IssuedCurrency @out, string domain = null) =>
             Index.Book(BookKey.Of(@in, @out, domain));
+
+        /// <summary>The offer a transaction names by its ledger index: one it does not find, it tells the recorder.</summary>
+        internal bool TryGetNamedOffer(string index, out DexOffer offer)
+        {
+            if (Offers.TryGetValue(index, out offer))
+                return true;
+
+            Trace?.MissedOffer(Snapshot.Knowledge, index);
+            return false;
+        }
+
+        /// <summary>
+        /// A walk came past what was read of <paramref name="book"/>, or to a book of which nothing was read. A book
+        /// with a price it was read down to is one read in part.
+        /// </summary>
+        internal void PastWhatWasRead(DexBook book)
+        {
+            ReachedPartialBook = true;
+            Trace?.Need(new DexNeed(
+                book.WorstReadQuality == null && Index.NeverRead(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId))
+                    ? DexNeedKind.Book
+                    : DexNeedKind.EndOfBook,
+                null,
+                null,
+                null,
+                book));
+        }
 
         /// <summary>Whether the account is a pseudo-account: an AMM's, in this model.</summary>
         internal bool IsPseudoAccount(string account) => account != null && PoolAccounts.Contains(account);
@@ -1475,8 +1513,9 @@ namespace Xrpl.Amounts
         {
             IssuedCurrency asset = new IssuedCurrency { Currency = line.Currency, Issuer = line.Second };
             XrplAmount zero = XrplAmount.Zero(asset);
-            return World.Lines.TryGetValue(line, out LineInfo info)
-                ? new LineState
+            if (World.Lines.TryGetValue(line, out LineInfo info))
+            {
+                return new LineState
                 {
                     Balance = info.Balance,
                     FirstDebits = zero,
@@ -1485,9 +1524,16 @@ namespace Xrpl.Amounts
                     First = info.First,
                     Second = info.Second,
                     DeepFrozen = info.DeepFrozen,
-                }
-                : new LineState { Balance = zero, FirstDebits = zero, SecondDebits = zero, Exists = false };
+                };
+            }
+
+            World.Trace?.MissedLine(World.Snapshot.Knowledge, line);
+            return new LineState { Balance = zero, FirstDebits = zero, SecondDebits = zero, Exists = false };
         }
+
+        /// <summary>Whether the holding was there before the transaction: the account for XRP, the line or the MPToken otherwise.</summary>
+        internal bool ExistedBefore(HoldingKey key) =>
+            !key.IsMpt && key.Issuer.Length == 0 ? World.Index.Accounts.ContainsKey(key.Account) : Initial(key).Exists;
 
         private static XrplAmount? PoolBalance(DexAmmPool pool, IssuedCurrency asset)
         {
@@ -1703,6 +1749,10 @@ namespace Xrpl.Amounts
         /// </summary>
         internal XrplAmount Spendable(HoldingKey key)
         {
+            // Of XRP only the reserve arithmetic of XrpLiquid asks this, with the owner count of the same account.
+            if (World.Trace is { } trace && key.Issuer.Length == 0 && !key.IsMpt)
+                trace.NativeRead(key.Account);
+
             if ((Rules.LockedBalances || Rules.LayeredDebits) && !key.IsMpt && key.Issuer.Length != 0 &&
                 !string.Equals(key.Account, key.Issuer, StringComparison.Ordinal))
             {
@@ -1818,10 +1868,18 @@ namespace Xrpl.Amounts
             // The second account as the issuer: the first one sends when the balance falls. And the other way round.
             return Refused(key.Second, state.Second, change < 0) || Refused(key.First, state.First, change > 0);
 
+            // The account is asked for only where it issues what moved: the other account of a line holds, and its
+            // freeze decides nothing.
             bool Refused(string issuer, LineSide issuerSide, bool sends)
             {
-                bool globalFreeze = World.Accounts.TryGetValue(issuer, out DexAccount account) && account.GlobalFreeze;
-                return (globalFreeze || state.DeepFrozen || (sends && issuerSide.Freeze)) && SendsAndReceives(issuer, key.Currency, lines);
+                bool flagged = state.DeepFrozen || (sends && issuerSide.Freeze);
+
+                // The ordinary case, an account that is there and froze nothing, is answered without reading the lines.
+                if (!flagged && World.Index.Accounts.TryGetValue(issuer, out DexAccount known) && !known.GlobalFreeze)
+                    return false;
+
+                return SendsAndReceives(issuer, key.Currency, lines) &&
+                       (flagged || (World.Accounts.TryGetValue(issuer, out DexAccount account) && account.GlobalFreeze));
             }
         }
 

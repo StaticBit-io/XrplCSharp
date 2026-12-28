@@ -48,7 +48,7 @@ namespace Xrpl.Amounts
                 delta.RemovedCredentials.Add(credential);
             delta.PartialBooks = world.Index.PartialBooksWith(delta.Placed);
 
-            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence)
+            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence, KnowledgeAfter(world.Index, before.Knowledge, delta))
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,
@@ -101,7 +101,7 @@ namespace Xrpl.Amounts
                 delta.Accounts[owner.Address] = WithState(owner, owner.Balance, owner.OwnerCount - 1, owner.Sequence);
             }
 
-            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence)
+            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence, KnowledgeAfter(index, before.Knowledge, delta))
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,
@@ -123,6 +123,35 @@ namespace Xrpl.Amounts
 
             DexIndex.Register(after, new DexIndex(index, after, delta));
             return after;
+        }
+
+        /// <summary>What the transaction deleted is proven absent afterwards, and what it made is no longer.</summary>
+        /// <remarks>Without a lambda: one that captures a parameter is paid for by every caller, the ones that know nothing too.</remarks>
+        private static DexKnowledge KnowledgeAfter(DexIndex before, DexKnowledge knowledge, DexIndexDelta delta)
+        {
+            if (knowledge == null)
+                return null;
+
+            List<LineKey> deletedLines = new List<LineKey>();
+            List<LineKey> madeLines = new List<LineKey>();
+            foreach (KeyValuePair<LineKey, DexTrustLine> change in delta.Lines)
+                (change.Value == null ? deletedLines : madeLines).Add(change.Key);
+
+            List<string> removedOffers = new List<string>();
+            foreach (KeyValuePair<string, DexOffer> change in delta.Offers)
+            {
+                if (change.Value == null)
+                    removedOffers.Add(change.Key);
+            }
+
+            List<string> madeAccounts = new List<string>();
+            foreach (string address in delta.Accounts.Keys)
+            {
+                if (!before.Accounts.ContainsKey(address))
+                    madeAccounts.Add(address);
+            }
+
+            return knowledge.With(deletedLines, madeLines, removedOffers, delta.Placed?.Index, madeAccounts);
         }
 
         private static void CollectAccounts(DexWorld world, DexView final, PlacedOffer placed, DexIndexDelta delta)

@@ -52,8 +52,10 @@ namespace Xrpl.Amounts
         /// <summary>A snapshot of a ledger on whose trust lines balances are locked.</summary>
         /// <param name="locks">What <see cref="Locks"/> gives; null for none.</param>
         /// <param name="newAccountSequence">What <see cref="NewAccountSequence"/> gives.</param>
-        internal DexSnapshot(IReadOnlyDictionary<LineKey, XrplAmount> locks, uint? newAccountSequence = null)
+        /// <param name="knowledge">What <see cref="Knowledge"/> gives.</param>
+        internal DexSnapshot(IReadOnlyDictionary<LineKey, XrplAmount> locks, uint? newAccountSequence = null, DexKnowledge knowledge = null)
         {
+            Knowledge = knowledge;
             Locks = locks == null || locks is OwnedLocks ? locks : new OwnedLocks(locks);
             NewAccountSequence = newAccountSequence;
         }
@@ -193,6 +195,12 @@ namespace Xrpl.Amounts
         /// ledger the transaction is in. Null for the XRP Ledger. Given to the constructor.
         /// </summary>
         internal uint? NewAccountSequence { get; }
+
+        /// <summary>
+        /// What is proven absent from the ledger; null for a snapshot that does not say, of which a recorded evaluation
+        /// takes nothing for proven. Given to the constructor.
+        /// </summary>
+        internal DexKnowledge Knowledge { get; }
 
         /// <summary>
         /// An address to quote with before a wallet is connected: as the account of an
