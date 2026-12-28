@@ -269,7 +269,8 @@ A hook cannot change amounts, paths or offers of the transaction. A hook of the 
 The library quotes the paths that a payment names, and default paths. Where they come from is up to the caller: `ripple_path_find` gives them, computed with
 other arithmetic than a transaction uses, so the quote and not the answer of the node is what the payment does. `client.QuotePathsAsync(payment)` does
 the two steps: it asks the node and quotes each alternative on one market. `BestFullDelivery` is the cheapest exact one that delivers the whole amount; partial deliveries are listed and
-not ranked, since which of them is best only the caller knows.
+not ranked, since which of them is best only the caller knows. A way that the library cannot quote, as one too large for a ledger, is listed with the
+reason in `Unquoted` and takes nothing from the others; what stands in the way of all of them ends the call.
 
 A path finder of the library's own is a later feature. The present one calculates as outside a transaction, has the table of
 shapes of `rippled`, and the order of candidates in `xahaud` cannot be repeated for certain. Its files stay with `Xrpl`.
