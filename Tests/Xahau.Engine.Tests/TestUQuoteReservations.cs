@@ -407,6 +407,34 @@ public class TestUQuoteReservations
         Assert.AreEqual(0, quote.UncertainAccounts.Count);
     }
 
+    // The node runs no collect call for the account that sends (Transactor.cpp:2003-2010).
+    [TestMethod]
+    public async Task TestUTheSenderCollectsNothingFromItsOwnTransaction()
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Account(Taker, flags: TshCollect);
+        Hooked(ledger, Taker, incoming: Everything, outgoing: Nothing, flags: Collect);
+
+        XahauOfferQuote quote = await QuoteAsync(ledger, Buy());
+
+        Assert.AreEqual(0, quote.Reservations.Count);
+        Assert.AreEqual(0, quote.UncertainAccounts.Count);
+    }
+
+    // The hooks of the maker are loaded for its own transaction, the second; without lsfTshCollect they are not run for
+    // the first.
+    [TestMethod]
+    public async Task TestUAnAccountWithoutTshCollectIsNotNamedThoughItsHooksAreLoaded()
+    {
+        ScriptedLedger ledger = Market();
+        Hooked(ledger, Maker, incoming: Everything, outgoing: Nothing, flags: Collect);
+        OfferCreate first = Buy();
+        OfferCreate second = Offer(Drops(1_000_000), InUsd("1"), account: Maker);
+        XahauMarket market = await LoadAsync(ledger, first, second);
+
+        Assert.AreEqual(0, market.Quote(first).UncertainAccounts.Count);
+    }
+
     // The maker takes and gives the same USD in one payment, so that its line of it ends as it began. The node writes
     // the line all the same and names one side of it (ApplyViewBase.cpp:179-272), which can be the issuer of the USD,
     // whose only lines are that one.
