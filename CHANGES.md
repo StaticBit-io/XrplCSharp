@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.0.0, and `Xrpl` 11.34.0.0, `Xrpl.BinaryCodec` 11.29.0.0, `Xrpl.X402` 1.1.1, `Xrpl.X402.AspNetCore` 1.2.1.
+Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.0.0, and `Xrpl` 11.34.0.0, `Xrpl.BinaryCodec` 11.29.0.0, `Xrpl.X402` 1.1.2, `Xrpl.X402.AspNetCore` 1.2.2.
 
 ### `Xrpl` and the base packages
 
