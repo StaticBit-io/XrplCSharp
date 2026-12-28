@@ -15,7 +15,6 @@ using System.Threading.Tasks;
 using Xrpl.BinaryCodec;
 using Xrpl.Client;
 using Xrpl.Client.Exceptions;
-using Xrpl.Models.Ledger;
 using Xrpl.Models.Methods;
 using Xrpl.Models.Transactions;
 using Xrpl.Sugar;
@@ -218,15 +217,15 @@ public class TestUSubmitDoublePayment
         internal CancellationTokenSource Cancel { get; set; }
 
         protected override object Invoke(MethodInfo targetMethod, object[] args) =>
-            targetMethod.Name == nameof(IXrplClient.Ledger)
-                ? CancelAfterAsync((Task<XrplResponse<LOLedger>>)targetMethod.Invoke(Client, args))
+            targetMethod.Name == nameof(IXrplClient.GetLedgerIndex)
+                ? CancelAfterAsync((Task<uint>)targetMethod.Invoke(Client, args))
                 : targetMethod.Invoke(Client, args);
 
-        private async Task<XrplResponse<LOLedger>> CancelAfterAsync(Task<XrplResponse<LOLedger>> answer)
+        private async Task<uint> CancelAfterAsync(Task<uint> answer)
         {
-            XrplResponse<LOLedger> response = await answer;
+            uint index = await answer;
             Cancel.Cancel();
-            return response;
+            return index;
         }
     }
 
