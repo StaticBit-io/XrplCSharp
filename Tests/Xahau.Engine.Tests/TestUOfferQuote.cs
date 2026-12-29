@@ -367,7 +367,8 @@ public class TestUOfferQuote
         ledger.Line(Taker, Gateway, "100");
         ledger.Offer(Taker, 5, InUsd("1"), Drops(100_000));
         OfferCreate again = Offer(InUsd("1"), Drops(100_000));
-        XahauMarket market = await LoadAsync(ledger, again);
+        // The first one has the book read in which the offer of that number is.
+        XahauMarket market = await LoadAsync(ledger, Offer(Drops(200_000), InUsd("1")), again);
 
         XahauQuoteUnsupportedException error = Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(again));
 
