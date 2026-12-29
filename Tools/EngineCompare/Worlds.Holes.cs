@@ -961,6 +961,31 @@ internal static partial class Worlds
         yield return OneBook("limit-consider", 1600, 0, pay: true, ownPrice: true);
         for (int i = 0; i < 3; i++)
             yield return TwoStrands("limit-consider-strands-" + i.ToString(CultureInfo.InvariantCulture), 890 + 4 * i);
+        yield return KilledAfterCrossing();
+    }
+
+    /// <summary>
+    /// A crossing that succeeds and takes too little to change the offer, which ends <c>tecKILLED</c>, with an unfunded
+    /// offer at the tip of the book.
+    /// </summary>
+    private static World KilledAfterCrossing()
+    {
+        Builder world = new Builder(new Random(4), 1) { Extras = true };
+        foreach (Asset asset in new[] { Usd, Eur })
+            world.Of(asset.Issuer).DefaultRipple = true;
+        string unfunded = Address("owner0");
+        string maker = Address("owner1");
+        world.Of(Taker);
+        world.Of(unfunded).Balance = 100_000_000;
+        world.Of(maker).Balance = 100_000_000;
+        world.Trust(Taker, Eur, 2_000_000).PeerAuthorized = true;
+        world.Trust(maker, Usd, 1_000).PeerAuthorized = true;
+        world.Offer(unfunded, Eur, Usd, Eur.Of(0.9m), Usd.Of(1));
+        // Parse and not Of, which rounds to eight digits after the point.
+        world.Offer(maker, Eur, Usd, Eur.Parse("0.00000000001"), Usd.Parse("0.00000000001"));
+        object first = OfferTx(Taker, Usd, Eur, 1_000_000, 1_000_000, 100, OfferCreateFlags.tfImmediateOrCancel);
+        object second = OfferTx(Taker, Usd, Eur, 1, 2, 101, 0);
+        return new World("limit-killed-after-crossing", world.Build(mayBePartial: false), first, second, "none");
     }
 
     private static void Fill(Builder world, Asset pays, Asset gets, int expired, int live, decimal step)

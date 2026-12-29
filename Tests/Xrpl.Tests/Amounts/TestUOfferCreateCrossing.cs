@@ -96,6 +96,29 @@ public class TestUOfferCreateCrossing
         Assert.AreEqual(balance2, result.Pools[0].Balance2, "the pool's second balance");
     }
 
+    /// <summary>
+    /// The crossing takes so little that the rest is the offer as it was, which ends <c>tecKILLED</c>. The offers that the
+    /// walk found unfunded are removed from that result only after a crossing that failed (<c>finishFlow</c>).
+    /// </summary>
+    [TestMethod]
+    public void KilledAfterACrossingThatSucceeded_KeepsTheUnfundedOffer()
+    {
+        DexSnapshot snapshot = Snapshot(
+            new[] { Account(Gw), Account(Carol), Account(Bob), Account(Ed) },
+            new[] { Line(Carol, Eur, "2000000"), Line(Bob, Usd, "1000") },
+            offers: new[]
+            {
+                Offer("01", Ed, Iou(Eur, "0.9"), Iou(Usd, "1")),
+                Offer("02", Bob, Iou(Eur, "0.00000000001"), Iou(Usd, "0.00000000001")),
+            });
+
+        OfferCrossingResult result = OfferCreateCrossing.Cross(
+            snapshot, Carol, Iou(Usd, "1000000"), Iou(Eur, "1000000"), Fee, OfferCreateFlags.tfImmediateOrCancel);
+
+        Assert.AreEqual("tecKILLED", result.EngineResult);
+        CollectionAssert.AreEquivalent(new[] { "01", "02" }, result.SnapshotAfter.Offers.Select(o => o.Index).ToArray());
+    }
+
     /// <summary>Offer crossing XRP/IOU: bob's offer takes 100 USD from a 10,000 XRP / 10,100 USD pool.</summary>
     [TestMethod]
     public void XrpForIou_AgainstThePool()
