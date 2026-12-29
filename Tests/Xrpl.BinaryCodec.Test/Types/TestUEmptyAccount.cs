@@ -65,6 +65,22 @@ public class TestUEmptyAccount
         Assert.Throws<Exception>(() => XrplBinaryCodec.Encode(new JsonObject { ["Asset"] = issue }));
     }
 
+    /// <summary>
+    /// Accounts that nobody holds. ACCOUNT_ONE in the place of an issuer is what marks an MPT, so the bytes after it would be
+    /// read as part of the asset; the zero account belongs to the native currency. rippled refuses both (<c>issueFromJson</c>).
+    /// </summary>
+    [TestMethod]
+    [DataRow("rrrrrrrrrrrrrrrrrrrrrhoLvTp")]
+    [DataRow("rrrrrrrrrrrrrrrrrrrrBZbvji")]
+    public void Issue_WithAnIssuerThatCannotBe_Throws(string issuer)
+    {
+        JsonObject issue = new JsonObject { ["currency"] = "USD", ["issuer"] = issuer };
+
+        Assert.ThrowsExactly<BinaryCodecException>(() => new Issue("USD", new AccountId(issuer)));
+        Assert.ThrowsExactly<BinaryCodecException>(() => Issue.FromJson(issue));
+        Assert.ThrowsExactly<BinaryCodecException>(() => XrplBinaryCodec.Encode(new JsonObject { ["Asset"] = issue.DeepClone() }));
+    }
+
     [TestMethod]
     public void Encode_EmptyAccountInPrefixedField_KeepsItsBytes()
     {

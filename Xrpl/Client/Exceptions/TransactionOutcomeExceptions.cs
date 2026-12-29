@@ -15,10 +15,10 @@ namespace Xrpl.Client.Exceptions
     /// </para>
     /// <para>
     /// <see cref="SearchedAll"/> tells how that was established. <c>true</c>: the lookup itself
-    /// answered <c>searched_all</c>. <c>false</c>: rippled gives <c>searched_all</c> only for ranges
-    /// where every ledger holds a transaction, which a quiet network does not have, so each ledger
-    /// of the range was read validated and none of them lists the transaction. Either is
-    /// conclusive.
+    /// answered <c>searched_all</c>, twice in a row on one connection. <c>false</c>: rippled gives
+    /// <c>searched_all</c> only for ranges where every ledger holds a transaction, which a quiet network
+    /// does not have, so each ledger of the range was read validated. None of them lists the transaction,
+    /// and <c>transaction_entry</c> finds it in none of them. Either is conclusive.
     /// </para>
     /// <para>
     /// Not a <see cref="ValidationException"/>: that one says the transaction was refused before it
@@ -43,7 +43,7 @@ namespace Xrpl.Client.Exceptions
         public string PreliminaryResult { get; }
 
         /// <summary>
-        /// Whether the expiry was proven by the lookup's own <c>searched_all</c>, rather than by
+        /// Whether the expiry was proven by the lookup's own <c>searched_all</c>, given twice, rather than by
         /// reading each ledger of the range.
         /// </summary>
         public bool SearchedAll { get; }
@@ -66,7 +66,7 @@ namespace Xrpl.Client.Exceptions
     }
 
     /// <summary>
-    /// The caller cancelled while waiting for a transaction that may already be on the network.
+    /// The caller cancelled while submitting or waiting for a transaction that may already be on the network.
     /// </summary>
     /// <remarks>
     /// An <see cref="OperationCanceledException"/>, so a <c>catch</c> of it and a check of
@@ -82,7 +82,10 @@ namespace Xrpl.Client.Exceptions
         /// <summary>The transaction's <c>LastLedgerSequence</c>.</summary>
         public uint LastLedgerSequence { get; }
 
-        /// <summary>The first ledger the transaction could be in: the one validated before it was submitted.</summary>
+        /// <summary>
+        /// The first ledger the transaction could be in: the one validated before it was submitted. 0 as for
+        /// <see cref="TransactionOutcomeUnknownException.MinLedger"/>.
+        /// </summary>
         public uint MinLedger { get; }
 
         /// <summary>The node's provisional answer to the submission, when one arrived.</summary>
@@ -118,7 +121,8 @@ namespace Xrpl.Client.Exceptions
     /// <remarks>
     /// <para>
     /// Raised when submitting or waiting failed after the transaction could have reached the
-    /// network: the submit request failed other than by an error answer from the node, a lookup
+    /// network: the submit request failed without a proof that nothing was submitted (an error answer of the node is none,
+    /// except <c>invalidTransaction</c> and <c>invalidParams</c> that were not <c>forwarded</c>), a lookup
     /// failed while waiting, or <see cref="LastLedgerSequence"/> passed while the server lacked part
     /// of the ledgers to search. The cause is in <see cref="Exception.InnerException"/> when there is one.
     /// </para>
@@ -135,10 +139,16 @@ namespace Xrpl.Client.Exceptions
         /// <summary>The transaction's hash.</summary>
         public string Hash { get; }
 
-        /// <summary>The transaction's <c>LastLedgerSequence</c>.</summary>
+        /// <summary>The transaction's <c>LastLedgerSequence</c>; 0 when it has none, and then it never expires.</summary>
         public uint LastLedgerSequence { get; }
 
-        /// <summary>The first ledger the transaction could be in: the one validated before it was submitted.</summary>
+        /// <summary>
+        /// The first ledger the transaction could be in: the one validated before it was submitted. 0 when a method that does
+        /// not wait knows none; when the submission had no answer and the method had not numbered and signed the transaction
+        /// itself; when the preliminary result says an earlier copy may have been applied before that ledger
+        /// (<c>tefPAST_SEQ</c>, <c>tefALREADY</c>, <c>tefNO_TICKET</c>); and once a validated ledger was found to hold the
+        /// transaction. A wait from 0 never reports an expiry.
+        /// </summary>
         public uint MinLedger { get; }
 
         /// <summary>The node's provisional answer to the submission, when one arrived.</summary>

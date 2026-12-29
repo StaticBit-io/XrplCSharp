@@ -19,8 +19,7 @@ namespace Xrpl.Tests.ClientLib
 {
     /// <summary>
     /// The ping that waits for its answer, which the health check sends when nothing arrived for
-    /// 30 seconds: what goes out, which answers count, and which exceptions of a handler count as a
-    /// failed ping.
+    /// 30 seconds: what goes out, which answers count, and what becomes of an exception of a handler.
     /// </summary>
     [TestClass]
     public class TestUKeepAlivePing
@@ -110,20 +109,50 @@ namespace Xrpl.Tests.ClientLib
         }
 
         /// <summary>
-        /// The other side of the test above: without it a health check that ignores every exception
-        /// would pass.
+        /// A mistake in a handler says nothing about the connection. It used to count as a failed ping, and a
+        /// client whose node had answered dropped the connection with all its subscriptions, again at every ping.
         /// </summary>
         [TestMethod]
-        [DataRow("Ping")]
-        [DataRow("Pong")]
-        public async Task TestUHandlerThatThrowsAnythingElse_Reconnects(string at)
+        [DataRow("Ping", false)]
+        [DataRow("Pong", false)]
+        [DataRow("Ping", true)]
+        [DataRow("Pong", true)]
+        public async Task TestUHandlerThatThrowsAnythingElse_IsReported(string at, bool asynchronous)
         {
             using PingServer server = new PingServer(",\"result\":{}");
             _connection = Create(server);
-            _connection.OnPing += text => text == at ? throw new InvalidOperationException("handler") : Task.CompletedTask;
+            _connection.OnPing += text =>
+            {
+                if (text != at)
+                {
+                    return Task.CompletedTask;
+                }
+
+                InvalidOperationException failure = new InvalidOperationException("handler");
+                return asynchronous ? Task.FromException(failure) : throw failure;
+            };
+            int reported = 0;
+            string other = null;
+            _connection.OnError += (_, errorMessage, message, data) =>
+            {
+                if (errorMessage == "pingHandlerError" && message == "handler" && data is InvalidOperationException)
+                {
+                    Interlocked.Increment(ref reported);
+                }
+                else
+                {
+                    other = $"{errorMessage}: {message}";
+                }
+
+                return Task.CompletedTask;
+            };
             await _connection.Connect(CancellationToken.None);
 
-            await WaitWhileSilentAsync(() => server.Connections >= 2, "a second connection");
+            await WaitWhileSilentAsync(() => Volatile.Read(ref reported) >= 3 || server.Connections >= 2, "three reports");
+
+            Assert.AreEqual(1, server.Connections);
+            Assert.IsNull(other);
+            Assert.IsNotNull(server.WaitingPing, "the node is asked whatever the handler does");
         }
 
         [TestMethod]

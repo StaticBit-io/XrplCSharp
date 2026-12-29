@@ -43,10 +43,13 @@ namespace Xrpl.Utils.Hashes
         /// <exception cref="ValidationException">The transaction carries no signature fields at all.</exception>
         public static string HashSignedTx(string tx)
         {
-            string txBlob = tx;
             EnsureSigned(XrplBinaryCodec.Decode(tx));
-            return B16.Encode(Sha512.Half(input: txBlob.FromHex(), prefix: (uint)Xrpl.BinaryCodec.Hashing.HashPrefix.TransactionId));
+            return HashTransactionBytes(tx);
         }
+
+        /// <summary>The transaction ID of the bytes, whether or not they can be decoded here.</summary>
+        internal static string HashTransactionBytes(string txBlob) =>
+            B16.Encode(Sha512.Half(input: txBlob.FromHex(), prefix: (uint)Xrpl.BinaryCodec.Hashing.HashPrefix.TransactionId));
 
         /// <summary>
         /// Hash of a signed transaction: its transaction ID.

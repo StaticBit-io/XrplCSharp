@@ -327,7 +327,16 @@ namespace Xrpl.Client
         /// </remarks>
         /// <param name="message">The data to send</param>
         /// <exception cref="InvalidOperationException">The socket is not open.</exception>
-        public async Task SendMessageAsync(byte[] message)
+        public Task SendMessageAsync(byte[] message) => SendMessageAsync(message, isOver: null);
+
+        /// <summary><see cref="SendMessageAsync(byte[])"/> for a message that can become pointless while it waits.</summary>
+        /// <param name="message">The data to send</param>
+        /// <param name="isOver">
+        /// Asked once, when it is the turn of this message: whether nobody wants it any more. Then it is not written. A message
+        /// that is given up later is written all the same, so its caller's cancellation can mean "already written".
+        /// </param>
+        /// <exception cref="InvalidOperationException">The socket is not open, or the message is over.</exception>
+        internal async Task SendMessageAsync(byte[] message, Func<bool>? isOver)
         {
             ClientWebSocket? socket = _ws;
             if (socket is null || socket.State != WebSocketState.Open)
@@ -341,6 +350,11 @@ namespace Xrpl.Client
                 if (_refusesMessages || _isIntentionalDisconnect || socket.State != WebSocketState.Open)
                 {
                     throw new InvalidOperationException("The WebSocket was closed before the message could be written.");
+                }
+
+                if (isOver?.Invoke() == true)
+                {
+                    throw new InvalidOperationException("The message was withdrawn before it could be written.");
                 }
 
                 int messagesCount = (int)Math.Ceiling((double)message.Length / SendChunkSize);
@@ -364,6 +378,13 @@ namespace Xrpl.Client
                 _sendLock.Release();
             }
         }
+
+        /// <summary>
+        /// Completes when the callback for a handshake that failed for a reason of the network has returned. Whoever
+        /// calls <see cref="Connect"/> waits for it, once he has let go of what the callback may need: it runs a handler of the
+        /// application, which can open another connection and wait for it.
+        /// </summary>
+        internal Task HandshakeFailureReported { get; private set; } = Task.CompletedTask;
 
         private async Task ConnectAsync()
         {
@@ -403,7 +424,7 @@ namespace Xrpl.Client
                 FailureReason = SocketFailureReason.NetworkDrop;
                 _ws?.Dispose();
                 _ws = null;
-                await CallOnDisconnectedAsync(null, "Network error during connection");
+                HandshakeFailureReported = CallOnDisconnectedAsync(null, "Network error during connection");
             }
             catch (Exception e)
             {
