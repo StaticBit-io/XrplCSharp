@@ -47,7 +47,8 @@ namespace Xrpl.BinaryCodec.Types
         /// IOU Issue: currency with specified issuer.
         /// </summary>
         /// <exception cref="BinaryCodecException">
-        /// The currency is XRP and the issuer is an account other than <see cref="AccountId.Zero"/>, or the issuer is empty.
+        /// The currency is XRP and the issuer is an account other than <see cref="AccountId.Zero"/>, or it is another currency and
+        /// the issuer is <see cref="AccountId.Zero"/> or ACCOUNT_ONE (<c>rrrrrrrrrrrrrrrrrrrrBZbvji</c>), or the issuer is empty.
         /// </exception>
         [XrplFacade]
         public Issue(Currency currency, AccountId issuer) : this(ProtocolDefinitions.Xrpl, currency, issuer)
@@ -57,7 +58,9 @@ namespace Xrpl.BinaryCodec.Types
         /// <param name="definitions">The network whose native currency a missing <paramref name="currency"/> means.</param>
         /// <param name="currency">The currency, or <c>null</c> for the native one.</param>
         /// <param name="issuer">The issuer, or <c>null</c> for the native currency.</param>
-        /// <exception cref="BinaryCodecException">The native currency has an issuer, or the issuer is empty.</exception>
+        /// <exception cref="BinaryCodecException">
+        /// The native currency has an issuer, another one has an issuer that cannot be, or the issuer is empty.
+        /// </exception>
         internal Issue(ProtocolDefinitions definitions, Currency currency, AccountId issuer)
         {
             AccountId.ThrowIfEmpty(issuer, "Issue issuer");
@@ -65,6 +68,10 @@ namespace Xrpl.BinaryCodec.Types
             // The native currency is written alone, so the issuer would be dropped.
             if (Currency.IsNative && issuer != null && !issuer.IsZero)
                 throw new BinaryCodecException($"{Currency.NativeCode} (the zero currency) cannot have an issuer.");
+            // rippled refuses both (issueFromJson, and isConsistent for the zero account). Written in the place of an issuer,
+            // ACCOUNT_ONE is the mark of an MPT: a reader would take the next bytes for the rest of the asset.
+            if (!Currency.IsNative && issuer != null && (issuer.IsZero || IsNoAccount(issuer.Buffer)))
+                throw new BinaryCodecException("The zero account and ACCOUNT_ONE cannot be the issuer of a currency.");
             Issuer = issuer;
             MptIssuanceId = null;
         }

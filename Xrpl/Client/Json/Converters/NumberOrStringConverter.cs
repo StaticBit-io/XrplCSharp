@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -20,10 +21,10 @@ namespace Xrpl.Client.Json.Converters
 
                 case JsonTokenType.Number:
                     if (reader.TryGetInt64(out long longValue))
-                        return longValue.ToString();
+                        return longValue.ToString(CultureInfo.InvariantCulture);
                     if (reader.TryGetDecimal(out decimal decimalValue))
-                        return decimalValue.ToString();
-                    return reader.GetDouble().ToString();
+                        return decimalValue.ToString(CultureInfo.InvariantCulture);
+                    return reader.GetDouble().ToString(CultureInfo.InvariantCulture);
 
                 case JsonTokenType.Null:
                     return null;
