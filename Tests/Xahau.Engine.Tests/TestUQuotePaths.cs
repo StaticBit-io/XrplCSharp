@@ -574,6 +574,29 @@ public class TestUQuotePaths
         Assert.IsNull(paths.BestFullDelivery, PathsText(paths));
     }
 
+    // The sender's own offer gives as far as the sender's funds go and is then removed as unfunded: what it was paid came
+    // back to the sender, so the lines do not show whose tokens the way took.
+    [TestMethod]
+    public async Task TestUAWayThroughAnOwnOfferThatIsRemovedUnfundedIsNotRanked()
+    {
+        ScriptedLedger ledger = TwoIssuers(holdsFirst: true);
+        ledger.Account(Taker, 5_000_000_000, owners: 5);
+        ledger.Cancel(Utils.LedgerIds.Offer(Maker, 110));
+        ledger.Line(Taker, Gateway, "3", currency: "EUR");
+        ledger.Offer(Taker, 4, InUsd("5"), InEur("10"));
+        ledger.Offer(Maker, 111, InEur("10"), InUsd("10", Fourth));
+        ledger.Alternatives.Clear();
+        ledger.Alternatives.Add(Ways(Way(Through(Gateway), Step("EUR", Gateway), Step("USD", Fourth))));
+
+        XahauPathQuotes paths = await ledger.Client().QuotePathsAsync(Pay(InUsd("10", Fourth), InUsd("10", Taker)));
+
+        Assert.IsTrue(paths.Quotes.All(quote => quote.IsDeliveredInFull == true), PathsText(paths));
+        XahauQuotedOffer own = paths.Quotes[1].Offers.Single(offer => offer.Owner == Taker);
+        Assert.AreEqual(XahauOfferChange.Unfunded, own.Change, PathsText(paths));
+        Assert.AreNotEqual(InEur("0"), own.Paid, PathsText(paths));
+        Assert.IsNull(paths.BestFullDelivery, PathsText(paths));
+    }
+
     // Every way is the caller's payment with other paths and nothing else.
     [TestMethod]
     public async Task TestUAWayIsThePaymentWithOtherPathsAlone()

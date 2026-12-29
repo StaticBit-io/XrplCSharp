@@ -1,0 +1,16 @@
+# An offer of a book is still alive in the ledger whose parent closed at its Expiration.
+# Found by: TestUOfferQuote.TestUAnExpiredOfferOfTheBookIsRemovedAndNotTaken
+
+diff --git a/Xrpl/Amounts/Dex/BookCrossingStep.cs b/Xrpl/Amounts/Dex/BookCrossingStep.cs
+index f62b652b..9ce28132 100644
+--- a/Xrpl/Amounts/Dex/BookCrossingStep.cs
++++ b/Xrpl/Amounts/Dex/BookCrossingStep.cs
+@@ -883,7 +883,7 @@ internal bool Step()
+                         return false;
+                     Count++;
+ 
+-                    if (entry.Expiration is { } expiration && expiration <= _view.ParentCloseTime)
++                    if (entry.Expiration is { } expiration && expiration < _view.ParentCloseTime)
+                     {
+                         PermanentlyRemove(entry.Index, OfferRemovalReason.Expired);
+                         continue;

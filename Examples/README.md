@@ -4,6 +4,8 @@
 >
 > Xahau: [`Xahau.Wallet`](Xahau.Wallet) (balance, transfers, history, unknown outcomes), [`Xahau.Bot`](Xahau.Bot) (subscription,
 > `Invoke`, hook state) and [`Xahau.Explorer`](Xahau.Explorer) (reading ledgers).
+> To learn what an offer or a payment on Xahau will do before it is sent, see the
+> [guide of quotes](../DocFx/Xahau-Quotes-Guide.md).
 
 A runnable **client + server** pair demonstrating the x402 (HTTP-402) agentic-payment flow on the
 XRP Ledger.

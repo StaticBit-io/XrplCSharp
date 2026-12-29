@@ -1,0 +1,19 @@
+# A ticket that was not loaded is taken for one that the ledger does not have.
+# Found by: TestUOfferQuote.TestUATicketThatWasNotLoadedIsNotAnswered
+
+diff --git a/Xahau/Quotes/Loading/TransactionChecks.cs b/Xahau/Quotes/Loading/TransactionChecks.cs
+index 257ed494..7bef17d0 100644
+--- a/Xahau/Quotes/Loading/TransactionChecks.cs
++++ b/Xahau/Quotes/Loading/TransactionChecks.cs
+@@ -43,11 +43,6 @@ internal static class TransactionChecks
+             if (state.IsUsedTicket(need))
+                 return "tefNO_TICKET";
+             Loaded<TicketEntry> entry = state.Find<TicketEntry>(need);
+-            if (!entry.IsKnown)
+-            {
+-                needs.Add(need);
+-                return null;
+-            }
+             if (entry.Value is null)
+                 return "tefNO_TICKET";
+         }

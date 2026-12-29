@@ -1,0 +1,18 @@
+# An offer removed as self-crossed is told as cancelled, and the reverse.
+# Found by: TestUOfferQuote.TestUTheOfferNamedByOfferSequenceIsCancelled
+
+diff --git a/Xahau/Quotes/Loading/QuoteMapping.cs b/Xahau/Quotes/Loading/QuoteMapping.cs
+index 080e9530..baecaf4e 100644
+--- a/Xahau/Quotes/Loading/QuoteMapping.cs
++++ b/Xahau/Quotes/Loading/QuoteMapping.cs
+@@ -655,8 +655,8 @@ private static List<XahauQuotedOffer> QuotedOffers(MarketState state, Ran ran, E
+         OfferRemovalReason.DeepFrozen => XahauOfferChange.DeepFrozen,
+         OfferRemovalReason.TooSmall => XahauOfferChange.TooSmall,
+         OfferRemovalReason.Unauthorized => XahauOfferChange.Unauthorized,
+-        OfferRemovalReason.SelfCrossed => XahauOfferChange.SelfCrossed,
+-        OfferRemovalReason.Cancelled => XahauOfferChange.Cancelled,
++        OfferRemovalReason.SelfCrossed => XahauOfferChange.Cancelled,
++        OfferRemovalReason.Cancelled => XahauOfferChange.SelfCrossed,
+         // Xahau has neither permissioned domains nor multi-purpose tokens.
+         _ => throw new InvalidOperationException($"The engine removed an offer for a reason that Xahau does not have: {reason}."),
+     };

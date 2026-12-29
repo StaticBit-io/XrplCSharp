@@ -546,15 +546,21 @@ namespace Xrpl.Amounts
                         ammContext);
                 }
 
+                // finishFlow gives the offers found unfunded on only when the flow failed. After one that succeeded they are
+                // gone from its sandbox and stay in psbCancel, which tecKILLED applies.
                 if (flow.Succeeded)
-                    flow.Sandbox.ApplyTo(psb);
-
-                foreach ((string index, OfferRemovalReason reason) in flow.RemovableOffers)
                 {
-                    if (!psb.Offer(index).Deleted)
-                        psb.DeleteOffer(index, reason);
-                    if (!psbCancel.Offer(index).Deleted)
-                        psbCancel.DeleteOffer(index, reason);
+                    flow.Sandbox.ApplyTo(psb);
+                }
+                else
+                {
+                    foreach ((string index, OfferRemovalReason reason) in flow.RemovableOffers)
+                    {
+                        if (!psb.Offer(index).Deleted)
+                            psb.DeleteOffer(index, reason);
+                        if (!psbCancel.Offer(index).Deleted)
+                            psbCancel.DeleteOffer(index, reason);
+                    }
                 }
 
                 (XrplAmount In, XrplAmount Out) afterCross = takerAmount;

@@ -1,0 +1,30 @@
+# The reserve of the ticket that is used is free only after the transaction, not for it.
+# Found by: TestUReserveCounts.ATicketFreesItsReserve
+
+diff --git a/Xrpl/Amounts/Dex/DexView.cs b/Xrpl/Amounts/Dex/DexView.cs
+index e55caa4e..77cf6bfb 100644
+--- a/Xrpl/Amounts/Dex/DexView.cs
++++ b/Xrpl/Amounts/Dex/DexView.cs
+@@ -2208,7 +2208,7 @@ private OwnerCounts Counts(string account)
+ 
+             // Transactor::apply deletes the ticket before doApply, outside any payment sandbox: the
+             // reserve it held is free for everything the transaction does.
+-            if (initial > 0 && World.TicketSequence != null && string.Equals(account, World.FeeAccount, StringComparison.Ordinal))
++            if (initial < 0 && World.TicketSequence != null && string.Equals(account, World.FeeAccount, StringComparison.Ordinal))
+                 initial--;
+ 
+             return new OwnerCounts { Actual = initial, Max = initial };
+diff --git a/Xrpl/Amounts/Dex/SnapshotRoll.cs b/Xrpl/Amounts/Dex/SnapshotRoll.cs
+index 06be1da1..738df6b9 100644
+--- a/Xrpl/Amounts/Dex/SnapshotRoll.cs
++++ b/Xrpl/Amounts/Dex/SnapshotRoll.cs
+@@ -193,6 +193,9 @@ private static void CollectAccounts(DexWorld world, DexView final, PlacedOffer p
+                         ownerCount++;
+                 }
+ 
++                if (world.TicketSequence != null && string.Equals(address, world.FeeAccount, StringComparison.Ordinal))
++                    ownerCount--;
++
+                 delta.Accounts[address] = WithState(old, (ulong)final.Read(HoldingKey.Of(address, Xrp)).Current.StMantissa, (uint)Math.Max(0, ownerCount), sequence);
+             }
+         }
