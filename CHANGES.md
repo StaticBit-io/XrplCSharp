@@ -87,7 +87,7 @@ The first version of the client library of the Xahau network, for .NET 10 and .N
 * `Tools/XahauProtocol update` writes `Xahau/Protocol/amendments.json` and `Protocol/xahaud/features.macro`
 * Guide: `DocFx/Xahau-Quotes-Guide.md` (and `.ru.md`); its programs are compiled from `Tests/Xahau.Tests/QuoteSamples.cs`
 * Tools: `Tools/XahauReplay` (quotes past mainnet transactions and compares them with the ledger), `Tools/XahauArithmetic` (vectors of the token arithmetic from the functions of `xahaud`)
-* Tests: `Tests/Xahau.Engine.Tests` (new, references `Xahau` alone); in `Tests/Xahau.Tests` the stand classes `TestIQuote*` and `TestIMarketLoader`, `QuoteComparison.cs`, `TestUQuoteComparison`, `TestUQuoteValues`, `TestUOpenOrderFile`, `TestUAmendmentTable`
+* Tests: `Tests/Xahau.Engine.Tests` (new; references `Xahau` and `Tools/XahauReplay`, not `Xrpl`); in `Tests/Xahau.Tests` the stand classes `TestIQuote*` and `TestIMarketLoader`, `QuoteComparison.cs`, `TestUQuoteComparison`, `TestUQuoteValues`, `TestUOpenOrderFile`, `TestUAmendmentTable`
 * CI: `integration-xahau` runs in two shards; `xahau-stand-large.yml` (new, by hand) runs the large books; `.ci-config/check-engine-mutations.sh` (new, by hand) breaks rules of the quotes, one at a time, and the tests have to fail; `release-dry-run.sh` runs a quote of `Xahau.Quotes` beside a crossing of `Xrpl.Amounts` in one program
 
 ## 11.33.0.0 24/12/2026

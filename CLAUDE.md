@@ -68,7 +68,7 @@ XrplCSharp/
 │   ├── Xrpl.BinaryCodec.Test/     # BinaryCodec unit tests
 │   ├── Xrpl.Keypairs.Test/        # Keypairs unit tests
 │   ├── Xahau.Tests/               # Unit (TestU) + Integration (TestI) tests of Xahau, coverage.json
-│   ├── Xahau.Engine.Tests/        # Unit tests of the engine and the quotes; references Xahau alone
+│   ├── Xahau.Engine.Tests/        # Engine and quotes unit tests; references Xahau and Tools/XahauReplay, not Xrpl
 │   ├── PublishedConsumer/         # Compiled against the published Xrpl, run on the built assemblies
 │   └── TestsClients/
 │       ├── Test.ClonsoleApp/       # Console demo app
@@ -177,8 +177,9 @@ Xrpl.BinaryCodec -> Xrpl.AddressCodec
 - **Classifying an amendment** (`Xahau/Engine/AmendmentClasses.cs`, every one of the pin, with a reason): read the places that
   `Xahau/Protocol/amendments.json` lists in `askedIn`, at the pinned commit. `NoEffect`: a quote is the same either way. `Rule`:
   the engine follows both states (`EngineRules.cs` has to do it). `AssumedOn`: the engine only computes with it, not enabled a
-  market is refused. `Unsupported`: enabled a market is refused. Then correct `Tests/Xahau.Engine.Tests/ReviewedAskedIn.txt` and
-  the count and lists of `TestUAmendmentClasses`.
+  market is refused, unless it is retired. `Unsupported`: enabled a market is refused. A `Supported::no` amendment is also named
+  in `NotInTheRelease`. Then correct `Tests/Xahau.Engine.Tests/ReviewedAskedIn.txt` and the count and lists of
+  `TestUAmendmentClasses`.
 - **Moving the pin**: the `xahau` job of `release-watch.yml` does it and opens a pull request
   into `dev`; start it with `gh workflow run release-watch.yml -f target=xahau`. By hand:
   `bash .ci-config/xahau-release-watch.sh bump <release>` (needs `gh`, Docker, `dotnet`, `python3`, `curl`; leaves the stand
@@ -200,7 +201,8 @@ internal types. The files stay in `Xrpl/`; `Xahau.csproj` links them, and the tw
 
 - **The list** is `Xrpl.Engine.Shared.props`: `SharedEngineFile` for the files of both libraries, `XrplOnlyEngineFile` for the
   files of `Xrpl/Amounts` that name its client or its models. A new file of `Xrpl/Amounts` goes into one of the two, or a test of
-  `Tests/Xahau.Engine.Tests` fails; that project references `Xahau` alone and has the tests of the engine there.
+  `Tests/Xahau.Engine.Tests` fails; that project references `Xahau` and
+  `Tools/XahauReplay`, not `Xrpl`, and has the tests of the engine there.
 - **Rules of a shared file**: `#nullable disable`; no type of a client or a model but `Common.IssuedCurrency`; the only `#if`
   is `XAHAU_ENGINE`, and only for the visibility of a type; new members for Xahau are `internal`. What differs between the
   networks is a rule at run time or a seam with one implementation per library (`Common.IssuedCurrency`, `DexIds`).
