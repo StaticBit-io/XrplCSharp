@@ -105,7 +105,32 @@ Client:
 * An exception from a consumer's `OnDisconnect` handler no longer stops `OnSessionEnded` and the reconnect, neither after a closed socket nor after a failed connection attempt. It is reported through `OnError` with `errorMessage` `disconnectHandlerError`
 * Tests: `TestUOnDisconnectHandlerFailure`
 
-* `Xrpl` is 11.33.0.0, `Xrpl.BinaryCodec` is 11.28.0.0
+Submitting and waiting:
+
+A caller could be told that nothing was submitted, or that a transaction had expired, when it was or could still get into a ledger. A caller who then sent the payment again paid twice.
+
+* **Breaking**: a submit request that fails is taken as "nothing was submitted" only for the error answers `invalidTransaction` and `invalidParams` of an answer that was not passed on (`forwarded`, as of a Clio server), and for the refusals that come before anything is written (`RequestTooLargeException`, `RequestRefusedException`, `NotConnectingException`). Every other error answer used to count, except `internal*`, and behind Clio `timeout`, `requestError`, `invalidResponse` and `connectionError` can come after rippled took the transaction, while `tooBusy` or `noCurrent` of one server says nothing about one asked before it. Every method that submits (`SubmitRequest`, `Submit`, `SubmitMulti`, `SubmitMultiBatch`, `SubmitAndWait`, `SubmitAndWaitSponsored`, `SubmitRequestAndWait`) reports such a failure, a lost connection included, as `TransactionOutcomeUnknownException` with the cause inside, the `Hash` and the `LastLedgerSequence`. **Migration**: catch `TransactionOutcomeUnknownException` where you caught `RippledException` or a connection exception around these methods, and do not send another payment: wait for the outcome with `WaitForTransactionOutcome`, or submit the same signed bytes again. Only `TransactionExpiredException` allows a replacement. Calling `Submit`, `SubmitMulti` or `SubmitMultiBatch` again is not submitting the same bytes: a request filled in anew is a second transaction. To keep the bytes, sign with `GetSignedTx` and submit with `SubmitRequest`
+* `MinLedger` of that exception, for `Submit`, `SubmitMulti` and `SubmitMultiBatch`, is the ledger validated when the transaction was filled in if the call set the `LastLedgerSequence` itself. Otherwise, and for `SubmitRequest`, it is 0: the wait then finds the transaction but never reports it expired. It is 0 also when the preliminary result says that an earlier copy may have been applied before (`tefPAST_SEQ`, `tefALREADY`, `tefNO_TICKET`): a resumed wait does not know that result and could call a settled payment expired
+* `MinLedger` of the waiting methods is 0 too when the submit request ended without an answer and the transaction was not numbered and signed by the call (`SubmitRequestAndWait`, or a transaction that came with its `LastLedgerSequence`), and once a validated ledger was found to hold the transaction. To prove an expiry then, note the validated ledger before the first submission and give it to `WaitForTransactionOutcome`
+* `searched_all` counts only for a lookup that asked for a range. A cancellation before the submit request of a waiting method stays a plain `OperationCanceledException`
+* **Breaking**: a cancellation of `SubmitRequest`, `Submit`, `SubmitMulti` or `SubmitMultiBatch` once the request may have been written is a `TransactionWaitCanceledException`, an `OperationCanceledException` with the `Hash`, `LastLedgerSequence` and `MinLedger`, as in `SubmitAndWait`
+* `LastLedgerSequence` 0 stands for a transaction that has none, or whose bytes cannot be decoded here: the wait never reports it expired, and ends as unknown 20 validated ledgers later. It could report it expired at once
+* `SubmitAndWait`, `SubmitRequestAndWait` and `WaitForTransactionOutcome` report `TransactionExpiredException` only with a proof that holds. Both of these could call a transaction expired that was in the ledger:
+  * `searched_all`: the node counts the ledgers after it has looked for the transaction and misses one that is saved in between. The answer is now needed twice in a row over one connection, about a second apart
+  * the list of transactions of a ledger: the node can leave out the end of it without a word. A ledger whose list does not have the transaction is now asked for it with `transaction_entry` too, by the hash of that ledger: one more request for each ledger of the range, and only for a transaction that is not found. A server that does not answer `transaction_entry` leaves the outcome unknown
+* A transaction that a validated ledger was found to hold is no longer reported expired by later answers. Without a view of the client's connection (an `IXrplClient` of your own without `connection`) `searched_all` proves nothing, and the ledgers decide
+* A validated ledger that goes back and forth between two indexes no longer keeps the wait going for ever
+* Documentation: what to do after an unknown outcome, and that a refusal under `failHard` says "failed" only for a transaction that was not submitted before
+* Not covered:
+  * `SubmitAndWait` and the other waiting methods report every `tem` at once as `TransactionFailedException`. A `tem` that the ledger or an amendment decides (such as `temDISABLED` or `temBAD_PATH`) can still be applied later
+  * `SubmitRequestAndWait` with `failHard` reports a refusal at once, although a copy of the same bytes submitted before can still be applied. After such a refusal of bytes that may have been submitted before, call `WaitForTransactionOutcome` before you replace them
+  * Two equal transactions of one account that are filled in at the same time are one transaction, and both calls report its success. Submit for one account one after the other, or give each transaction something of its own, such as an `InvoiceID`
+  * A connection is told apart by the client's own socket: behind a load balancer or a gateway one connection can reach several servers
+  * Do not change the client to a server of another network (`ChangeServer`) while a transaction is on its way: both proofs of an expiry would speak about another chain
+  * A `submit` sent through `Request`, `AnyRequest` or `GRequest` fails as before, with the error of the server
+* Tests: `TestUSubmitDoublePayment`, `TestUSubmitOutcome`, `LedgerSettlingFacilitatorTests`
+
+* `Xrpl` is 11.33.0.0, `Xrpl.BinaryCodec` is 11.28.0.0, `Xrpl.X402` is 1.1.1, `Xrpl.X402.AspNetCore` is 1.2.1
 
 ## 11.32.1.0 22/12/2026
 
