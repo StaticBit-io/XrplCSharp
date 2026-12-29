@@ -532,6 +532,12 @@ public class TestUReplayTool
             one["tx_json"]!["SendMax"] = "1000";
             return one;
         }).ToList();
+        JsonObject emitted = Payment('A', 2000);
+        emitted["hash"] = new string('E', 64);
+        emitted["meta"]!["TransactionResult"] = "tecPATH_DRY";
+        emitted["tx_json"]!["SendMax"] = "1000";
+        emitted["tx_json"]!["EmitDetails"] = new JsonObject { ["EmitGeneration"] = 1 };
+        history.Add(emitted);
         store.Keep("history-x", new JsonObject { ["command"] = "account_tx" }, new JsonObject
         {
             ["transactions"] = new JsonArray(history.Select(one => (JsonNode)one).ToArray()),
