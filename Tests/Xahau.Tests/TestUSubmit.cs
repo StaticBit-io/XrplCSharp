@@ -585,6 +585,27 @@ namespace Xahau.Tests
         }
 
         /// <summary>
+        /// A server that passed the transaction on can have asked another one first, which took it, and servers of different
+        /// versions can disagree about the same bytes.
+        /// </summary>
+        [TestMethod]
+        [DataRow("invalidTransaction")]
+        [DataRow("invalidParams")]
+        public async Task TestUErrorThatWasPassedOn_LeavesItOpen(string error)
+        {
+            await using LedgerNode node = Mainnet("tesSUCCESS");
+            node.OnSubmit = (session, request) => LedgerNode.FailAsync(session, request, error, "\"forwarded\":true");
+            node.AppliedIn = LedgerNode.Before + 1;
+            await node.ConnectAsync();
+
+            XahauOutcomeUnknownException unknown =
+                await Assert.ThrowsExactlyAsync<XahauOutcomeUnknownException>(() => SubmitAsync(node));
+
+            Assert.AreEqual(error, Assert.IsInstanceOfType<XahauNodeException>(unknown.InnerException).Error);
+            Assert.AreEqual(SubmitOutcome.Succeeded, (await WaitAsync(node)).Outcome);
+        }
+
+        /// <summary>
         /// The node gives the first three when something is thrown while it processes a transaction, or after that. The others
         /// can come from a gateway that has passed the transaction on.
         /// </summary>

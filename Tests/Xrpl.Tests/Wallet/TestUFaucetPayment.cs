@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -183,6 +184,31 @@ namespace Xrpl.Tests.Wallet.Tests
             ScriptedBalance dropped = new ScriptedBalance(Throws2(new DisconnectedException("websocket closed")));
             WalletSugar.Baseline unknown = await WalletSugar.ReadBaselineAsync(dropped, "rTest");
             Assert.IsFalse(unknown.Known, "a read that failed leaves no baseline at all");
+        }
+
+        /// <summary>A balance with a fraction could not be read where a comma separates it, and counted as unknown.</summary>
+        [TestMethod]
+        [DataRow(",")]
+        [DataRow(".")]
+        public async Task Baseline_IsReadTheSameInEveryCulture(string separator)
+        {
+            CultureInfo before = CultureInfo.CurrentCulture;
+            // Made here: the test project runs with InvariantGlobalization, which knows no other culture.
+            CultureInfo culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            culture.NumberFormat.NumberDecimalSeparator = separator;
+            culture.NumberFormat.NumberGroupSeparator = separator == "," ? "\u00A0" : ",";
+            try
+            {
+                CultureInfo.CurrentCulture = culture;
+                WalletSugar.Baseline known = await WalletSugar.ReadBaselineAsync(new ScriptedBalance(() => "25.5"), "rTest");
+
+                Assert.IsTrue(known.Known);
+                Assert.AreEqual(25.5d, known.Value);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = before;
+            }
         }
 
         private static Func<string> Throws2(Exception err) => () => throw err;

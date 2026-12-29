@@ -36,7 +36,7 @@ namespace Xrpl.Sugar
 
     public static class AutofillSugar
     {
-        const int LEDGER_OFFSET = 20;
+        internal const int LEDGER_OFFSET = 20;
         
         /// <summary>
         /// Devnet has minimum fee 0.0000001 instead of 0.000001 (7 digits after dot).
