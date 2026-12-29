@@ -13,6 +13,8 @@ Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.
 * `check-retired-rules.sh` reads every part of `LedgerRules`
 * `test-release-checks.py` (new, in `build-and-lint`) and a self-check of `check-watched-sources.sh` show that each of these checks can fail
 * `engine-watch` watches `OfferEntry.h` and `OfferEntry.cpp`; every watch names the listed paths that upstream no longer has
+* Sharing the files changes neither the public API nor a result of `Xrpl`; what does change there is listed under `Xrpl` and the base packages
+* CI job `engine-compare` (new; `Tools/EngineCompare`, `compare-engines.sh`, `engine-reference.txt`, `engine-expected-differences.jsonl`): the engine of `Xrpl` built here against that of the published package, results, allocation and time
 
 ### `Xrpl` and the base packages
 
@@ -46,7 +48,7 @@ Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.
 * `Xrpl.BinaryCodec`: a currency whose bytes hold `XRP` in the ISO position (`0000000000000000000000005852500000000000`) decodes to its 40 hex digits, as rippled writes it (`UintTypes.cpp`, `to_string`). It decoded to `XRP`, and encoding that text again gave the native currency. This covers amounts, issues, path steps and currency fields, `Currency.ToString`, and `Currency.IsoCode` and `Currency.GetCurrencyCodeFromTlcBytes`, which are now `null` for it
 * `Xrpl.BinaryCodec`: `Field.FromJson` and `Field.FromParser`: assigning only one of them keeps it. Reading the other one used to put the codec's own delegate back over it
 * `Xrpl.BinaryCodec`: the exponent of an issued value (`15e-1`) and negative `Int32` and `Int64` values are read and written the same in every culture. In cultures with another minus sign, such as `ar-SA`, encoding threw and `Int64Type.ToJson` gave another text
-* Tests: `TestUForeignNetwork`, `TestUForeignNode`, `WalletSignerTests`, `TestUDefinitionsFirstTouch`, `TestUNativeCurrency`, `TestUProtocolCodec`, `TestUSessionAdmission`
+* Tests: `TestUForeignNetwork`, `TestUForeignNode`, `WalletSignerTests`, `TestUDefinitionsFirstTouch`, `TestUNativeCurrency`, `TestUProtocolCodec`, `TestUSessionAdmission`, `TestUPartialBookBoundary`, `TestUPaymentOrder`, `TestUReserveCounts`, `TestULedgerRulesCopies`, `TestIReserveCrossing`
 
 ### `Xrpl.Core` 1.0.0
 
@@ -71,6 +73,22 @@ The first version of the client library of the Xahau network, for .NET 10 and .N
 * Times of the ledger can be written and read as `DateTimeOffset` too (`ExpirationDate`, `FinishAfterDate`, `CancelAfterDate`, `StartTimeDate`); `IXahauClient.HasStopped` tells that the client has stopped for good
 * Examples: `Xahau.Wallet`, `Xahau.Bot`, `Xahau.Explorer`
 * Tests and tools: `Tests/Xahau.Tests` with a standalone `xahaud` stand (CI job `integration-xahau`), `Tools/XahauProtocol`, `Tools/XahauVectors`, `Tools/XahauXpop`; the watches of `xahaud` in `protocol-watch`, `release-watch` and `definitions-watch`
+
+### `Xahau.Quotes`: what an offer or a payment will do
+
+* `XahauMarket`: the accounts, lines, offers and rules of one validated ledger. `LoadAsync` for one transaction or a plan of several, `Quote`, `QualityOf`, `LargestTakerGets`, `BalanceOf`, `NextSequence`. Types: `XahauMarketOptions`, `XahauMarketLedger`, `XahauMarketRules`, `XahauMarketAmendment`
+* Extensions of `IXahauClient` (`XahauQuoting`): `QuoteAsync` for an offer, a payment or a plan, and `QuotePathsAsync`, which quotes the ways that `ripple_path_find` gives (`XahauPathQuotes`, `XahauUnquotedPath`, `BestFullDelivery`)
+* `XahauOfferQuote` and `XahauPaymentQuote` (base `XahauQuote`): `EngineResult`, `IsApplied`, `Spent`, `Received`, `Offers`, `Accounts`, `Lines`, `After`, `RestsOn`, `RequireExact`, `RequireSuccess`. `XahauQuotedOffer`, `XahauOfferChange`, `XahauQuotedAccount`, `XahauQuotedLine`, `XahauPlacedOffer`, `XahauLoadedPart`, `XahauQuality`
+* Reservations, why the ledger may differ: `XahauReservation`, `XahauReservationKind`, `XahauAccepted`, `UncertainAccounts`
+* Exceptions: `XahauQuoteNotExactException`, `XahauQuoteNotSuccessfulException`, `XahauQuoteUnsupportedException`, `XahauMarketLoadException`
+* `XahauAmount`: the operators `<`, `>`, `<=`, `>=` for amounts of one asset; amounts of different assets throw `ArgumentException`, `null` throws `ArgumentNullException`
+* `Xahau/Engine`: what the shared engine needs of Xahau, and `AmendmentClasses`, a class for every amendment of the pinned release. A market of a ledger with an amendment that the library cannot compute with is refused
+* The shared engine for Xahau: token arithmetic with `fixUniversalNumber` off and on, locked balances of trust lines, debits by layer
+* `Tools/XahauProtocol update` writes `Xahau/Protocol/amendments.json` and `Protocol/xahaud/features.macro`
+* Guide: `DocFx/Xahau-Quotes-Guide.md` (and `.ru.md`); its programs are compiled from `Tests/Xahau.Tests/QuoteSamples.cs`
+* Tools: `Tools/XahauReplay` (quotes past mainnet transactions and compares them with the ledger), `Tools/XahauArithmetic` (vectors of the token arithmetic from the functions of `xahaud`)
+* Tests: `Tests/Xahau.Engine.Tests` (new, references `Xahau` alone); in `Tests/Xahau.Tests` the stand classes `TestIQuote*` and `TestIMarketLoader`, `QuoteComparison.cs`, `TestUQuoteComparison`, `TestUQuoteValues`, `TestUOpenOrderFile`, `TestUAmendmentTable`
+* CI: `integration-xahau` runs in two shards; `xahau-stand-large.yml` (new, by hand) runs the large books; `.ci-config/check-engine-mutations.sh` (new, by hand) breaks rules of the quotes, one at a time, and the tests have to fail; `release-dry-run.sh` runs a quote of `Xahau.Quotes` beside a crossing of `Xrpl.Amounts` in one program
 
 ## 11.33.0.0 24/12/2026
 
