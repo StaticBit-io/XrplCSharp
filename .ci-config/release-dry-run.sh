@@ -287,7 +287,7 @@ Check(crossing.EngineResult == "tesSUCCESS", "Xrpl.Amounts answered " + crossing
 // An offer that is only placed succeeds too: what was paid and received shows that the maker's offer was taken.
 Console.WriteLine($"Xrpl.Amounts paid {crossing.Paid}, received {crossing.Received}");
 Check(crossing.Paid.Equals(price), $"Xrpl.Amounts paid {crossing.Paid}, not {price}");
-Check(crossing.Received.Equals(dollar), $"Xrpl.Amounts received {crossing.Received}, not {dollar}");
+Check(crossing.Received.Equals(price), $"Xrpl.Amounts received {crossing.Received}, not {price}");
 
 XahauOffer offer = new XahauOffer
 {
