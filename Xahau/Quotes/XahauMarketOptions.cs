@@ -63,7 +63,10 @@ public sealed record XahauMarketOptions
         init => _maxRequests = InRange(value, int.MaxValue, nameof(MaxRequests));
     }
 
-    /// <summary>Ids of amendments that the library does not know and that the caller takes responsibility for.</summary>
+    /// <summary>
+    /// Ids of amendments that the library does not know, or that its release does not support, and that the caller takes
+    /// responsibility for.
+    /// </summary>
     public IReadOnlyCollection<string> AcceptedAmendments
     {
         get => _acceptedAmendments;
