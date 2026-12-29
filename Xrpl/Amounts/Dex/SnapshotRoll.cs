@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 using Xrpl.Utils.Hashes;
 
@@ -44,6 +45,9 @@ namespace Xrpl.Amounts
                 delta.Placed = Place(world, placed, delta);
             CollectPools(world, final, delta);
             CollectMpts(world, final, delta);
+            foreach (DexCredential credential in final.RemovedCredentials)
+                delta.RemovedCredentials.Add(credential);
+            delta.PartialBooks = world.Index.PartialBooksWith(delta.Placed);
 
             DexSnapshot after = new DexSnapshot
             {
@@ -58,8 +62,13 @@ namespace Xrpl.Amounts
                 MptIssuances = PatchIssuances(before.MptIssuances, delta),
                 MptHoldings = PatchHoldings(world, before.MptHoldings, delta),
                 Domains = before.Domains,
-                Credentials = before.Credentials,
-                PartialBooks = before.PartialBooks,
+                Credentials = delta.RemovedCredentials.Count == 0
+                    ? before.Credentials
+                    : before.Credentials.Where(credential => !delta.RemovedCredentials.Contains(credential)).ToList(),
+                // With the price each was read down to, so that no later indexing computes it again.
+                PartialBooks = (delta.PartialBooks ?? world.Index.PartialBooks).Values.ToList(),
+                ReadBooks = before.ReadBooks,
+                ReachedPartialBook = world.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
             };
 
@@ -107,7 +116,9 @@ namespace Xrpl.Amounts
                 MptHoldings = before.MptHoldings,
                 Domains = before.Domains,
                 Credentials = before.Credentials,
-                PartialBooks = before.PartialBooks,
+                PartialBooks = index.PartialBooks.Values.ToList(),
+                ReadBooks = before.ReadBooks,
+                ReachedPartialBook = before.ReachedPartialBook,
                 ApproximatedOwners = before.ApproximatedOwners,
             };
 
@@ -140,12 +151,9 @@ namespace Xrpl.Amounts
                 }
                 else if (string.Equals(address, world.FeeAccount, StringComparison.Ordinal))
                 {
-                    // A ticket is consumed and its object deleted instead of the sequence moving on.
-                    if (world.TicketSequence != null)
-                    {
-                        ownerCount--;
-                    }
-                    else
+                    // A ticket is consumed instead of the sequence moving on; the view has already
+                    // let its reserve go.
+                    if (world.TicketSequence == null)
                     {
                         uint current = CurrentSequence(world, old);
                         sequence = current == 0 ? 0 : current + 1;
@@ -224,17 +232,7 @@ namespace Xrpl.Amounts
                 XrplAmount takerGets = state.TakerGets.WithAsset(old.TakerGets.Asset);
                 if (takerPays != old.TakerPays || takerGets != old.TakerGets)
                 {
-                    delta.Offers[index] = new DexOffer
-                    {
-                        Index = old.Index,
-                        Account = old.Account,
-                        TakerPays = takerPays,
-                        TakerGets = takerGets,
-                        Quality = old.Quality,
-                        Expiration = old.Expiration,
-                        DomainId = old.DomainId,
-                        Hybrid = old.Hybrid,
-                    };
+                    delta.Offers[index] = old.With(takerPays, takerGets, old.EnteredLater);
                 }
             }
         }
@@ -263,6 +261,7 @@ namespace Xrpl.Amounts
                 Expiration = placed.Expiration,
                 DomainId = placed.DomainId,
                 Hybrid = placed.Hybrid,
+                EnteredLater = true,
             };
         }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Xrpl.Sugar;
@@ -133,7 +134,11 @@ namespace Xrpl.Amounts
         private readonly Dictionary<string, DexDomain> _domains;
         private readonly Dictionary<(string Subject, string Issuer, string Type), DexCredential> _credentials;
         private readonly Dictionary<string, DexCredential> _credentialsById;
-        private readonly HashSet<BookKey> _partialBooks;
+        // Each partly read book with the price it was read down to; a null price: nothing of it was read.
+        private readonly Dictionary<BookKey, DexBook> _partialBooks;
+
+        // The books read, whole or in part; null when the snapshot does not say.
+        private readonly HashSet<BookKey> _readBooks;
 
         /// <summary>The index of <paramref name="snapshot"/>, built on its first use and shared after.</summary>
         /// <exception cref="ArgumentException">The snapshot lists a trust line or an MPT holding twice, or a hybrid offer names no domain.</exception>
@@ -159,7 +164,7 @@ namespace Xrpl.Amounts
             _domains = new Dictionary<string, DexDomain>(StringComparer.Ordinal);
             _credentials = new Dictionary<(string Subject, string Issuer, string Type), DexCredential>();
             _credentialsById = new Dictionary<string, DexCredential>(StringComparer.OrdinalIgnoreCase);
-            _partialBooks = new HashSet<BookKey>();
+            _partialBooks = new Dictionary<BookKey, DexBook>();
 
             foreach (DexAccount account in snapshot.Accounts ?? Array.Empty<DexAccount>())
             {
@@ -239,7 +244,23 @@ namespace Xrpl.Amounts
             foreach (DexBook book in snapshot.PartialBooks ?? Array.Empty<DexBook>())
             {
                 if (book?.TakerPays != null && book.TakerGets != null)
-                    _partialBooks.Add(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId));
+                {
+                    BookKey key = BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId);
+                    _partialBooks[key] = book.WorstReadQuality != null ? book : ReadDownTo(book, WorstRead(key));
+                }
+            }
+
+            if (snapshot.ReadBooks != null)
+            {
+                _readBooks = new HashSet<BookKey>();
+                foreach (DexBook book in snapshot.ReadBooks)
+                    _readBooks.Add(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId));
+
+                foreach (DexOffer offer in _offers.Values)
+                {
+                    if (offer.EnteredLater)
+                        AddUnreadBooks(_partialBooks, offer);
+                }
             }
         }
 
@@ -360,8 +381,70 @@ namespace Xrpl.Amounts
             _domains = parent._domains;
             _credentials = parent._credentials;
             _credentialsById = parent._credentialsById;
-            _partialBooks = parent._partialBooks;
+            if (delta.RemovedCredentials.Count > 0)
+            {
+                _credentials = new Dictionary<(string Subject, string Issuer, string Type), DexCredential>(parent._credentials, parent._credentials.Comparer);
+                _credentialsById = new Dictionary<string, DexCredential>(parent._credentialsById, parent._credentialsById.Comparer);
+                foreach (DexCredential removed in delta.RemovedCredentials)
+                {
+                    (string Subject, string Issuer, string Type) key = CredentialKey(removed.Subject, removed.Issuer, removed.CredentialType);
+                    _credentials.Remove(key);
+                    _credentialsById.Remove(Hashes.HashCredential(removed.Subject, removed.Issuer, key.Type));
+                }
+            }
+
+            _partialBooks = delta.PartialBooks ?? parent._partialBooks;
+            _readBooks = parent._readBooks;
         }
+
+        /// <summary>
+        /// The partly read books of the snapshot a transaction leaves: those of this one, and those
+        /// its placed offer enters that were never read; null when there is none of the latter.
+        /// </summary>
+        internal Dictionary<BookKey, DexBook> PartialBooksWith(DexOffer placed)
+        {
+            if (_readBooks == null || placed == null)
+                return null;
+
+            Dictionary<BookKey, DexBook> books = new Dictionary<BookKey, DexBook>(_partialBooks);
+            return AddUnreadBooks(books, placed) ? books : null;
+        }
+
+        private bool AddUnreadBooks(Dictionary<BookKey, DexBook> partial, DexOffer offer)
+        {
+            bool added = false;
+            foreach (BookKey book in BooksOf(offer))
+            {
+                if (_readBooks.Contains(book) || partial.ContainsKey(book))
+                    continue;
+
+                partial[book] = new DexBook
+                {
+                    TakerPays = offer.TakerPays.Asset,
+                    TakerGets = offer.TakerGets.Asset,
+                    DomainId = string.Equals(book.Domain, BookKey.DomainKey(null), StringComparison.Ordinal) ? null : offer.DomainId,
+                };
+                added = true;
+            }
+
+            return added;
+        }
+
+        /// <summary>The worst quality among the offers the book was read with; null when it has none.</summary>
+        private XrplQuality? WorstRead(BookKey book)
+        {
+            IReadOnlyList<DexOffer> offers = Book(book);
+            for (int i = offers.Count - 1; i >= 0; i--)
+            {
+                if (!offers[i].EnteredLater)
+                    return offers[i].Quality;
+            }
+
+            return null;
+        }
+
+        private static DexBook ReadDownTo(DexBook book, XrplQuality? quality) =>
+            new DexBook { TakerPays = book.TakerPays, TakerGets = book.TakerGets, DomainId = book.DomainId, WorstReadQuality = quality };
 
         /// <summary>
         /// The books an offer sits in. Crossing, the taker pays what the offer asks for and gets
@@ -499,7 +582,10 @@ namespace Xrpl.Amounts
         /// <summary>The credentials by ledger index, as a payment's <c>CredentialIDs</c> name them.</summary>
         internal IReadOnlyDictionary<string, DexCredential> CredentialsById => _credentialsById;
 
-        internal IReadOnlySet<BookKey> PartialBooks => _partialBooks;
+        internal IReadOnlyDictionary<BookKey, DexBook> PartialBooks => _partialBooks;
+
+        /// <summary>Whether the loader built this snapshot and never read the book, so that nothing is known of it.</summary>
+        internal bool NeverRead(BookKey book) => _readBooks != null && !_readBooks.Contains(book);
 
         /// <summary>The books that hold at least one offer.</summary>
         internal IEnumerable<BookKey> BookKeys => _books.Keys;
@@ -549,6 +635,12 @@ namespace Xrpl.Amounts
 
         /// <summary>The offer the transaction placed; null for none.</summary>
         internal DexOffer Placed { get; set; }
+
+        /// <summary>The partly read books of the new snapshot, when they differ from the last one's.</summary>
+        internal Dictionary<BookKey, DexBook> PartialBooks { get; set; }
+
+        /// <summary>The expired credentials the transaction deleted.</summary>
+        internal HashSet<DexCredential> RemovedCredentials { get; } = new HashSet<DexCredential>();
 
         /// <summary>The pools whose balances moved, by pool account.</summary>
         internal Dictionary<string, DexAmmPool> Pools { get; } = new Dictionary<string, DexAmmPool>(StringComparer.Ordinal);
@@ -606,6 +698,7 @@ namespace Xrpl.Amounts
             FeePayer = feePayer ?? feeAccount;
             Fee = fee;
             Accounts = new DexAccounts(index.Accounts);
+            ReachedPartialBook = index.Snapshot.ReachedPartialBook;
         }
 
         internal DexIndex Index { get; }
@@ -632,6 +725,13 @@ namespace Xrpl.Amounts
         internal uint? TicketSequence { get; init; }
 
         internal DexAccounts Accounts { get; }
+
+        /// <summary>
+        /// The expired credentials each outer view deleted, with the account whose reserve that
+        /// released. Kept here, not in the view: a view is made for every offer crossed, and only the
+        /// few outer ones, which are never applied to another, delete credentials.
+        /// </summary>
+        internal List<(DexView View, DexCredential Credential, string Owner)> RemovedCredentials { get; } = new List<(DexView, DexCredential, string)>();
 
         internal IReadOnlyDictionary<LineKey, LineInfo> Lines => Index.Lines;
 
@@ -670,9 +770,12 @@ namespace Xrpl.Amounts
         /// <summary>The credentials by ledger index, as a payment's <c>CredentialIDs</c> name them.</summary>
         internal IReadOnlyDictionary<string, DexCredential> CredentialsById => Index.CredentialsById;
 
-        internal IReadOnlySet<BookKey> PartialBooks => Index.PartialBooks;
+        internal IReadOnlyDictionary<BookKey, DexBook> PartialBooks => Index.PartialBooks;
 
-        /// <summary>Whether a book step ran out of offers in a book the snapshot holds only in part.</summary>
+        /// <summary>
+        /// Whether a book step saw past what was read of a book the snapshot holds only in part, here
+        /// or in a transaction before this snapshot.
+        /// </summary>
         internal bool ReachedPartialBook { get; set; }
 
         /// <summary>Whether the engine's passes are recorded in <see cref="Passes"/>: for the transaction evaluated, not for a path search's trial runs.</summary>
@@ -991,6 +1094,67 @@ namespace Xrpl.Amounts
         internal LedgerRules Rules { get; }
 
         internal uint ParentCloseTime => World.Snapshot.ParentCloseTime;
+
+        /// <summary>The expired credentials deleted in this view.</summary>
+        internal IEnumerable<DexCredential> RemovedCredentials =>
+            World.RemovedCredentials.Where(removed => removed.View == this).Select(removed => removed.Credential);
+
+        /// <summary>
+        /// <c>credentials::removeExpired</c> under <c>verifyValidDomain</c>: the expired credentials of
+        /// <paramref name="subject"/> that the domain accepts are deleted before a domain transaction
+        /// runs, releasing the reserve of whoever owns each - the subject once it accepted it, the
+        /// issuer until then. Only under <c>fixCleanup3_4_0</c>, and never for the domain's owner.
+        /// </summary>
+        internal void RemoveExpiredCredentials(string domainId, string subject)
+        {
+            if (!Rules.FixCleanup3_4_0 || !World.Domains.TryGetValue(BookKey.DomainKey(domainId), out DexDomain domain) ||
+                string.Equals(domain.Owner, subject, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            foreach (DexCredentialType accepted in domain.AcceptedCredentials ?? Array.Empty<DexCredentialType>())
+            {
+                RemoveIfExpired(World.Credential(subject, accepted.Issuer, accepted.CredentialType));
+            }
+        }
+
+        /// <summary>
+        /// <c>credentials::removeExpired</c> under <c>verifyDepositPreauth</c>: the expired ones of a
+        /// payment's <c>CredentialIDs</c> are deleted, and the payment answers <c>tecEXPIRED</c>.
+        /// </summary>
+        internal void RemovePresentedCredentials(IEnumerable<string> ids)
+        {
+            foreach (string id in ids)
+            {
+                if (World.CredentialsById.TryGetValue(id, out DexCredential credential))
+                    RemoveIfExpired(credential);
+            }
+        }
+
+        /// <summary><c>credentials::deleteSLE</c> of an expired credential, outside any payment sandbox.</summary>
+        private void RemoveIfExpired(DexCredential credential)
+        {
+            if (credential == null || !World.Expired(credential) || RemovedCredentials.Contains(credential))
+                return;
+
+            string owner = credential.Accepted ? credential.Subject : credential.Issuer;
+            World.RemovedCredentials.Add((this, credential, owner));
+            AdjustOwnerCount(owner, -1);
+            SettleOwnerCount(owner);
+        }
+
+        /// <summary>Takes the deletions back, for a result that keeps none of the transaction but offer removals (<c>tecKILLED</c>).</summary>
+        internal void RestoreCredentials()
+        {
+            foreach ((DexView view, DexCredential _, string owner) in World.RemovedCredentials)
+            {
+                if (view == this)
+                    AdjustOwnerCount(owner, 1);
+            }
+
+            World.RemovedCredentials.RemoveAll(removed => removed.View == this);
+        }
 
         /// <summary>Writes this layer's changes into its parent.</summary>
         internal void ApplyTo(DexView parent)
@@ -1753,6 +1917,12 @@ namespace Xrpl.Amounts
             }
 
             long initial = World.Accounts.TryGetValue(account, out DexAccount dex) ? dex.OwnerCount : 0;
+
+            // Transactor::apply deletes the ticket before doApply, outside any payment sandbox: the
+            // reserve it held is free for everything the transaction does.
+            if (initial > 0 && World.TicketSequence != null && string.Equals(account, World.FeeAccount, StringComparison.Ordinal))
+                initial--;
+
             return new OwnerCounts { Actual = initial, Max = initial };
         }
 
@@ -1764,6 +1934,16 @@ namespace Xrpl.Amounts
             long next = Math.Max(0, counts.Actual + delta);
             counts.Max = Math.Max(counts.Max, Math.Max(counts.Actual, next));
             counts.Actual = next;
+        }
+
+        /// <summary>
+        /// Forgets the highest owner count of <paramref name="account"/>, after a change the node
+        /// makes outside a payment sandbox: only there does it remember one.
+        /// </summary>
+        internal void SettleOwnerCount(string account)
+        {
+            if (_counts.TryGetValue(account, out OwnerCounts counts))
+                counts.Max = counts.Actual;
         }
 
         /// <summary>The owner count the reserve is computed from during the transaction.</summary>

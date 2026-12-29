@@ -118,20 +118,48 @@ namespace Xrpl.Amounts
             if (!string.IsNullOrEmpty(payment.DomainID) && rules.FixCleanup3_4_0 &&
                 (VerifyDomain(world, payment.DomainID, account) ?? VerifyDomain(world, payment.DomainID, destination)) is { } expired)
             {
-                return Applied(world, new DexView(world, rules), expired, null, null);
+                // The deletion of the expired credentials stays with tecEXPIRED.
+                return Applied(world, expired == "tecEXPIRED" ? WithoutExpiredCredentials(world, payment, rules) : new DexView(world, rules), expired, null, null);
             }
 
             // The destination account is created before any funds move.
             if (!destinationExists)
                 world.Accounts.Create(destinationAccount = new DexAccount { Address = destination });
 
-            DexView view = new DexView(world, rules);
+            DexView view = WithoutExpiredCredentials(world, payment, rules);
             if (ripple)
                 return Ripple(world, view, payment, account, destination, destinationAccount, amount, maxSource, deliverMin, paths, partialPayment, limitQuality, defaultPaths, rules);
 
             return amount.Kind == AmountKind.Mpt
                 ? DirectMpt(world, view, payment, account, destination, destinationAccount, amount, maxSource, deliverMin, partialPayment)
                 : DirectXrp(world, view, payment, account, destination, destinationAccount, amount, fee, payment.GetFeePayer());
+        }
+
+        /// <summary>
+        /// A payment <c>verifyDepositPreauth</c> refuses. Under <c>tecEXPIRED</c> the node deletes,
+        /// after the reset, every credential deleted until then: those of the domain, already gone in
+        /// <paramref name="view"/>, and the expired ones the payment presents.
+        /// </summary>
+        private static PaymentFlowResult Refused(DexWorld world, DexView view, List<string> credentialIds, string result)
+        {
+            if (result != "tecEXPIRED")
+                return Applied(world, new DexView(world, view.Rules), result, null, null);
+
+            view.RemovePresentedCredentials(credentialIds);
+            return Applied(world, view, result, null, null);
+        }
+
+        /// <summary>A view of the ledger once <c>doApply</c> has deleted the expired credentials of a domain payment's two parties.</summary>
+        private static DexView WithoutExpiredCredentials(DexWorld world, Payment payment, LedgerRules rules)
+        {
+            DexView view = new DexView(world, rules);
+            if (!string.IsNullOrEmpty(payment.DomainID))
+            {
+                view.RemoveExpiredCredentials(payment.DomainID, payment.Account);
+                view.RemoveExpiredCredentials(payment.DomainID, payment.Destination);
+            }
+
+            return view;
         }
 
         /// <summary>
@@ -158,7 +186,7 @@ namespace Xrpl.Amounts
                              view.CanTransfer(mpt, account, destination) ??
                              VerifyDepositPreauth(world, payment.CredentialIDs, account, destination, destinationAccount);
             if (refused != null)
-                return Applied(world, new DexView(world, rules), refused, null, null);
+                return Refused(world, view, payment.CredentialIDs, refused);
 
             string issuer = DexAssets.MptIssuer(mpt.MptIssuanceId);
             uint rate = OfferCrossing.QualityOne;
@@ -448,7 +476,7 @@ namespace Xrpl.Amounts
             LedgerRules rules)
         {
             if (VerifyDepositPreauth(world, payment.CredentialIDs, account, destination, destinationAccount) is { } refused)
-                return Applied(world, new DexView(world, rules), refused, null, null);
+                return Refused(world, view, payment.CredentialIDs, refused);
 
             XrplQuality? limit = limitQuality && StepMath.IsPositive(maxSource)
                 ? XrplQuality.FromAmounts(maxSource, amount, rules)
@@ -526,7 +554,7 @@ namespace Xrpl.Amounts
         {
             DexSnapshot snapshot = world.Snapshot;
             DexAccount source = world.Accounts[account];
-            decimal reserve = snapshot.ReserveBase + (decimal)snapshot.ReserveIncrement * source.OwnerCount;
+            decimal reserve = snapshot.ReserveBase + (decimal)snapshot.ReserveIncrement * view.OwnerCount(account);
 
             // Payment::doApply (rippled #6568): the balance is read before the fee, and only a sender who
             // also pays the fee must keep it; with a delegate or fee sponsor paying, the reserve alone.
@@ -541,7 +569,7 @@ namespace Xrpl.Amounts
             if ((amount.StMantissa > snapshot.ReserveBase || destinationAccount.Balance > snapshot.ReserveBase) &&
                 VerifyDepositPreauth(world, payment.CredentialIDs, account, destination, destinationAccount) is { } refused)
             {
-                return Applied(world, new DexView(world, view.Rules), refused, null, null);
+                return Refused(world, view, payment.CredentialIDs, refused);
             }
 
             view.Send(account, string.Empty, amount);
@@ -696,6 +724,11 @@ namespace Xrpl.Amounts
         public IReadOnlyList<AmmPoolChange> Pools { get; }
 
         /// <summary>How every account's balances moved, the fee included, as the metadata will record them.</summary>
+        /// <remarks>
+        /// The fee of a delegate or a fee sponsor moves only if the snapshot holds that account; the
+        /// loader reads it. A fee paid from a pre-funded sponsorship comes from the <c>Sponsorship</c>
+        /// entry, which the engine does not model: it is taken from the sponsor's account here.
+        /// </remarks>
         public IReadOnlyList<BalanceChange> BalanceChanges { get; }
 
         /// <summary>The trust lines the payment created or deleted.</summary>
@@ -705,10 +738,19 @@ namespace Xrpl.Amounts
         public IReadOnlyList<MpTokenChange> MpTokens { get; }
 
         /// <summary>
-        /// Whether the engine walked past the last offer the snapshot read of a book it holds
-        /// only in part (<see cref="DexSnapshot.PartialBooks"/>): the node may cross offers the
-        /// snapshot does not have, so the result is exact only once the snapshot is read deeper.
+        /// Whether the node may cross offers the snapshot does not have, so the result is not to be
+        /// relied on. The engine saw past what was read of a book held in part
+        /// (<see cref="DexSnapshot.PartialBooks"/>), or turned to a book that a snapshot read from
+        /// a node never read, as when a chain sells back what it bought. It stays true for every
+        /// later result evaluated against this one's <see cref="SnapshotAfter"/>.
         /// </summary>
+        /// <remarks>
+        /// On the first result of a freshly read snapshot, read it again, deeper
+        /// (<see cref="DexSnapshotOptions.BookDepth"/>). Later in a chain, deepening the snapshot of
+        /// the first transaction does not help: that load never reads a book only a later transaction
+        /// turns to. Read a snapshot for this transaction from the present ledger, once the earlier
+        /// ones are in it, and read deeper if the flag is still set.
+        /// </remarks>
         public bool NeedsDeeperBooks { get; }
 
         /// <summary>
