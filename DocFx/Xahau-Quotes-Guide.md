@@ -87,7 +87,7 @@ A market reads 50 offers of a book by default. When that is not enough for a tra
 - The old offer is there: what is left of it is cancelled. The quote lists it in `Offers` with `XahauOfferChange.Cancelled`.
 - The old offer is gone, taken whole, expired or cancelled: **nothing is cancelled, that is no error, and the new offer is placed all the same, in its full size.** The quote has no `Cancelled` entry then.
 - The old offer was partly taken: the rest is cancelled, and the new offer is as large as you wrote it. It is not reduced by what was taken. To keep the total, read what is left (`account_offers`) and size the new offer by it. More can be taken before the ledger closes, and a transaction cannot be made to depend on that.
-- `OfferSequence` has to be below the number of the transaction itself, or the transaction is refused with `temBAD_SEQUENCE`.
+- `OfferSequence` has to be below the next `Sequence` of the account, or the transaction is refused with `temBAD_SEQUENCE`.
 
 ```csharp
 internal static async Task ReplaceTwoOffersAsync(
@@ -165,6 +165,7 @@ internal static async Task ReplaceOpenOffersAsync(
     AutofillOptions options, string records)
 {
     XahauSubmitOptions submitOptions = RecordsIn(records);
+    using FileStream only = Alone(Path.Combine(records, "lock"));
     List<XahauTransactionOutcome> earlier = [];
     await SettleAsync(client, records, earlier.Add);
     if (earlier.Count > 0)
@@ -295,27 +296,36 @@ internal static async Task SettleAsync(
 For a payment there is one thing more: once the record of an applied payment is gone, the folder says nothing, and the next run would pay again. So write down that it is made while the record is still there. Use one folder for one purpose, here for this one payment:
 
 ```csharp
-internal static async Task PayOnceAsync(
+internal static async Task<bool> PayOnceAsync(
     IXahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
     string records)
 {
     XahauSubmitOptions submitOptions = RecordsIn(records);
+    using FileStream only = Alone(Path.Combine(records, "lock"));
     string paid = Path.Combine(records, "paid");
-    void Remember(XahauTransactionOutcome outcome) => File.WriteAllText(paid, outcome.Transaction.Hash);
+    void Remember(XahauTransactionOutcome outcome) => Write(paid, outcome.Transaction.Hash);
 
     await SettleAsync(client, records, Remember);
     if (File.Exists(paid))
-        return;
+        return true;
     await DeliverForTheLeastAsync(client, wallet, order, limit, options, submitOptions);
     await SettleAsync(client, records, Remember);
+    return File.Exists(paid);
 }
 ```
 
-Give a folder to one account and one process, by a full path: a program started elsewhere finds nothing in a relative one. The records are on this machine, and another one does not see them.
+It returns `false` when no way to pay was found and nothing was sent: do not take that for a payment. When you clear up one of its records by hand and the payment turns out to be made, first create the file `paid` in the folder, then remove the record; otherwise the next start pays again.
+
+Give a folder to one account and one process, by a full path: a program started elsewhere finds nothing in a relative one. The records are on this machine, and another one does not see them. `OneOpenOrderAsync`, `ReplaceOpenOffersAsync` and `PayOnceAsync` hold a lock file while they work: a second start with the same file or folder gets an `IOException`.
 
 An unknown outcome is not a failure: the transaction can be in a ledger already, or get into one. An expired transaction whose `SequenceWasUsed` is `true` stays on disk too, because another transaction took its number and may have done the same thing already. Look for the transaction with that number (`expired.Pending.Sequence`) among those of the account (`AccountTransactionsRequest`, `account_tx`), and at its offers and balances. Remove the file when you know what happened. Of two numbers in a row, the second expires with its number unused when the first was never applied.
 
-Both use these two helpers. A file is written beside the old one and moved over it, so that it is never half written. The record survives the end of the process. Whether it survives a loss of power depends on the file system: the content is flushed to the disk, the move over the old file is not guaranteed by every one.
+`RecordsIn`, `SettleAsync` and the programs around them use these helpers. A file is written beside the old one and moved over it, so that it is never half written. The record survives the end of the process. Whether it survives a loss of power depends on the file system: the content is flushed to the disk, the move over the old file is not guaranteed by every one.
+
+```csharp
+private static FileStream Alone(string file)
+    => new(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+```
 
 ```csharp
 private static T Read<T>(string file)
@@ -376,7 +386,7 @@ internal static async Task OneOpenOrderAsync(
     CancellationToken cancellationToken)
 {
     // One process for the file: two would each see no order on its way.
-    using FileStream only = new(file + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    using FileStream only = Alone(file + ".lock");
     OpenOrder state = File.Exists(file)
         ? Read<OpenOrder>(file)
         : new OpenOrder(wanted.Currency, wanted.Issuer!, Number(wanted), null);
@@ -420,8 +430,9 @@ internal static async Task OneOpenOrderAsync(
                 if (await ValidatedIndexAsync(client, cancellationToken) > unknown.Pending.LastLedgerSequence + 10)
                 {
                     throw new InvalidOperationException(
-                        $"What became of order {unknown.Pending.Hash} cannot be told. Look at the transactions of "
-                        + $"the account, then set Pending in {file} to null and Wanted to what is still wanted.",
+                        $"What became of order {unknown.Pending.Hash} cannot be told. Start again first; if it ends "
+                        + $"the same way, look at the transactions of the account, then set Pending in {file} to "
+                        + "null and Wanted to what is still wanted.",
                         unknown);
                 }
                 await Task.Delay(TimeSpan.FromSeconds(4), cancellationToken);
@@ -571,7 +582,7 @@ What it does in each case:
 | Recorded, then the program stopped | Stays | The next run asks first. An order that was never sent expires after its last ledger. After a long stop the node may not have the ledgers any more, and then the outcome stays unknown |
 | A read failed: a busy node, a lost connection | Stays as it is | The sample ends with the exception; start it again with the same file |
 
-When the sample stops at a record, look at the transactions and balances of the account. Then set `Pending` in the file to `null` and `Wanted` to what is still wanted.
+When the sample stops at a record, start it again first: a node that was busy or out of reach can answer now. If it ends the same way, look at the transactions and balances of the account. Then set `Pending` in the file to `null` and `Wanted` to what is still wanted.
 
 - The order has `tfImmediateOrCancel`, so nothing of it stays in the book and its outcome says all that it buys. An order that rests in the book can be taken later: a program that places such offers has to watch them too.
 - It sends nothing while the quote says that nothing would be bought, so that no fee is spent.
@@ -626,7 +637,7 @@ What you take on yourself:
 2. Read what the account has: its offers and balances.
 3. Load again and quote only what is still missing.
 
-While the outcome of a transaction is open, its signed bytes (`Pending.Blob`) can be submitted again. After it expired, only a new transaction can work; when its number was not used, give it the same `Sequence`. A step after a gap in the numbers waits for the missing one and expires if nothing fills it.
+While the outcome of a transaction is open, its signed bytes (`Pending.Blob`) can be submitted again, with `XahauSubmitOptions.WithoutRecord`: keep the first record, which the options of `RecordsIn` would write over. After it expired, only a new transaction can work; when its number was not used, give it the same `Sequence`. A step after a gap in the numbers waits for the missing one and expires if nothing fills it.
 
 ## The order inside a ledger
 
@@ -634,8 +645,8 @@ The node decides the order of the transactions of a ledger. You cannot choose it
 
 - Transactions of **one account** are applied by `Sequence`, then those with tickets by ticket number. Give tickets in the order of the plan.
 - The order between **different accounts** depends on a hash and cannot be predicted. A plan of several senders lands in the planned order only now and then.
-- A transaction with a `tec` result is mostly not final at once: the node tries it again after the other transactions of the ledger. `tecKILLED` and `tecEXPIRED` are taken at once. With one sender and `Sequence` numbers the order stays. With tickets, or several senders, a later step can come first, and then the earlier one meets another state.
-- `tecKILLED` removes offers that it found unfunded or expired. Any other `tec` takes the fee and uses the number, and changes nothing else.
+- A transaction with a `tec` result is mostly not final at once: the node tries it again after the other transactions of the ledger. `tecKILLED`, `tecEXPIRED` and `tecOVERSIZE` are taken at once. With one sender and `Sequence` numbers the order stays. With tickets, or several senders, a later step can come first, and then the earlier one meets another state.
+- `tecKILLED` and `tecOVERSIZE` remove offers that were found unfunded or expired. Any other `tec` takes the fee and uses the number, and changes nothing else.
 
 So a plan with tickets cannot rely on its order after a `tec`.
 

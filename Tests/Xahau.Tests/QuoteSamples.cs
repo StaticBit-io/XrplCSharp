@@ -156,13 +156,15 @@ namespace Xahau.Tests
 
         /// <summary>
         /// <see cref="ReplaceTwoOffersAsync"/>, when nothing of an earlier run has landed and both old offers are still
-        /// open. It throws otherwise, and sends nothing then.
+        /// open. It throws otherwise, and sends nothing then; an <see cref="IOException"/> says that another process works
+        /// with this folder.
         /// </summary>
         internal static async Task ReplaceOpenOffersAsync(
             IXahauClient client, XahauWallet wallet, OfferCreate newBid, OfferCreate newAsk, uint oldBid, uint oldAsk,
             AutofillOptions options, string records)
         {
             XahauSubmitOptions submitOptions = RecordsIn(records);
+            using FileStream only = Alone(Path.Combine(records, "lock"));
             List<XahauTransactionOutcome> earlier = [];
             await SettleAsync(client, records, earlier.Add);
             if (earlier.Count > 0)
@@ -201,21 +203,24 @@ namespace Xahau.Tests
 
         /// <summary>
         /// <see cref="DeliverForTheLeastAsync"/> once, however often it is started with this folder. That the payment
-        /// is made is written down before its record goes.
+        /// is made is written down before its record goes. True when the payment is made, now or earlier; false when no
+        /// way to pay it was found and nothing was sent.
         /// </summary>
-        internal static async Task PayOnceAsync(
+        internal static async Task<bool> PayOnceAsync(
             IXahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
             string records)
         {
             XahauSubmitOptions submitOptions = RecordsIn(records);
+            using FileStream only = Alone(Path.Combine(records, "lock"));
             string paid = Path.Combine(records, "paid");
-            void Remember(XahauTransactionOutcome outcome) => File.WriteAllText(paid, outcome.Transaction.Hash);
+            void Remember(XahauTransactionOutcome outcome) => Write(paid, outcome.Transaction.Hash);
 
             await SettleAsync(client, records, Remember);
             if (File.Exists(paid))
-                return;
+                return true;
             await DeliverForTheLeastAsync(client, wallet, order, limit, options, submitOptions);
             await SettleAsync(client, records, Remember);
+            return File.Exists(paid);
         }
 
         /// <summary>
@@ -270,7 +275,7 @@ namespace Xahau.Tests
             CancellationToken cancellationToken)
         {
             // One process for the file: two would each see no order on its way.
-            using FileStream only = new(file + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            using FileStream only = Alone(file + ".lock");
             OpenOrder state = File.Exists(file)
                 ? Read<OpenOrder>(file)
                 : new OpenOrder(wanted.Currency, wanted.Issuer!, Number(wanted), null);
@@ -314,8 +319,9 @@ namespace Xahau.Tests
                         if (await ValidatedIndexAsync(client, cancellationToken) > unknown.Pending.LastLedgerSequence + 10)
                         {
                             throw new InvalidOperationException(
-                                $"What became of order {unknown.Pending.Hash} cannot be told. Look at the transactions of "
-                                + $"the account, then set Pending in {file} to null and Wanted to what is still wanted.",
+                                $"What became of order {unknown.Pending.Hash} cannot be told. Start again first; if it ends "
+                                + $"the same way, look at the transactions of the account, then set Pending in {file} to "
+                                + "null and Wanted to what is still wanted.",
                                 unknown);
                         }
                         await Task.Delay(TimeSpan.FromSeconds(4), cancellationToken);
@@ -450,6 +456,10 @@ namespace Xahau.Tests
                 unit /= 10;
             return (decimal.Floor(value / unit) * unit).ToString("0.############################", CultureInfo.InvariantCulture);
         }
+
+        // Held until disposed: another process that asks for it gets an IOException.
+        private static FileStream Alone(string file)
+            => new(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 
         private static T Read<T>(string file)
             => JsonSerializer.Deserialize<T>(File.ReadAllText(file))

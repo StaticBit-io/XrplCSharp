@@ -87,7 +87,7 @@ internal static async Task BuyWithALimitAsync(
 - Старый оффер на месте: то, что от него осталось, отменяется. Котировка показывает его в `Offers` с `XahauOfferChange.Cancelled`.
 - Старого оффера уже нет — взят целиком, просрочен или отменён: **ничего не отменяется, ошибкой это не является, а новый оффер всё равно выставляется, в полном объёме.** Записи `Cancelled` в котировке тогда нет.
 - Старый оффер взят частично: остаток отменяется, а новый оффер такой, каким вы его написали. На взятое он не уменьшается. Чтобы сохранить общий объём, прочитайте остаток (`account_offers`) и задайте размер нового по нему. До закрытия леджера могут взять ещё, и поставить транзакцию в зависимость от этого нельзя.
-- `OfferSequence` должен быть меньше номера самой транзакции, иначе она отклоняется с `temBAD_SEQUENCE`.
+- `OfferSequence` должен быть меньше следующего `Sequence` счёта, иначе она отклоняется с `temBAD_SEQUENCE`.
 
 ```csharp
 internal static async Task ReplaceTwoOffersAsync(
@@ -165,6 +165,7 @@ internal static async Task ReplaceOpenOffersAsync(
     AutofillOptions options, string records)
 {
     XahauSubmitOptions submitOptions = RecordsIn(records);
+    using FileStream only = Alone(Path.Combine(records, "lock"));
     List<XahauTransactionOutcome> earlier = [];
     await SettleAsync(client, records, earlier.Add);
     if (earlier.Count > 0)
@@ -295,27 +296,36 @@ internal static async Task SettleAsync(
 Для платежа нужно ещё одно: когда запись применённого платежа удалена, папка ничего не говорит, и следующий запуск заплатил бы снова. Поэтому запишите, что платёж сделан, пока запись ещё на месте. Одна папка — одна цель, здесь один этот платёж:
 
 ```csharp
-internal static async Task PayOnceAsync(
+internal static async Task<bool> PayOnceAsync(
     IXahauClient client, XahauWallet wallet, Payment order, XahauAmount limit, AutofillOptions options,
     string records)
 {
     XahauSubmitOptions submitOptions = RecordsIn(records);
+    using FileStream only = Alone(Path.Combine(records, "lock"));
     string paid = Path.Combine(records, "paid");
-    void Remember(XahauTransactionOutcome outcome) => File.WriteAllText(paid, outcome.Transaction.Hash);
+    void Remember(XahauTransactionOutcome outcome) => Write(paid, outcome.Transaction.Hash);
 
     await SettleAsync(client, records, Remember);
     if (File.Exists(paid))
-        return;
+        return true;
     await DeliverForTheLeastAsync(client, wallet, order, limit, options, submitOptions);
     await SettleAsync(client, records, Remember);
+    return File.Exists(paid);
 }
 ```
 
-Отводите папку одному счёту и одному процессу и задавайте полный путь: в относительной программа, запущенная из другого места, ничего не найдёт. Записи лежат на этой машине, другая их не видит.
+Он возвращает `false`, когда способа заплатить не нашлось и ничего не отправлено: не считайте это платежом. Когда вы разбираете одну из его записей вручную и оказывается, что платёж сделан, сначала создайте в папке файл `paid`, затем удалите запись; иначе следующий запуск заплатит снова.
+
+Отводите папку одному счёту и одному процессу и задавайте полный путь: в относительной программа, запущенная из другого места, ничего не найдёт. Записи лежат на этой машине, другая их не видит. `OneOpenOrderAsync`, `ReplaceOpenOffersAsync` и `PayOnceAsync` на время работы держат файл блокировки: второй запуск с тем же файлом или папкой получает `IOException`.
 
 Неизвестный исход — не отказ: транзакция может уже быть в леджере или ещё туда попасть. Просроченная транзакция с `SequenceWasUsed`, равным `true`, тоже остаётся на диске: её номер занят другой транзакцией, и та могла уже сделать то же самое. Найдите транзакцию с этим номером (`expired.Pending.Sequence`) среди транзакций счёта (`AccountTransactionsRequest`, `account_tx`) и посмотрите его офферы и балансы. Удалите файл, когда поймёте, что произошло. Из двух номеров подряд второй истекает с незанятым номером, если первый так и не был применён.
 
-Оба метода используют два помощника. Файл пишется рядом со старым и переносится поверх него, поэтому наполовину записанным он не бывает. Конец процесса запись переживает. Переживёт ли она отключение питания, зависит от файловой системы: содержимое сбрасывается на диск, а перенос поверх старого файла гарантирует не каждая.
+`RecordsIn`, `SettleAsync` и программы вокруг них используют эти помощники. Файл пишется рядом со старым и переносится поверх него, поэтому наполовину записанным он не бывает. Конец процесса запись переживает. Переживёт ли она отключение питания, зависит от файловой системы: содержимое сбрасывается на диск, а перенос поверх старого файла гарантирует не каждая.
+
+```csharp
+private static FileStream Alone(string file)
+    => new(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+```
 
 ```csharp
 private static T Read<T>(string file)
@@ -376,7 +386,7 @@ internal static async Task OneOpenOrderAsync(
     CancellationToken cancellationToken)
 {
     // One process for the file: two would each see no order on its way.
-    using FileStream only = new(file + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    using FileStream only = Alone(file + ".lock");
     OpenOrder state = File.Exists(file)
         ? Read<OpenOrder>(file)
         : new OpenOrder(wanted.Currency, wanted.Issuer!, Number(wanted), null);
@@ -420,8 +430,9 @@ internal static async Task OneOpenOrderAsync(
                 if (await ValidatedIndexAsync(client, cancellationToken) > unknown.Pending.LastLedgerSequence + 10)
                 {
                     throw new InvalidOperationException(
-                        $"What became of order {unknown.Pending.Hash} cannot be told. Look at the transactions of "
-                        + $"the account, then set Pending in {file} to null and Wanted to what is still wanted.",
+                        $"What became of order {unknown.Pending.Hash} cannot be told. Start again first; if it ends "
+                        + $"the same way, look at the transactions of the account, then set Pending in {file} to "
+                        + "null and Wanted to what is still wanted.",
                         unknown);
                 }
                 await Task.Delay(TimeSpan.FromSeconds(4), cancellationToken);
@@ -571,7 +582,7 @@ await OneOpenOrderAsync(
 | Запись сделана, затем программа остановилась | Остаётся | Следующий запуск сначала спросит об исходе. Неотправленный ордер истечёт после своего последнего леджера. После долгого простоя у ноды может уже не быть этих леджеров, и тогда исход останется неизвестным |
 | Чтение не удалось: нода занята, связь потеряна | Остаётся как есть | Образец завершается с исключением; запустите его снова с тем же файлом |
 
-Когда образец остановился на записи, посмотрите транзакции и балансы счёта. Затем установите в файле `Pending` в `null`, а `Wanted` — в то, что ещё нужно купить.
+Когда образец остановился на записи, сначала запустите его снова: нода, которая была занята или недоступна, теперь может ответить. Если всё кончается так же, посмотрите транзакции и балансы счёта. Затем установите в файле `Pending` в `null`, а `Wanted` — в то, что ещё нужно купить.
 
 - У ордера стоит `tfImmediateOrCancel`, поэтому в стакане от него ничего не остаётся и его исход говорит обо всём, что он купил. Ордер, лежащий в стакане, могут взять позже: программа, выставляющая такие офферы, должна следить и за ними.
 - Пока котировка говорит, что ничего не будет куплено, образец ничего не отправляет и комиссию не тратит.
@@ -626,7 +637,7 @@ quote.RequireSuccess(XahauAccepted.RefusalBy(destination));
 2. Прочитайте, что есть на счёте: офферы и балансы.
 3. Загрузите заново и котируйте только то, чего не хватает.
 
-Пока исход транзакции открыт, её подписанные байты (`Pending.Blob`) можно отправить снова. После того как она истекла, подойдёт только новая транзакция; если номер не был израсходован, дайте ей тот же `Sequence`. Шаг после пропуска в номерах ждёт недостающего и истекает, если пропуск ничем не заполнен.
+Пока исход транзакции открыт, её подписанные байты (`Pending.Blob`) можно отправить снова — с `XahauSubmitOptions.WithoutRecord`: сохраните первую запись, настройки `RecordsIn` записали бы поверх неё. После того как она истекла, подойдёт только новая транзакция; если номер не был израсходован, дайте ей тот же `Sequence`. Шаг после пропуска в номерах ждёт недостающего и истекает, если пропуск ничем не заполнен.
 
 ## Порядок внутри леджера
 
@@ -634,8 +645,8 @@ quote.RequireSuccess(XahauAccepted.RefusalBy(destination));
 
 - Транзакции **одного счёта** применяются по `Sequence`, затем транзакции с тикетами по номеру тикета. Раздавайте тикеты в порядке плана.
 - Порядок между **разными счетами** зависит от хеша и непредсказуем. План с несколькими отправителями ложится в задуманном порядке лишь иногда.
-- Транзакция с результатом `tec`, как правило, не становится окончательной сразу: нода пробует её снова после остальных транзакций леджера. `tecKILLED` и `tecEXPIRED` принимаются сразу. При одном отправителе и номерах `Sequence` порядок сохраняется. С тикетами или несколькими отправителями более поздний шаг может пройти раньше, и тогда ранний застанет другое состояние.
-- `tecKILLED` удаляет найденные им офферы без средств и просроченные. Любой другой `tec` берёт комиссию, расходует номер и больше ничего не меняет.
+- Транзакция с результатом `tec`, как правило, не становится окончательной сразу: нода пробует её снова после остальных транзакций леджера. `tecKILLED`, `tecEXPIRED` и `tecOVERSIZE` принимаются сразу. При одном отправителе и номерах `Sequence` порядок сохраняется. С тикетами или несколькими отправителями более поздний шаг может пройти раньше, и тогда ранний застанет другое состояние.
+- `tecKILLED` и `tecOVERSIZE` удаляют найденные офферы без средств и просроченные. Любой другой `tec` берёт комиссию, расходует номер и больше ничего не меняет.
 
 Поэтому план с тикетами не может полагаться на свой порядок после `tec`.
 

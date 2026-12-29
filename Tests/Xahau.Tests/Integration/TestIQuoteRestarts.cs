@@ -45,10 +45,14 @@ namespace Xahau.Tests.Integration
                     return answer;
                 },
                 () => isDead);
-            Task Run(IXahauClient client) => QuoteSamples.PayOnceAsync(
+            Task<bool> Run(IXahauClient client, long limit = 3_000_000) => QuoteSamples.PayOnceAsync(
                 client, new XahauWallet(payer.Key, market.Client.Network, payer.Address),
-                Pay(payer, destination, Usd(issuer, "5")), Drops(3_000_000),
+                Pay(payer, destination, Usd(issuer, "5")), Drops(limit),
                 AutofillOptions.SignedBy(payer.Key), records);
+
+            // Five USD cost more than this: there is no way to pay, and nothing is sent.
+            Assert.IsFalse(await Run(market.Client, limit: 1_000));
+            Assert.AreEqual(before, await market.World.SequenceAsync(payer));
 
             await Assert.ThrowsAsync<XahauOutcomeUnknownException>(() => Run(dying));
             IXahauClient counted = Faulty.Over(market.Client, (_, deliver) =>
@@ -57,8 +61,8 @@ namespace Xahau.Tests.Integration
                 return deliver();
             });
             // The first of these learns that the payment is made, the second reads that it was.
-            await Run(counted);
-            await Run(counted);
+            Assert.IsTrue(await Run(counted));
+            Assert.IsTrue(await Run(counted));
 
             Assert.AreEqual(1, submissions);
             Assert.AreEqual(before + 1, await market.World.SequenceAsync(payer));
