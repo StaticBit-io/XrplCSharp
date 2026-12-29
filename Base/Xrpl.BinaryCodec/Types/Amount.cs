@@ -10,7 +10,8 @@ namespace Xrpl.BinaryCodec.Types
 {
     public class Amount : ISerializedType
     {
-        public bool IsNative()
+        /// <summary> true for an amount of XRP, false for an issued currency and for an MPT </summary>
+        public virtual bool IsNative()
         {
             return (this.Value.ToBytes()[0] & 0x80) == 0;
         }
@@ -22,9 +23,25 @@ namespace Xrpl.BinaryCodec.Types
 
         public const int MaximumIouPrecision = 16;
 
+        /// <exception cref="BinaryCodecException">
+        /// The currency is XRP and the issuer is an account other than <see cref="AccountId.Zero"/>, the value
+        /// is not of the kind the currency calls for, or the issuer of an issued currency is empty or
+        /// <see cref="AccountId.Zero"/>.
+        /// </exception>
         public Amount(AmountValue value, Currency currency = null, AccountId issuer = null)
         {
             Currency = currency ?? Currency.Xrp;
+            // The serialized form follows the value alone, so a mismatch would drop the currency and the
+            // issuer, or write the zero currency that rippled refuses to read.
+            if (Currency.IsNative && issuer != null && !issuer.Equals(AccountId.Zero))
+                throw new BinaryCodecException("XRP (the zero currency) cannot have an issuer.");
+            if (Currency.IsNative == value.IsIou)
+                throw new BinaryCodecException(Currency.IsNative
+                    ? "An issued amount cannot have the zero currency, which is XRP."
+                    : "An amount in an issued currency must have an issued currency value.");
+            AccountId.ThrowIfEmpty(issuer, "Amount issuer");
+            if (!Currency.IsNative && AccountId.Zero.Equals(issuer))
+                throw new BinaryCodecException("The issuer of an issued amount cannot be the zero account.");
             Issuer = issuer ?? (Currency.IsNative ? AccountId.Zero : AccountId.Neutral);
             Value = value;
         }
@@ -140,7 +157,15 @@ namespace Xrpl.BinaryCodec.Types
                 if (issuerToken.GetValueKind() != JsonValueKind.String)
                     throw new InvalidJsonException("Property `issuer` must be string.");
 
-                return new Amount(valueToken.GetValue<string>(), currencyToken.GetValue<string>(), issuerToken.GetValue<string>());
+                Currency currency = currencyToken.GetValue<string>();
+                if (currency.IsNative)
+                    throw new InvalidJsonException("Amount object with an issuer cannot have the zero currency, which is XRP.");
+
+                AccountId issuer = issuerToken.GetValue<string>();
+                if (issuer.Equals(AccountId.Zero))
+                    throw new InvalidJsonException("The issuer of an issued amount cannot be the zero account.");
+
+                return new Amount(valueToken.GetValue<string>(), currency, issuer);
             }
             else
             {
@@ -201,9 +226,7 @@ namespace Xrpl.BinaryCodec.Types
 
         public static Amount operator *(Amount a, decimal b)
         {
-            return new Amount(
-                (a.DecimalValue() * b).ToString(CultureInfo.InvariantCulture),
-                              a.Currency, a.Issuer);
+            return a.NewValue(a.DecimalValue() * b);
         }
 
         public static bool operator <(decimal a, Amount b)
@@ -216,7 +239,8 @@ namespace Xrpl.BinaryCodec.Types
             return a > b.DecimalValue();
         }
 
-        public Amount NewValue(decimal @decimal)
+        /// <summary> An amount of the same asset with another value </summary>
+        public virtual Amount NewValue(decimal @decimal)
         {
             return new Amount(@decimal, Currency, Issuer);
         }

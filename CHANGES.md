@@ -1,6 +1,25 @@
 # Changes
 
-## 11.32.2.0 28/12/2026
+## 11.33.0.0 24/12/2026
+
+Binary codec, stricter input:
+
+* **Breaking**: `Amount` refuses the zero currency (XRP) together with an issuer. `{"value","currency":"00..00","issuer"}` throws `InvalidJsonException`; `new Amount("1", "XRP", issuer)` throws `BinaryCodecException`. Both used to encode as drops of XRP and drop the issuer. An issued amount with the zero currency read from bytes throws `BinaryCodecException`, as rippled refuses it. Migration: pass XRP as a string of drops, without an issuer
+* **Breaking**: the `Amount(AmountValue, Currency, AccountId)` constructor refuses a value that is not of the currency's kind (drops with an issued currency, an issued value with XRP)
+* **Breaking**: `Amount` refuses an issued currency whose issuer is the zero account (`rrrrrrrrrrrrrrrrrrrrrhoLvTp`): `InvalidJsonException` from JSON, `BinaryCodecException` from bytes and from the constructor. rippled refuses to read such an amount. Migration: name the real issuer
+* **Breaking**: `new Issue(currency, issuer)` with XRP and an issuer throws `BinaryCodecException`. It used to encode as XRP and drop the issuer. Migration: `new Issue()`
+* **Breaking**: an empty account (`""`) throws `BinaryCodecException` in a path step (`account`, `issuer`), in `LockingChainDoor` / `IssuingChainDoor` of an `XChainBridge`, and as the issuer of an `Amount` or `Issue` built in code. A path step or a door used to be written without its 20 bytes, which shifted the rest of the blob.
+* **Breaking**: `IsNative()` of an `MptAmount` is false (was true). Code that used it to tell drops from issued amounts has to handle `MptAmount` first: its `Currency` and `Issuer` hold no asset
+* `operator *` and `NewValue` of an `MptAmount` return an `MptAmount` of the same issuance (was XRP drops without the issuance ID); a result that is not a whole number or exceeds the MPT maximum throws `BinaryCodecException`. `Amount.NewValue` and `Amount.IsNative` are virtual
+* `DecimalValue()` of a negative MPT amount read from bytes is negative (was positive)
+* Tests: `TestUNativeCurrencyWithIssuer`, `TestUMptAmountArithmetic`, `TestUEmptyAccount`
+
+Client:
+
+* An exception from a consumer's `OnDisconnect` handler no longer stops `OnSessionEnded` and the reconnect, neither after a closed socket nor after a failed connection attempt. It is reported through `OnError` with `errorMessage` `disconnectHandlerError`
+* Tests: `TestUOnDisconnectHandlerFailure`
+
+Submitting and waiting:
 
 A caller could be told that nothing was submitted, or that a transaction had expired, when it was or could still get into a ledger. A caller who then sent the payment again paid twice.
 
@@ -16,7 +35,7 @@ A caller could be told that nothing was submitted, or that a transaction had exp
 * A transaction that a validated ledger was found to hold is no longer reported expired by later answers. Without a view of the client's connection (an `IXrplClient` of your own without `connection`) `searched_all` proves nothing, and the ledgers decide
 * A validated ledger that goes back and forth between two indexes no longer keeps the wait going for ever
 * Documentation: what to do after an unknown outcome, and that a refusal under `failHard` says "failed" only for a transaction that was not submitted before
-* Not covered by this release:
+* Not covered:
   * `SubmitAndWait` and the other waiting methods report every `tem` at once as `TransactionFailedException`. A `tem` that the ledger or an amendment decides (such as `temDISABLED` or `temBAD_PATH`) can still be applied later
   * `SubmitRequestAndWait` with `failHard` reports a refusal at once, although a copy of the same bytes submitted before can still be applied. After such a refusal of bytes that may have been submitted before, call `WaitForTransactionOutcome` before you replace them
   * Two equal transactions of one account that are filled in at the same time are one transaction, and both calls report its success. Submit for one account one after the other, or give each transaction something of its own, such as an `InvoiceID`
@@ -24,7 +43,8 @@ A caller could be told that nothing was submitted, or that a transaction had exp
   * Do not change the client to a server of another network (`ChangeServer`) while a transaction is on its way: both proofs of an expiry would speak about another chain
   * A `submit` sent through `Request`, `AnyRequest` or `GRequest` fails as before, with the error of the server
 * Tests: `TestUSubmitDoublePayment`, `TestUSubmitOutcome`, `LedgerSettlingFacilitatorTests`
-* `Xrpl` is 11.32.2.0, `Xrpl.X402` is 1.1.1, `Xrpl.X402.AspNetCore` is 1.2.1
+
+* `Xrpl` is 11.33.0.0, `Xrpl.BinaryCodec` is 11.28.0.0, `Xrpl.X402` is 1.1.1, `Xrpl.X402.AspNetCore` is 1.2.1
 
 ## 11.32.1.0 22/12/2026
 

@@ -48,9 +48,16 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary>
         /// IOU Issue: currency with specified issuer.
         /// </summary>
+        /// <exception cref="BinaryCodecException">
+        /// The currency is XRP and the issuer is an account other than <see cref="AccountId.Zero"/>, or the issuer is empty.
+        /// </exception>
         public Issue(Currency currency, AccountId issuer)
         {
+            AccountId.ThrowIfEmpty(issuer, "Issue issuer");
             Currency = currency ?? Currency.Xrp;
+            // XRP is written as the currency alone, so the issuer would be dropped.
+            if (Currency.IsNative && issuer != null && !issuer.Equals(AccountId.Zero))
+                throw new BinaryCodecException("XRP (the zero currency) cannot have an issuer.");
             Issuer = issuer;
             MptIssuanceId = null;
         }
