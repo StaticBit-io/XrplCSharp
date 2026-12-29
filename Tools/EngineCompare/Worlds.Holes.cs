@@ -981,7 +981,8 @@ internal static partial class Worlds
         world.Trust(Taker, Eur, 2_000_000).PeerAuthorized = true;
         world.Trust(maker, Usd, 1_000).PeerAuthorized = true;
         world.Offer(unfunded, Eur, Usd, Eur.Of(0.9m), Usd.Of(1));
-        world.Offer(maker, Eur, Usd, Eur.Of(0.00000000001m), Usd.Of(0.00000000001m));
+        // Parse and not Of, which rounds to eight digits after the point.
+        world.Offer(maker, Eur, Usd, Eur.Parse("0.00000000001"), Usd.Parse("0.00000000001"));
         object first = OfferTx(Taker, Usd, Eur, 1_000_000, 1_000_000, 100, OfferCreateFlags.tfImmediateOrCancel);
         object second = OfferTx(Taker, Usd, Eur, 1, 2, 101, 0);
         return new World("limit-killed-after-crossing", world.Build(mayBePartial: false), first, second, "none");
