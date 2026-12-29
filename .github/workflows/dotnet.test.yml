@@ -8,9 +8,9 @@ env:
 
 on:
   push:
-    branches: [ dev, release, feat/xahau-quoting ]
+    branches: [ dev, release ]
   pull_request:
-    branches: [ dev, release, feat/xahau-quoting ]
+    branches: [ dev, release ]
   merge_group:
   workflow_dispatch:
     inputs:
@@ -146,7 +146,7 @@ jobs:
     # It skips PRs into dev - the queue re-runs it on the merge result - and the push to dev
     # that follows a queued merge, which is the commit the queue has just tested.
     if: >-
-      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     # Three runners, each with its own stand: MSTest runs one class at a time per core, and
     # one runner took the suite past 25 minutes. .ci-config/integration-shards.txt assigns
@@ -243,7 +243,7 @@ jobs:
     # The Xahau package against a standalone xahaud, under the same conditions as
     # integration-shard. A job of its own because those shards run Xrpl.Tests only.
     if: >-
-      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     # Two runners, each with its own stand: a case waits for ledgers, and the tests together take longer than the
     # merge queue waits. .ci-config/xahau-integration-shards.txt assigns the classes of the first; the second takes
@@ -326,7 +326,7 @@ jobs:
     needs: [integration-xahau-shard]
     if: >-
       always() &&
-      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
 
@@ -361,7 +361,7 @@ jobs:
     # merge queue, the PRs into release and the push that publishes do; nuget.release.yml waits
     # for this run. Nothing is pushed anywhere and no key is used.
     if: >-
-      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
 
@@ -388,9 +388,8 @@ jobs:
     # The engine of Xrpl.Amounts built here against that of the published package of
     # .ci-config/engine-reference.txt: the same generated inputs, every result field, allocation
     # and, when the engine's files change, time. See .ci-config/compare-engines.sh.
-    # Of the pushes, only that to feat/xahau-quoting: nothing protects the branch, so its head may
-    # be a commit that no pull request run has compared.
-    if: github.event_name != 'push' || github.ref == 'refs/heads/feat/xahau-quoting'
+    # Not on a push: the pull request or the merge queue has compared already.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     # Twelve minutes without time, about thirty with it.
     timeout-minutes: 60
@@ -413,7 +412,7 @@ jobs:
     - name: Does the change touch the engine
       id: engine
       env:
-        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         ASKED: ${{ inputs.engine_time }}
       run: |
         set -euo pipefail
@@ -451,7 +450,7 @@ jobs:
     needs: [integration-shard, integration-xahau, release-dry-run, engine-compare]
     if: >-
       always() &&
-      (github.event_name != 'pull_request' || github.base_ref == 'release' || github.base_ref == 'feat/xahau-quoting') &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     steps:
