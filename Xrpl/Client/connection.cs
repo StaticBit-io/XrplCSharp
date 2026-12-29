@@ -886,8 +886,9 @@ public class Connection
     /// The id of the session serving this connection, or <see langword="null"/> if there is none.
     /// </summary>
     /// <remarks>
-    /// Exists for tests, which need to name the session a frame came from - something only the
-    /// socket callbacks can otherwise do.
+    /// For tests, which need to name the session a frame came from - something only the socket
+    /// callbacks can otherwise do - and for the wait for a transaction's outcome, which counts two
+    /// answers together only when they came over one connection.
     /// </remarks>
     internal long? ActiveSessionId
     {

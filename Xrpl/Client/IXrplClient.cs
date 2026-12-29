@@ -494,6 +494,15 @@ namespace Xrpl.Client
         /// <param name="autoFill">use autofill for tx</param>
         /// <param name="failHard">yse fail hard</param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
+        /// <remarks>
+        /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+        /// <see cref="TransactionOutcomeUnknownException"/>, an error answer of the node included; of the error answers only
+        /// <c>invalidTransaction</c> and <c>invalidParams</c> that were not <c>forwarded</c> say that nothing was submitted.
+        /// A cancellation once the request may have been written is a <see cref="TransactionWaitCanceledException"/>. Wait for the outcome with
+        /// <c>WaitForTransactionOutcome</c>, or submit the same signed bytes again; only
+        /// <see cref="TransactionExpiredException"/> allows a replacement. With <paramref name="failHard"/>, a refusal is about
+        /// this submission only: a copy of the same signed bytes that was submitted before can still be applied.
+        /// </remarks>
         Task<Submit> Submit(Dictionary<string, object> tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// Submits a transaction to the XRP Ledger for processing.
@@ -506,6 +515,15 @@ namespace Xrpl.Client
         /// <param name="autoFill">use autofill for tx</param>
         /// <param name="failHard">yse fail hard</param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
+        /// <remarks>
+        /// <b>Breaking</b>: a failure of the submit request after which the transaction may be on the network is a
+        /// <see cref="TransactionOutcomeUnknownException"/>, an error answer of the node included; of the error answers only
+        /// <c>invalidTransaction</c> and <c>invalidParams</c> that were not <c>forwarded</c> say that nothing was submitted.
+        /// A cancellation once the request may have been written is a <see cref="TransactionWaitCanceledException"/>. Wait for the outcome with
+        /// <c>WaitForTransactionOutcome</c>, or submit the same signed bytes again; only
+        /// <see cref="TransactionExpiredException"/> allows a replacement. With <paramref name="failHard"/>, a refusal is about
+        /// this submission only: a copy of the same signed bytes that was submitted before can still be applied.
+        /// </remarks>
         Task<Submit> Submit(ITransactionRequest tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// The tx method retrieves information on a single transaction, by its identifying hash, using

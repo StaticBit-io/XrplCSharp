@@ -2,6 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -54,6 +55,12 @@ public class TestUSubmitOutcome
             return this;
         }
 
+        public Script LookupThrows(Func<Exception> exception)
+        {
+            _lookups.Enqueue(() => throw exception());
+            return this;
+        }
+
         public Script LookupThrows(Exception exception)
         {
             _lookups.Enqueue(() => throw exception);
@@ -81,7 +88,7 @@ public class TestUSubmitOutcome
 
         public int LedgerReads(uint index) => Calls.FindAll(call => call == $"ledger {index}").Count;
 
-        public Task<TransactionSummary> Run(string submissionResult, bool failHard = false, uint minLedger = MinLedger, uint lastLedger = LastLedger, CancellationToken cancellationToken = default) =>
+        public Task<TransactionSummary> Run(string submissionResult, bool failHard = false, uint minLedger = MinLedger, uint lastLedger = LastLedger, CancellationToken cancellationToken = default, Func<long?> connection = null, bool observed = true) =>
             SubmitSugar.WaitForFinalTransactionOutcome(
                 (request, _) =>
                 {
@@ -105,7 +112,8 @@ public class TestUSubmitOutcome
                 submissionResult,
                 failHard,
                 TimeSpan.Zero,
-                cancellationToken);
+                cancellationToken,
+                connection ?? (observed ? () => 1 : null));
     }
 
     [TestMethod]
@@ -260,6 +268,7 @@ public class TestUSubmitOutcome
     {
         Script script = new Script()
             .NotFound(searchedAll: false).Validated(LastLedger)
+            .NotFound(searchedAll: true).Validated(LastLedger)
             .NotFound(searchedAll: true);
 
         TransactionExpiredException error = await Assert.ThrowsExactlyAsync<TransactionExpiredException>(() => script.Run("tesSUCCESS"));
@@ -271,6 +280,222 @@ public class TestUSubmitOutcome
         Assert.AreEqual("tesSUCCESS", error.PreliminaryResult);
         Assert.IsNotInstanceOfType<ValidationException>(error, "An expiry is not a refusal before submission.");
         Assert.IsFalse(script.Calls.Exists(call => call.StartsWith("ledger", StringComparison.Ordinal)), "searched_all needs no ledger read.");
+    }
+
+    /// <summary>
+    /// The node looks for the transaction first and counts the ledgers after that (rippled <c>getTransaction</c> in
+    /// <c>Node.cpp</c>). A ledger that is saved in between makes the count complete, and the transaction in it is
+    /// missed. The payment used to be reported expired, and a caller who sent it again paid twice.
+    /// </summary>
+    [TestMethod]
+    [DataRow(LastLedger)]
+    [DataRow(LastLedger - 1)]
+    public async Task OneAnswerWithSearchedAllIsNoProof(uint validated)
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(validated)
+            .Found(validated: true);
+
+        TransactionSummary summary = await script.Run("tesSUCCESS");
+
+        Assert.IsTrue(summary.Validated);
+    }
+
+    /// <summary>The second answer decides a poll later; the ledgers of the range are not read meanwhile.</summary>
+    [TestMethod]
+    [DataRow(1u)]
+    [DataRow(50u)]
+    public async Task SearchedAllAfterTheLastLedgerIsAskedOnceMoreAndNoLedgerIsRead(uint past)
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(LastLedger + past)
+            .NotFound(searchedAll: true);
+
+        TransactionExpiredException error = await Assert.ThrowsExactlyAsync<TransactionExpiredException>(() => script.Run("tesSUCCESS"));
+
+        Assert.IsTrue(error.SearchedAll);
+        CollectionAssert.AreEqual(new[] { "lookup", "validated", "lookup" }, script.Calls);
+    }
+
+    /// <summary>The two answers have to follow each other: they can come from different nodes behind one address.</summary>
+    [TestMethod]
+    public async Task TwoAnswersWithSearchedAllAndAnotherBetweenAreNoProof()
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .NotFound(searchedAll: false).Validated(LastLedger)
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .Found(validated: true);
+
+        Assert.IsTrue((await script.Run("tesSUCCESS")).Validated);
+    }
+
+    /// <summary>
+    /// Two answers count together only over one connection: the node behind another one can have missed another ledger.
+    /// The connection is read before and after each lookup.
+    /// </summary>
+    [TestMethod]
+    [DataRow(new long[] { 1, 1, 2, 2 }, DisplayName = "a new connection between the answers")]
+    [DataRow(new long[] { 1, 1, 1, 2 }, DisplayName = "a new connection during the second lookup")]
+    [DataRow(new long[] { 1, 2, 2, 2 }, DisplayName = "a new connection during the first lookup")]
+    [DataRow(new long[] { -1, -1, -1, -1 }, DisplayName = "no connection")]
+    public async Task SearchedAllOfTwoConnectionsIsNoProof(long[] inUse)
+    {
+        Queue<long> reads = new Queue<long>(inUse.Concat(new long[] { 3, 3 }));
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .Found(validated: true);
+
+        TransactionSummary summary = await script.Run("tesSUCCESS", connection: () => reads.Dequeue() is var id && id < 0 ? null : id);
+
+        Assert.IsTrue(summary.Validated);
+    }
+
+    /// <summary>A client that cannot tell its connection cannot say that two answers came over one.</summary>
+    [TestMethod]
+    public async Task WithoutAViewOfTheConnectionSearchedAllProvesNothing()
+    {
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .NotFound(searchedAll: true).Validated(LastLedger)
+            .Found(validated: true);
+
+        Assert.IsTrue((await script.Run("tesSUCCESS", observed: false)).Validated);
+    }
+
+    /// <summary>
+    /// Zero stands for a transaction without a <c>LastLedgerSequence</c>: it never expires, so it is waited for a while and
+    /// then reported unknown.
+    /// </summary>
+    [TestMethod]
+    [DataRow(false, 0u)]
+    [DataRow(true, 0u)]
+    [DataRow(true, MinLedger)]
+    public async Task ATransactionWithoutALastLedgerNeverExpires(bool searchedAll, uint minLedger)
+    {
+        Script script = new Script();
+        for (uint poll = 0; poll <= 25; poll++)
+            script.NotFound(searchedAll).Validated(MinLedger + poll);
+
+        TransactionOutcomeUnknownException unknown = await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(
+            () => script.Run(null, minLedger: minLedger, lastLedger: 0));
+
+        StringAssert.Contains(unknown.Message, "never expires");
+        Assert.HasCount(21, script.Requests, "Twenty ledgers past the first one read.");
+        Assert.IsNull(script.Requests[0].MinLedger);
+        Assert.IsFalse(script.Calls.Exists(call => call.StartsWith("ledger", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A validated ledger holds it: whatever is answered later, it has not expired.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ATransactionThatAValidatedLedgerHeldIsNeverExpired(bool searchedAll)
+    {
+        int reads = 0;
+        Script script = new Script()
+            .Ledger(110, () => reads++ == 0)
+            .NotFound(searchedAll: false).Validated(LastLedger + 1)
+            .NotFound(searchedAll).Validated(LastLedger + 2)
+            .NotFound(searchedAll).Validated(LastLedger + SubmitSugar.LedgersPastExpiryBeforeUnknown + 1);
+
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+
+        StringAssert.Contains(unknown.Message, "ledger 110 holds");
+    }
+
+    /// <summary>A resumed wait does not know that a ledger held it, so it gets no first ledger to prove an expiry from.</summary>
+    [TestMethod]
+    public async Task AfterAValidatedLedgerHeldItNoFirstLedgerIsHandedOn()
+    {
+        Script script = new Script()
+            .Ledger(110, () => true)
+            .NotFound(searchedAll: false).Validated(LastLedger + SubmitSugar.LedgersPastExpiryBeforeUnknown + 1);
+
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+
+        Assert.AreEqual(0u, unknown.MinLedger);
+    }
+
+    [TestMethod]
+    public async Task ACancellationAfterAValidatedLedgerHeldItHandsOnNoFirstLedger()
+    {
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+        Script script = new Script()
+            .Ledger(110, () => true)
+            .NotFound(searchedAll: false).Validated(LastLedger + 1)
+            .LookupThrows(() =>
+            {
+                cancel.Cancel();
+                return new OperationCanceledException(cancel.Token);
+            });
+
+        TransactionWaitCanceledException canceled = await Assert.ThrowsExactlyAsync<TransactionWaitCanceledException>(
+            () => script.Run("tesSUCCESS", cancellationToken: cancel.Token));
+
+        Assert.AreEqual(0u, canceled.MinLedger);
+    }
+
+    /// <summary>
+    /// rippled gives <c>searched_all</c> only to a request with a range, and none is asked for a window wider than 1000.
+    /// </summary>
+    [TestMethod]
+    public async Task SearchedAllWithoutAskedRangeProvesNothing()
+    {
+        uint lastLedger = MinLedger + 1001;
+        Script script = new Script()
+            .NotFound(searchedAll: true).Validated(lastLedger)
+            .NotFound(searchedAll: true).Validated(lastLedger)
+            .Found(validated: true);
+
+        Assert.IsTrue((await script.Run("tesSUCCESS", lastLedger: lastLedger)).Validated);
+    }
+
+    /// <summary>A validated ledger index that goes back and forth is no progress.</summary>
+    [TestMethod]
+    public async Task AValidatedLedgerThatGoesBackAndForthEndsUnknown()
+    {
+        Script script = new Script();
+        for (uint poll = 0; poll <= SubmitSugar.ValidatedStallPollsBeforeUnknown + 1; poll++)
+            script.NotFound(searchedAll: false).Validated(110 - (poll % 2));
+
+        TransactionOutcomeUnknownException unknown =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => script.Run("tesSUCCESS"));
+
+        StringAssert.Contains(unknown.Message, "stayed at 110");
+    }
+
+    /// <summary>A client that is on a new connection at every poll gets no second answer: in the end the ledgers are read.</summary>
+    [TestMethod]
+    public async Task ASecondAnswerThatNeverComesDoesNotKeepTheWaitGoing()
+    {
+        Script script = new Script();
+        for (uint poll = 0; poll < SubmitSugar.ValidatedStallPollsBeforeUnknown; poll++)
+            script.NotFound(searchedAll: true).Validated(LastLedger + 1 + poll);
+        long reads = 0;
+
+        TransactionExpiredException error = await Assert.ThrowsExactlyAsync<TransactionExpiredException>(
+            () => script.Run("tesSUCCESS", connection: () => reads++ / 2));
+
+        Assert.IsFalse(error.SearchedAll);
+        Assert.AreEqual(1, script.LedgerReads(LastLedger));
+    }
+
+    /// <summary>The request has said unknown already; said once, with the ledger that the waiting method has read.</summary>
+    [TestMethod]
+    public async Task AnUnknownOutcomeOfTheRequestIsNotWrappedTwice()
+    {
+        TimeoutException timeout = new TimeoutException("Timeout for request");
+        TransactionOutcomeUnknownException ofTheRequest = new TransactionOutcomeUnknownException("unknown", Hash, LastLedger, 0, null, timeout);
+
+        TransactionOutcomeUnknownException error =
+            await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => Submitting(ofTheRequest));
+
+        Assert.AreSame(timeout, error.InnerException);
+        Assert.AreEqual(MinLedger, error.MinLedger);
     }
 
     /// <summary>
@@ -462,7 +687,7 @@ public class TestUSubmitOutcome
     [DataRow("tefALREADY")]
     public async Task AResultPointingAtAnEarlierCopyIsNotProvenExpired(string submissionResult)
     {
-        Script bySearchedAll = new Script().NotFound(searchedAll: true);
+        Script bySearchedAll = new Script().NotFound(searchedAll: true).Validated(LastLedger).NotFound(searchedAll: true);
         Script byLedgers = new Script().NotFound(searchedAll: false).Validated(LastLedger + 1);
 
         await Assert.ThrowsExactlyAsync<TransactionOutcomeUnknownException>(() => bySearchedAll.Run(submissionResult));
