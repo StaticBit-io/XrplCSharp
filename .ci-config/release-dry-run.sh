@@ -393,7 +393,10 @@ public class Node : DispatchProxy
                         ["request"] = new JsonObject { ["command"] = "ledger_entry", ["index"] = id, ["ledger_hash"] = Hash },
                         ["status"] = "error",
                     };
-                    throw new XahauNodeException(new XahauRawJson(JsonSerializer.SerializeToUtf8Bytes(absent)));
+                    // The task carries the refusal, as that of a client does: a throw here would reach the loader wrapped
+                    // in the exception of the reflective call.
+                    return Task.FromException<XahauResponse<T>>(
+                        new XahauNodeException(new XahauRawJson(JsonSerializer.SerializeToUtf8Bytes(absent))));
                 }
                 answer = new JsonObject { ["index"] = id, ["node"] = node.DeepClone() };
                 break;
