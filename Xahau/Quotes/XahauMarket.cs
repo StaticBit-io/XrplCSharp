@@ -48,6 +48,10 @@ public sealed class XahauMarket
         => doubt.IsSame(Doubt) ? this : new(Base, Rules, Applied, _network, State, doubt);
 
     /// <summary>Loads what the transactions can touch. They need neither Fee nor a number yet. Only offers and payments.</summary>
+    /// <remarks>
+    /// <b>A quote is as good as the node it is read from.</b> Answers about another ledger or object, or out of order, end
+    /// the load. An offer or an object that a node leaves out, and leaves out consistently, cannot be seen.
+    /// </remarks>
     /// <param name="client">The client.</param>
     /// <param name="transactions">The transactions that are going to be quoted.</param>
     /// <param name="options">The ledger and the limits; null for the defaults.</param>
@@ -172,6 +176,8 @@ public sealed class XahauMarket
     /// <c>TakerGets</c>.
     /// </summary>
     /// <remarks>
+    /// A margin of one part in 10^12 is taken off <paramref name="total"/> divided by the transfer rate, also when the rate
+    /// is one: for a token the result is below <paramref name="total"/> even where the issuer takes no fee.
     /// The margin is for the rounding of each debit, not of the balance. Where <c>fixUniversalNumber</c> is enabled the
     /// ledger rounds the balance to nearest at each debit, so an offer that is taken in many parts from a balance much
     /// larger than <paramref name="total"/> can cost a unit of the balance's sixteenth digit for each part on top.

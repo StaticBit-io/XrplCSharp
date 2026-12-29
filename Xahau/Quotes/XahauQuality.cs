@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Linq;
 
 using Xahau.Models.Common;
+using Xahau.Utils;
 
 namespace Xahau.Quotes;
 
@@ -55,11 +56,20 @@ public sealed record XahauQuality(ulong Value, XahauIssue TakerPays, XahauIssue 
     /// <param name="bookDirectory">The 64 hex digits.</param>
     /// <param name="takerPays">What the offers of the book ask for.</param>
     /// <param name="takerGets">What the offers of the book give.</param>
+    /// <exception cref="ArgumentException">
+    /// Not 64 hex digits, a directory of another book, or one whose last 16 digits are 0.
+    /// </exception>
     public static XahauQuality FromBookDirectory(string bookDirectory, XahauIssue takerPays, XahauIssue takerGets)
     {
         ArgumentNullException.ThrowIfNull(bookDirectory);
         if (bookDirectory.Length != 64 || !bookDirectory.All(char.IsAsciiHexDigit))
             throw new ArgumentException("A BookDirectory is 64 hex digits.", nameof(bookDirectory));
+        ArgumentNullException.ThrowIfNull(takerPays);
+        ArgumentNullException.ThrowIfNull(takerGets);
+        // The directories of a book begin with 48 digits that are made of its assets (Indexes.cpp:114-129).
+        string book = LedgerIds.BookBase(takerPays.Currency, takerPays.Issuer, takerGets.Currency, takerGets.Issuer);
+        if (!bookDirectory.StartsWith(book, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("This BookDirectory is not of the book of these assets.", nameof(bookDirectory));
 
         ulong value = ulong.Parse(bookDirectory.AsSpan(48), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
         return value != 0

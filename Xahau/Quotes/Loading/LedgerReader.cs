@@ -271,6 +271,7 @@ internal sealed class LedgerReader : ILedgerReader
         uint size = firstPage;
         while (marker is { } from)
         {
+            string start = previous;
             LedgerDataResponse answer = await SendAsync<LedgerDataResponse>(
                 new LedgerDataRequest { Ledger = At(), Marker = from, Limit = size, Binary = false },
                 token).ConfigureAwait(false);
@@ -282,11 +283,11 @@ internal sealed class LedgerReader : ILedgerReader
             foreach (XahauLedgerEntry entry in state)
             {
                 string id = entry.Id?.ToUpperInvariant() ?? throw Refused("An object has no id.", LedgerDataCommand);
-                if (!id.StartsWith(book.Prefix, StringComparison.OrdinalIgnoreCase))
-                    return Ended(resume);
                 if (string.CompareOrdinal(id, previous) <= 0)
                     throw Refused("The objects are not in the order of their ids.", LedgerDataCommand);
                 previous = id;
+                if (!id.StartsWith(book.Prefix, StringComparison.OrdinalIgnoreCase))
+                    return Ended(resume);
 
                 // Nothing but the directories of the book has an id that begins so.
                 if (entry is not DirectoryNodeEntry directory || directory.RootIndex is not { } rootOf || !SameId(rootOf, id))
@@ -309,8 +310,15 @@ internal sealed class LedgerReader : ILedgerReader
             }
 
             JsonElement? next = answer.Marker is { ValueKind: not JsonValueKind.Null } given ? given : null;
-            if (next is { } following && following.GetRawText() == from.GetRawText())
-                throw Refused("The marker does not move on.", LedgerDataCommand);
+            if (next is { } following)
+            {
+                // The marker is an id: behind where this page started and not before what it gave. So no walk goes back,
+                // in a circle or over the same page again.
+                string? to = following.ValueKind == JsonValueKind.String ? following.GetString()!.ToUpperInvariant() : null;
+                if (to is not { Length: 64 } || string.CompareOrdinal(to, start) <= 0 || string.CompareOrdinal(to, previous) < 0)
+                    throw Refused("The marker does not move on.", LedgerDataCommand);
+                previous = to;
+            }
             marker = next;
         }
 
@@ -445,6 +453,13 @@ internal sealed class LedgerReader : ILedgerReader
             token.ThrowIfCancellationRequested();
             return (await _client.Request<T>(request, token).ConfigureAwait(false)).Result;
         }
+        // The connection ends its requests so when it drops or is left for another server. Passed on, it would read as the
+        // caller's own cancellation. A request that a failed one beside it has cancelled stays cancelled.
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested)
+        {
+            throw new Xrpl.Client.Exceptions.DisconnectedException(
+                "The request ended without an answer and was not cancelled: the connection was lost or moved.", error);
+        }
         finally
         {
             _gate.Release();
@@ -483,11 +498,17 @@ internal sealed class LedgerReader : ILedgerReader
             throw Refused("The answer that an object is not there names no ledger.", LedgerEntryCommand);
         if ((named is not null && !SameId(named, Ledger.Hash)) || (asked is not null && !SameId(asked, Ledger.Hash)))
             throw Refused("The answer that an object is not there is about another ledger.", LedgerEntryCommand);
+        if (NamesAnotherIndex(answer) || NamesAnotherIndex(request))
+            throw Refused("The answer that an object is not there is about another ledger.", LedgerEntryCommand);
         if (answer.TryGetProperty("validated", out JsonElement validated) && validated.ValueKind != JsonValueKind.True)
             throw Refused("The answer that an object is not there is about a ledger that is not validated.", LedgerEntryCommand);
         if (Text(request, "index") is not { } other || !SameId(other, id))
             throw Refused($"The answer that an object is not there is about another object than {id}.", LedgerEntryCommand);
     }
+
+    private bool NamesAnotherIndex(JsonElement element)
+        => element.ValueKind == JsonValueKind.Object && element.TryGetProperty("ledger_index", out JsonElement named)
+            && !(named.ValueKind == JsonValueKind.Number && named.TryGetUInt32(out uint index) && index == Ledger.Index);
 
     private static string? Text(JsonElement element, string name)
         => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out JsonElement value)

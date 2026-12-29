@@ -13,8 +13,9 @@ namespace Xahau.Quotes;
 /// </summary>
 public sealed class XahauQuoteUnsupportedException : XrplException
 {
-    internal XahauQuoteUnsupportedException(string message, IReadOnlyList<XahauMarketAmendment>? amendments = null)
-        : base(message)
+    internal XahauQuoteUnsupportedException(
+        string message, IReadOnlyList<XahauMarketAmendment>? amendments = null, Exception? inner = null)
+        : base(message, inner)
     {
         Amendments = amendments ?? Array.Empty<XahauMarketAmendment>();
     }

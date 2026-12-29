@@ -67,9 +67,12 @@ public sealed record XahauQuotedOffer
     /// <summary>What is left of what it gives; null when the offer is gone.</summary>
     public XahauAmount? TakerGets { get; }
 
-    /// <summary>What its owner receives.</summary>
+    /// <summary>What its owner receives: what is taken off what the offer asks for.</summary>
     public XahauAmount Received { get; }
 
-    /// <summary>What its owner pays.</summary>
+    /// <summary>
+    /// What its owner gives: what is taken off what the offer gives. A transfer fee that the owner pays on top is not in
+    /// it; all that leaves the owner's balance is in <see cref="XahauQuote.Lines"/>.
+    /// </summary>
     public XahauAmount Paid { get; }
 }

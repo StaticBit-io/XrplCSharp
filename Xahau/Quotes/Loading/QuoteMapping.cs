@@ -370,7 +370,8 @@ internal static class QuoteMapping
         if (!isNotLoaded && failure is not null)
         {
             throw new XahauQuoteUnsupportedException(
-                $"This cannot be quoted: the library cannot carry the transaction out on this state ({failure.Message})");
+                $"This cannot be quoted: the library cannot carry the transaction out on this state ({failure.Message})",
+                inner: failure);
         }
         return new Outcome(null, needs, isNotLoaded, ran!, trace, isNotChecked);
     }

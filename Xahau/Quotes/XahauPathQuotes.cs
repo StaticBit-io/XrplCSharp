@@ -106,8 +106,8 @@ public sealed class XahauPathQuotes
     // engine counted, and the lines show what came back to the sender too.
     private static string? PayingIssuer(XahauPaymentQuote quote, string sender, string currency)
     {
-        if (quote.Offers.Any(offer => offer.Owner == sender
-            && offer.Change is XahauOfferChange.Taken or XahauOfferChange.TakenInPart))
+        // By what it gave and got, not by its change: one that is taken as far as the funds go is removed as unfunded.
+        if (quote.Offers.Any(offer => offer.Owner == sender && (offer.Paid.Value != "0" || offer.Received.Value != "0")))
         {
             return null;
         }

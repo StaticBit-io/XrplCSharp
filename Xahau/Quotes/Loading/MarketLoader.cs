@@ -11,6 +11,7 @@ using Xahau.Models.Methods;
 using Xahau.Models.Transactions;
 using Xahau.Utils;
 
+using Xrpl.AddressCodec;
 using Xrpl.Amounts;
 
 using static Xrpl.Models.Common.Common;
@@ -450,7 +451,10 @@ internal static class MarketLoader
                     && root.Flags is not null && root.OwnerCount is not null,
                 (MarketNeedKind.Line, RippleStateEntry line) => line.Flags is not null && IsLine(need.Parts(), line),
                 (MarketNeedKind.Hook, HookEntry hook) => hook.Hooks is not null,
-                (MarketNeedKind.Ticket, TicketEntry ticket) => ticket.Account == need.Parts()[0],
+                (MarketNeedKind.Ticket, TicketEntry ticket) => ticket.Account == need.Parts()[0]
+                    && ticket.TicketSequence?.ToString(System.Globalization.CultureInfo.InvariantCulture) == need.Parts()[1],
+                (MarketNeedKind.DepositPreauth, DepositPreauthEntry preauth)
+                    => preauth.Account == need.Parts()[0] && preauth.Authorize == need.Parts()[1],
                 (MarketNeedKind.OfferToCancel, OfferEntry offer) => offer is
                 { Account: not null, TakerPays: not null, TakerGets: not null, BookDirectory.Length: 64 },
                 _ => true,
@@ -459,10 +463,19 @@ internal static class MarketLoader
                 throw new XahauMarketLoadException($"The object for {need.Kind} {need.Key} is not that one.", "ledger_entry");
         }
 
+        // The signs of the balance and of the lock go by which account is the low one: the one with the smaller id.
         private static bool IsLine(string[] parts, RippleStateEntry line)
-            => line is { Balance.IsNative: false, LowLimit.Issuer: { } low, HighLimit.Issuer: { } high }
+            => line is
+            {
+                Balance.IsNative: false,
+                LowLimit: { IsNative: false, Issuer: { } low } lowLimit,
+                HighLimit: { IsNative: false, Issuer: { } high } highLimit,
+            }
                 && ((low == parts[0] && high == parts[1]) || (low == parts[1] && high == parts[0]))
-                && LedgerText.CurrencyBytes(line.Balance.Currency) == parts[2];
+                && XrplCodec.DecodeAccountID(low).AsSpan().SequenceCompareTo(XrplCodec.DecodeAccountID(high)) < 0
+                && LedgerText.CurrencyBytes(line.Balance.Currency) == parts[2]
+                && LedgerText.CurrencyBytes(lowLimit.Currency) == parts[2]
+                && LedgerText.CurrencyBytes(highLimit.Currency) == parts[2];
 
         // Step 5: the engine, on each transaction in turn.
         private List<MarketNeed> Missing(MarketState state)
