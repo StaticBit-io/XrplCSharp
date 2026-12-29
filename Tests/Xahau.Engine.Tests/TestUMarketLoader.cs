@@ -210,6 +210,224 @@ public class TestUMarketLoader
         Assert.AreSame(lost, thrown);
     }
 
+    // The client ends the requests of a connection that drops or is left for another server with an
+    // OperationCanceledException, though nobody cancelled.
+    [TestMethod]
+    [DataRow("load", false, false)]
+    [DataRow("load", true, false)]
+    [DataRow("load", false, true)]
+    [DataRow("load", true, true)]
+    [DataRow("quote", false, false)]
+    [DataRow("quote", true, true)]
+    [DataRow("paths", false, false)]
+    [DataRow("paths", true, true)]
+    public async Task TestUARequestThatEndsAsCancelledIsALostConnection(string call, bool superseded, bool all)
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Yields = true;
+        Exception ended = superseded
+            ? new ConnectionSupersededException("moved", ConnectionTransitionKind.ChangeServer)
+            : new OperationCanceledException("closed");
+        ledger.OnRequest = sent =>
+        {
+            // Every account but that of the sender alone, or all of them: they are asked for side by side.
+            if (sent.Command == "ledger_entry" && (sent.What == LedgerIds.AccountRoot(Maker)
+                || (all && (sent.What == LedgerIds.AccountRoot(Gateway) || sent.What == LedgerIds.AccountRoot(Taker)))))
+            {
+                throw ended;
+            }
+        };
+        using CancellationTokenSource stop = new();
+        OfferCreate offer = BuyUsd() with { Sequence = 5, Fee = Drops(10) };
+        Payment payment = new()
+        {
+            Account = Taker,
+            Destination = Gateway,
+            Amount = InUsd("1"),
+            SendMax = Drops(10_000_000),
+            Sequence = 5,
+            Fee = Drops(10),
+        };
+
+        DisconnectedException thrown = await Assert.ThrowsExactlyAsync<DisconnectedException>(() => call switch
+        {
+            "load" => XahauMarket.LoadAsync(ledger.Client(), new XahauTransaction[] { offer }, null, stop.Token),
+            "quote" => ledger.Client().QuoteAsync(offer, cancellationToken: stop.Token),
+            _ => ledger.Client().QuotePathsAsync(payment, cancellationToken: stop.Token),
+        });
+
+        Assert.AreSame(ended, thrown.InnerException);
+    }
+
+    [TestMethod]
+    public async Task TestUASearchForPathsThatEndsAsCancelledIsALostConnection()
+    {
+        ScriptedLedger ledger = Market();
+        OperationCanceledException ended = new("closed");
+        ledger.OnRequest = sent =>
+        {
+            if (sent.Command == "ripple_path_find")
+                throw ended;
+        };
+        Payment payment = new()
+        {
+            Account = Taker,
+            Destination = Gateway,
+            Amount = InUsd("1"),
+            SendMax = Drops(10_000_000),
+            Sequence = 5,
+            Fee = Drops(10),
+        };
+
+        DisconnectedException thrown = await Assert.ThrowsExactlyAsync<DisconnectedException>(
+            () => ledger.Client().QuotePathsAsync(payment));
+
+        Assert.AreSame(ended, thrown.InnerException);
+    }
+
+    [TestMethod]
+    public async Task TestUACancellationOfTheCallerStaysOne()
+    {
+        ScriptedLedger ledger = Market();
+        using CancellationTokenSource stop = new();
+        ledger.OnRequest = sent =>
+        {
+            if (sent.What == LedgerIds.AccountRoot(Maker))
+                stop.Cancel();
+        };
+
+        Exception thrown = await Assert.ThrowsAsync<OperationCanceledException>(
+            () => XahauMarket.LoadAsync(ledger.Client(), new XahauTransaction[] { BuyUsd() }, null, stop.Token));
+
+        Assert.IsNotInstanceOfType<XrplException>(thrown);
+    }
+
+    // What the directories of a book are walked by: the marker goes forward, and what follows it is behind it.
+    [TestMethod]
+    [DataRow("an object that sorts before the start of the walk")]
+    [DataRow("an object that sorts before the marker")]
+    [DataRow("a marker that goes back")]
+    [DataRow("a marker that is no id")]
+    public async Task TestUAWalkThatDoesNotGoForwardEndsTheLoad(string fault)
+    {
+        ScriptedLedger ledger = Market(0);
+        string prefix = LedgerIds.BookBase("XAH", null, "USD", Gateway);
+        string Directory(char price) => prefix + new string(price, 16);
+        JsonObject Page(char price) => new()
+        {
+            ["index"] = Directory(price),
+            ["LedgerEntryType"] = "DirectoryNode",
+            ["RootIndex"] = Directory(price),
+            ["Indexes"] = new JsonArray(),
+        };
+        int pages = 0;
+        ledger.Tamper = (sent, answer) =>
+        {
+            if (sent.Command != "ledger_data")
+                return answer;
+
+            JsonArray state = answer["state"].AsArray();
+            state.Clear();
+            answer.Remove("marker");
+            int page = pages++;
+            switch (fault)
+            {
+                case "an object that sorts before the start of the walk":
+                    state.Add(new JsonObject { ["index"] = new string('0', 63) + "1", ["LedgerEntryType"] = "Ticket" });
+                    break;
+                case "an object that sorts before the marker":
+                    if (page == 0)
+                        answer["marker"] = Directory('8');
+                    else
+                        state.Add(Page('1'));
+                    break;
+                case "a marker that goes back":
+                    // Two markers in turn: neither repeats the one before it.
+                    if (page < 6)
+                        answer["marker"] = Directory(page % 2 == 0 ? '8' : '4');
+                    break;
+                default:
+                    if (page == 0)
+                        answer["marker"] = 5;
+                    break;
+            }
+            return answer;
+        };
+
+        XahauMarketLoadException error = await Assert.ThrowsExactlyAsync<XahauMarketLoadException>(
+            () => LoadAsync(ledger, BuyUsd()));
+
+        Assert.AreEqual("ledger_data", error.Command);
+    }
+
+    // The node's entryNotFound names no ledger of its own; an index that it does name has to be the right one.
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TestUAnAbsenceThatNamesAnotherLedgerIndexEndsTheLoad(bool inRequest)
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Tamper = (sent, answer) =>
+        {
+            if (answer.ContainsKey("error"))
+                (inRequest ? answer["request"].AsObject() : answer)["ledger_index"] = ScriptedLedger.Index + 1;
+            return answer;
+        };
+
+        XahauMarketLoadException error = await Assert.ThrowsExactlyAsync<XahauMarketLoadException>(
+            () => LoadAsync(ledger, BuyUsd()));
+
+        Assert.AreEqual("ledger_entry", error.Command);
+    }
+
+    // The answer echoes the id that was asked for and is another object.
+    [TestMethod]
+    [DataRow("the owner of a preauthorization")]
+    [DataRow("the authorized account of a preauthorization")]
+    [DataRow("the number of a ticket")]
+    [DataRow("the low and the high account of a line")]
+    [DataRow("the currency of the low limit")]
+    [DataRow("the currency of the high limit")]
+    public async Task TestUAnotherObjectUnderTheIdThatWasAskedForEndsTheLoad(string fault)
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Account(Other, flags: (uint)AccountRootFlags.DepositAuth);
+        ledger.Preauth(Other, Taker);
+        ledger.Ticket(Taker, 3);
+        string preauth = LedgerIds.DepositPreauth(Other, Taker);
+        string line = LedgerIds.RippleState(Maker, Gateway, "USD");
+        Payment payment = new() { Account = Taker, Destination = Other, Amount = Drops(2_000_000), TicketSequence = 3 };
+        switch (fault)
+        {
+            case "the owner of a preauthorization":
+                ledger.Entry(preauth)["Account"] = Maker;
+                break;
+            case "the authorized account of a preauthorization":
+                ledger.Entry(preauth)["Authorize"] = Maker;
+                break;
+            case "the number of a ticket":
+                ledger.Entry(LedgerIds.Ticket(Taker, 3))["TicketSequence"] = 4;
+                break;
+            case "the low and the high account of a line":
+                JsonObject entry = ledger.Entry(line);
+                JsonNode low = entry["LowLimit"].DeepClone();
+                entry["LowLimit"] = entry["HighLimit"].DeepClone();
+                entry["HighLimit"] = low;
+                break;
+            case "the currency of the low limit":
+                ledger.Entry(line)["LowLimit"]["currency"] = "EUR";
+                break;
+            default:
+                ledger.Entry(line)["HighLimit"]["currency"] = "EUR";
+                break;
+        }
+
+        XahauMarketLoadException error = await Assert.ThrowsExactlyAsync<XahauMarketLoadException>(
+            () => LoadAsync(ledger, payment, BuyUsd()));
+
+        Assert.AreEqual("ledger_entry", error.Command);
+    }
+
     private static IEnumerable<object[]> Answers()
     {
         foreach (string command in new[] { "ledger_entry", "entryNotFound", "book_offers", "ledger_data" })
