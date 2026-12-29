@@ -380,6 +380,27 @@ public class TestUMarketLoader
         Assert.AreEqual("ledger_entry", error.Command);
     }
 
+    [TestMethod]
+    public async Task TestUAnAbsenceThatNamesTheLedgerIndexOfTheMarketIsTaken()
+    {
+        ScriptedLedger ledger = Market();
+        int named = 0;
+        ledger.Tamper = (sent, answer) =>
+        {
+            if (answer.ContainsKey("error"))
+            {
+                named++;
+                answer["ledger_index"] = ScriptedLedger.Index;
+                answer["request"].AsObject()["ledger_index"] = ScriptedLedger.Index;
+            }
+            return answer;
+        };
+
+        await LoadAsync(ledger, BuyUsd());
+
+        Assert.AreNotEqual(0, named);
+    }
+
     // The answer echoes the id that was asked for and is another object.
     [TestMethod]
     [DataRow("the owner of a preauthorization")]

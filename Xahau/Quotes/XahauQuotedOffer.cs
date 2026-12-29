@@ -72,7 +72,8 @@ public sealed record XahauQuotedOffer
 
     /// <summary>
     /// What its owner gives: what is taken off what the offer gives. A transfer fee that the owner pays on top is not in
-    /// it; all that leaves the owner's balance is in <see cref="XahauQuote.Lines"/>.
+    /// it; all that leaves the owner's balance is in
+    /// <see cref="XahauQuote.Lines"/>, for XAH in <see cref="XahauQuote.Accounts"/>.
     /// </summary>
     public XahauAmount Paid { get; }
 }
