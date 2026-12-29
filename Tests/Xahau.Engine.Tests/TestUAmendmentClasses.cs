@@ -143,7 +143,7 @@ public class TestUAmendmentClasses
             "DeletableAccounts PaychanAndEscrowForTokens XahauGenesis fixFillOrKill fixReducedOffersV2 fixUniversalNumber",
             Names(AmendmentClass.Rule));
         Assert.AreEqual(
-            "DepositAuth DepositPreauth Flow FlowCross FlowSortStrands Hooks ImmediateOfferKilled TickSize TicketBatch XRPFees "
+            "DepositAuth DepositPreauth Flow FlowCross FlowSortStrands Hooks IOUIssuerWeakTSH ImmediateOfferKilled TickSize TicketBatch XRPFees "
             + "fix1373 fix1515 fix1578 fix1781 fixQualityUpperBound fixReducedOffersV1 fixRmSmallIncreasedQOffers fixSTAmountCanonicalize",
             Names(AmendmentClass.AssumedOn));
         Assert.AreEqual("AMM OwnerPaysFee", Names(AmendmentClass.Unsupported));

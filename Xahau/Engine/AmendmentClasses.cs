@@ -81,12 +81,15 @@ internal static class AmendmentClasses
         Retired("TickSize", AmendmentClass.AssumedOn, "Retired: tick sizes are applied whatever the ledger lists."),
         Retired("fix1373", AmendmentClass.AssumedOn, "Retired: the checks of direct steps that came with it are always made."),
 
+        // Without it the node takes these accounts before the result of the transaction is known, so that an outcome other
+        // than a success charges accounts that the state the engine leaves does not show.
+        Entry("IOUIssuerWeakTSH", AmendmentClass.AssumedOn, "Which accounts collect after offers and payments (Payment.cpp:448, CreateOffer.cpp:1333, Transactor.cpp:2737)."),
+
         // The engine cannot do it.
         Entry("AMM", AmendmentClass.Unsupported, "The engine of this library quotes no pool of Xahau (AMMCore.cpp:130)."),
         Entry("OwnerPaysFee", AmendmentClass.Unsupported, "The owner of an offer would pay the transfer fee (RippleCalc.cpp:96)."),
 
         // Asked for in offers and payments or beside them, without effect on what a quote says.
-        Entry("IOUIssuerWeakTSH", AmendmentClass.NoEffect, "Only which hooks run after the transaction; a quote names the larger set (Transactor.cpp:2737)."),
         Entry("NamedHooks", AmendmentClass.NoEffect, "Named hooks count as listening to every transaction (Transactor.cpp:260)."),
         Entry("BalanceRewards", AmendmentClass.NoEffect, "Counters of the reward, no balance (Transactor.cpp:2537)."),
         Entry("IOURewardClaim", AmendmentClass.NoEffect, "Counters of the reward on a trust line, no balance (Transactor.cpp:2547)."),

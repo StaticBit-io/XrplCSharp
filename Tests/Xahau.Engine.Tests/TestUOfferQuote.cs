@@ -306,6 +306,75 @@ public class TestUOfferQuote
         Assert.AreEqual(0, quote.Lines.Count);
     }
 
+    // The crossing takes what is too little to change the offer, so that it ends tecKILLED: the node removes what it found
+    // unfunded only after a crossing that failed (Flow.cpp, finishFlow).
+    [TestMethod]
+    public async Task TestUAKilledOfferAfterACrossingThatSucceededKeepsTheUnfundedOffer()
+    {
+        ScriptedLedger ledger = Ledger();
+        ledger.Account(Gateway);
+        ledger.Account(Taker);
+        ledger.Line(Taker, Gateway, "2000000", currency: "EUR", holderLimit: "10000000");
+        ledger.Account(Maker, owners: 3);
+        ledger.Line(Maker, Gateway, "1000");
+        ledger.Account(Fourth, owners: 2);
+        // Better than the maker's and with nothing to give.
+        ledger.Offer(Fourth, 7, InEur("0.9"), InUsd("1"));
+        ledger.Offer(Maker, 100, InEur("0.00000000001"), InUsd("0.00000000001"));
+
+        XahauOfferQuote quote = await QuoteAsync(
+            ledger, Offer(InUsd("1000000"), InEur("1000000"), flags: OfferCreateFlags.tfImmediateOrCancel));
+
+        Assert.AreEqual("tecKILLED", quote.EngineResult);
+        Assert.AreEqual(0, quote.Offers.Count);
+        Assert.IsFalse(quote.Accounts.Any(account => account.Account == Fourth));
+    }
+
+    [TestMethod]
+    public async Task TestUAQuoteNamesTheAmendmentsThatWereAccepted()
+    {
+        ScriptedLedger ledger = Market();
+        string unknown = new('D', 64);
+        ledger.Enabled.Add(unknown);
+        OfferCreate offer = Buy();
+        XahauMarket market = await XahauMarket.LoadAsync(
+            ledger.Client(), new[] { offer }, new XahauMarketOptions { AcceptedAmendments = [unknown] });
+
+        XahauOfferQuote quote = market.Quote(offer);
+
+        CollectionAssert.AreEqual(new[] { unknown }, quote.AcceptedAmendments.ToArray());
+    }
+
+    // Without the amendment the node takes the accounts whose hooks run before the result is known (Payment.cpp:448,
+    // CreateOffer.cpp:1333), which a quote does not follow.
+    [TestMethod]
+    public async Task TestUALedgerWithoutIouIssuerWeakTshIsRefused()
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Enabled.Remove(AmendmentClasses.Named("IOUIssuerWeakTSH").Id);
+
+        XahauQuoteUnsupportedException error = await Assert.ThrowsExactlyAsync<XahauQuoteUnsupportedException>(
+            () => LoadAsync(ledger, Buy()));
+
+        Assert.AreEqual("IOUIssuerWeakTSH", error.Amendments.Single().Name);
+    }
+
+    // The new offer would get the number of one that is there, which the engine cannot write.
+    [TestMethod]
+    public async Task TestUTheFaultOfTheEngineGoesAlongWithTheRefusal()
+    {
+        ScriptedLedger ledger = Market();
+        ledger.Line(Taker, Gateway, "100");
+        ledger.Offer(Taker, 5, InUsd("1"), Drops(100_000));
+        OfferCreate again = Offer(InUsd("1"), Drops(100_000));
+        // The first one has the book read in which the offer of that number is.
+        XahauMarket market = await LoadAsync(ledger, Offer(Drops(200_000), InUsd("1")), again);
+
+        XahauQuoteUnsupportedException error = Assert.ThrowsExactly<XahauQuoteUnsupportedException>(() => market.Quote(again));
+
+        Assert.IsNotNull(error.InnerException);
+    }
+
     [TestMethod]
     public async Task TestUAKilledOfferWithNothingUnfundedChangesTheSenderOnly()
     {

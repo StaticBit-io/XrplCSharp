@@ -167,6 +167,15 @@ namespace Xahau.Tests
                 () => XahauQuality.FromBookDirectory(bookDirectory, XahauIssue.Native, Etx));
 
         [TestMethod]
+        public void TestUQuality_IsNotReadFromADirectoryOfOtherAssets()
+        {
+            XahauIssue usd = XahauIssue.Issued("USD", Gateway);
+
+            foreach ((XahauIssue pays, XahauIssue gets) in new[] { (usd, Etx), (XahauIssue.Native, usd), (Etx, XahauIssue.Native) })
+                Assert.ThrowsExactly<ArgumentException>(() => XahauQuality.FromBookDirectory(Directory89, pays, gets));
+        }
+
+        [TestMethod]
         public void TestUQuality_IsNeverMadeOfWhatIsNotKnown()
         {
             XahauQuality quality = new(1, XahauIssue.Native, Etx);

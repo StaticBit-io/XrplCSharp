@@ -1,6 +1,6 @@
 # Quoting Offers and Payments on Xahau
 
-A quote says what an offer or a payment will do, before it is sent: what is paid and received, which offers are taken, what is placed in the book, and which balances are left. The `Xahau` library computes it on your side, from one validated ledger, with the arithmetic and the rules of that ledger. It does not ask the node what would happen.
+A quote says what an offer or a payment will do, before it is sent: what is paid and received, which offers are taken, what is placed in the book, and which balances are left. The `Xahau` library computes it on your side, from one validated ledger, with the arithmetic and the rules of that ledger. It does not ask the node what would happen. A quote is as good as the node it reads from: an offer or an object that the node leaves out, and leaves out consistently, cannot be seen.
 
 Everything here is in the namespace `Xahau.Quotes`.
 
@@ -361,7 +361,7 @@ The network holds to these. A quote does not replace them.
 | A limit for everything that an offer can cost | `TakerGets` of at most `market.LargestTakerGets(total)`, with `TakerPays` in proportion |
 | Only the quoted ledger | `LastLedgerSequence = market.ForLedger`; a transaction that misses it expires without a fee |
 
-**`TakerGets` alone is no limit for the cost.** The transfer fee of the issuer comes on top. `LargestTakerGets(total)` gives the largest `TakerGets` that keeps the sender within `total`, however often the offer is taken in part, **at the transfer rate of the loaded ledger**. A later change of the rate is not covered. Changing `TakerGets` alone changes the price, so change `TakerPays` with it. Where `fixUniversalNumber` is enabled the ledger rounds the balance at each debit, so many partial takes from a balance much larger than `total` can cost a unit of its sixteenth digit for each on top.
+**`TakerGets` alone is no limit for the cost.** The transfer fee of the issuer comes on top. `LargestTakerGets(total)` gives the largest `TakerGets` that keeps the sender within `total`, however often the offer is taken in part, **at the transfer rate of the loaded ledger**. For a token it stays a margin of one part in 10^12 below `total` divided by the rate, also without a fee. A later change of the rate is not covered. Changing `TakerGets` alone changes the price, so change `TakerPays` with it. Where `fixUniversalNumber` is enabled the ledger rounds the balance at each debit, so many partial takes from a balance much larger than `total` can cost a unit of its sixteenth digit for each on top.
 
 **`ForecastTotal` holds nothing.** It is `Spent` plus what the placed rest would cost if it were taken whole at today's transfer rate. Against another counterparty the same offer costs another fee, and an issuer can change its rate.
 
@@ -751,6 +751,6 @@ All derive from `XrplException`.
 | `XahauQuoteUnsupportedException` | `LoadAsync`, `Quote`, `QuoteAsync`, `QuotePathsAsync` | The library cannot say what would happen: an amendment, an `AccountTxnID`, or a transaction too large for a ledger |
 | `XahauMarketLoadException` | loading | An answer was about another ledger or object, or about a ledger that is not validated, or `MaxRequests` does not reach to the amendments and fees |
 | `XahauNodeException` | loading | The node refused a request |
-| `XrplException` itself | loading | There was no usable answer: no connection, or no time |
+| Any other `XrplException`, as `DisconnectedException` | loading | There was no usable answer: no connection, or no time |
 
 A missing `Fee`, or neither `Sequence` nor `TicketSequence`, is an `ArgumentException`. A transaction that the wallet would not sign is a `XahauTransactionException`.

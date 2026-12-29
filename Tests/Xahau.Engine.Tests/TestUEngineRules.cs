@@ -135,7 +135,7 @@ public class TestUEngineRules
     {
         AmendmentEntry[] assumed = AmendmentClasses.All.Where(a => a.Class == AmendmentClass.AssumedOn && !a.Retired).ToArray();
 
-        Assert.AreEqual(16, assumed.Length);
+        Assert.AreEqual(17, assumed.Length);
         foreach (AmendmentEntry entry in assumed)
             Assert.AreEqual($"{entry.Name}:True", Named(Refused(Without(entry.Name))), entry.Name);
     }
