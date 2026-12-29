@@ -226,7 +226,7 @@ public class TestUMarketLoader
         ScriptedLedger ledger = Market();
         ledger.Yields = true;
         Exception ended = superseded
-            ? new ConnectionSupersededException("moved", ConnectionTransitionKind.ChangeServer)
+            ? new ConnectionSupersededException("moved", Xrpl.Client.ConnectionTransitionKind.ChangeServer)
             : new OperationCanceledException("closed");
         ledger.OnRequest = sent =>
         {
