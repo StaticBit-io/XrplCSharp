@@ -3,10 +3,13 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.Json;
 using System.Threading.Tasks;
 
 using Xrpl.Client;
 using Xrpl.Client.Exceptions;
+using Xrpl.Client.Json;
+using Xrpl.Client.Json.Converters;
 using Xrpl.Models.Common;
 using Xrpl.Models.Ledger;
 using Xrpl.Sugar;
@@ -278,4 +281,30 @@ public class TestUFeeRoundingAndCulture
         ["Destination"] = "rDestination",
         ["Amount"] = "1000000"
     };
+
+    /// <summary>A number in the answer of a node became a text of the culture, "1,5", which nothing reads as an amount.</summary>
+    [TestMethod]
+    [DataRow(",")]
+    [DataRow(".")]
+    public void TestUNumbersOfANode_BecomeTheSameTextInEveryCulture(string separator)
+    {
+        CultureInfo originalCulture = CultureInfo.CurrentCulture;
+        CultureInfo culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NumberDecimalSeparator = separator;
+        try
+        {
+            CultureInfo.CurrentCulture = culture;
+            JsonSerializerOptions options = new JsonSerializerOptions { Converters = { new NumberOrStringConverter() } };
+
+            Assert.AreEqual("1.5", JsonSerializer.Deserialize<string>("1.5", options));
+            Assert.AreEqual("1.5E+30", JsonSerializer.Deserialize<string>("1.5e30", options));
+            Currency amount = JsonSerializer.Deserialize<Currency>(
+                "{\"currency\":\"USD\",\"issuer\":\"rhub8VRN55s94qWKDv6jmDy1pUykJzF3wq\",\"value\":1.5}", XrplJsonOptions.Default);
+            Assert.AreEqual("1.5", amount.Value);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
 }

@@ -225,13 +225,21 @@ public abstract partial class LedgerConnection
         }
     }
 
-    private bool IsClosedForGood(long generation)
+    private bool HasEnded(long generation)
     {
         lock (_transitionLock)
         {
-            return _closedForGoodGeneration == generation;
+            return HasEndedLocked(generation);
         }
     }
+
+    /// <summary>
+    /// Whether the client opens no other connection for <paramref name="generation"/>, which owns it: the node has closed the last
+    /// one for good, or the client has given up on the <c>OnConnected</c> handler. The latter is recorded before it
+    /// is announced and until the next takeover, so a close that comes in between does not dial again.
+    /// </summary>
+    private bool HasEndedLocked(long generation) =>
+        _closedForGoodGeneration == generation || (_generation == generation && _connectHandlerGaveUp is not null);
 
     private void EndSession(ConnectionSession? session)
     {

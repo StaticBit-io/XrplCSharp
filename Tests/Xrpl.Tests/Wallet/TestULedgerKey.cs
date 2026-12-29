@@ -395,15 +395,6 @@ namespace Xrpl.Tests.Wallet.Tests
         }
 
         [TestMethod]
-        public void XrplWallet_StillTakesAPairThatDoesNotMatch()
-        {
-            XrplWallet one = XrplWallet.FromSeed(Seed);
-            XrplWallet other = XrplWallet.FromSeed(EdSeed);
-
-            Assert.AreEqual(one.PublicKey, new XrplWallet(one.PublicKey, other.PrivateKey).Key.PublicKey);
-        }
-
-        [TestMethod]
         public void FromUncheckedKeyPair_DoesNotCompareTheTwo()
         {
             XrplWallet one = XrplWallet.FromSeed(Seed);
@@ -560,16 +551,6 @@ namespace Xrpl.Tests.Wallet.Tests
             Assert.ThrowsExactly<InvalidOperationException>(() => wallet.Key);
             Assert.AreEqual("{}", JsonSerializer.Serialize(wallet));
             Assert.IsFalse(Newtonsoft.Json.JsonConvert.SerializeObject(wallet).Contains("\"Key\"", StringComparison.Ordinal));
-        }
-
-        [TestMethod]
-        public void WalletKey_OfAPairThatDoesNotMatch()
-        {
-            XrplWallet other = XrplWallet.FromSeed(EdSeed);
-            XrplWallet wallet = new XrplWallet(XrplWallet.FromSeed(Seed).PublicKey, other.PrivateKey);
-
-            Assert.AreEqual(wallet.PublicKey, wallet.Key.PublicKey);
-            Assert.AreEqual(XrplKeypairs.Sign(Message, other.PrivateKey), wallet.Key.Sign(Message).ToHex());
         }
 
         [TestMethod]

@@ -479,7 +479,7 @@ public class Connection : LedgerConnection
     {
         BaseResponse response = (BaseResponse)envelope.Document;
         string text = null;
-        string Text() => text ??= Encoding.UTF8.GetString(frame);
+        string Text() => text ??= RequestEcho.Text(frame);
 
         if (response.Warning != null && CoreHasWarningHandler)
         {
@@ -530,14 +530,18 @@ public class Connection : LedgerConnection
             return;
         }
 
+        // A warning can come with an error, beside which the node repeats the request.
+        string shown = null;
+        string Shown() => shown ??= RequestEcho.Text(frame);
+
         if (data.Warning != null && CoreHasWarningHandler)
         {
-            await CoreRaiseWarningAsync(data.Warning, Text());
+            await CoreRaiseWarningAsync(data.Warning, Shown());
         }
 
         if (data.Warnings is { Count: > 0, } && OnServerWarning is not null)
         {
-            await OnServerWarning.Invoke(data.Warnings, Text());
+            await OnServerWarning.Invoke(data.Warnings, Shown());
         }
 
         // Process stream messages by type
