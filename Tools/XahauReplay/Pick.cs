@@ -53,7 +53,10 @@ internal static class Pick
     /// <summary>The scopes of the histories that <c>crawl</c> keeps.</summary>
     internal const string History = "history-";
 
-    /// <summary>Every offer and payment of the histories that has a class, once, in the order of the hashes.</summary>
+    /// <summary>
+    /// Every offer and payment of the histories that has a class, once, in the order of the hashes. Those that a hook
+    /// emitted are not among them: a run would leave them out.
+    /// </summary>
     internal static IReadOnlyList<PlanCase> Candidates(AnswerStore store)
     {
         SortedDictionary<string, PlanCase> found = new(StringComparer.Ordinal);
@@ -61,8 +64,11 @@ internal static class Pick
         {
             foreach (XahauTransactionResponse transaction in store.Read(scope).SelectMany(one => Transactions(one.Answer)))
             {
-                if (transaction.Hash is not { } hash || transaction.LedgerIndex is not { } ledger)
+                if (transaction.Hash is not { } hash || transaction.LedgerIndex is not { } ledger
+                    || transaction.IsEmitted)
+                {
                     continue;
+                }
                 IReadOnlyList<string> classes = Classes.Of(transaction);
                 if (classes.Count > 0)
                     found[hash] = new PlanCase(hash, ledger, transaction.Account!, classes);
