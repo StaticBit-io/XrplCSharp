@@ -13,7 +13,12 @@ namespace Xrpl.BinaryCodec.Binary
 
         /// <summary> Initialize parser from bytes  </summary>
         /// <param name="bytes">bytes</param>
-        public BufferParser (byte[] bytes)
+        [XrplFacade]
+        public BufferParser (byte[] bytes) : this(bytes, ProtocolDefinitions.Xrpl)
+        {
+        }
+
+        internal BufferParser(byte[] bytes, ProtocolDefinitions definitions) : base(definitions)
         {
             Size = bytes.Length;
             Bytes = bytes;
@@ -23,7 +28,12 @@ namespace Xrpl.BinaryCodec.Binary
         /// Initialize bytes to a hex string
         /// </summary>
         /// <param name="hex">hexBytes a hex string</param>
-        public BufferParser(string hex) : this(B16.Decode(hex))
+        [XrplFacade]
+        public BufferParser(string hex) : this(hex, ProtocolDefinitions.Xrpl)
+        {
+        }
+
+        internal BufferParser(string hex, ProtocolDefinitions definitions) : this(B16.Decode(hex), definitions)
         {
         }
 

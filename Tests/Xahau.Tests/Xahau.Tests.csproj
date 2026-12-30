@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+    <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="coverage.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- TestUReadme compares the two. -->
+    <None Include="..\..\README.md" Link="Readme\README.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ReadmeSamples.cs" Link="Readme\ReadmeSamples.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\DocFx\Xahau-Quotes-Guide*.md" Link="Readme\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="QuoteSamples.cs" Link="Readme\QuoteSamples.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Vectors\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\.ci-config\Dockerfile.xahaud" Link="Dockerfile.xahaud" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\.ci-config\xahaud-validators.txt" Link="xahaud-validators.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\Hooks\*.wasm" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\Xpop\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\Rpc\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\.ci-config\xahaud-rpc-methods.sh" Link="xahaud-rpc-methods.sh" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\Responses\**\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Xahau\Protocol\xahaud\*" Link="xahaud\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Xahau\Protocol\amendments.json" Link="amendments.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The scripted node of the client tests of Xrpl. None of the three uses anything of that library. -->
+    <Compile Include="..\Xrpl.Tests\Client\ScriptedNode.cs" Link="Shared\ScriptedNode.cs" />
+    <Compile Include="..\Xrpl.Tests\Client\WebSocketTestServerBase.cs" Link="Shared\WebSocketTestServerBase.cs" />
+    <Compile Include="..\Xrpl.Tests\MockRippled\Helpers.cs" Link="Shared\Helpers.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Xahau\Xahau.csproj" />
+    <ProjectReference Include="..\..\Tools\XahauProtocol\XahauProtocol.csproj" />
+    <ProjectReference Include="..\..\Tools\XahauXpop\XahauXpop.csproj" />
+    <ProjectReference Include="..\..\Tools\XahauVectors\XahauVectors.csproj" />
+    <!-- Only so that the two libraries can be checked for not referencing each other. -->
+    <ProjectReference Include="..\..\Xrpl\Xrpl.csproj" />
+    <!-- TestUExplorer runs the example against a scripted node. -->
+    <ProjectReference Include="..\..\Examples\Xahau.Explorer\Xahau.Explorer.csproj" />
+    <!-- TestIExampleWallet and TestIExampleBot run these two against the stand. -->
+    <!-- An alias: what TestUExamples sees of the wallet must not bring its Program into the way of the tools'. -->
+    <ProjectReference Include="..\..\Examples\Xahau.Wallet\Xahau.Wallet.csproj" Aliases="wallet" />
+    <ProjectReference Include="..\..\Examples\Xahau.Bot\Xahau.Bot.csproj" Aliases="bot" />
+  </ItemGroup>
+</Project>

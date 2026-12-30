@@ -62,4 +62,8 @@
         <ItemGroup>
                 <ProjectReference Include="..\..\Xrpl\Xrpl.csproj" />
         </ItemGroup>
+        <ItemGroup>
+                <!-- The settlement tests of x402 run against the node that the submission tests script. -->
+                <InternalsVisibleTo Include="Xrpl.X402.Tests" />
+        </ItemGroup>
 </Project>

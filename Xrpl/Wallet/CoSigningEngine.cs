@@ -3,6 +3,7 @@ using System;
 using System.Text.Json.Nodes;
 
 using Xrpl.BinaryCodec;
+using Xrpl.Client;
 using Xrpl.Client.Exceptions;
 using Xrpl.Keypairs;
 using Xrpl.Models.Transactions;
@@ -68,6 +69,8 @@ namespace Xrpl.Wallet
             XrplWallet coSignerWallet,
             string coSignatureField)
         {
+            ForeignNetwork.ThrowIfForeign(preparedTx);
+
             JsonObject tx = preparedTx.DeepClone().AsObject();
             tx["SigningPubKey"] = submitterWallet.PublicKey;
             tx.Remove(coSignatureField);
@@ -99,6 +102,8 @@ namespace Xrpl.Wallet
         {
             JsonObject submitterTx = XrplBinaryCodec.Decode(submitterSignedBlob).AsObject();
             JsonObject coSignerTx = XrplBinaryCodec.Decode(coSignerSignedBlob).AsObject();
+            ForeignNetwork.ThrowIfForeign(submitterTx);
+            ForeignNetwork.ThrowIfForeign(coSignerTx);
 
             string? submitterPubKey = submitterTx["SigningPubKey"]?.GetValue<string>();
             string? coSignerSidePubKey = coSignerTx["SigningPubKey"]?.GetValue<string>();
@@ -133,6 +138,7 @@ namespace Xrpl.Wallet
             string coSignatureField)
         {
             JsonObject tx = XrplBinaryCodec.Decode(partiallySignedBlob).AsObject();
+            ForeignNetwork.ThrowIfForeign(tx);
 
             JsonNode coSignature = tx[coSignatureField]?.DeepClone()
                 ?? throw new ValidationException($"Partially signed blob is missing {coSignatureField}.");

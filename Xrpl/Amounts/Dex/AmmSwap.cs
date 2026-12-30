@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 
 using Xrpl.BinaryCodec.Numbers;
@@ -17,7 +18,7 @@ namespace Xrpl.Amounts
         /// <summary><c>swapAssetIn</c>: what the pool pays out for <paramref name="assetIn"/>.</summary>
         internal static XrplAmount SwapAssetIn(XrplAmount poolIn, XrplAmount poolOut, XrplAmount assetIn, ushort tradingFee, LedgerRules rules)
         {
-            rules ??= new LedgerRules();
+            rules ??= LedgerRules.WhenNotGiven();
             NumberContext c = rules.Context;
             if (!rules.CurrentFixAMMv1_1)
             {
@@ -55,7 +56,7 @@ namespace Xrpl.Amounts
         /// <summary><c>swapAssetOut</c>: what the pool takes in to pay out <paramref name="assetOut"/>.</summary>
         internal static XrplAmount SwapAssetOut(XrplAmount poolIn, XrplAmount poolOut, XrplAmount assetOut, ushort tradingFee, LedgerRules rules)
         {
-            rules ??= new LedgerRules();
+            rules ??= LedgerRules.WhenNotGiven();
             NumberContext c = rules.Context;
             if (!rules.CurrentFixAMMv1_1)
             {
@@ -108,7 +109,7 @@ namespace Xrpl.Amounts
             ushort tradingFee,
             LedgerRules rules)
         {
-            rules ??= new LedgerRules();
+            rules ??= LedgerRules.WhenNotGiven();
             if (!rules.FixAMMv1_1)
                 return ChangeSpotPriceQualityLegacy(poolIn, poolOut, quality, tradingFee, rules);
 

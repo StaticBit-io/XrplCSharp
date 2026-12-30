@@ -38,19 +38,40 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary>
         /// XRP Issue: only currency, no issuer.
         /// </summary>
-        public Issue()
+        [XrplFacade]
+        public Issue() : this(ProtocolDefinitions.Xrpl, null, null)
         {
-            Currency = Currency.Xrp;
-            Issuer = null;
-            MptIssuanceId = null;
         }
 
         /// <summary>
         /// IOU Issue: currency with specified issuer.
         /// </summary>
-        public Issue(Currency currency, AccountId issuer)
+        /// <exception cref="BinaryCodecException">
+        /// The currency is XRP and the issuer is an account other than <see cref="AccountId.Zero"/>, or it is another currency and
+        /// the issuer is <see cref="AccountId.Zero"/> or ACCOUNT_ONE (<c>rrrrrrrrrrrrrrrrrrrrBZbvji</c>), or the issuer is empty.
+        /// </exception>
+        [XrplFacade]
+        public Issue(Currency currency, AccountId issuer) : this(ProtocolDefinitions.Xrpl, currency, issuer)
         {
-            Currency = currency ?? Currency.Xrp;
+        }
+
+        /// <param name="definitions">The network whose native currency a missing <paramref name="currency"/> means.</param>
+        /// <param name="currency">The currency, or <c>null</c> for the native one.</param>
+        /// <param name="issuer">The issuer, or <c>null</c> for the native currency.</param>
+        /// <exception cref="BinaryCodecException">
+        /// The native currency has an issuer, another one has an issuer that cannot be, or the issuer is empty.
+        /// </exception>
+        internal Issue(ProtocolDefinitions definitions, Currency currency, AccountId issuer)
+        {
+            AccountId.ThrowIfEmpty(issuer, "Issue issuer");
+            Currency = currency ?? definitions.Native;
+            // The native currency is written alone, so the issuer would be dropped.
+            if (Currency.IsNative && issuer != null && !issuer.IsZero)
+                throw new BinaryCodecException($"{Currency.NativeCode} (the zero currency) cannot have an issuer.");
+            // rippled refuses both (issueFromJson, and isConsistent for the zero account). Written in the place of an issuer,
+            // ACCOUNT_ONE is the mark of an MPT: a reader would take the next bytes for the rest of the asset.
+            if (!Currency.IsNative && issuer != null && (issuer.IsZero || IsNoAccount(issuer.Buffer)))
+                throw new BinaryCodecException("The zero account and ACCOUNT_ONE cannot be the issuer of a currency.");
             Issuer = issuer;
             MptIssuanceId = null;
         }
@@ -94,7 +115,7 @@ namespace Xrpl.BinaryCodec.Types
                 seqBytes[3] = mptIdBytes[0];
 
                 sink.Put(account);        // 20 bytes: AccountID from MPTID
-                sink.Put(NoAccountBytes);  // 20 bytes: noAccount() = uint160{1}
+                sink.Put((byte[])NoAccountBytes.Clone());  // 20 bytes: noAccount() = uint160{1}
                 sink.Put(seqBytes);        // 4 bytes: sequence (raw bytes from MPTID)
             }
             else
@@ -138,7 +159,10 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary>
         /// Deserialize from JSON, distinguishing XRP, IOU, and MPT issues.
         /// </summary>
-        public static Issue FromJson(JsonNode token)
+        [XrplFacade]
+        public static Issue FromJson(JsonNode token) => FromJson(token, ProtocolDefinitions.Xrpl);
+
+        internal static Issue FromJson(JsonNode token, ProtocolDefinitions definitions)
         {
             if (!(token is JsonObject))
                 throw new InvalidJsonException($"Issue must be a JSON object, got {token.GetValueKind()}");
@@ -165,13 +189,13 @@ namespace Xrpl.BinaryCodec.Types
             if (currencyStr is null)
                 throw new InvalidJsonException("Issue object must contain property 'currency' or 'mpt_issuance_id'.");
 
-            Currency currency = Currency.FromString(currencyStr);
+            Currency currency = Currency.FromString(currencyStr, definitions);
 
             if (currency.IsNative)
             {
                 if (obj.Count != 1)
-                    throw new InvalidJsonException("XRP Issue object must contain only 'currency'.");
-                return new Issue();
+                    throw new InvalidJsonException($"{definitions.NativeCurrencyCode} Issue object must contain only 'currency'.");
+                return new Issue(definitions, null, null);
             }
 
             if (obj.Count != 2)
@@ -182,7 +206,7 @@ namespace Xrpl.BinaryCodec.Types
                 throw new InvalidJsonException("Issue object must contain property 'issuer'.");
 
             AccountId issuer = new AccountId(issuerStr);
-            return new Issue(currency, issuer);
+            return new Issue(definitions, currency, issuer);
         }
 
         /// <summary>
@@ -195,11 +219,11 @@ namespace Xrpl.BinaryCodec.Types
             // Read first 20 bytes (currency for XRP/IOU, or account for MPT)
             byte[] firstBytes = parser.Read(20);
 
-            Currency curr = new Currency(firstBytes);
+            Currency curr = new Currency(firstBytes, parser.Definitions.NativeCurrencyCode);
             if (curr.IsNative)
             {
                 // XRP: just 20 zero bytes
-                return new Issue(curr, null);
+                return new Issue(parser.Definitions, curr, null);
             }
 
             // Non-XRP: read 20 more bytes (issuer for IOU, or noAccount marker for MPT)
@@ -225,7 +249,7 @@ namespace Xrpl.BinaryCodec.Types
 
             // IOU: first 20 bytes = currency, second 20 bytes = issuer
             AccountId issuer = new AccountId(secondBytes);
-            return new Issue(curr, issuer);
+            return new Issue(parser.Definitions, curr, issuer);
         }
 
         /// <summary>

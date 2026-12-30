@@ -1,0 +1,16 @@
+# An offer that ends tecINSUF_RESERVE_OFFER removes the offers that it found unfunded.
+# Found by: TestUMarketAfter.TestUAnyOtherTecUsesTheFeeAndTheNumberAlone
+
+diff --git a/Xrpl/Amounts/Dex/OfferCreateCrossing.cs b/Xrpl/Amounts/Dex/OfferCreateCrossing.cs
+index fee8bb14..a2cb68b4 100644
+--- a/Xrpl/Amounts/Dex/OfferCreateCrossing.cs
++++ b/Xrpl/Amounts/Dex/OfferCreateCrossing.cs
+@@ -336,7 +336,7 @@ private static OfferCrossingResult Apply(DexSnapshot snapshot, Order order, Ledg
+             {
+                 return crossed
+                     ? Result(world, ledger, "tesSUCCESS", paid, got, null)
+-                    : FeeOnly(world, rules, "tecINSUF_RESERVE_OFFER", order);
++                    : Result(world, cancel, "tecINSUF_RESERVE_OFFER", XrplAmount.Zero(takerGets.Asset), XrplAmount.Zero(takerPays.Asset), null);
+             }
+ 
+             PlacedOffer placed = new PlacedOffer(

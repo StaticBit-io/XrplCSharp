@@ -52,6 +52,26 @@ ASP.NET Core server middleware to require an x402 payment for an endpoint.
 - [LedgerSettlingFacilitator](reference/Xrpl.X402.AspNetCore.LedgerSettlingFacilitator.html) - settles locally
 - [T54Facilitator](reference/Xrpl.X402.AspNetCore.T54Facilitator.html) - delegates to a t54 facilitator
 
+### [Xrpl.Core](reference/Xrpl.Core.html)
+
+The part of the client libraries that depends on no network: the WebSocket transport with its sessions and reconnection, keys
+and helpers. `Xrpl` and `Xahau` depend on it; an application does not install it on its own.
+
+- [LedgerKey](reference/Xrpl.Core.LedgerKey.html) - a key to sign with, from a seed, a private key or an external signer
+
+### [Xahau](reference/Xahau.Client.html)
+
+The client library of the Xahau network. Start with the
+[Xahau section of the README](https://github.com/StaticBit-io/XrplCSharp#xahau). What an offer or a payment will do:
+[Quoting on Xahau](Xahau-Quotes-Guide.md).
+
+- [XahauClient](reference/Xahau.Client.XahauClient.html) - WebSocket client for one network
+- [XahauSubmit](reference/Xahau.Client.XahauSubmit.html) - submitting and finding out the outcome
+- [XahauWallet](reference/Xahau.Wallet.XahauWallet.html) - signing
+- [Transactions](reference/Xahau.Models.Transactions.html) - the transaction classes
+- [Hooks](reference/Xahau.Hooks.html) - installing and describing hooks
+- [Imports](reference/Xahau.Imports.html) - reading the proof of an `Import`
+
 ## Quick Start
 
 ```csharp
@@ -80,6 +100,7 @@ await client.Disconnect();
 | Mainnet Node | [English](MainnetNode-Guide.html) | [Русский](MainnetNode-Guide.ru.html) |
 | Error Classifier | [English](ErrorClassifier.html) | [Русский](ErrorClassifier.ru.html) |
 | Cross-Chain Bridge | [English](XChainBridge-Guide.html) | [Русский](XChainBridge-Guide.ru.html) |
+| Quoting on Xahau | [English](Xahau-Quotes-Guide.md) | [Русский](Xahau-Quotes-Guide.ru.md) |
 | Vault Guide | [English](Vault-Guide.html) | [Русский](Vault-Guide.ru.html) |
 | Amounts & Offer Crossing | [English](Amounts-Guide.html) | [Русский](Amounts-Guide.ru.html) |
 | Utilities | [English](Utilities-Guide.html) | [Русский](Utilities-Guide.ru.html) |

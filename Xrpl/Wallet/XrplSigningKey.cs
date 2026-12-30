@@ -23,9 +23,10 @@ namespace Xrpl.Wallet
     /// may outlive its use in swap, a hibernation file or a memory dump.
     /// </para>
     /// <para>
-    /// Both algorithms keep key material in buffers the SDK clears: secp256k1 signs on
-    /// NBitcoin.Secp256k1, whose scalar and RFC 6979 nonce are value types cleared after each
-    /// signature. The key itself sits in a pinned array, which the garbage collector never moves,
+    /// secp256k1 signs on NBitcoin.Secp256k1, whose scalar and RFC 6979 nonce are value types cleared
+    /// after each signature. For Ed25519 the SDK clears the buffers it allocates, but Chaos.NaCl leaves
+    /// the SHA-512 of the seed and the nonce of a signature in arrays it does not clear. The key itself
+    /// sits in a pinned array, which the garbage collector never moves,
     /// so no stale copy of it is left behind by compaction; it is cleared on dispose, and a key
     /// that is never disposed stays in memory until the allocator reuses it. There is deliberately
     /// no finalizer: once a signature has read the key field, the runtime may finalize the object

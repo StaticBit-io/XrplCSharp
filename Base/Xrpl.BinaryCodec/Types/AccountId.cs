@@ -96,6 +96,10 @@ namespace Xrpl.BinaryCodec.Types
             return value.Length == 0 ? Empty : new AccountId(value);
         }
 
+        /// <inheritdoc />
+        internal override byte[] BytesForSink()
+            => ReferenceEquals(this, Zero) || ReferenceEquals(this, Neutral) ? (byte[])Buffer.Clone() : Buffer;
+
         public static readonly AccountId Zero = 0;
         public static readonly AccountId Neutral = 1;
 
@@ -108,6 +112,24 @@ namespace Xrpl.BinaryCodec.Types
 
         /// <summary> true when this is the zero-length <see cref="Empty"/> value </summary>
         internal bool IsEmpty => Buffer.Length == 0;
+
+        /// <summary>
+        /// true for the account of 20 zero bytes. It does not compare with <see cref="Zero"/>, whose public bytes can be changed.
+        /// </summary>
+        internal bool IsZero => Buffer.Length == 20 && Array.TrueForAll(Buffer, b => b == 0);
+
+        /// <summary>
+        /// Refuses <see cref="Empty"/> where an account is written as 20 bytes with no length of its own
+        /// (issuer, path step, bridge door): written empty, it would shift every byte after it.
+        /// </summary>
+        /// <exception cref="BinaryCodecException"><paramref name="account"/> is the empty account</exception>
+        internal static void ThrowIfEmpty(AccountId account, string name)
+        {
+            if (account is { IsEmpty: true })
+            {
+                throw new BinaryCodecException($"{name} must be an account, got an empty value.");
+            }
+        }
 
         /// <summary> create instance from an account id in hex, or from a classic address </summary>
         /// <param name="value">

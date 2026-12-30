@@ -1,0 +1,85 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Authors>Chris Will, Denis Angell, Aleksandr Platonenkov, StaticBit-io</Authors>
+    <Owners>StaticBit-io</Owners>
+    <Title>Xahau</Title>
+    <Description>A C# library to interact with the Xahau network</Description>
+    <NeutralLanguage>en-US</NeutralLanguage>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/StaticBit-io/XrplCSharp</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>xahau;xah;hooks;ledger</PackageTags>
+    <PackageVersion>1.0.0</PackageVersion>
+    <!-- No baseline until the first version is published. -->
+    <EnablePackageValidation>true</EnablePackageValidation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Protocol\definitions.json" LogicalName="Xahau.Protocol.definitions.json" />
+    <EmbeddedResource Include="Protocol\source.json" LogicalName="Xahau.Protocol.source.json" />
+    <EmbeddedResource Include="Protocol\transactions.json" LogicalName="Xahau.Protocol.transactions.json" />
+    <EmbeddedResource Include="Protocol\ledger-entries.json" LogicalName="Xahau.Protocol.ledger-entries.json" />
+    <EmbeddedResource Include="Protocol\inner-objects.json" LogicalName="Xahau.Protocol.inner-objects.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Xahau.Tests" />
+    <!-- Tools/XahauProtocol writes the two embedded files with the types that read them. -->
+    <InternalsVisibleTo Include="XahauProtocol" />
+    <InternalsVisibleTo Include="Xahau.Engine.Tests" />
+    <InternalsVisibleTo Include="XahauReplay" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Base\Xrpl.BinaryCodec\Xrpl.BinaryCodec.csproj" />
+    <ProjectReference Include="..\Xrpl.Core\Xrpl.Core.csproj" />
+  </ItemGroup>
+
+  <!-- The engine of Xrpl.Amounts, compiled here from the files of Xrpl as internal types. -->
+  <Import Project="..\Xrpl.Engine.Shared.props" />
+  <PropertyGroup>
+    <!-- That of Xrpl: a shared file means the same in both libraries. -->
+    <LangVersion>latest</LangVersion>
+    <DefineConstants>$(DefineConstants);XAHAU_ENGINE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="@(SharedEngineFile)" Link="Engine\Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!--
+    Nobody can call the internal types of the engine, whose names begin with Xrpl, so their documentation is taken out
+    of Xahau.xml. The file the compiler wrote is the one that is copied to the output and packed.
+  -->
+  <!-- Inputs and the stamp: the file is rewritten only after the compiler has written it, so a build without changes leaves it. -->
+  <Target Name="RemoveEngineDocumentation" AfterTargets="CoreCompile"
+          Inputs="@(DocFileItem->'%(FullPath)')" Outputs="@(DocFileItem->'%(FullPath).trimmed')"
+          Condition="'$(DesignTimeBuild)' != 'true' And '@(DocFileItem)' != '' And Exists('@(DocFileItem->'%(FullPath)')')">
+    <PropertyGroup>
+      <_EngineDocumentationFile>@(DocFileItem->'%(FullPath)')</_EngineDocumentationFile>
+      <_EngineDocumentationFilter>
+        <![CDATA[<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+          <xsl:strip-space elements="members" />
+          <xsl:template match="@*|node()"><xsl:copy><xsl:apply-templates select="@*|node()" /></xsl:copy></xsl:template>
+          <xsl:template match="members"><members><xsl:apply-templates /><xsl:text>&#10;    </xsl:text></members></xsl:template>
+          <xsl:template match="member"><xsl:text>&#10;        </xsl:text><xsl:copy-of select="." /></xsl:template>
+          <xsl:template match="member[starts-with(substring(@name, 3), 'Xrpl.')]" />
+        </xsl:stylesheet>]]>
+      </_EngineDocumentationFilter>
+    </PropertyGroup>
+    <XslTransformation XslContent="$(_EngineDocumentationFilter)" XmlInputPaths="$(_EngineDocumentationFile)" OutputPaths="$(_EngineDocumentationFile).filtered" />
+    <Move SourceFiles="$(_EngineDocumentationFile).filtered" DestinationFiles="$(_EngineDocumentationFile)" />
+    <Touch Files="$(_EngineDocumentationFile).trimmed" AlwaysCreate="true" />
+    <ItemGroup>
+      <FileWrites Include="@(DocFileItem->'%(FullPath).trimmed')" />
+    </ItemGroup>
+  </Target>
+
+</Project>

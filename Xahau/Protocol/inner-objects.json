@@ -1,0 +1,637 @@
+{
+  "objects": [
+    {
+      "name": "EmitDetails",
+      "fields": [
+        {
+          "name": "EmitGeneration",
+          "presence": "required"
+        },
+        {
+          "name": "EmitBurden",
+          "presence": "required"
+        },
+        {
+          "name": "EmitParentTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "EmitNonce",
+          "presence": "required"
+        },
+        {
+          "name": "EmitCallback",
+          "presence": "optional"
+        },
+        {
+          "name": "EmitHookHash",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "SignerEntry",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "SignerWeight",
+          "presence": "required"
+        },
+        {
+          "name": "WalletLocator",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "Signer",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "SigningPubKey",
+          "presence": "required"
+        },
+        {
+          "name": "TxnSignature",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "Majority",
+      "fields": [
+        {
+          "name": "Amendment",
+          "presence": "required"
+        },
+        {
+          "name": "CloseTime",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "DisabledValidator",
+      "fields": [
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "FirstLedgerSequence",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "HookExecution",
+      "fields": [
+        {
+          "name": "HookResult",
+          "presence": "required"
+        },
+        {
+          "name": "HookHash",
+          "presence": "required"
+        },
+        {
+          "name": "HookAccount",
+          "presence": "required"
+        },
+        {
+          "name": "HookReturnCode",
+          "presence": "required"
+        },
+        {
+          "name": "HookReturnString",
+          "presence": "required"
+        },
+        {
+          "name": "HookInstructionCount",
+          "presence": "required"
+        },
+        {
+          "name": "HookExecutionIndex",
+          "presence": "required"
+        },
+        {
+          "name": "HookStateChangeCount",
+          "presence": "required"
+        },
+        {
+          "name": "HookEmitCount",
+          "presence": "required"
+        },
+        {
+          "name": "Flags",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "HookEmission",
+      "fields": [
+        {
+          "name": "HookHash",
+          "presence": "required"
+        },
+        {
+          "name": "HookAccount",
+          "presence": "required"
+        },
+        {
+          "name": "EmittedTxnID",
+          "presence": "required"
+        },
+        {
+          "name": "EmitNonce",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "Hook",
+      "fields": [
+        {
+          "name": "HookHash",
+          "presence": "optional"
+        },
+        {
+          "name": "CreateCode",
+          "presence": "optional"
+        },
+        {
+          "name": "HookGrants",
+          "presence": "optional"
+        },
+        {
+          "name": "HookNamespace",
+          "presence": "optional"
+        },
+        {
+          "name": "HookParameters",
+          "presence": "optional"
+        },
+        {
+          "name": "HookOn",
+          "presence": "optional"
+        },
+        {
+          "name": "HookOnIncoming",
+          "presence": "optional"
+        },
+        {
+          "name": "HookOnOutgoing",
+          "presence": "optional"
+        },
+        {
+          "name": "HookCanEmit",
+          "presence": "optional"
+        },
+        {
+          "name": "HookApiVersion",
+          "presence": "optional"
+        },
+        {
+          "name": "HookName",
+          "presence": "optional"
+        },
+        {
+          "name": "Flags",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "HookGrant",
+      "fields": [
+        {
+          "name": "HookHash",
+          "presence": "required"
+        },
+        {
+          "name": "Authorize",
+          "presence": "optional"
+        },
+        {
+          "name": "Flags",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "HookParameter",
+      "fields": [
+        {
+          "name": "HookParameterName",
+          "presence": "required"
+        },
+        {
+          "name": "HookParameterValue",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "NFToken",
+      "fields": [
+        {
+          "name": "NFTokenID",
+          "presence": "required"
+        },
+        {
+          "name": "URI",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "GenesisMint",
+      "fields": [
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "optional"
+        },
+        {
+          "name": "GovernanceFlags",
+          "presence": "optional"
+        },
+        {
+          "name": "GovernanceMarks",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "ActiveValidator",
+      "fields": [
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "Account",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "ImportVLKey",
+      "fields": [
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "Account",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "RandomDigestEntry",
+      "fields": [
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "NextRandomDigest",
+          "presence": "required"
+        },
+        {
+          "name": "LedgerSequence",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "AmountEntry",
+      "fields": [
+        {
+          "name": "Amount",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "MintURIToken",
+      "fields": [
+        {
+          "name": "URI",
+          "presence": "required"
+        },
+        {
+          "name": "Digest",
+          "presence": "optional"
+        },
+        {
+          "name": "Flags",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "Remark",
+      "fields": [
+        {
+          "name": "RemarkName",
+          "presence": "required"
+        },
+        {
+          "name": "RemarkValue",
+          "presence": "optional"
+        },
+        {
+          "name": "Flags",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "VoteEntry",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "TradingFee",
+          "presence": "default"
+        },
+        {
+          "name": "VoteWeight",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "AuctionSlot",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "Expiration",
+          "presence": "required"
+        },
+        {
+          "name": "DiscountedFee",
+          "presence": "default"
+        },
+        {
+          "name": "Price",
+          "presence": "required"
+        },
+        {
+          "name": "AuthAccounts",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "XChainClaimAttestationCollectionElement",
+      "fields": [
+        {
+          "name": "AttestationSignerAccount",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "Signature",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "AttestationRewardAccount",
+          "presence": "required"
+        },
+        {
+          "name": "WasLockingChainSend",
+          "presence": "required"
+        },
+        {
+          "name": "XChainClaimID",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "XChainCreateAccountAttestationCollectionElement",
+      "fields": [
+        {
+          "name": "AttestationSignerAccount",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "Signature",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "Account",
+          "presence": "required"
+        },
+        {
+          "name": "AttestationRewardAccount",
+          "presence": "required"
+        },
+        {
+          "name": "WasLockingChainSend",
+          "presence": "required"
+        },
+        {
+          "name": "XChainAccountCreateCount",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "required"
+        },
+        {
+          "name": "SignatureReward",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "XChainClaimProofSig",
+      "fields": [
+        {
+          "name": "AttestationSignerAccount",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "AttestationRewardAccount",
+          "presence": "required"
+        },
+        {
+          "name": "WasLockingChainSend",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "optional"
+        }
+      ]
+    },
+    {
+      "name": "XChainCreateAccountProofSig",
+      "fields": [
+        {
+          "name": "AttestationSignerAccount",
+          "presence": "required"
+        },
+        {
+          "name": "PublicKey",
+          "presence": "required"
+        },
+        {
+          "name": "Amount",
+          "presence": "required"
+        },
+        {
+          "name": "SignatureReward",
+          "presence": "required"
+        },
+        {
+          "name": "AttestationRewardAccount",
+          "presence": "required"
+        },
+        {
+          "name": "WasLockingChainSend",
+          "presence": "required"
+        },
+        {
+          "name": "Destination",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "AuthAccount",
+      "fields": [
+        {
+          "name": "Account",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "PriceData",
+      "fields": [
+        {
+          "name": "BaseAsset",
+          "presence": "required"
+        },
+        {
+          "name": "QuoteAsset",
+          "presence": "required"
+        },
+        {
+          "name": "AssetPrice",
+          "presence": "optional"
+        },
+        {
+          "name": "Scale",
+          "presence": "default"
+        }
+      ]
+    },
+    {
+      "name": "Credential",
+      "fields": [
+        {
+          "name": "Issuer",
+          "presence": "required"
+        },
+        {
+          "name": "CredentialType",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "HighReward",
+      "fields": [
+        {
+          "name": "RewardLgrFirst",
+          "presence": "required"
+        },
+        {
+          "name": "RewardLgrLast",
+          "presence": "required"
+        },
+        {
+          "name": "RewardTime",
+          "presence": "required"
+        },
+        {
+          "name": "TrustLineRewardAccumulator",
+          "presence": "required"
+        }
+      ]
+    },
+    {
+      "name": "LowReward",
+      "fields": [
+        {
+          "name": "RewardLgrFirst",
+          "presence": "required"
+        },
+        {
+          "name": "RewardLgrLast",
+          "presence": "required"
+        },
+        {
+          "name": "RewardTime",
+          "presence": "required"
+        },
+        {
+          "name": "TrustLineRewardAccumulator",
+          "presence": "required"
+        }
+      ]
+    }
+  ]
+}

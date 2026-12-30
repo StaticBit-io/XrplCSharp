@@ -96,6 +96,74 @@ public class TestUMnemonic
         Assert.AreEqual(seedHex, Convert.ToHexString(RFC1751.RFC1751MnemonicToKey(mnemonic)));
     }
 
+    /// <summary>
+    /// The decoder takes a phrase of 7 to 11 words, one in four of them passes its check, and the wallet used to be made of
+    /// it. It is refused now, and the word <c>A</c>, which stands for zero bits, in the place of each missing word gives
+    /// that very wallet. With 6 words or fewer no wallet was ever made.
+    /// </summary>
+    [TestMethod]
+    public void TestRFC1751ShortPhraseIsRefused_AndItsWalletIsReachedWithTheWordA()
+    {
+        const int phrases = 200;
+        int[] wallets = new int[12];
+        for (int i = 0; i < phrases; i++)
+        {
+            byte[] entropy = System.Security.Cryptography.SHA256.HashData(BitConverter.GetBytes(i))[..16];
+            string[] words = RFC1751.KeyToRFC1751Mnemonic(Convert.ToHexString(entropy)).Split(' ');
+            for (int count = 1; count < 12; count++)
+            {
+                string shortened = string.Join(' ', words[..count]);
+                string padded = shortened + string.Concat(Enumerable.Repeat(" A", 12 - count));
+                byte[] published;
+                try
+                {
+                    // The decoder is as it was.
+                    published = RFC1751.RFC1751MnemonicToKey(shortened);
+                }
+                catch (Exception e) when (e.GetType() == typeof(Exception))
+                {
+                    // Never a wallet: it is refused all the same, and so is the phrase with the word A in the empty places.
+                    AssertShortPhraseRefused(shortened, count);
+                    if (count > 6)
+                        Assert.ThrowsExactly<Exception>(() => XrplWallet.FromMnemonic(padded, encoding: "rfc1751"));
+                    continue;
+                }
+
+                if (count <= 6)
+                {
+                    Assert.HasCount(8, published, "No seed can be made of 8 bytes.");
+                    continue;
+                }
+
+                AssertShortPhraseRefused(shortened, count);
+                foreach (string algorithm in new[] { "secp256k1", "ed25519" })
+                {
+                    XrplWallet expected = XrplWallet.FromSeed(AddressCodec.XrplCodec.EncodeSeed(published, algorithm), algorithm: algorithm);
+                    XrplWallet reached = XrplWallet.FromMnemonic(padded, encoding: "rfc1751", algorithm: algorithm);
+                    Assert.AreEqual(expected.PrivateKey, reached.PrivateKey);
+                    Assert.AreEqual(expected.ClassicAddress, reached.ClassicAddress);
+                }
+
+                wallets[count]++;
+            }
+        }
+
+        for (int count = 7; count < 12; count++)
+            Assert.IsGreaterThan(0, wallets[count], $"No phrase of {count} words was tried.");
+    }
+
+    private static void AssertShortPhraseRefused(string phrase, int count)
+    {
+        if (count <= 6)
+            return;
+        ArgumentException error = Assert.ThrowsExactly<ArgumentException>(
+            () => XrplWallet.FromMnemonic(phrase, encoding: "rfc1751"));
+        Assert.Contains($"has 12 words, not {count}.", error.Message);
+        Assert.Contains("append the word A for each missing word", error.Message);
+        foreach (string word in phrase.Split(' ').Where(word => word.Length > 1))
+            Assert.DoesNotContain(word, error.Message, "The words are the key.");
+    }
+
     [TestMethod]
     public void TestGenerateMnemonic_Default12Words()
     {

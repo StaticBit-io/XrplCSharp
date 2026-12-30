@@ -28,12 +28,7 @@ using Submit = Xrpl.Models.Transactions.Submit;
 namespace Xrpl.Client
 {
 
-    public delegate Task OnError(string error, string errorMessage, string message, object data);
-    public delegate Task OnWarning(string warning, string message);
     public delegate Task OnServerWarning(List<RippleResponseWarning> warning, string message);
-    public delegate Task OnConnected();
-    public delegate Task OnDisconnect(int? code, string? description);
-    public delegate Task OnPing(string ping);
     public delegate Task OnLedgerClosed(LedgerStream response);
     public delegate Task OnTransaction(TransactionStream response);
     public delegate Task OnValidationReceived(ValidationStream response);
@@ -43,32 +38,6 @@ namespace Xrpl.Client
     public delegate Task OnPathFind(PathFindStream response);
     public delegate Task OnBookChanges(BookChangesStream response);
     public delegate Task OnServerStatus(ServerStatusStream response);
-
-    /// <summary>
-    /// Why the connection session ended.
-    /// </summary>
-    public enum SessionEndReason
-    {
-        /// <summary>
-        /// The connection dropped, or the SDK tore it down itself to reconnect after a ping
-        /// timeout or a network drop.
-        /// </summary>
-        ConnectionLost,
-
-        /// <summary>The caller moved to another server with <c>ChangeServer</c>.</summary>
-        ServerChanged,
-
-        /// <summary>The caller closed the connection with <c>Disconnect</c>.</summary>
-        UserDisconnected,
-    }
-
-    /// <summary>
-    /// A connection session has ended. Everything the node held against that connection - the
-    /// subscriptions above all - went with it.
-    /// </summary>
-    /// <param name="reason">What ended the session.</param>
-    /// <param name="description">Human-readable detail, for logs.</param>
-    public delegate Task OnSessionEnded(SessionEndReason reason, string description);
 
 
     public interface IXrplClient : IDisposable
@@ -89,7 +58,7 @@ namespace Xrpl.Client
         /// </summary>
         /// <remarks>
         /// Non-zero means events reached this client and never reached its handlers. The queue in
-        /// front of them is bounded (<see cref="Connection.ConnectionOptions.StreamMessageQueueCapacity"/>)
+        /// front of them is bounded (<see cref="Xrpl.Core.TransportOptions.StreamMessageQueueCapacity"/>)
         /// and drops the oldest when full, so a slow handler costs events instead of stalling the
         /// socket - silently, until something reads this. A consumer building state from the
         /// stream should treat any increase as a signal that its state has drifted.
@@ -120,7 +89,7 @@ namespace Xrpl.Client
         /// </remarks>
         long StaleSessionFramesDropped => connection.StaleSessionFramesDropped;
 
-        /// <inheritdoc cref="Connection.WaitForConnectionOutcomeAsync"/>
+        /// <inheritdoc cref="Xrpl.Core.LedgerConnection.WaitForConnectionOutcomeAsync"/>
         /// <remarks>
         /// Defaulted, like <see cref="DroppedStreamMessages"/>: forwarding to
         /// <see cref="connection"/> is the only implementation that means anything, and an external
@@ -155,15 +124,54 @@ namespace Xrpl.Client
         event OnError OnError;
 
         /// <summary>Node warning reported over the socket.</summary>
+        /// <remarks>
+        /// <b>Breaking</b>: in the text of the message the value of <c>admin_password</c>, which the node repeats beside an
+        /// error, is <c>&lt;masked&gt;</c>.
+        /// </remarks>
         event OnWarning OnWarning;
 
         /// <summary>Server warnings attached to a response envelope.</summary>
+        /// <remarks>
+        /// <b>Breaking</b>: in the text of the message the value of <c>admin_password</c>, which the node repeats beside an
+        /// error, is <c>&lt;masked&gt;</c>.
+        /// </remarks>
         event OnServerWarning OnServerWarning;
 
         /// <summary>The socket finished connecting.</summary>
         event OnConnected OnConnected;
 
-        /// <summary>The socket closed.</summary>
+        /// <summary>
+        /// The socket closed, or an attempt to open one failed. An exception from a handler does not stop
+        /// the reconnect; it is reported through <see cref="OnError"/> as <c>disconnectHandlerError</c>.
+        /// With several handlers attached, only the task of the last one is observed.
+        /// </summary>
+        /// <remarks>
+        /// <b>A handler that calls <c>ChangeServer</c> or <c>Connect</c> has to pause before it, and to limit its attempts.</b> The
+        /// client dials at once, and when that fails it calls the handler again, inside the call that the first one still waits
+        /// for. Its own pause and <see cref="Xrpl.Core.TransportOptions.MaxReconnectAttempts"/> are for the attempts it makes by itself. So without
+        /// a network, a handler without a pause dials without end, and its calls pile up in memory.
+        /// <code>
+        /// int failures = 0;
+        /// client.OnConnected += () => { failures = 0; return Task.CompletedTask; };
+        /// client.OnDisconnect += async (code, reason) =>
+        /// {
+        ///     // The event also comes when the application disconnects. After five failures the client goes on by itself.
+        ///     if (stopping || ++failures > 5)
+        ///         return;
+        ///     await Task.Delay(TimeSpan.FromSeconds(1 &lt;&lt; failures));
+        ///     // Asked again: a ChangeServer brings back a client that was stopped during the pause.
+        ///     if (stopping)
+        ///         return;
+        ///     await client.ChangeServer(servers[failures % servers.Length]);
+        /// };
+        /// </code>
+        /// <para>
+        /// <b>A handler must not wait for something that the caller of <c>Connect</c> or <c>ChangeServer</c> holds</b>, such as a semaphore
+        /// around both. Such a call waits for the handler of its failed attempt, and then neither goes on until the call ends with
+        /// <see cref="Xrpl.Core.TransportOptions.ConnectionAcquisitionTimeout"/> or with its token. The client does not dial again
+        /// before the handler of a refused connection has returned.
+        /// </para>
+        /// </remarks>
         event OnDisconnect OnDisconnect;
 
         /// <summary>
@@ -213,7 +221,12 @@ namespace Xrpl.Client
         /// </remarks>
         event OnSessionEnded OnSessionEnded;
 
-        /// <summary>Keep-alive round trip completed.</summary>
+        /// <summary>
+        /// Keep-alive round trip completed. An exception from a handler does not touch the connection; it is reported
+        /// through <see cref="OnError"/> as <c>pingHandlerError</c>, except for <see cref="OperationCanceledException"/>,
+        /// <see cref="ObjectDisposedException"/> and <see cref="NotConnectedException"/>, which are dropped. The next check
+        /// of the connection waits until the handler has returned.
+        /// </summary>
         event OnPing OnPing;
 
         /// <summary><c>ledgerClosed</c> stream event.</summary>
@@ -244,6 +257,10 @@ namespace Xrpl.Client
         event OnServerStatus OnServerStatus;
 
         /// <summary>Connection state transitions, for diagnostics.</summary>
+        /// <remarks>
+        /// An event is raised after the state has changed and outside the lock of the client, so under load one that a later change has
+        /// overtaken can arrive after that one. What counts is <c>connection.CurrentConnectionState</c>.
+        /// </remarks>
         event Action<ConnectionStatusInfo> OnConnectionStatus;
         double feeCushion { get; set; }
         string maxFeeXRP { get; set; }
@@ -488,8 +505,28 @@ namespace Xrpl.Client
         /// </param>
         /// <param name="wallet">wallet</param>
         /// <param name="autoFill">use autofill for tx</param>
-        /// <param name="failHard">yse fail hard</param>
+        /// <param name="failHard">
+        /// Submit with <c>fail_hard</c>: the node does not keep or relay what it refuses. A refusing result speaks of this
+        /// submission only. If the same signed transaction was submitted before (it arrives signed, or with its numbers set
+        /// already), a copy can still be applied. Where that can be, set <c>LastLedgerSequence</c> yourself and note the
+        /// validated ledger before the first submission; before a replacement call <c>WaitForTransactionOutcome</c> with the
+        /// hash and those two, and replace only after <c>TransactionExpiredException</c>.
+        /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
+        /// <remarks>
+        /// <b>Breaking</b>: a cancellation once the request may have been written is a
+        /// <see cref="Exceptions.TransactionWaitCanceledException"/>: the transaction can be on the network.
+        /// <para>
+        /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
+        /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
+        /// </para>
+        /// <para>
+        /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
+        /// <see cref="Exceptions.TransactionOutcomeUnknownException"/>, an error answer of the node included. Wait for it with
+        /// <c>WaitForTransactionOutcome</c> before you send another one; see <c>SubmitRequest</c>.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
         Task<Submit> Submit(Dictionary<string, object> tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// Submits a transaction to the XRP Ledger for processing.
@@ -500,8 +537,28 @@ namespace Xrpl.Client
         /// </param>
         /// <param name="wallet">wallet</param>
         /// <param name="autoFill">use autofill for tx</param>
-        /// <param name="failHard">yse fail hard</param>
+        /// <param name="failHard">
+        /// Submit with <c>fail_hard</c>: the node does not keep or relay what it refuses. A refusing result speaks of this
+        /// submission only. If the same signed transaction was submitted before (it arrives signed, or with its numbers set
+        /// already), a copy can still be applied. Where that can be, set <c>LastLedgerSequence</c> yourself and note the
+        /// validated ledger before the first submission; before a replacement call <c>WaitForTransactionOutcome</c> with the
+        /// hash and those two, and replace only after <c>TransactionExpiredException</c>.
+        /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
+        /// <remarks>
+        /// <b>Breaking</b>: a cancellation once the request may have been written is a
+        /// <see cref="Exceptions.TransactionWaitCanceledException"/>: the transaction can be on the network.
+        /// <para>
+        /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
+        /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
+        /// </para>
+        /// <para>
+        /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
+        /// <see cref="Exceptions.TransactionOutcomeUnknownException"/>, an error answer of the node included. Wait for it with
+        /// <c>WaitForTransactionOutcome</c> before you send another one; see <c>SubmitRequest</c>.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
         Task<Submit> Submit(ITransactionRequest tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// The tx method retrieves information on a single transaction, by its identifying hash, using
@@ -783,9 +840,14 @@ namespace Xrpl.Client
         /// connecting, or connected, somewhere this call did not ask for. The old session is
         /// retired either way.
         /// </para>
+        /// <para>
+        /// Without <paramref name="options"/> the new server gets the credentials of the old one: <c>authorization</c> and
+        /// <c>headers</c> with the handshake, <c>AdminUser</c> and <c>AdminPassword</c> with every request. Give options of its own
+        /// for the server of somebody else.
+        /// </para>
         /// </remarks>
         /// <param name="server">The WebSocket URL of the server to move to.</param>
-        /// <param name="options">Options for the new connection; <c>null</c> keeps the current ones.</param>
+        /// <param name="options">Options for the new connection; <c>null</c> keeps the current ones, credentials included.</param>
         /// <param name="cancellationToken">Cancels the wait for the new connection.</param>
         Task ChangeServer(string server, ClientOptions? options = null, CancellationToken cancellationToken = default);
 
@@ -794,6 +856,13 @@ namespace Xrpl.Client
         #endregion
     }
 
+    /// <remarks>
+    /// For the XRP Ledger. The client neither fills in nor submits a transaction whose <c>NetworkID</c> is one of Xahau
+    /// (21337, 21338), nor any transaction while it is connected to a node of Xahau; both end with a
+    /// <see cref="ForeignNetworkException"/>. Reading from such a node works, except that binary answers are decoded with
+    /// the codes of the XRP Ledger; <see cref="OnWarning"/> tells that once per session, when an answer shows what the
+    /// node is. Use the package <c>Xahau</c> for that network.
+    /// </remarks>
     public class XrplClient : IXrplClient
     {
         /// <summary>
@@ -834,7 +903,7 @@ namespace Xrpl.Client
         /// <inheritdoc />
         public long DroppedStreamMessages => connection.DroppedStreamMessages;
 
-        /// <inheritdoc cref="Connection.WaitForConnectionOutcomeAsync"/>
+        /// <inheritdoc cref="Xrpl.Core.LedgerConnection.WaitForConnectionOutcomeAsync"/>
         public Task<ConnectionWaitOutcome> WaitForConnectionOutcomeAsync(
             TimeSpan? timeout = null,
             CancellationToken cancellationToken = default) =>
@@ -960,7 +1029,15 @@ namespace Xrpl.Client
         }
         public double feeCushion { get; set; }
         public string maxFeeXRP { get; set; }
-        public uint? networkID { get; set; }
+        public uint? networkID
+        {
+            get => _networkId;
+            set
+            {
+                _networkId = value;
+                _networkIdIsFromNode = false;
+            }
+        }
 
         /// <summary>
         /// rippled's name for the API version field. Typed requests get it from
@@ -1120,20 +1197,41 @@ namespace Xrpl.Client
         private async Task SetNetworkId(CancellationToken cancellationToken)
         {
             var server = await ServerInfo(new ServerInfoRequest(), cancellationToken);
-            if (server.Result?.Info?.NetworkID is { } id and > 1024)
-            {
-                SetNetworkId(id);
-            }
-            else
-            {
-                SetNetworkId(networkId: null);
-            }
+            FollowNetworkId(server.Result?.Info?.NetworkID);
+        }
+
+        // Whether the id came from a node, and not from the application.
+        private bool _networkIdIsFromNode;
+        private uint? _networkId;
+
+        private void FollowNetworkId(uint? id)
+        {
+            // A transaction must not name an id up to 1024.
+            _networkId = id > 1024 ? id : null;
+            _networkIdIsFromNode = true;
         }
 
         public void SetNetworkId(uint? networkId)
         {
             this.networkID = networkId;
         }
+
+        /// <summary>
+        /// The id that goes into a transaction: the one the application has set, or the one of the node the client is
+        /// connected to, which can have changed with a reconnect since <see cref="Connect"/>.
+        /// </summary>
+        private uint? NetworkIdForTransaction()
+        {
+            if (_networkIdIsFromNode && connection.PresentNodeIdentity is NodeIdentity node)
+            {
+                FollowNetworkId(node.NetworkId);
+            }
+
+            // Left from a node of Xahau the client is not connected to any more.
+            return HasLeftoverNetworkId ? null : _networkId;
+        }
+
+        private bool HasLeftoverNetworkId => _networkIdIsFromNode && ForeignNetwork.IsForeign(_networkId);
 
         /// <inheritdoc />
         public async Task Disconnect()
@@ -1171,25 +1269,92 @@ namespace Xrpl.Client
         /// <inheritdoc />
         public Task<Submit> Submit(Dictionary<string, object> tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default)
         {
-            if (this.networkID is { } network)
-            {
-                tx["NetworkID"] = network;
-            }
-
-            return this.Submit(tx, autoFill, failHard, wallet, cancellationToken);
+            return SubmitChecked(tx, typed: null, wallet, autoFill, failHard, cancellationToken);
         }
         /// <inheritdoc />
         public Task<Submit> Submit(ITransactionRequest tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default)
         {
-            if (this.networkID is { } network)
-            {
-                tx.NetworkID = network;
-            }
-
             var json = tx.ToJson();
             //var json = JsonConvert.SerializeObject(tx);
             Dictionary<string, object> txJson = JsonSerializer.Deserialize<Dictionary<string, object>>(json, XrplJsonOptions.Default);
-            return this.Submit(txJson, autoFill, failHard, wallet, cancellationToken);
+            return SubmitChecked(txJson, tx, wallet, autoFill, failHard, cancellationToken);
+        }
+
+        // Not async: what the caller's object holds is read, and the network id written into it, before this returns.
+        private Task<Submit> SubmitChecked(
+            Dictionary<string, object> tx,
+            ITransactionRequest typed,
+            XrplWallet wallet,
+            bool autoFill,
+            bool failHard,
+            CancellationToken cancellationToken)
+        {
+            // Before the id is replaced: the one the caller gave says which network the transaction is meant for.
+            ForeignNetwork.ThrowIfForeign(tx);
+            connection.ThrowIfKnownForeign();
+
+            object given = null;
+            tx?.TryGetValue("NetworkID", out given);
+            uint? network = NetworkIdForTransaction();
+            if (network is { } id)
+            {
+                tx["NetworkID"] = id;
+                if (typed is not null)
+                {
+                    typed.NetworkID = id;
+                }
+            }
+
+            // Without a wallet nothing is signed, and the caller is told so.
+            return wallet is not null && (connection.HasNodeToAsk || HasLeftoverNetworkId)
+                ? SubmitToNewNodeAsync(tx, network is null, given, wallet, autoFill, failHard, cancellationToken)
+                : this.Submit(tx, autoFill, failHard, wallet, cancellationToken);
+        }
+
+        /// <summary>
+        /// Submits to a node that has not said yet what it is, right after a reconnect: its network id has to be known before
+        /// the transaction is signed.
+        /// </summary>
+        /// <param name="hasOwnId">The id in the transaction, if any, is the caller's.</param>
+        /// <param name="given">The id the caller had in the transaction, or null.</param>
+        private async Task<Submit> SubmitToNewNodeAsync(
+            Dictionary<string, object> tx,
+            bool hasOwnId,
+            object given,
+            XrplWallet wallet,
+            bool autoFill,
+            bool failHard,
+            CancellationToken cancellationToken)
+        {
+            // Begun before the transaction is filled in, see TransactionsInFlight.
+            using TransactionsInFlight.Call call = TransactionsInFlight.Of(this).Begin(tx);
+            bool isSignedByTheCall = SubmitSugar.IsSignedByTheCall(tx);
+
+            // In the caller's object, where the fields it fills in have always been visible.
+            if (autoFill && !SubmitSugar.HasAnySignature(tx))
+            {
+                tx = await Autofill(tx, cancellationToken: cancellationToken);
+            }
+
+            // From here on the transaction used to be signed at once. The caller may change it while the node is asked.
+            string json = JsonSerializer.Serialize(tx, XrplJsonOptions.Default);
+            tx = JsonSerializer.Deserialize<Dictionary<string, object>>(json, XrplJsonOptions.Default);
+
+            await connection.RequireXrplNodeAsync(wait: HasLeftoverNetworkId, ApiVersion, cancellationToken);
+            if (NetworkIdForTransaction() is { } id)
+            {
+                tx["NetworkID"] = id;
+            }
+            else if (!hasOwnId)
+            {
+                tx.Remove("NetworkID");
+                if (given is not null)
+                {
+                    tx["NetworkID"] = given;
+                }
+            }
+
+            return await this.SignAndSubmit(call, isSignedByTheCall, tx, autofill: false, failHard, wallet, cancellationToken);
         }
 
         /// <inheritdoc />

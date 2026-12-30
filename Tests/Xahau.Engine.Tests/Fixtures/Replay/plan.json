@@ -1,0 +1,533 @@
+{
+  "seed": 0,
+  "cases": [
+    {
+      "hash": "002058AFDE2E5CC76DC2D95B13FCBE03D0E3EAEC8F0132227D936C4F7B8F3F91",
+      "ledger": 27050237,
+      "account": "rJwa2VceLG7Wqjx7cgCmNaHHmubsbiAmhb",
+      "classes": [
+        "one offer"
+      ]
+    },
+    {
+      "hash": "0027D401AEB2905E5C92E526D9033DA8A441AC522FEB9318B76B34F37E8C479A",
+      "ledger": 25420327,
+      "account": "rJJa5xXARTFyFu53DxYT2dJN5MUp7Cxg88",
+      "classes": [
+        "placed only"
+      ]
+    },
+    {
+      "hash": "0052C642DF2546BBA92AA3ABA73F7C5F255E9F1D45FB5D6674D8BCE9F39A0FB3",
+      "ledger": 27957695,
+      "account": "raZASAfbDiqtrYwHYqR4HCiaEJ8zSKSPuP",
+      "classes": [
+        "placed only"
+      ]
+    },
+    {
+      "hash": "005C36B937F20293A6C8D1AE0E3E1CB8452F9B96293A1480E8054547B411EC30",
+      "ledger": 27694915,
+      "account": "r44Fa8Z85e9Y2ityNXdLzSyT9XNM7bLZFw",
+      "classes": [
+        "placed only"
+      ]
+    },
+    {
+      "hash": "005E6F3AA65844F6069E73760661EFC426A4F803EA580C05A54C7C0679014B43",
+      "ledger": 28013726,
+      "account": "rUjn1DxhfvVoQyiHVMp5WDYC3zHmkpXXsK",
+      "classes": [
+        "placed only"
+      ]
+    },
+    {
+      "hash": "0065664B2874E5A8122BBC5172015345821902EE8F9CCEEDB9B5AD18627B859D",
+      "ledger": 27820392,
+      "account": "rHndvZrpQsBV24JnvkrxB8kjRykJaKBWVN",
+      "classes": [
+        "token XRP"
+      ]
+    },
+    {
+      "hash": "0098072F3880AD6681CF4DF4BC8E9D9690DE56201A0B1072B84122579EFE8167",
+      "ledger": 27847081,
+      "account": "rBWr5wTBJhc5osje2PcRZkaWFcamqjnDBG",
+      "classes": [
+        "tec tecINSUF_RESERVE_OFFER"
+      ]
+    },
+    {
+      "hash": "00C949100E26E385667E06FACDD28E876EE8B7EFDD7F8F7D346D39C0DEA5DDA6",
+      "ledger": 24739201,
+      "account": "rfxs1D3ekiDnWRPPH2n4Bs2NhvJmVZ261M",
+      "classes": [
+        "several offers",
+        "offer removed",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "01A3F6EC73C01504EF4C17B76F97F435E9094E1DBF38A6D0EAF3272DAF34CF5F",
+      "ledger": 27624258,
+      "account": "rPuAtP2ds473ueRRAkVqdaS6zMdbhtDLb",
+      "classes": [
+        "tec tecINSUF_RESERVE_OFFER"
+      ]
+    },
+    {
+      "hash": "01B895B08662B200D5B2AFA5B429AD38337A79401F6EDE40CAE0A338D5416CFB",
+      "ledger": 27034026,
+      "account": "rJwa2VceLG7Wqjx7cgCmNaHHmubsbiAmhb",
+      "classes": [
+        "one offer"
+      ]
+    },
+    {
+      "hash": "01E05CBB0F0DCE2087C416DC63F3BF039042563E2C73ABEA1435537AB4923899",
+      "ledger": 27634718,
+      "account": "rDNSBbqxpCHSPC5XZZU1Acy1uDjRStFt37",
+      "classes": [
+        "one offer"
+      ]
+    },
+    {
+      "hash": "01E8FE78BC4DF6FCD30DEA5588786C4F5B73DA7E0C734045B3C6E1466688581B",
+      "ledger": 27586089,
+      "account": "r3jUpSkg8eywhUs4hqAWQCnrt3xEhCnZic",
+      "classes": [
+        "payment through a book",
+        "token XRP"
+      ]
+    },
+    {
+      "hash": "024345D3DAD7A3B0E7813398967608435C221918815AFC56893134E5A2AEF3EC",
+      "ledger": 24526071,
+      "account": "rDdsxKuiGrd7EwDUkuZDw6c46dcZVgwRQd",
+      "classes": [
+        "one offer"
+      ]
+    },
+    {
+      "hash": "025296FBC0B2C9988E72E5E52DFE3C2FF1D5AF53428ED1EA33A8FD7EABB20105",
+      "ledger": 27356165,
+      "account": "rPfThmngXufLrLj6Vub1DBxZPpBrnEzRo6",
+      "classes": [
+        "tec tecKILLED"
+      ]
+    },
+    {
+      "hash": "0253537DC84B6917BA9F7A14008A78B78D5FB98A758C659151C3F3C520469159",
+      "ledger": 26731061,
+      "account": "rai6yc3wtyecsPJRTbKp2Jc3pVvwzuJuXb",
+      "classes": [
+        "several offers",
+        "eight offers or more",
+        "token against token",
+        "two books",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "02869BE478F8FBD80F708F70B7DE3B0EE6690759C41A7A0093DAFE1DF0E08F21",
+      "ledger": 27693243,
+      "account": "rDZPavHCksg8tyvhzZGHwkWEnqgBDNndyR",
+      "classes": [
+        "tec tecINSUF_RESERVE_OFFER"
+      ]
+    },
+    {
+      "hash": "037FD1996045982B0A4C029A72E671CB508D3BA0D5EC95EE6B5FC71F05B345EF",
+      "ledger": 27712958,
+      "account": "r3oeK4okCX2wCaaa3FaDAExQ4mAyPngUHX",
+      "classes": [
+        "token XRP"
+      ]
+    },
+    {
+      "hash": "03C9EAA88C33EDE4E826D38B9E3D4D35F9E81C3BDC49AADD8FC4F3936F767DE6",
+      "ledger": 27849950,
+      "account": "rFHVbyAUMtAyctsHCETi2RQGUE3jGZQaF",
+      "classes": [
+        "tec tecUNFUNDED_OFFER"
+      ]
+    },
+    {
+      "hash": "04058021F6B81AF45F563EEA7EE2DBE2914B254B42CC3ABF2A59B87921515046",
+      "ledger": 26289083,
+      "account": "rnJtaiCQRUtDSXvin5GEgZSHtXTv376rKg",
+      "classes": [
+        "tec tecPATH_DRY"
+      ]
+    },
+    {
+      "hash": "0425B0F695B5E53C8B1F5D425280E21389C9ED7D82E4FE3563124FBE62488514",
+      "ledger": 24736925,
+      "account": "rrrweTQmacpYvSXRn3Rzfc2TsVQT4DNc7",
+      "classes": [
+        "token XRP"
+      ]
+    },
+    {
+      "hash": "04589ED291F852B27B11CC828629572A08AEFF8B22B704B76BB7F7CF45964CD3",
+      "ledger": 27145291,
+      "account": "rwFyLvCkot1pAkSy2wWLeHaGJ9GrTPF5wJ",
+      "classes": [
+        "tec tecKILLED"
+      ]
+    },
+    {
+      "hash": "0461C028BA3922357469561F514756DF96C2C7AA0696D30619310C721414A633",
+      "ledger": 27849557,
+      "account": "rFHVbyAUMtAyctsHCETi2RQGUE3jGZQaF",
+      "classes": [
+        "tec tecUNFUNDED_OFFER"
+      ]
+    },
+    {
+      "hash": "04D6ACA9EE0C9DC2266448A0F6310328B80F798BFE1F9770082EAC71004EEE68",
+      "ledger": 24352056,
+      "account": "rnzCDAWYTbKSpqJwH4ezckvDsReFSAqPF7",
+      "classes": [
+        "payment through a book"
+      ]
+    },
+    {
+      "hash": "05B8F90A0890AF791973D5D1E752AEA81C2696CECB9FE06BC5D83356A6ED5D4B",
+      "ledger": 26668757,
+      "account": "rBcLD9uAGqtj634KwPi38s8KjMoVEneR8g",
+      "classes": [
+        "one offer"
+      ]
+    },
+    {
+      "hash": "05CF1DEBAAE3494AC14021CAAB887A37D9C4A8968D97D80C6842842646C826A8",
+      "ledger": 28044137,
+      "account": "rBqBxzywvXAgAkup7wLWH2gN5cnv1GHbm1",
+      "classes": [
+        "several offers",
+        "eight offers or more",
+        "payment through a book",
+        "token against token",
+        "two books",
+        "token XRP"
+      ]
+    },
+    {
+      "hash": "05ED2630E3CA546554DA8EAEF2A538D2707B71571C40947FF762F9F2614F2707",
+      "ledger": 27707360,
+      "account": "rDZPavHCksg8tyvhzZGHwkWEnqgBDNndyR",
+      "classes": [
+        "tec tecINSUF_RESERVE_OFFER"
+      ]
+    },
+    {
+      "hash": "072C49EFB8EA8877EBCB81A2BDA5A5382B9291F60A30369F6A0412AA2BF1C219",
+      "ledger": 24566614,
+      "account": "rDUKjMd7KLXVGaQo1Y2zGHRSVzPehiFjwe",
+      "classes": [
+        "tec tecINSUF_RESERVE_OFFER"
+      ]
+    },
+    {
+      "hash": "082C3744790F7C98748A12A5FA7FD40E39306D8ACFC3092869A66CDF018BE765",
+      "ledger": 25558489,
+      "account": "rL64JkW6Acu2trzeuzqVNhzVYCpfJWuRf1",
+      "classes": [
+        "several offers",
+        "token XRP",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "08A84C68671F99C4A9387DADA52910A869E7E8E10DD07DD0FF5443DBCD565D1C",
+      "ledger": 24912856,
+      "account": "rKTD6yUFHiiLCz1mpEULGuGZHx6XYANfCB",
+      "classes": [
+        "offer removed"
+      ]
+    },
+    {
+      "hash": "09170C428FF2F164C606A29A794587B4D4468A3A63E5ED46880DFE5F16FF5399",
+      "ledger": 27963890,
+      "account": "rEhg63QZkxcGiuZHbMA2akMo9PDCgKmYvv",
+      "classes": [
+        "tec tecPATH_PARTIAL"
+      ]
+    },
+    {
+      "hash": "098C0E78E7F50B6B9B9EDD8490CF4640416D3B17E3E87D63BCEFD800020D988E",
+      "ledger": 27763149,
+      "account": "rGWmdFHFKGYKqRGMgwuTV21PgUn631Qptk",
+      "classes": [
+        "several offers",
+        "offer removed"
+      ]
+    },
+    {
+      "hash": "09BFB9171CBD2FB086A7A743CEA45B54EABAF983F84498FDFD0BA5793AE4D24C",
+      "ledger": 28065330,
+      "account": "rafXwVEgdxmUHwJocQt38MW95LT34212Z2",
+      "classes": [
+        "several offers",
+        "payment through a book",
+        "token XRP"
+      ]
+    },
+    {
+      "hash": "0A9A07CDDCD6A26B9DDD54656549CD40CED0390FE830650E848055878342BDC7",
+      "ledger": 27695777,
+      "account": "rDNSBbqxpCHSPC5XZZU1Acy1uDjRStFt37",
+      "classes": [
+        "several offers",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "0B6F0B1B1D956E6961F6DC0AC4F074EA8FFCB10B4A1F60A84A2613B4AE2E5D10",
+      "ledger": 28093892,
+      "account": "rKo2fSoxzHNu2C65dDec6hsxST8nZNCdvV",
+      "classes": [
+        "offer removed"
+      ]
+    },
+    {
+      "hash": "0B876D88F3E5779E8BC024FD95ABFE2D9355B18D0A446076D0921EF4FC877F33",
+      "ledger": 26942801,
+      "account": "rnJtaiCQRUtDSXvin5GEgZSHtXTv376rKg",
+      "classes": [
+        "tec tecPATH_PARTIAL"
+      ]
+    },
+    {
+      "hash": "0C72DF65395E36F774AAD0E6B1E46B4CC52A6CB78C99C40DCBBEEA8A08A91E36",
+      "ledger": 24733942,
+      "account": "rKMN5XstRnDm3sDDxQSYwAPUtws4b39Rr6",
+      "classes": [
+        "several offers",
+        "eight offers or more",
+        "offer removed",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "0DAF7B1262225BC7315EF86C5C18AD5B6D7C8A061155EA6689684C04DAC01AFB",
+      "ledger": 28102374,
+      "account": "rL64JkW6Acu2trzeuzqVNhzVYCpfJWuRf1",
+      "classes": [
+        "tec tecKILLED"
+      ]
+    },
+    {
+      "hash": "10C0EC390F994B6DB18C0660178012F4AEB84235851BE843EC8FE36EDF0C56B7",
+      "ledger": 27846853,
+      "account": "rFHVbyAUMtAyctsHCETi2RQGUE3jGZQaF",
+      "classes": [
+        "tec tecUNFUNDED_OFFER"
+      ]
+    },
+    {
+      "hash": "1281B0E86E1511B2D727D4531183B89E12E48E98E7A0BD9DFDECA144BA2D5FC5",
+      "ledger": 27849681,
+      "account": "rFHVbyAUMtAyctsHCETi2RQGUE3jGZQaF",
+      "classes": [
+        "tec tecUNFUNDED_OFFER"
+      ]
+    },
+    {
+      "hash": "14C383A4978BC12F2591E2476B7D1C90E8F2130DCF98EAC239FECEB6E8EBEFF3",
+      "ledger": 25445803,
+      "account": "rHn27oq6ympXBe2HpotGvgV4LSQDH5516Q",
+      "classes": [
+        "token against token"
+      ]
+    },
+    {
+      "hash": "16530E2F26DBCB97713EF914D679664BC0FF522B0EB7E404F1B755A729F0E365",
+      "ledger": 27025304,
+      "account": "r9EukHkaaadCE1cvRkpcHRMu9XUrhpup8R",
+      "classes": [
+        "tec tecNO_ISSUER"
+      ]
+    },
+    {
+      "hash": "1658CA01387BB2167610E95A99CD4F023EF52D2D52ADF8D185ACB3D8ED102B32",
+      "ledger": 26333891,
+      "account": "rEhg63QZkxcGiuZHbMA2akMo9PDCgKmYvv",
+      "classes": [
+        "tec tecKILLED"
+      ]
+    },
+    {
+      "hash": "16DFDBF3ACC7587FC595657DE941491CC72CCB3ACF14E2F76A19DC6A70AA1D9D",
+      "ledger": 27128904,
+      "account": "rKzoLZSXX53LXgWHSYsdWd5Xs6LmeuzoCA",
+      "classes": [
+        "several offers",
+        "eight offers or more",
+        "offer removed",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "1B80A7C411D3EF678CA06CFE8F1E9BA718AFB00FC602CD2E495FDBE6AC7864D1",
+      "ledger": 28065593,
+      "account": "rKZm9A5sr291dyAJpzbJ3RJCN3C9GnxAvu",
+      "classes": [
+        "several offers",
+        "payment through a book",
+        "token against token",
+        "two books",
+        "offer removed"
+      ]
+    },
+    {
+      "hash": "1CBBA084FA7AA499A75F8EDA211CCC9A634F851080B490AD9F76F65F610339DA",
+      "ledger": 25781688,
+      "account": "rHn27oq6ympXBe2HpotGvgV4LSQDH5516Q",
+      "classes": [
+        "token against token",
+        "offer removed"
+      ]
+    },
+    {
+      "hash": "1D6240EC3B2B6FBB318C2AE36FDAF239D105E98BA2293DF358680C5CAE62511A",
+      "ledger": 26863013,
+      "account": "rnJtaiCQRUtDSXvin5GEgZSHtXTv376rKg",
+      "classes": [
+        "tec tecPATH_PARTIAL"
+      ]
+    },
+    {
+      "hash": "1D7C0E2080FBDDC56E2B387CC622DE2450EBD99AD4AE4F3F549970558D0F5042",
+      "ledger": 27767374,
+      "account": "rwRdCnWDrGJZv69uTqXNysKNGyXxqcszjA",
+      "classes": [
+        "tec tecKILLED"
+      ]
+    },
+    {
+      "hash": "218B4D43D028DF92890393C6D6D6B6C45ED46C9F1DD5789499CE0001B63D0356",
+      "ledger": 25288206,
+      "account": "rHn27oq6ympXBe2HpotGvgV4LSQDH5516Q",
+      "classes": [
+        "several offers",
+        "token against token",
+        "two books",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "22461A5AB9A1218ABFBE66BFED5E5736CFA0AB02D4387CB3E8CA5AAA265D9130",
+      "ledger": 27090582,
+      "account": "rHBcaQWAdc4ngHTTWRBaQ6r2shXby1z22R",
+      "classes": [
+        "several offers",
+        "eight offers or more",
+        "offer removed",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "23DF2E91DDAFFCF749B766AD005F32702075C31E692430B486CD5490B59280F6",
+      "ledger": 26380672,
+      "account": "rEhg63QZkxcGiuZHbMA2akMo9PDCgKmYvv",
+      "classes": [
+        "tec tecPATH_PARTIAL"
+      ]
+    },
+    {
+      "hash": "288E409D87A42EB4D1466010F565744ED17930C81B5E8CC3638CF9271170C43E",
+      "ledger": 28044587,
+      "account": "rL64JkW6Acu2trzeuzqVNhzVYCpfJWuRf1",
+      "classes": [
+        "several offers",
+        "token against token",
+        "two books",
+        "token XRP"
+      ]
+    },
+    {
+      "hash": "35A2E6A6D664E97A8D6E6DA4186CB73A88CCC21BE3BE1BAA239934EA49F49AA8",
+      "ledger": 27572375,
+      "account": "rnzCDAWYTbKSpqJwH4ezckvDsReFSAqPF7",
+      "classes": [
+        "tec tecPATH_DRY"
+      ]
+    },
+    {
+      "hash": "3749E38496E74667FAA03C65073D8C683450CDE31A6C2378ADD90440F1EF1F0A",
+      "ledger": 27451058,
+      "account": "r9DJG3Uiy2r9e6i36hbBEzJhVFXDSQpVtK",
+      "classes": [
+        "tec tecPATH_PARTIAL"
+      ]
+    },
+    {
+      "hash": "3D559088ADDFF4ADCBE8B6423A8099F28C35D94332E8DA615421B2C8083BAA45",
+      "ledger": 26235723,
+      "account": "rEhg63QZkxcGiuZHbMA2akMo9PDCgKmYvv",
+      "classes": [
+        "tec tecPATH_DRY"
+      ]
+    },
+    {
+      "hash": "3F741AD544A18488952A5F51AE9F14EA81197D354625F06188F500F124FC66C8",
+      "ledger": 27350354,
+      "account": "rERstWsSZDWWRyBNXh3wMEoUB3hxNhpC6g",
+      "classes": [
+        "payment through a book",
+        "offer removed"
+      ]
+    },
+    {
+      "hash": "40C1E66414BAAF940A74203202491D4E0D38483A5A838A68E013ED7227340230",
+      "ledger": 27577169,
+      "account": "rsgzYzSD94oX1JE8Uyz1THSKrZjfZXqRxn",
+      "classes": [
+        "cancels another"
+      ]
+    },
+    {
+      "hash": "5167BD7B21C931C2F449D4A80B6FDA7F25F4EE0EF339AD28D98DB857161F2DF6",
+      "ledger": 27972485,
+      "account": "rH4yMgoJKoFAe7Ln9AWwFCv4csJLR471Tz",
+      "classes": [
+        "tec tecUNFUNDED_OFFER"
+      ]
+    },
+    {
+      "hash": "80BB2772DAA37B1159CE8310E1E6705CBD5C2601E45760B5A334890EF548F7EE",
+      "ledger": 26289064,
+      "account": "rnJtaiCQRUtDSXvin5GEgZSHtXTv376rKg",
+      "classes": [
+        "tec tecPATH_DRY"
+      ]
+    },
+    {
+      "hash": "92ECB59A0AC5C180F79198CE845EFD890B1B7A74203E1148B259A11C350538C6",
+      "ledger": 27630405,
+      "account": "rPDdQEXcp2gghp5MRmLPMdKcNZA3sLwfzt",
+      "classes": [
+        "several offers",
+        "payment through a book",
+        "offer removed"
+      ]
+    },
+    {
+      "hash": "CB38596E92E6D0A9552C038B3345DC23ADB2F5DEFCD942C0EB4296A110F6C9DE",
+      "ledger": 27828646,
+      "account": "rsgzYzSD94oX1JE8Uyz1THSKrZjfZXqRxn",
+      "classes": [
+        "cancels another"
+      ]
+    }
+  ],
+  "keep": 0,
+  "byHashes": true,
+  "count": 0,
+  "margin": 0,
+  "candidates": 0,
+  "firstLedger": 0,
+  "lastLedger": 0
+}

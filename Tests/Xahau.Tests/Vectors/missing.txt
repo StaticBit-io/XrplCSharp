@@ -1,0 +1,51 @@
+# Readable types without a vector: kind, type, and why there is none.
+# Types that only the stand has given are in stand.json (Tools/XahauVectors/record_stand.py).
+tx EmitFailure pseudo-transaction, none found in the history that was searched; no test of the stand makes one, TestUNewTransactions reads a hand-made one
+tx SetFee pseudo-transaction, none found in the history that was searched; no test of the stand makes one, TestUInheritedTransactions reads a hand-made one
+tx UNLModify pseudo-transaction, none found in the history that was searched; the stand has no validator list, TestUInheritedTransactions reads a hand-made one and TestIPseudoTransaction_IsNotTakenFromAClient submits one
+entry NegativeUNL only UNLModify names it in metadata; the stand has no validator list, no test of the stand makes one
+tx AccountDelete its amendment is not enabled on mainnet
+tx AMMBid its amendment is not enabled on mainnet
+tx AMMClawback its amendment is not enabled on mainnet
+tx AMMCreate its amendment is not enabled on mainnet
+tx AMMDelete its amendment is not enabled on mainnet
+tx AMMDeposit its amendment is not enabled on mainnet
+tx AMMVote its amendment is not enabled on mainnet
+tx AMMWithdraw its amendment is not enabled on mainnet
+entry AMM its amendment is not enabled on mainnet
+tx CredentialAccept its amendment is not enabled on mainnet
+tx CredentialCreate its amendment is not enabled on mainnet
+tx CredentialDelete its amendment is not enabled on mainnet
+tx DIDDelete its amendment is not enabled on mainnet
+tx DIDSet its amendment is not enabled on mainnet
+tx LedgerStateFix its amendment is not enabled on mainnet
+entry Credential its amendment is not enabled on mainnet
+entry DID its amendment is not enabled on mainnet
+tx MPTokenAuthorize its amendment is not enabled on mainnet
+tx MPTokenIssuanceCreate its amendment is not enabled on mainnet
+tx MPTokenIssuanceDestroy its amendment is not enabled on mainnet
+tx MPTokenIssuanceSet its amendment is not enabled on mainnet
+entry MPToken its amendment is not enabled on mainnet
+entry MPTokenIssuance its amendment is not enabled on mainnet
+tx NFTokenAcceptOffer its amendment is not enabled on mainnet
+tx NFTokenBurn its amendment is not enabled on mainnet
+tx NFTokenCancelOffer its amendment is not enabled on mainnet
+tx NFTokenCreateOffer its amendment is not enabled on mainnet
+tx NFTokenMint its amendment is not enabled on mainnet
+tx NFTokenModify its amendment is not enabled on mainnet
+entry NFTokenOffer its amendment is not enabled on mainnet
+entry NFTokenPage its amendment is not enabled on mainnet
+tx PermissionedDomainDelete its amendment is not enabled on mainnet
+tx PermissionedDomainSet its amendment is not enabled on mainnet
+entry PermissionedDomain its amendment is not enabled on mainnet
+tx XChainAccountCreateCommit its amendment is not enabled on mainnet
+tx XChainAddAccountCreateAttestation its amendment is not enabled on mainnet
+tx XChainAddClaimAttestation its amendment is not enabled on mainnet
+tx XChainClaim its amendment is not enabled on mainnet
+tx XChainCommit its amendment is not enabled on mainnet
+tx XChainCreateBridge its amendment is not enabled on mainnet
+tx XChainCreateClaimID its amendment is not enabled on mainnet
+tx XChainModifyBridge its amendment is not enabled on mainnet
+entry Bridge its amendment is not enabled on mainnet
+entry XChainOwnedClaimID its amendment is not enabled on mainnet
+entry XChainOwnedCreateAccountClaimID its amendment is not enabled on mainnet

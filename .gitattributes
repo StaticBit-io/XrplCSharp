@@ -22,3 +22,4 @@
 *.gif binary
 *.ico binary
 *.snk binary
+*.wasm binary
