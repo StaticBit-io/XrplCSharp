@@ -13,6 +13,8 @@
     <None Include="PublicTypes.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- TestUArithmetic: vectors of the node, made by Tools/XahauArithmetic, and offers mainnet has placed. -->
     <None Include="Fixtures\*.gz" CopyToOutputDirectory="PreserveNewest" />
+    <!-- TestUReplaySample: what mainnet answered to 60 cases of the replay run, with their plan. -->
+    <None Include="Fixtures\Replay\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="ReviewedAskedIn.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="ReviewedReads.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- TestUAmendmentClasses holds the classes against what the pinned release declares. -->
