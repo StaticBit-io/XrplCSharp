@@ -297,6 +297,8 @@ public abstract partial class LedgerConnection
     /// Rejects the requests of a session that has ended, with those bound to none that were there when it
     /// ended. The next session may be open already; what was registered since is left alone.
     /// </summary>
+    // Tests recognize this method by its frame on the stack.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private void RejectRequestsOf(ConnectionSession session, Exception error)
     {
         CoreRequests.RejectSession(session.SessionId, error);
