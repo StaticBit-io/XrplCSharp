@@ -52,6 +52,11 @@ namespace Xrpl.BinaryCodec.Types
         {
             var vec = new Vector256();
             hint ??= parser.Size - parser.Pos();
+            // The rest of the length would be read as the next field.
+            if (parser.RequiresWholeObject && hint % 32 != 0)
+            {
+                throw new BinaryCodecException($"{parser.Place()} has {hint} bytes, which are not whole hashes.");
+            }
             for (int i = 0; i < hint / 32; i++)
             {
                 vec.Add(Hash256.FromParser(parser));

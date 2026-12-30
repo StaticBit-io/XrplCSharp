@@ -52,6 +52,12 @@ namespace Xrpl.Models.Methods
     /// <summary>
     /// Defines the order book for monitoring updates
     /// </summary>
+    /// <remarks>
+    /// <b>Set <see cref="Both"/> to <c>true</c> to follow a book.</b> Without it the node sends the transactions about the
+    /// offers of the <b>opposite</b> direction, those that give <see cref="TakerPays"/> and ask for <see cref="TakerGets"/>,
+    /// and says nothing about the offers of the direction that was named, while <see cref="Snapshot"/> gives just these
+    /// (rippled 3.5.0, <c>testOneSideOffersInBook</c> in <c>Book_test.cpp</c>).
+    /// </remarks>
     public class Book : IEquatable<Book>
     {
         /// <summary>
@@ -77,7 +83,9 @@ namespace Xrpl.Models.Methods
         [JsonPropertyName("snapshot")]
         public bool? Snapshot { get; set; }
         /// <summary>
-        /// (Optional) If true, return both sides of the order book. The default is false.
+        /// (Optional) If true, both directions of the book, in the messages and in the snapshot. The default is false: the
+        /// messages are then about the direction opposite to the one of <see cref="TakerPays"/> and <see cref="TakerGets"/>.
+        /// Give the same value to end the subscription.
         /// </summary>
         [JsonPropertyName("both")]
         public bool? Both { get; set; }

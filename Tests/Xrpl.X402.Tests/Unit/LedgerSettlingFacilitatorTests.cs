@@ -108,10 +108,6 @@ public class LedgerSettlingFacilitatorTests
     private static TransactionSummary NotSubmitted() => throw new AssertFailedException("submit was not expected");
 
     /// <summary>
-    /// The node says that the sequence is used, possibly by an earlier settlement of this blob before the ledgers that are
-    /// searched: the facilitator resumes the wait, and that wait must not call the payment expired either.
-    /// </summary>
-    /// <summary>
     /// The blob was applied before the ledgers that are searched and is presented again, and the answer to the submission is
     /// lost: the facilitator resumes the wait, which must not call the payment expired.
     /// </summary>
@@ -131,6 +127,10 @@ public class LedgerSettlingFacilitatorTests
         await client.Disconnect();
     }
 
+    /// <summary>
+    /// The node says that the sequence is used, possibly by an earlier settlement of this blob before the ledgers that are
+    /// searched: the facilitator resumes the wait, and that wait must not call the payment expired either.
+    /// </summary>
     [TestMethod]
     public async Task TestUAResumedWaitAfterAnEarlierCopyStaysUnknown()
     {

@@ -1,7 +1,6 @@
 ﻿using System.Collections.Generic;
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xrpl.BinaryCodec.Binary;
@@ -87,7 +86,10 @@ namespace Xrpl.BinaryCodec.Types
             "account", "currency", "issuer", "mpt_issuance_id", "type", "type_hex",
         };
 
-        public static PathHop FromJson(JsonNode json)
+        [XrplFacade]
+        public static PathHop FromJson(JsonNode json) => FromJson(json, ProtocolDefinitions.Xrpl);
+
+        internal static PathHop FromJson(JsonNode json, ProtocolDefinitions definitions)
         {
             if (json is JsonObject stepObject)
             {
@@ -107,10 +109,18 @@ namespace Xrpl.BinaryCodec.Types
                 throw new InvalidJsonException("Path step property `mpt_issuance_id` must be a JSON string.");
             }
 
+            JsonNode currency = json["currency"];
+            // A node leaves an empty member out of a step. Elsewhere an empty currency is the native one, so taking it
+            // here would sign another path than the node reads.
+            if (!definitions.IsBuiltIn && currency != null && currency.GetValue<string>().Length == 0)
+            {
+                throw new InvalidJsonException("Path step property `currency` must not be empty.");
+            }
+
             return new PathHop(
                 json["account"],
                 json["issuer"],
-                json["currency"],
+                Currency.FromJson(currency, definitions),
                 mptIssuanceId == null ? null : Hash192.FromJson(mptIssuanceId));
         }
         /// <summary> check that hop has issuer AccountID </summary>
@@ -190,7 +200,18 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary> Deserialize Path </summary>
         /// <param name="json">json token</param>
         /// <returns></returns>
-        public static Path FromJson(JsonNode json) => new Path(json.AsArray().Select(n => PathHop.FromJson(n)));
+        [XrplFacade]
+        public static Path FromJson(JsonNode json) => FromJson(json, ProtocolDefinitions.Xrpl);
+
+        internal static Path FromJson(JsonNode json, ProtocolDefinitions definitions)
+        {
+            Path path = new Path();
+            foreach (JsonNode hop in json.AsArray())
+            {
+                path.Add(PathHop.FromJson(hop, definitions));
+            }
+            return path;
+        }
         /// <summary> Serialize Path  </summary>
         /// <returns></returns>
         public JsonArray ToJson()
@@ -259,7 +280,7 @@ namespace Xrpl.BinaryCodec.Types
                     buffer.Put(hop.Type);
                     if (hop.HasAccount())
                     {
-                        buffer.Put(hop.Account.Buffer);
+                        buffer.Put(hop.Account.BytesForSink());
                     }
                     if (hop.HasMpt())
                     {
@@ -267,11 +288,11 @@ namespace Xrpl.BinaryCodec.Types
                     }
                     if (hop.HasCurrency())
                     {
-                        buffer.Put(hop.Currency.Buffer);
+                        buffer.Put(hop.Currency.BytesForSink());
                     }
                     if (hop.HasIssuer())
                     {
-                        buffer.Put(hop.Issuer.Buffer);
+                        buffer.Put(hop.Issuer.BytesForSink());
                     }
                 }
             }
@@ -293,9 +314,17 @@ namespace Xrpl.BinaryCodec.Types
         /// <summary> Deserialize PathSet </summary>
         /// <param name="token">json token</param>
         /// <returns></returns>
-        public static PathSet FromJson(JsonNode token)
+        [XrplFacade]
+        public static PathSet FromJson(JsonNode token) => FromJson(token, ProtocolDefinitions.Xrpl);
+
+        internal static PathSet FromJson(JsonNode token, ProtocolDefinitions definitions)
         {
-            return new PathSet(token.AsArray().Select(n => Path.FromJson(n)));
+            PathSet pathSet = new PathSet();
+            foreach (JsonNode path in token.AsArray())
+            {
+                pathSet.Add(Path.FromJson(path, definitions));
+            }
+            return pathSet;
         }
         /// <summary>
         /// Construct a PathSet from a BinaryParser
@@ -307,6 +336,7 @@ namespace Xrpl.BinaryCodec.Types
         {
             var pathSet = new PathSet();
             Path path = null;
+            bool ended = false;
             while (!parser.End())
             {
                 byte rawType = parser.ReadOne();
@@ -317,6 +347,7 @@ namespace Xrpl.BinaryCodec.Types
                     {
                         throw new BinaryCodecException("Empty path in pathset");
                     }
+                    ended = true;
                     break;
                 }
                 if (path == null)
@@ -366,6 +397,10 @@ namespace Xrpl.BinaryCodec.Types
                 var hop = new PathHop(account, issuer, currency, mptIssuanceId);
                 path.Add(hop);
 
+            }
+            if (parser.RequiresWholeObject && !ended)
+            {
+                throw new BinaryCodecException($"{parser.Place()} ends without its end marker.");
             }
             return pathSet;
         }

@@ -8,22 +8,38 @@ namespace Xrpl.BinaryCodec.Types
 {
     public class MptAmount : Amount
     {
+        private readonly ProtocolDefinitions _definitions;
+
         public readonly Hash192 MptIssuanceId;
         public readonly bool IsPositive;
         public readonly ulong MptValue;
 
-        public MptAmount(string value, string mptIssuanceId) 
-            : base(AmountValue.FromMpt(value), null, null)
+        [XrplFacade]
+        public MptAmount(string value, string mptIssuanceId)
+            : this(value, mptIssuanceId, ProtocolDefinitions.Xrpl)
         {
+        }
+
+        internal MptAmount(string value, string mptIssuanceId, ProtocolDefinitions definitions)
+            : base(definitions, AmountValue.FromMpt(value))
+        {
+            _definitions = definitions;
             var parsed = decimal.Parse(value, NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
             IsPositive = parsed >= 0;
             MptValue = (ulong)Math.Abs(parsed);
             MptIssuanceId = Hash192.FromHex(mptIssuanceId);
         }
 
+        [XrplFacade]
         public MptAmount(bool isPositive, ulong mptValue, Hash192 mptIssuanceId)
-            : base(AmountValue.FromMpt((isPositive ? "" : "-") + mptValue.ToString(CultureInfo.InvariantCulture)), null, null)
+            : this(isPositive, mptValue, mptIssuanceId, ProtocolDefinitions.Xrpl)
         {
+        }
+
+        internal MptAmount(bool isPositive, ulong mptValue, Hash192 mptIssuanceId, ProtocolDefinitions definitions)
+            : base(definitions, AmountValue.FromMpt((isPositive ? "" : "-") + mptValue.ToString(CultureInfo.InvariantCulture)))
+        {
+            _definitions = definitions;
             IsPositive = isPositive;
             MptValue = mptValue;
             MptIssuanceId = mptIssuanceId;
@@ -36,7 +52,7 @@ namespace Xrpl.BinaryCodec.Types
         /// <exception cref="BinaryCodecException">the value is not a whole number or exceeds the MPT maximum</exception>
         public override Amount NewValue(decimal @decimal)
         {
-            return new MptAmount(@decimal.ToString(CultureInfo.InvariantCulture), MptIssuanceId.ToString());
+            return new MptAmount(@decimal.ToString(CultureInfo.InvariantCulture), MptIssuanceId.ToString(), _definitions);
         }
 
         public override void ToBytes(IBytesSink sink)
@@ -63,10 +79,13 @@ namespace Xrpl.BinaryCodec.Types
         public static new MptAmount FromParser(BinaryParser parser, int? hint = null)
         {
             var bytes = parser.Read(33);
-            return FromBytes(bytes);
+            return FromBytes(bytes, parser.Definitions);
         }
 
-        public static MptAmount FromBytes(byte[] bytes)
+        [XrplFacade]
+        public static MptAmount FromBytes(byte[] bytes) => FromBytes(bytes, ProtocolDefinitions.Xrpl);
+
+        internal static MptAmount FromBytes(byte[] bytes, ProtocolDefinitions definitions)
         {
             if (bytes.Length != 33)
                 throw new ArgumentException("MPT Amount must be exactly 33 bytes", nameof(bytes));
@@ -82,7 +101,7 @@ namespace Xrpl.BinaryCodec.Types
             Array.Copy(bytes, 9, hash192Bytes, 0, 24);
             var mptIssuanceId = new Hash192(hash192Bytes);
             
-            return new MptAmount(isPositive, mptValue, mptIssuanceId);
+            return new MptAmount(isPositive, mptValue, mptIssuanceId, definitions);
         }
     }
 }

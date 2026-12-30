@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Globalization;
 using System.Numerics;
@@ -27,7 +28,12 @@ namespace Xrpl.Amounts
     /// set when it was placed, not at the ratio of what it has left.
     /// </para>
     /// </remarks>
-    public static class OfferCrossing
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    static class OfferCrossing
     {
         /// <summary>A transfer rate of 1: no fee (<c>QUALITY_ONE</c>).</summary>
         public const uint QualityOne = 1_000_000_000;
@@ -44,7 +50,7 @@ namespace Xrpl.Amounts
             bool roundUp,
             LedgerRules rules = null)
         {
-            return (rules ?? new LedgerRules()).CurrentFixReducedOffersV2
+            return (rules ?? LedgerRules.WhenNotGiven()).CurrentFixReducedOffersV2
                 ? quality.CeilInStrict(offerIn, offerOut, limit, roundUp, rules)
                 : quality.CeilIn(offerIn, offerOut, limit, rules);
         }
@@ -73,7 +79,7 @@ namespace Xrpl.Amounts
 
             return amount.IsIntegral
                 ? MulRatioIntegral(amount, num, den, roundUp)
-                : MulRatioIou(amount, num, den, roundUp, XrplAmountMath.Context(rules).Rounding);
+                : MulRatioIou(amount, num, den, roundUp, (rules ?? LedgerRules.WhenNotGiven()).AmountRounding);
         }
 
         /// <summary>
@@ -325,7 +331,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>What one offer contributes to a step of a payment or an offer crossing.</summary>
-    public sealed class OfferStep
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class OfferStep
     {
         internal OfferStep(
             XrplQuality quality,

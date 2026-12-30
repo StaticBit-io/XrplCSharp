@@ -63,6 +63,16 @@ namespace Xrpl.Tests
         protected virtual bool ServesManyClients => false;
 
         /// <summary>
+        /// Whether clients are served side by side rather than one after another, for a server that
+        /// also answers <see langword="true"/> to <see cref="ServesManyClients"/>. A client that
+        /// reconnects then finds the server ready even while its old connection still closes.
+        /// </summary>
+        protected virtual bool ServesClientsTogether => false;
+
+        /// <summary>Runs before the handshake is answered; a server can hold a client there.</summary>
+        protected virtual Task BeforeHandshakeAsync() => Task.CompletedTask;
+
+        /// <summary>
         /// The exception that ended the accept loop, if it ended badly. Recorded rather than
         /// swallowed so a broken server shows up as itself instead of as the caller's timeout.
         /// </summary>
@@ -85,22 +95,14 @@ namespace Xrpl.Tests
             {
                 do
                 {
-                    using TcpClient client = await _listener.AcceptTcpClientAsync(Token).ConfigureAwait(false);
-                    client.NoDelay = true;
-                    NetworkStream stream = client.GetStream();
-
-                    string request = await ReadUntilHeadersEndAsync(stream).ConfigureAwait(false);
-                    string key = Helpers.GetHandshakeRequestKey(request);
-                    byte[] response = Encoding.ASCII.GetBytes(Helpers.GetHandshakeResponse(Helpers.HashKey(key)));
-                    await stream.WriteAsync(response, Token).ConfigureAwait(false);
-                    await stream.FlushAsync(Token).ConfigureAwait(false);
-
-                    await ServeAsync(stream).ConfigureAwait(false);
-
-                    if (!ServesManyClients)
+                    TcpClient client = await _listener.AcceptTcpClientAsync(Token).ConfigureAwait(false);
+                    if (ServesClientsTogether)
                     {
-                        // Hold the connection open until the test disposes the server.
-                        await Task.Delay(Timeout.InfiniteTimeSpan, Token).ConfigureAwait(false);
+                        _ = ServeTogetherAsync(client);
+                    }
+                    else
+                    {
+                        await ServeClientAsync(client).ConfigureAwait(false);
                     }
                 }
                 while (ServesManyClients && !Token.IsCancellationRequested);
@@ -112,6 +114,45 @@ namespace Xrpl.Tests
             catch (Exception ex)
             {
                 OnFaulted(ex);
+            }
+        }
+
+        /// <summary>A connection that breaks ends itself and no other one.</summary>
+        private async Task ServeTogetherAsync(TcpClient client)
+        {
+            try
+            {
+                await ServeClientAsync(client).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or System.IO.IOException or SocketException)
+            {
+                // The client left, or the test dropped the connection.
+            }
+            catch (Exception ex)
+            {
+                OnFaulted(ex);
+            }
+        }
+
+        private async Task ServeClientAsync(TcpClient accepted)
+        {
+            using TcpClient client = accepted;
+            client.NoDelay = true;
+            NetworkStream stream = client.GetStream();
+
+            string request = await ReadUntilHeadersEndAsync(stream).ConfigureAwait(false);
+            await BeforeHandshakeAsync().ConfigureAwait(false);
+            string key = Helpers.GetHandshakeRequestKey(request);
+            byte[] response = Encoding.ASCII.GetBytes(Helpers.GetHandshakeResponse(Helpers.HashKey(key)));
+            await stream.WriteAsync(response, Token).ConfigureAwait(false);
+            await stream.FlushAsync(Token).ConfigureAwait(false);
+
+            await ServeAsync(stream).ConfigureAwait(false);
+
+            if (!ServesManyClients)
+            {
+                // Hold the connection open until the test disposes the server.
+                await Task.Delay(Timeout.InfiniteTimeSpan, Token).ConfigureAwait(false);
             }
         }
 

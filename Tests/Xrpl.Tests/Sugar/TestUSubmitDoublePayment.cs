@@ -499,6 +499,33 @@ public class TestUSubmitDoublePayment
         await client.Disconnect();
     }
 
+    /// <summary>Nothing was sent, so the call is not one that may have submitted, and its numbers are taken out again.</summary>
+    [TestMethod]
+    public async Task ACancellationBeforeTheRequestLeavesTheCallUnsubmitted()
+    {
+        using FakeNode node = new FakeNode();
+        XrplClient client = await ConnectedAsync(node);
+        using CancellationTokenSource cancel = new CancellationTokenSource();
+        Dictionary<string, object> payment = Payment();
+        using TransactionsInFlight.Call call = TransactionsInFlight.Of(client).Begin(payment);
+        await client.Autofill(payment);
+        cancel.Cancel();
+
+        try
+        {
+            await client.SignAndSubmit(call, isSignedByTheCall: true, payment, autofill: false, failHard: false, Payer, cancel.Token).WaitAsync(Limit);
+            Assert.Fail("The cancelled call succeeded.");
+        }
+        catch (OperationCanceledException ex)
+        {
+            Assert.IsNotInstanceOfType<TransactionWaitCanceledException>(ex);
+        }
+
+        Assert.IsFalse(call.MayBeSubmitted);
+        Assert.IsEmpty(node.Sent("submit"));
+        await client.Disconnect();
+    }
+
     [TestMethod]
     public void ARequestTooLargeToBeWrittenWasNotSubmitted() =>
         Assert.IsTrue(SubmitSugar.WasNotSubmitted(new RequestTooLargeException(2, 1)));

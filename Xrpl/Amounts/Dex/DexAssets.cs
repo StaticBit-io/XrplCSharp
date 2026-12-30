@@ -1,7 +1,6 @@
+#nullable disable
 using System;
 using System.Collections.Concurrent;
-
-using Xrpl.Utils;
 
 using static Xrpl.Models.Common.Common;
 
@@ -27,7 +26,7 @@ namespace Xrpl.Amounts
 
         /// <summary>The issuer an MPT issuance ID names: its last 20 bytes.</summary>
         internal static string MptIssuer(string mptIssuanceId) =>
-            MptIssuers.GetOrAdd(MptKey(mptIssuanceId), id => id.ParseMPTokenIssuanceID().Issuer);
+            MptIssuers.GetOrAdd(MptKey(mptIssuanceId), DexIds.MptIssuer);
 
         /// <summary>An MPT issuance ID as the snapshot's indexes compare it: upper-case hex.</summary>
         internal static string MptKey(string mptIssuanceId) => mptIssuanceId.ToUpperInvariant();

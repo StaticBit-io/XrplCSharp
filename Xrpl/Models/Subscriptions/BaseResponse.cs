@@ -28,6 +28,11 @@ namespace Xrpl.Models.Subscriptions
         private JsonSlice _resultSlice;
 
         /// <summary>
+        /// The recorded bounds, for the envelope of the transport. <see cref="ResultSlice"/> is set-only.
+        /// </summary>
+        internal JsonSlice ResultBounds => _resultSlice;
+
+        /// <summary>
         /// (WebSocket only) ID provided in the request that prompted this response.
         /// </summary>
         /// <remarks>

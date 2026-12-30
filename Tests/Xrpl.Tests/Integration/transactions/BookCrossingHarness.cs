@@ -301,13 +301,25 @@ internal sealed class BookCrossingHarness
         return await SubmitAndCompare(taker, transaction, snapshot, predicted);
     }
 
+    /// <summary>A fresh snapshot of the loader that read its books whole holds every book the engine walks.</summary>
+    private static void AssertNoFalseAlarm(DexSnapshot snapshot, bool needsDeeperBooks)
+    {
+        if (snapshot.PartialBooks.Count == 0)
+            Assert.IsFalse(needsDeeperBooks, "a book the engine walks was not read");
+    }
+
+    private static bool IsTem(string engineResult) => engineResult.StartsWith("tem", StringComparison.Ordinal);
+
     private async Task<OfferCrossingResult> SubmitAndCompare(XrplWallet taker, OfferCreate transaction, DexSnapshot snapshot, OfferCrossingResult predicted)
     {
+        AssertNoFalseAlarm(snapshot, predicted.NeedsDeeperBooks);
 
         TransactionSummary result;
         try
         {
-            result = await _client.SubmitAndWait(transaction, taker, false);
+            // A tem that the ledger decides is waited for up to LastLedgerSequence; under fail_hard it is final at once.
+            // Not for the other results: a tec would be discarded there.
+            result = await _client.SubmitAndWait(transaction, taker, false, failHard: IsTem(predicted.EngineResult));
         }
         catch (TransactionFailedException failed) when (failed.EngineResult?.StartsWith("tec", StringComparison.Ordinal) == true)
         {
@@ -382,11 +394,14 @@ internal sealed class BookCrossingHarness
         LedgerRules rules = await RulesAsync();
         DexSnapshot snapshot = await DexSnapshot.FromNodeAsync(_client, transaction, options);
         PaymentFlowResult predicted = PaymentFlow.Evaluate(snapshot, transaction, rules);
+        AssertNoFalseAlarm(snapshot, predicted.NeedsDeeperBooks);
 
         TransactionSummary result;
         try
         {
-            result = await _client.SubmitAndWait(transaction, sender, false);
+            // A tem that the ledger decides is waited for up to LastLedgerSequence; under fail_hard it is final at once.
+            // Not for the other results: a tec would be discarded there.
+            result = await _client.SubmitAndWait(transaction, sender, false, failHard: IsTem(predicted.EngineResult));
         }
         catch (TransactionFailedException failed) when (failed.EngineResult?.StartsWith("tec", StringComparison.Ordinal) == true)
         {

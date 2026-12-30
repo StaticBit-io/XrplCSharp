@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -505,9 +506,12 @@ public class TestUSnapshotRoll
     {
         AssertProperties(typeof(DexSnapshot), "ParentCloseTime", "LedgerSequence", "ReserveBase", "ReserveIncrement", "Accounts", "TrustLines",
             "Offers", "Pools", "MptIssuances", "MptHoldings", "Domains", "Credentials", "PartialBooks", "ApproximatedOwners");
+        AssertInternalProperties(typeof(DexSnapshot), "ReadBooks", "ReachedPartialBook");
+        AssertProperties(typeof(DexBook), "TakerPays", "TakerGets", "DomainId", "WorstReadQuality");
         AssertProperties(typeof(DexAccount), "Address", "Balance", "OwnerCount", "Sequence", "DefaultRipple", "DisallowIncomingTrustline", "TransferRate",
             "TickSize", "GlobalFreeze", "RequireAuth", "RequireDestinationTag", "DepositAuth", "DepositPreauthorized", "DepositPreauthorizedCredentials");
         AssertProperties(typeof(DexOffer), "Index", "Account", "TakerPays", "TakerGets", "Quality", "Expiration", "DomainId", "Hybrid");
+        AssertInternalProperties(typeof(DexOffer), "EnteredLater");
         AssertProperties(typeof(DexAmmPool), "Account", "Balance", "Balance2", "AssetFrozen", "Asset2Frozen", "TradingFee", "DiscountedFee",
             "SlotAccount", "SlotAuthAccounts", "SlotExpiration", "LpTokenCurrency");
         AssertProperties(typeof(DexMptIssuance), "MptIssuanceId", "Issuer", "OutstandingAmount", "MaximumAmount", "TransferFee", "CanTrade",
@@ -519,6 +523,12 @@ public class TestUSnapshotRoll
 
     private static void AssertProperties(Type type, params string[] expected) =>
         CollectionAssert.AreEquivalent(expected, type.GetProperties().Where(p => p.CanWrite).Select(p => p.Name).ToArray(), type.Name);
+
+    private static void AssertInternalProperties(Type type, params string[] expected) =>
+        CollectionAssert.AreEquivalent(
+            expected,
+            type.GetProperties(BindingFlags.Instance | BindingFlags.NonPublic).Where(p => p.CanWrite).Select(p => p.Name).ToArray(),
+            type.Name);
 
     private static List<object> RunChain(DexSnapshot snapshot, IReadOnlyList<(string Name, Func<DexSnapshot, object> Evaluate)> chain)
     {
@@ -641,11 +651,13 @@ public class TestUSnapshotRoll
         Assert.AreEqual(Text(expected.MptHoldings, DexResultText.Describe), Text(actual.MptHoldings, DexResultText.Describe), $"{step}: MPTokens");
         Assert.AreEqual(expected.Domains.Count, actual.Domains.Count, $"{step}: domains");
         Assert.AreEqual(expected.Credentials.Count, actual.Credentials.Count, $"{step}: credentials");
-        Assert.AreEqual(expected.PartialBooks.Count, actual.PartialBooks.Count, $"{step}: partial books");
+        Assert.AreEqual(Text(expected.PartialBooks, BoundaryText), Text(actual.PartialBooks, BoundaryText), $"{step}: partial books");
     }
 
     private static string Text<TKey, TValue>(IEnumerable<KeyValuePair<TKey, TValue>> map, Func<TValue, string> describe) =>
         string.Join("\n", map.Select(e => e.Key + " => " + describe(e.Value)).OrderBy(line => line, StringComparer.Ordinal));
+
+    private static string BoundaryText(DexBook book) => book.WorstReadQuality?.Value.ToString(CultureInfo.InvariantCulture) ?? "nothing read";
 
     private static string BooksText(DexIndex index) =>
         string.Join("\n", index.BookKeys
@@ -680,6 +692,8 @@ public class TestUSnapshotRoll
             Domains = snapshot.Domains,
             Credentials = snapshot.Credentials,
             PartialBooks = snapshot.PartialBooks,
+            ReadBooks = snapshot.ReadBooks,
+            ReachedPartialBook = snapshot.ReachedPartialBook,
             ApproximatedOwners = snapshot.ApproximatedOwners,
         };
 }

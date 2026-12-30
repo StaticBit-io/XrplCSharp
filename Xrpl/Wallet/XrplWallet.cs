@@ -2,18 +2,21 @@ using NBitcoin;
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
+using System.Runtime.Serialization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 using Xrpl.AddressCodec;
 using Xrpl.BinaryCodec;
+using Xrpl.Client;
 using Xrpl.Client.Exceptions;
 using Xrpl.Client.Json;
+using Xrpl.Core;
 using Xrpl.Keypairs;
 using Xrpl.Models.Transactions;
 using Xrpl.Models.Utils;
@@ -98,11 +101,6 @@ namespace Xrpl.Wallet
             return transaction;
         }
     }
-    public enum TextWalletKdf
-    {
-        Sha256 = 0,
-        Pbkdf2 = 1,
-    }
 
     public class XrplWallet
     {
@@ -127,15 +125,26 @@ namespace Xrpl.Wallet
         /// <summary>
         /// Creates a new Wallet.
         /// </summary>
+        /// <remarks>
+        /// <b>Breaking</b>: the two keys have to belong together. Such a wallet would show the address of the public key and sign
+        /// with the other one: the node refuses its transactions, and nobody can move what is sent to that address without the
+        /// right private key. The keys are compared when the private key can be read as one; a wallet without a private key, or
+        /// with a text that is no key, is made as before.
+        /// </remarks>
         /// <param name="publicKey">The public key for the account.</param>
         /// <param name="privateKey">The private key used for signing transactions for the account.</param>
         /// <param name="masterAddress">Include if a Wallet uses a Regular Key Pair. It must be the master address of the account.</param>
         /// <param name="seed">The seed used to derive the account keys.</param>
+        /// <exception cref="ArgumentException">
+        /// <b>Breaking</b>: <paramref name="publicKey"/> is not the public key of <paramref name="privateKey"/>.
+        /// </exception>
         public XrplWallet(string publicKey, string privateKey, string? masterAddress = null, string? seed = null)
         {
             this.PublicKey = publicKey;
             this.PrivateKey = privateKey;
             this.ClassicAddress = masterAddress ?? XrplKeypairs.DeriveAddress(publicKey);
+            // After the address, so that a public key that is no hex text fails as it did.
+            RequireOnePair(publicKey, privateKey);
             this.Seed = seed;
         }
 
@@ -151,7 +160,102 @@ namespace Xrpl.Wallet
             _signBytes = signBytes ?? throw new ArgumentNullException(nameof(signBytes));
         }
 
+        // Nothing to compare without both keys, and a private key that cannot be read gives no public key to compare with: such
+        // a wallet cannot sign, and says so when it is asked to.
+        private static void RequireOnePair(string publicKey, string privateKey)
+        {
+            if (string.IsNullOrEmpty(publicKey) || string.IsNullOrEmpty(privateKey))
+            {
+                return;
+            }
+
+            string derived;
+            try
+            {
+                using LedgerKey pair = LedgerKey.FromPrivateKey(privateKey);
+                derived = pair.PublicKey;
+            }
+            catch (Exception e) when (e is ArgumentException or FormatException)
+            {
+                return;
+            }
+
+            bool belong;
+            try
+            {
+                belong = publicKey.FromHex().AsSpan().SequenceEqual(derived.FromHex());
+            }
+            catch (FormatException)
+            {
+                belong = false;
+            }
+
+            if (!belong)
+            {
+                // The keys stay out of the message: one of them is a secret, and they may have been given in the wrong order.
+                // 64 hex digits without a prefix are read as a secp256k1 key, also beside an Ed25519 public key.
+                string prefix = privateKey.Length == 64 && publicKey.StartsWith("ED", StringComparison.OrdinalIgnoreCase)
+                    ? " An Ed25519 private key is written with the prefix ED before its 64 hex digits."
+                    : string.Empty;
+                throw new ArgumentException("The public key and the private key do not belong together." + prefix, nameof(publicKey));
+            }
+        }
+
         private readonly Func<byte[], string>? _signBytes;
+
+        private LedgerKey? _key;
+
+        /// <summary>
+        /// The key pair of this wallet as a <see cref="LedgerKey"/>, which signs bytes and shows no
+        /// secret. Not part of the JSON of the wallet.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Made of <see cref="PublicKey"/> and <see cref="PrivateKey"/> on first use, and the same
+        /// object from then on; both fields are read-only, so it cannot become outdated. The two were
+        /// compared when the wallet was made. <see cref="LedgerKey.DerivedAddress"/> is not
+        /// <see cref="ClassicAddress"/> when the wallet has a master address.
+        /// </para>
+        /// <para>
+        /// The object belongs to the wallet. Disposing it ends its use for everyone who has it and
+        /// erases its own copy of the key only: the strings of the wallet stay, and the wallet still
+        /// signs with them.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="InvalidOperationException">The wallet has no private key.</exception>
+        /// <exception cref="FormatException">A key of the wallet is not hex.</exception>
+        /// <exception cref="ArgumentException">A key of the wallet does not have the form of one.</exception>
+        // IgnoreDataMember is what Newtonsoft.Json reads; it does not know the attribute of System.Text.Json.
+        [JsonIgnore]
+        [IgnoreDataMember]
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        public LedgerKey Key
+        {
+            get
+            {
+                LedgerKey? existing = Volatile.Read(ref _key);
+                if (existing != null)
+                {
+                    return existing;
+                }
+
+                if (string.IsNullOrEmpty(PrivateKey))
+                {
+                    throw new InvalidOperationException("The wallet has no private key.");
+                }
+
+                LedgerKey created = LedgerKey.FromUncheckedKeyPair(PublicKey, PrivateKey);
+                LedgerKey? first = Interlocked.CompareExchange(ref _key, created, null);
+                if (first == null)
+                {
+                    return created;
+                }
+
+                // Another thread was faster: everyone gets the same object, and this copy of the key goes.
+                created.Dispose();
+                return first;
+            }
+        }
 
         /// <summary>
         /// The one place a wallet turns a signing preimage into a signature, so that a byte-held key
@@ -179,7 +283,7 @@ namespace Xrpl.Wallet
         /// <returns>A Wallet derived from a seed.</returns>
         public static XrplWallet FromSeed(string seed, string? masterAddress = null, string? algorithm = null)
         {
-            return XrplWallet.DeriveWallet(seed, masterAddress, algorithm);
+            return FromDerived(KeyDerivation.FromSeed(seed, algorithm), masterAddress);
         }
 
         /// <summary>
@@ -197,8 +301,7 @@ namespace Xrpl.Wallet
         /// address.</returns>
         public static XrplWallet FromPrivateKey(string privateKey, string? masterAddress = null)
         {
-            var publicKey = XrplKeypairs.DerivePublicKeyFromPrivateKey(privateKey);
-            return new XrplWallet(publicKey, privateKey, masterAddress);
+            return FromDerived(KeyDerivation.FromPrivateKey(privateKey), masterAddress);
         }
 
         /// <summary>
@@ -209,11 +312,17 @@ namespace Xrpl.Wallet
         /// <returns>A Wallet derived from an entropy.</returns>
         public static XrplWallet FromEntropy(byte[] entropy, string? masterAddress = null, string? algorithm = null)
         {
-            string falgorithm = algorithm ?? XrplWallet.DEFAULT_ALGORITHM;
-            string seed = XrplKeypairs.GenerateSeed(entropy, falgorithm);
-            return XrplWallet.DeriveWallet(seed, masterAddress, falgorithm);
+            return FromDerived(KeyDerivation.FromEntropy(entropy, algorithm ?? XrplWallet.DEFAULT_ALGORITHM), masterAddress);
         }
 
+        /// <summary>Makes the wallet of a mnemonic: BIP-39, or RFC 1751 with the encoding <c>rfc1751</c>.</summary>
+        /// <remarks>
+        /// <b>Breaking</b>: an RFC 1751 phrase has twelve words, and a shorter one is refused. Of the phrases with 7 to 11 words
+        /// about one in four used to pass the check of the decoder and to give the wallet of another account than the one the
+        /// twelve words are of. A wallet that was made of such a phrase is reached with the same words and the word <c>A</c>
+        /// appended for each missing one.
+        /// </remarks>
+        /// <exception cref="ArgumentException">An RFC 1751 phrase of 7 to 11 words.</exception>
         public static XrplWallet FromMnemonic(string mnemonic,
             string? masterAddress = null,
             string? derivationPath = null,
@@ -221,45 +330,7 @@ namespace Xrpl.Wallet
             string? algorithm = null,
             string? passphrase = null)
         {
-
-            if (encoding == "rfc1751")
-            {
-                return FromRFC1751Mnemonic(mnemonic, masterAddress, algorithm);
-            }
-
-            if (!IsValidBip39Mnemonic(mnemonic))
-            {
-                throw new ValidationException("Unable to parse the given mnemonic using bip39 encoding");
-            }
-
-            var masterNode = new Mnemonic(mnemonic).DeriveExtKey(passphrase);
-            //var masterNode = new ExtKey(seed);
-            var node = masterNode.Derive(new KeyPath(derivationPath ?? "m/44'/144'/0'/0/0"));
-
-            var publicKey = node.PrivateKey.PubKey.ToHex().ToUpper();
-            // The 00 prefix marks a secp256k1 key, as for a seed-derived key and in xrpl.js.
-            var privateKey = $"00{node.PrivateKey.ToHex().ToUpper()}";
-            return new XrplWallet(publicKey, privateKey, masterAddress);
-        }
-        private static XrplWallet FromRFC1751Mnemonic(string mnemonic, string? masterAddress = null, string? algorithm = null)
-        {
-            var seed = RFC1751.RFC1751MnemonicToKey(mnemonic);
-            var encodeAlgorithm = algorithm == Ed25519 ? Ed25519 : Secp256k1;
-            var encodedSeed = XrplCodec.EncodeSeed(seed, encodeAlgorithm);
-            return FromSeed(encodedSeed, masterAddress, algorithm);
-        }
-
-        private static bool IsValidBip39Mnemonic(string mnemonic)
-        {
-            try
-            {
-                var mnemo = new Mnemonic(mnemonic);
-                return mnemo.IsValidChecksum;
-            }
-            catch
-            {
-                return false;
-            }
+            return FromDerived(KeyDerivation.FromMnemonic(mnemonic, derivationPath, encoding, algorithm, passphrase), masterAddress);
         }
 
         /// <summary>
@@ -489,26 +560,16 @@ namespace Xrpl.Wallet
             }
         }
 
-        /// <summary>
-        /// Derive a Wallet from a seed.
-        /// </summary>
-        /// <param name="seed">The seed used to derive the wallet.</param>
-        /// <param name="algorithm">The digital signature algorithm to generate an address for.</param>
-        /// <param name="masterAddress">Include if a Wallet uses a Regular Key Pair. It must be the master address of the account.</param>
-        /// <returns>A Wallet derived from the seed.</returns>
-        private static XrplWallet DeriveWallet(string seed, string? masterAddress = null, string? algorithm = null)
-        {
-            IXrplKeyPair keypair = XrplKeypairs.DeriveKeypair(seed, algorithm);
-            return new XrplWallet(keypair.Id(), keypair.Pk(), masterAddress, seed);
-        }
+        private static XrplWallet FromDerived(DerivedKey key, string? masterAddress) =>
+            new XrplWallet(key.PublicKey, key.PrivateKey, masterAddress, key.Seed);
+
         /// <summary>
         /// Creates a Wallet from xumm numbers.
         /// </summary>
         /// <returns>A Wallet from xumm numbers.</returns>
         public static XrplWallet FromXummNumbers(string[] numbers, string algorithm = Secp256k1, string? masterAddress = null)
         {
-            byte[] entropy = XummExtension.EntropyFromXummNumbers(numbers);
-            return FromEntropy(entropy, masterAddress, algorithm);
+            return FromDerived(KeyDerivation.FromSecretNumbers(numbers, algorithm ?? XrplWallet.DEFAULT_ALGORITHM), masterAddress);
         }
 
         /// <summary>
@@ -520,8 +581,7 @@ namespace Xrpl.Wallet
         /// <returns>A Wallet created from the secret numbers.</returns>
         public static XrplWallet FromSecretString(string secretString, string algorithm = Secp256k1)
         {
-            string[] numbers = XummExtension.ParseSecretString(secretString);
-            return FromXummNumbers(numbers, algorithm);
+            return FromDerived(KeyDerivation.FromSecretString(secretString, algorithm ?? XrplWallet.DEFAULT_ALGORITHM), null);
         }
 
         /// <summary>
@@ -566,74 +626,19 @@ namespace Xrpl.Wallet
             string masterAddress = null,
             TextWalletKdf kdf = TextWalletKdf.Sha256)
         {
-            var normalized = NormalizeText(text, caseInsensitive);
-
-            var seedBytes = kdf switch
-            {
-                TextWalletKdf.Sha256 => DeriveSeedWithSha256(normalized, salt),
-                TextWalletKdf.Pbkdf2 => DeriveSeedWithPbkdf2(normalized, salt),
-                _ => throw new ArgumentOutOfRangeException(nameof(kdf), kdf, "Unsupported KDF")
-            };
-
-            return XrplWallet.FromEntropy(seedBytes, masterAddress, algorithm ?? XrplWallet.DEFAULT_ALGORITHM);
+            return FromDerived(
+                KeyDerivation.FromNormalizedText(text, salt, caseInsensitive, algorithm ?? XrplWallet.DEFAULT_ALGORITHM, kdf),
+                masterAddress);
         }
-        private static byte[] DeriveSeedWithSha256(string text, string? salt, int seedLength = 16)
-        {
-            if (!string.IsNullOrWhiteSpace(salt))
-                text += "::" + salt.Trim();
-
-            var entropy = SHA256.HashData(Encoding.UTF8.GetBytes(text));
-
-            return entropy.Take(seedLength).ToArray(); // 16 bytes = 128 bits
-        }
-        private static byte[] DeriveSeedWithPbkdf2(
-            string normalized,
-            string? salt,
-            int iterations = 100_000,
-            int seedLength = 16)
-        {
-            var passwordBytes = Encoding.UTF8.GetBytes(normalized);
-
-            byte[] saltBytes = null;
-            if (!string.IsNullOrWhiteSpace(salt))
-            {
-                // salt as is, but with Trim
-                saltBytes = Encoding.UTF8.GetBytes(salt.Trim());
-            }
-
-            using var pbkdf2 = new Rfc2898DeriveBytes(
-                passwordBytes,
-                saltBytes ?? [],
-                iterations,
-                HashAlgorithmName.SHA256);
-
-            return pbkdf2.GetBytes(seedLength); // 16 bytes of entropy for seed
-        }
-
-        private static string NormalizeText(string input, bool caseInsensitive)
-        {
-            // We remove extra spaces, convert to lowercase, and normalize characters.
-            var normalized = input
-                .Trim()
-                .Replace("\r\n", "\n") // Windows → Unix
-                .Replace("\r", "\n");    // Mac → Unix
-            if (caseInsensitive)
-            {
-                normalized = normalized    // Mac → Unix
-                    .ToLowerInvariant();     // if it's important to be case-insensitive
-            }
-            // Compressing multiple spaces and line breaks into a single space
-            normalized = string.Join(" ", normalized
-                .Split([' ', '\n', '\t',], StringSplitOptions.RemoveEmptyEntries));
-
-            return normalized;
-        }
-
 
         /// <summary>
-        /// Refuses a transaction whose memos a node would refuse locally, before it is signed.
+        /// Refuses a transaction for Xahau, and one whose memos a node would refuse locally, before it is signed.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// A signature for Xahau would be valid there, because both networks use the same keys, while the fields
+        /// under it are written with the codes of the XRP Ledger.
+        /// </para>
         /// <para>
         /// A memo past the limit fails rippled's <c>passesLocalChecks</c>: the transaction is not
         /// relayed, reaches no ledger and costs no fee - but the consumer has by then built,
@@ -649,8 +654,9 @@ namespace Xrpl.Wallet
         /// these, so guarding the four dictionary ones covers every way in.
         /// </para>
         /// </remarks>
-        private static void GuardMemos(Dictionary<string, object> transaction)
+        private static void Guard(Dictionary<string, object> transaction)
         {
+            ForeignNetwork.ThrowIfForeign(transaction);
             transaction.TryGetValue("Memos", out object memos);
             MemoRules.Validate(memos);
         }
@@ -675,7 +681,7 @@ namespace Xrpl.Wallet
             string? signingFor,
             SignatureRole role)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
 
             if (role is SignatureRole.Sponsor)
                 return multisign ? SignMulti(transaction, NormalizeClassic(signingFor), role) : SignAsSponsor(transaction);
@@ -707,7 +713,7 @@ namespace Xrpl.Wallet
         /// </exception>
         public SignatureResult Sign(Dictionary<string, object> transaction, bool multisign = false, string? signingFor = null)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
             return SignRouted(transaction, multisign, signingFor, null);
         }
 
@@ -964,7 +970,7 @@ namespace Xrpl.Wallet
         }
         public SignatureResult SignAsBatchPart(Dictionary<string, object> transaction, bool multisign, string? signingFor)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
             VerifyBatchSubmitter(transaction, signingFor, false);
 
             // 1) Normalise the input into a JsonObject
@@ -1320,6 +1326,7 @@ namespace Xrpl.Wallet
 
         public string ComputeSignature(Dictionary<string, object> transaction, string privateKey, string? signAs = null)
         {
+            ForeignNetwork.ThrowIfForeign(transaction);
             string encoded = XrplBinaryCodec.EncodeForSigning(transaction);
             return XrplKeypairs.Sign(AddressCodec.Utils.FromHex(encoded), privateKey);
         }
@@ -1366,7 +1373,7 @@ namespace Xrpl.Wallet
         /// </summary>
         public SignatureResult SignAsLoanCounterparty(Dictionary<string, object> transaction)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
 
             JsonObject tx = JsonNode.Parse(JsonSerializer.Serialize(transaction, XrplJsonOptions.Default))?.AsObject()
                 ?? throw new ValidationException("Failed to serialize transaction to JSON");
@@ -1433,7 +1440,7 @@ namespace Xrpl.Wallet
         /// </summary>
         public SignatureResult SignAsSponsor(Dictionary<string, object> transaction)
         {
-            GuardMemos(transaction);
+            Guard(transaction);
 
             JsonObject tx = JsonNode.Parse(JsonSerializer.Serialize(transaction, XrplJsonOptions.Default))?.AsObject()
                 ?? throw new ValidationException("Failed to serialize transaction to JSON");
@@ -1473,6 +1480,7 @@ namespace Xrpl.Wallet
             if (txBlobs.Length == 1)
             {
                 var single = txBlobs[0];
+                ForeignNetwork.ThrowIfForeignBlob(single);
                 return new SignatureResult(single, HashLedger.HashSignedTx(single));
             }
 
@@ -1492,6 +1500,7 @@ namespace Xrpl.Wallet
             var decoded = txBlobs.Select(DecodeToObject).ToList();
             foreach (var o in decoded)
             {
+                ForeignNetwork.ThrowIfForeign(o);
                 var tt = o["TransactionType"]?.GetValue<string>();
                 if (!string.Equals(tt, "Batch", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("All blobs must be Batch transactions.");

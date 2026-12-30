@@ -14,11 +14,18 @@ namespace Xrpl.BinaryCodec.Types
         public new abstract string ToString();
         public abstract byte[] ToBytes();
 
+        [XrplFacade]
         public static AmountValue FromString(string value, bool native = false)
+            => FromString(value, native, ProtocolDefinitions.XrplNativeCurrencyCode);
+
+        /// <param name="value">The number.</param>
+        /// <param name="native">Whether it counts drops.</param>
+        /// <param name="nativeCode">The native currency of the network, which errors name.</param>
+        internal static AmountValue FromString(string value, bool native, string nativeCode)
         {
             if (native)
             {
-                return new NativeValue(value);
+                return new NativeValue(value, nativeCode);
             }
             return IouValue.FromString(value);
         }
@@ -34,6 +41,11 @@ namespace Xrpl.BinaryCodec.Types
         {
             AmountValue value;
             var mantissa = parser.Read(8);
+            // This codec has always read such bytes for the XRP Ledger, and written others for them.
+            if (!parser.Definitions.IsBuiltIn && !IsCanonical(Bits.ToUInt64(mantissa, 0)))
+            {
+                throw new BinaryCodecException("The bytes of an amount are not the ones a node writes for its value.");
+            }
             var b1 = mantissa[0];
             var b2 = mantissa[1];
 
@@ -54,6 +66,25 @@ namespace Xrpl.BinaryCodec.Types
                 value = new NativeValue(mantissa, sign);
             }
             return value;
+        }
+
+        /// <summary>
+        /// What <c>STAmount(SerialIter)</c> of the servers takes, apart from the ranges of value and exponent, which the
+        /// constructors look at: a zero has one form, and the mantissa of an issued value has 16 digits.
+        /// </summary>
+        private static bool IsCanonical(ulong bits)
+        {
+            const ulong issued = 1UL << 63;
+            if ((bits & issued) == 0)
+            {
+                // A native zero has the sign bit; without it the servers call it a negative zero.
+                return bits != 0;
+            }
+
+            ulong mantissa = bits & ((1UL << 54) - 1);
+            return mantissa == 0
+                ? bits == issued
+                : mantissa >= IouValue.MinMantissa && mantissa <= IouValue.MaxMantissa;
         }
 
         internal static ulong ParseMantissa(byte[] mantissa)
@@ -143,7 +174,7 @@ namespace Xrpl.BinaryCodec.Types
             }
             if (exponentGroup.Success)
             {
-                exponent += int.Parse(exponentGroup.Value);
+                exponent += int.Parse(exponentGroup.Value, CultureInfo.InvariantCulture);
             }
 
             mantissaString = mantissaString.TrimStart('0');
@@ -272,17 +303,17 @@ namespace Xrpl.BinaryCodec.Types
 
         private const ulong MaxNativeDrops = 100_000_000_000_000_000UL; // 1e17
 
-        public NativeValue(string value)
+        public NativeValue(string value, string nativeCode)
         {
             decimal parsed = decimal.Parse(value,
                 NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent | NumberStyles.AllowLeadingSign,
                 CultureInfo.InvariantCulture);
             if (parsed != Math.Truncate(parsed))
-                throw new BinaryCodecException($"Native (XRP) amounts must be integer drops, got: {value}");
+                throw new BinaryCodecException($"Native ({nativeCode}) amounts must be integer drops, got: {value}");
             IsNegative = parsed < 0;
             Mantissa = (ulong)Math.Abs(parsed);
             if (Mantissa > MaxNativeDrops)
-                throw new BinaryCodecException($"Native (XRP) amount {value} exceeds maximum ({MaxNativeDrops} drops).");
+                throw new BinaryCodecException($"Native ({nativeCode}) amount {value} exceeds maximum ({MaxNativeDrops} drops).");
         }
         public NativeValue(byte[] mantissa, int sign)
         {

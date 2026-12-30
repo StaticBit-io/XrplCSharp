@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Stands for an application that was built against the published package and then upgraded
+    without a rebuild. .ci-config/check-published-consumer.sh builds it, swaps the Xrpl assemblies
+    in its output for this repository's and runs it. It is deliberately not in XrplCSharp.sln: a
+    solution build must neither restore the published packages nor compile against them.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Exact version: the baseline must not move by itself. -->
+    <PackageReference Include="Xrpl" Version="[11.32.1]" />
+  </ItemGroup>
+
+</Project>

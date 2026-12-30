@@ -1,5 +1,7 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 
 using static Xrpl.Models.Common.Common;
@@ -23,23 +25,62 @@ namespace Xrpl.Amounts
     /// <see cref="Credentials"/>; where a hybrid offer shares a quality with domain offers, the
     /// offers are listed in the order they were placed.
     /// <para>
+    /// A snapshot that came from a node, or from another result's <c>SnapshotAfter</c>, knows which
+    /// books were read and whether a result before it ran past them. A new snapshot put together from
+    /// the lists of such ones knows neither: list every book that was not read in
+    /// <see cref="PartialBooks"/>, without offers, and end a chain once a result has said
+    /// <c>NeedsDeeperBooks</c>.
+    /// </para>
+    /// <para>
     /// A snapshot keeps its own copy of each list it is given, so changing a list afterwards does
     /// not change the snapshot. The engine indexes a snapshot on its first evaluation and reuses
     /// that index for every later one against the same instance.
     /// </para>
     /// </remarks>
-    public sealed partial class DexSnapshot
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed partial class DexSnapshot
     {
+        /// <summary>A snapshot whose contents its properties give.</summary>
+        public DexSnapshot()
+        {
+        }
+
+        /// <summary>A snapshot of a ledger on whose trust lines balances are locked.</summary>
+        /// <param name="locks">What <see cref="Locks"/> gives; null for none.</param>
+        /// <param name="newAccountSequence">What <see cref="NewAccountSequence"/> gives.</param>
+        /// <param name="knowledge">What <see cref="Knowledge"/> gives.</param>
+        internal DexSnapshot(IReadOnlyDictionary<LineKey, XrplAmount> locks, uint? newAccountSequence = null, DexKnowledge knowledge = null)
+        {
+            Knowledge = knowledge;
+            Locks = locks == null || locks is OwnedLocks ? locks : new OwnedLocks(locks);
+            NewAccountSequence = newAccountSequence;
+        }
+
+        /// <summary>The copy that a snapshot made of the locks it was given, which a derived snapshot shares.</summary>
+        private sealed class OwnedLocks : ReadOnlyDictionary<LineKey, XrplAmount>
+        {
+            internal OwnedLocks(IReadOnlyDictionary<LineKey, XrplAmount> locks)
+                : base(new Dictionary<LineKey, XrplAmount>(locks))
+            {
+            }
+        }
+
         /// <summary>
         /// The close time of the ledger before the one the transaction lands in, in seconds since
         /// the Ripple epoch. An offer whose <c>Expiration</c> is not after it is removed, not crossed.
         /// </summary>
         public uint ParentCloseTime { get; init; }
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// The sequence of the ledger the snapshot was read at; 0 for one built by hand. A
         /// deeper read of the same books can be made at it with <see cref="DexSnapshotOptions.Ledger"/>.
         /// </summary>
+#pragma warning restore CS1574
         public uint LedgerSequence { get; init; }
 
         /// <summary>The account reserve, in drops.</summary>
@@ -65,6 +106,18 @@ namespace Xrpl.Amounts
         public IReadOnlyList<DexOffer> Offers { get => _offers; init => _offers = Own(value); }
 
         private readonly IReadOnlyList<DexOffer> _offers = Array.Empty<DexOffer>();
+
+        /// <summary>
+        /// The books the loader read, so that a book it never read is told from an empty one; null
+        /// for a snapshot described by hand, whose unlisted books are empty.
+        /// </summary>
+        internal IReadOnlyList<DexBook> ReadBooks { get; init; }
+
+        /// <summary>
+        /// Whether a transaction before this snapshot walked past what was read of a book: what it
+        /// left behind is not to be relied on, so every later result says <c>NeedsDeeperBooks</c>.
+        /// </summary>
+        internal bool ReachedPartialBook { get; init; }
 
         /// <summary>The AMM pools on those books.</summary>
         public IReadOnlyList<DexAmmPool> Pools { get => _pools; init => _pools = Own(value); }
@@ -104,21 +157,50 @@ namespace Xrpl.Amounts
         /// <summary>
         /// The books whose offers the snapshot holds only in part: their first offers, the rest
         /// left unread. A result that walked past the last of them says so in its
-        /// <c>NeedsDeeperBooks</c>.
+        /// <c>NeedsDeeperBooks</c>. A book listed without offers is one of which nothing was read.
         /// </summary>
+        /// <remarks>
+        /// <c>SnapshotAfter</c> can list books this snapshot does not: those a placed offer entered
+        /// and the loader never read, with no <see cref="DexBook.WorstReadQuality"/>. An offer
+        /// listed by hand at exactly a stated <see cref="DexBook.WorstReadQuality"/> counts as read;
+        /// for one that may stand behind unread offers, state a boundary one step better
+        /// (a quality one less).
+        /// </remarks>
         public IReadOnlyList<DexBook> PartialBooks { get => _partialBooks; init => _partialBooks = Own(value); }
 
         private readonly IReadOnlyList<DexBook> _partialBooks = Array.Empty<DexBook>();
 
+#pragma warning disable CS1574 // names a member that only Xrpl has
         /// <summary>
         /// The offer owners whose account and trust lines were not read but built from what
         /// <c>book_offers</c> reports of their funds (<see cref="DexSnapshotOptions.OwnerFundsFromBook"/>).
         /// A result that crosses their offers is exact as far as their funds go; see the option
         /// for what it leaves out.
         /// </summary>
+#pragma warning restore CS1574
         public IReadOnlyList<string> ApproximatedOwners { get => _approximatedOwners; init => _approximatedOwners = Own(value); }
 
         private readonly IReadOnlyList<string> _approximatedOwners = Array.Empty<string>();
+
+        /// <summary>
+        /// What escrows and payment channels lock on trust lines (<c>sfLockedBalance</c>), seen from each line's first
+        /// account with the sign of the balance: a positive amount is locked for that account, a negative one for the
+        /// other. A line without a lock has no entry. Null for the XRP Ledger, which locks nothing on a line. Offers and
+        /// payments never change a lock. Given to the constructor.
+        /// </summary>
+        internal IReadOnlyDictionary<LineKey, XrplAmount> Locks { get; }
+
+        /// <summary>
+        /// The <c>Sequence</c> a payment gives an account it creates, when the network does not take it from the
+        /// ledger the transaction is in. Null for the XRP Ledger. Given to the constructor.
+        /// </summary>
+        internal uint? NewAccountSequence { get; }
+
+        /// <summary>
+        /// What is proven absent from the ledger; null for a snapshot that does not say, of which a recorded evaluation
+        /// takes nothing for proven. Given to the constructor.
+        /// </summary>
+        internal DexKnowledge Knowledge { get; }
 
         /// <summary>
         /// An address to quote with before a wallet is connected: as the account of an
@@ -177,7 +259,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An account as the crossing reads it: its XRP, its reserve and, for an issuer, its settings.</summary>
-    public sealed class DexAccount
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexAccount
     {
         /// <summary>The account's address.</summary>
         public string Address { get; init; }
@@ -185,7 +272,11 @@ namespace Xrpl.Amounts
         /// <summary>The account's XRP balance, in drops, before the transaction's fee.</summary>
         public ulong Balance { get; init; }
 
-        /// <summary>The objects the account owns (<c>OwnerCount</c>).</summary>
+        /// <summary>
+        /// The objects the account owns (<c>OwnerCount</c>), as the ledger holds them before the
+        /// transaction: the ticket it uses, the offer it cancels and the expired credentials it
+        /// deletes are still counted. The engine releases them itself.
+        /// </summary>
         public uint OwnerCount { get; init; }
 
         /// <summary>The account's next sequence number, which an <c>OfferSequence</c> must be below.</summary>
@@ -231,7 +322,12 @@ namespace Xrpl.Amounts
     /// named by the currency's issuer in <see cref="Balance"/>. Each side's settings are given
     /// for that side; the <c>Peer</c> properties belong to the other account.
     /// </summary>
-    public sealed class DexTrustLine
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexTrustLine
     {
         /// <summary>The account the line is described from.</summary>
         public string Account { get; init; }
@@ -293,7 +389,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An MPT issuance (<c>MPTokenIssuance</c>) as the engine reads it.</summary>
-    public sealed class DexMptIssuance
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexMptIssuance
     {
         /// <summary>The issuance's <c>MPTokenIssuanceID</c>, 48 hex digits.</summary>
         public string MptIssuanceId { get; init; }
@@ -327,7 +428,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An account's holding of an MPT (<c>MPToken</c>).</summary>
-    public sealed class DexMptHolding
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexMptHolding
     {
         /// <summary>The holder.</summary>
         public string Account { get; init; }
@@ -346,7 +452,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An offer in a book.</summary>
-    public sealed class DexOffer
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexOffer
     {
         /// <summary>The offer's ledger index.</summary>
         public string Index { get; init; }
@@ -374,10 +485,37 @@ namespace Xrpl.Amounts
 
         /// <summary>Whether the domain offer is also in the open book (<c>lsfHybrid</c>).</summary>
         public bool Hybrid { get; init; }
+
+        /// <summary>
+        /// Whether the offer entered the snapshot after its books were read: placed by an evaluated
+        /// transaction, or read for <c>OfferSequence</c>. In a book read in part it stands behind the
+        /// unread offers of its own price.
+        /// </summary>
+        internal bool EnteredLater { get; init; }
+
+        /// <summary>A copy with another remainder, or marked as entered later.</summary>
+        internal DexOffer With(XrplAmount takerPays, XrplAmount takerGets, bool enteredLater) =>
+            new DexOffer
+            {
+                Index = Index,
+                Account = Account,
+                TakerPays = takerPays,
+                TakerGets = takerGets,
+                Quality = Quality,
+                Expiration = Expiration,
+                DomainId = DomainId,
+                Hybrid = Hybrid,
+                EnteredLater = enteredLater,
+            };
     }
 
     /// <summary>A book: the asset its offers ask for and the asset they give, in a domain or the open book.</summary>
-    public sealed class DexBook
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexBook
     {
         /// <summary>What the book's offers ask for.</summary>
         public IssuedCurrency TakerPays { get; init; }
@@ -387,10 +525,24 @@ namespace Xrpl.Amounts
 
         /// <summary>The permissioned domain of the book; null for the open book.</summary>
         public string DomainId { get; init; }
+
+        /// <summary>
+        /// The price down to which a book in <see cref="DexSnapshot.PartialBooks"/> was read: the
+        /// quality of the last offer read, so that every unread offer is at it or worse. A result
+        /// that sees a worse offer, or one of this price that entered the snapshot later, says
+        /// <c>NeedsDeeperBooks</c>. Null: the worst quality among the offers listed for the book
+        /// when the snapshot is first indexed. Snapshots derived from it keep the value.
+        /// </summary>
+        public XrplQuality? WorstReadQuality { get; init; }
     }
 
     /// <summary>A permissioned domain: its owner, and the credentials that make an account a member.</summary>
-    public sealed class DexDomain
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexDomain
     {
         /// <summary>The domain's ledger index (<c>DomainID</c>).</summary>
         public string DomainId { get; init; }
@@ -403,7 +555,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>A kind of credential: who issues it and its type.</summary>
-    public sealed class DexCredentialType
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexCredentialType
     {
         /// <summary>The credential's issuer.</summary>
         public string Issuer { get; init; }
@@ -413,7 +570,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>A credential an account holds.</summary>
-    public sealed class DexCredential
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexCredential
     {
         /// <summary>The account the credential is about.</summary>
         public string Subject { get; init; }
@@ -432,7 +594,12 @@ namespace Xrpl.Amounts
     }
 
     /// <summary>An AMM pool as the payment engine reads it.</summary>
-    public sealed class DexAmmPool
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    sealed class DexAmmPool
     {
         /// <summary>The AMM's account.</summary>
         public string Account { get; init; }

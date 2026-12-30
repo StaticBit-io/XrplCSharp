@@ -13,6 +13,11 @@ on:
     branches: [ dev, release ]
   merge_group:
   workflow_dispatch:
+    inputs:
+      engine_time:
+        description: 'Measure time in engine-compare'
+        type: boolean
+        default: false
 
 # New pushes to a PR cancel its in-flight run; push/merge-queue runs are never cancelled
 concurrency:
@@ -25,6 +30,12 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    # A source of xahaud that the library cites and the watches do not list would change unseen.
+    - name: Check that the cited sources of xahaud are watched
+      run: bash .ci-config/check-watched-sources.sh
+    # The checks of the shared engine files act only after a publication: here they are shown to fail.
+    - name: Check that the release checks can fail
+      run: python3 .ci-config/test-release-checks.py
     - name: Use .NET ${{ env.DOTNET_VERSION }}
       uses: actions/setup-dotnet@v4
       with:
@@ -63,6 +74,46 @@ jobs:
     # compiler warning a second time, at normal verbosity, around the test results.
     - name: Test Unit
       run: dotnet test --no-build --verbosity normal --settings test.runsettings --filter "TestU"
+
+  compatibility:
+    # The three published packages must stay compatible with their published versions: pack
+    # validates the public API, and the script runs an application compiled against the published
+    # package on the assemblies built here. Xrpl.Core and Xahau have no published version yet, so
+    # packing them only compares their target frameworks with each other.
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    # A key of its own: this job restores only part of the solution, and under the shared
+    # prefix it could save that partial cache first and have the other jobs restore it.
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: compatibility-nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: compatibility-nuget-${{ runner.os }}-
+    - name: Build
+      id: build
+      run: dotnet build Xrpl/Xrpl.csproj -c Release
+    - name: Validate the packages against the published ones
+      run: |
+        # All are packed even after a failure, so one run reports every break.
+        status=0
+        dotnet pack Xrpl/Xrpl.csproj -c Release --no-build || status=1
+        dotnet pack Xrpl.Core/Xrpl.Core.csproj -c Release --no-build || status=1
+        dotnet pack Base/Xrpl.BinaryCodec/Xrpl.BinaryCodec.csproj -c Release --no-build || status=1
+        dotnet pack Base/Xrpl.Keypairs/Xrpl.Keypairs.csproj -c Release --no-build || status=1
+        dotnet build Xahau/Xahau.csproj -c Release || status=1
+        dotnet pack Xahau/Xahau.csproj -c Release --no-build || status=1
+        exit $status
+    # Runs after a failed validation too: the two checks see different breaks.
+    - name: Run the published consumer on these assemblies
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      run: bash .ci-config/check-published-consumer.sh
 
   stand-image:
     # Keeps the stand image's layers in the GitHub Actions cache of dev, the one cache the
@@ -188,17 +239,229 @@ jobs:
       if: always()
       run: docker compose -f .ci-config/docker-compose.ci.yml down
 
+  integration-xahau-shard:
+    # The Xahau package against a standalone xahaud, under the same conditions as
+    # integration-shard. A job of its own because those shards run Xrpl.Tests only.
+    if: >-
+      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    # Two runners, each with its own stand: a case waits for ledgers, and the tests together take longer than the
+    # merge queue waits. .ci-config/xahau-integration-shards.txt assigns the classes of the first; the second takes
+    # every class not listed. integration-xahau compares the two results with what a run has to have.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: integration-xahau (${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+
+    steps:
+    - uses: actions/checkout@v4
+
+    # No layer cache: the image is little more than one download from GitHub, checked by SHA-256.
+    - name: Start xahaud + ledger-acceptor
+      run: docker compose -f .ci-config/docker-compose.xahau.yml up -d --build
+
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    # A key of its own for the reason given in the job compatibility: only part of the solution
+    # is restored here.
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: xahau-nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: xahau-nuget-${{ runner.os }}-
+    - name: Build
+      run: dotnet build Tests/Xahau.Tests/Xahau.Tests.csproj
+    # XahauStand itself waits until the node has validated its first ledgers. The category Large, books of hundreds of
+    # offers, is left to xahau-stand-large.yml.
+    - name: Test Integration (Xahau)
+      id: test
+      run: |
+        filter=$(bash .ci-config/integration-shard-filter.sh ${{ matrix.shard }} .ci-config/xahau-integration-shards.txt 'FullyQualifiedName~.TestI&TestCategory!=Large')
+        echo "Shard ${{ matrix.shard }}: $filter"
+        dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build --verbosity normal \
+          --settings test.runsettings --filter "$filter" \
+          --logger "trx;LogFileName=xahau-${{ matrix.shard }}.trx" --results-directory TestResults/xahau \
+          -- MSTest.Parallelize.Workers=8
+      env:
+        # TestIExampleWallet and TestIExampleBot write here what the two example programs printed.
+        XAHAU_EXAMPLES_LOG: ${{ github.workspace }}/xahau-examples.log
+    - name: Show what the examples printed
+      if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+      # The example tests run in shard 2, which has to have written the file.
+      run: if [ "${{ matrix.shard }}" = 2 ] || [ -f xahau-examples.log ]; then cat xahau-examples.log; fi
+    # coverage.json names unit tests too, so integration-xahau needs their results beside those of the stands.
+    - name: Test Unit (Xahau)
+      if: ${{ !cancelled() && steps.test.outcome != 'skipped' && matrix.shard == 1 }}
+      run: >-
+        dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --no-build
+        --settings test.runsettings --filter "FullyQualifiedName~.TestU"
+        --logger "trx;LogFileName=xahau-unit.trx" --results-directory TestResults/xahau
+    # After failed tests too: the comparison says what a run lacks, besides what failed in it.
+    - name: Keep the results
+      if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: xahau-results-${{ matrix.shard }}
+        path: TestResults/xahau/*.trx
+        overwrite: true
+
+    - name: Show the node's log
+      if: failure()
+      run: |
+        docker compose -f .ci-config/docker-compose.xahau.yml ps
+        docker compose -f .ci-config/docker-compose.xahau.yml logs --no-color --tail 300 xahaud
+    - name: Stop docker containers
+      if: always()
+      run: docker compose -f .ci-config/docker-compose.xahau.yml down
+
+  integration-xahau:
+    # The name that the branch rules require: green when both shards are and what they ran together is what is
+    # expected. It runs after failed shards too, so that a failure is never a skipped, and thereby satisfied, check.
+    needs: [integration-xahau-shard]
+    if: >-
+      always() &&
+      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    # Into one folder that holds no other TRX file: check-xahau-coverage.py refuses the results of another run.
+    - name: Fetch the results of the shards
+      uses: actions/download-artifact@v4
+      with:
+        pattern: xahau-results-*
+        path: TestResults/xahau
+        merge-multiple: true
+    - name: Compare with the expected tests
+      run: >-
+        python3 .ci-config/check-xahau-tests.py
+        TestResults/xahau/xahau-1.trx TestResults/xahau/xahau-2.trx
+    - name: Check that every test of the coverage table passed
+      if: ${{ !cancelled() }}
+      run: >-
+        python3 .ci-config/check-xahau-coverage.py
+        TestResults/xahau/xahau-1.trx TestResults/xahau/xahau-2.trx TestResults/xahau/xahau-unit.trx
+    - name: Every shard passed
+      if: always()
+      run: |
+        echo "integration-xahau-shard: ${{ needs.integration-xahau-shard.result }}"
+        test "${{ needs.integration-xahau-shard.result }}" = "success"
+
+  release-dry-run:
+    # What the release would hand to users: every package packed, the ones nuget.org does not
+    # have yet put into a local feed, and applications restored, built and run against it.
+    # Under the conditions of the integration jobs, so PRs into dev do not pay for it while the
+    # merge queue, the PRs into release and the push that publishes do; nuget.release.yml waits
+    # for this run. Nothing is pushed anywhere and no key is used.
+    if: >-
+      (github.event_name != 'pull_request' || github.base_ref == 'release') &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+
+    steps:
+    # With the tags: the dry run compares sources with the last release.
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    # For the repository's own build; the applications restore into a folder of their own.
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: dry-run-nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: dry-run-nuget-${{ runner.os }}-
+    - name: Release dry run
+      run: bash .ci-config/release-dry-run.sh
+
+  engine-compare:
+    # The engine of Xrpl.Amounts built here against that of the published package of
+    # .ci-config/engine-reference.txt: the same generated inputs, every result field, allocation
+    # and, when the engine's files change, time. See .ci-config/compare-engines.sh.
+    # Not on a push: the pull request or the merge queue has compared already.
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    # Twelve minutes without time, about thirty with it.
+    timeout-minutes: 60
+
+    steps:
+    # With the history: the files the change touches decide whether time is measured.
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: compare-nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: compare-nuget-${{ runner.os }}-
+    - name: Does the change touch the engine
+      id: engine
+      env:
+        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        ASKED: ${{ inputs.engine_time }}
+      run: |
+        set -euo pipefail
+        time=0
+        if [ "$ASKED" = "true" ]; then
+          echo "Time is asked for."
+          time=1
+        elif [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+          changed=$(git diff --name-only "$BASE"...HEAD -- Xrpl/Amounts Xrpl/Sugar/LedgerRules.cs Xrpl/Sugar/AmmFormulas.cs \
+            Xrpl/Sugar/AssetRounding.cs Base/Xrpl.BinaryCodec/Numbers Xrpl/Xrpl.csproj Xrpl/Xrpl.Engine.Shared.props Xrpl.Engine.Shared.props \
+            Tools/EngineCompare)
+          if [ -n "$changed" ]; then
+            printf 'Files of the engine that change:\n%s\n' "$changed"
+            time=1
+          fi
+        fi
+        echo "time=$time" >> "$GITHUB_OUTPUT"
+    - name: Compare the engines
+      run: bash .ci-config/compare-engines.sh
+      env:
+        ENGINE_COMPARE_DIR: ${{ runner.temp }}/engine-compare
+        ENGINE_COMPARE_TIME: ${{ steps.engine.outputs.time }}
+    - name: Keep the differences
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: engine-differences
+        path: ${{ runner.temp }}/engine-compare/actual-differences.jsonl
+        if-no-files-found: ignore
+
   integration:
-    # The required check the branch rules name: green when every shard is. It skips exactly
-    # when the shards do, and a skipped required check counts as satisfied.
-    needs: integration-shard
+    # The required check the branch rules name: green when every shard, the Xahau job, the engine
+    # comparison and the release dry run are. It skips exactly when the shards do, and a skipped
+    # required check counts as satisfied.
+    needs: [integration-shard, integration-xahau, release-dry-run, engine-compare]
     if: >-
       always() &&
       (github.event_name != 'pull_request' || github.base_ref == 'release') &&
       !(github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     steps:
-    - name: All shards passed
+    - name: All shards, the Xahau job, the engine comparison and the release dry run passed
       run: |
         echo "integration-shard: ${{ needs.integration-shard.result }}"
+        echo "integration-xahau: ${{ needs.integration-xahau.result }}"
         test "${{ needs.integration-shard.result }}" = "success"
+        test "${{ needs.integration-xahau.result }}" = "success"
+        # Skipped on a push to dev or release, where the pull request or the merge queue has compared already.
+        echo "engine-compare: ${{ needs.engine-compare.result }}"
+        test "${{ needs.engine-compare.result }}" = "success" || test "${{ needs.engine-compare.result }}" = "skipped"
+        echo "release-dry-run: ${{ needs.release-dry-run.result }}"
+        test "${{ needs.release-dry-run.result }}" = "success"

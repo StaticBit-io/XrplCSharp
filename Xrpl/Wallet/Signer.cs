@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Xrpl.BinaryCodec;
+using Xrpl.Client;
 using Xrpl.Client.Exceptions;
 using Xrpl.Client.Json;
 using Xrpl.Keypairs;
@@ -35,6 +36,7 @@ namespace Xrpl.Wallet
 
             foreach (var tx in decodedTransactions)
             {
+                ForeignNetwork.ThrowIfForeign(tx);
                 ValidateMultisignTransaction(tx);
             }
 
@@ -59,6 +61,7 @@ namespace Xrpl.Wallet
 
             foreach (var tx in decodedTransactions)
             {
+                ForeignNetwork.ThrowIfForeign(tx);
                 ValidateMultisignTransaction(tx);
             }
 
@@ -100,6 +103,10 @@ namespace Xrpl.Wallet
         /// <param name="channelID">An id for the payment channel to redeem XRP from.</param>
         /// <param name="amount">The amount in drops to redeem.</param>
         /// <returns>A signature that can be used to redeem a specific amount of XRP from a payment channel.</returns>
+        /// <remarks>
+        /// A claim names no network, so one for a channel of Xahau is not recognized here. The same accounts and
+        /// sequence give the same channel id on both networks: use different keys for channels on each.
+        /// </remarks>
         public static string AuthorizeChannel(XrplWallet wallet, string channelID, string amount)
         {
             Dictionary<string, object> json = new Dictionary<string, object>();

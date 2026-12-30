@@ -28,6 +28,10 @@ namespace Xrpl.BinaryCodec.Enums
             set { _byOrdinal[name] = value; }
         }
 
+        internal bool TryGet(string name, out T item) => _byText.TryGetValue(name, out item);
+
+        internal bool TryGet(int ordinal, out T item) => _byOrdinal.TryGetValue(ordinal, out item);
+
         public virtual T AddEnum(T T)
         {
             _byOrdinal[T.Ordinal] = T;

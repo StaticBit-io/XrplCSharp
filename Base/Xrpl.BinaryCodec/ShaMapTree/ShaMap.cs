@@ -1,5 +1,5 @@
-﻿using System.Text.Json.Nodes;
-using Xrpl.BinaryCodec.Enums;
+﻿using System;
+using System.Text.Json.Nodes;
 using Xrpl.BinaryCodec.Types;
 
 namespace Xrpl.BinaryCodec.ShaMapTree
@@ -70,15 +70,20 @@ namespace Xrpl.BinaryCodec.ShaMapTree
             return (AccountState) base.Copy();
         }
 
+        [XrplFacade]
         public static AccountState FromJson(JsonNode jToken, bool normalise=false)
+            => FromJson(jToken, ProtocolDefinitions.Xrpl, normalise);
+
+        internal static AccountState FromJson(JsonNode jToken, ProtocolDefinitions definitions, bool normalise)
         {
             var map = new AccountState();
             foreach (JsonNode item in jToken.AsArray())
             {
                 JsonObject entry = item.AsObject();
-                if (normalise && LedgerEntryType.FromJson(entry["LedgerEntryType"]) == LedgerEntryType.LedgerHashes)
+                if (normalise && string.Equals(
+                        definitions.LedgerEntryTypeFromJson(entry["LedgerEntryType"]).Name, "LedgerHashes", StringComparison.Ordinal))
                     continue;
-                var ledgerEntry = new LedgerEntry(entry);
+                var ledgerEntry = new LedgerEntry(StObject.FromJson(entry, definitions, false));
                 map.AddItem(ledgerEntry.Index(), ledgerEntry);
             }
             return map;

@@ -14,11 +14,11 @@ namespace Xrpl.Client.Exceptions
     /// same transaction can no longer be applied, so a new one can be submitted in its place.
     /// </para>
     /// <para>
-    /// <see cref="SearchedAll"/> tells how that was established. <c>true</c>: the lookup answered
-    /// <c>searched_all</c> twice in a row over one connection. <c>false</c>: rippled gives
-    /// <c>searched_all</c> only for ranges where every ledger holds a transaction, which a quiet
-    /// network does not have, so each ledger of the range was read validated, and neither its list of
-    /// transactions nor <c>transaction_entry</c> has it.
+    /// <see cref="SearchedAll"/> tells how that was established. <c>true</c>: the lookup itself
+    /// answered <c>searched_all</c>, twice in a row on one connection. <c>false</c>: rippled gives
+    /// <c>searched_all</c> only for ranges where every ledger holds a transaction, which a quiet network
+    /// does not have, so each ledger of the range was read validated. None of them lists the transaction,
+    /// and <c>transaction_entry</c> finds it in none of them. Either is conclusive.
     /// </para>
     /// <para>
     /// Not a <see cref="ValidationException"/>: that one says the transaction was refused before it
@@ -43,7 +43,7 @@ namespace Xrpl.Client.Exceptions
         public string PreliminaryResult { get; }
 
         /// <summary>
-        /// Whether the expiry was proven by the lookup's own <c>searched_all</c>, rather than by
+        /// Whether the expiry was proven by the lookup's own <c>searched_all</c>, given twice, rather than by
         /// reading each ledger of the range.
         /// </summary>
         public bool SearchedAll { get; }
@@ -121,19 +121,17 @@ namespace Xrpl.Client.Exceptions
     /// <remarks>
     /// <para>
     /// Raised when submitting or waiting failed after the transaction could have reached the
-    /// network: the submit request failed without a proof that nothing was submitted (only the error
-    /// answers <c>invalidTransaction</c> and <c>invalidParams</c> are one, and only when the answer was
-    /// not forwarded), a lookup failed while waiting, or <see cref="LastLedgerSequence"/>
-    /// passed while the server lacked part of the ledgers to search. The cause is in
-    /// <see cref="Exception.InnerException"/> when there is one.
+    /// network: the submit request failed without a proof that nothing was submitted (an error answer of the node is none,
+    /// except <c>invalidTransaction</c> and <c>invalidParams</c> that were not <c>forwarded</c>), a lookup
+    /// failed while waiting, or <see cref="LastLedgerSequence"/> passed while the server lacked part
+    /// of the ledgers to search. The cause is in <see cref="Exception.InnerException"/> when there is one.
     /// </para>
     /// <para>
     /// The transaction may still be in a ledger. Submitting a different transaction for the same
-    /// purpose can apply both; resubmitting this same signed transaction cannot. Either wait for the
-    /// outcome, by calling <c>WaitForTransactionOutcome</c> with <see cref="Hash"/>,
-    /// <see cref="LastLedgerSequence"/> and <see cref="MinLedger"/> against a server that holds those
-    /// ledgers, or submit the same signed bytes again. Only
-    /// <see cref="TransactionExpiredException"/> allows a replacement.
+    /// purpose can apply both; resubmitting this same signed transaction cannot. To get a final
+    /// answer, call <c>WaitForTransactionOutcome</c> with <see cref="Hash"/>,
+    /// <see cref="LastLedgerSequence"/> and <see cref="MinLedger"/>, against a server that holds
+    /// those ledgers.
     /// </para>
     /// </remarks>
     public class TransactionOutcomeUnknownException : XrplException
@@ -141,7 +139,7 @@ namespace Xrpl.Client.Exceptions
         /// <summary>The transaction's hash.</summary>
         public string Hash { get; }
 
-        /// <summary>The transaction's <c>LastLedgerSequence</c>.</summary>
+        /// <summary>The transaction's <c>LastLedgerSequence</c>; 0 when it has none, and then it never expires.</summary>
         public uint LastLedgerSequence { get; }
 
         /// <summary>

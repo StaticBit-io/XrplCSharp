@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
 
@@ -505,8 +506,8 @@ namespace Xrpl.Amounts
 
         internal override (XrplAmount In, XrplAmount Out) Rev(DexView sb, DexView afView, OfferRemovals offersToRemove, XrplAmount @out)
         {
-            XrplAmount balance = sb.XrpLiquid(_account, _reserveReduction);
-            XrplAmount result = _isLast ? @out : StepMath.Min(balance, @out);
+            // The receiving end takes what comes: its balance is not asked, and so decides nothing.
+            XrplAmount result = _isLast ? @out : StepMath.Min(sb.XrpLiquid(_account, _reserveReduction), @out);
             Send(sb, result);
             _cache = result;
             return (result, result);
@@ -514,8 +515,8 @@ namespace Xrpl.Amounts
 
         internal override (XrplAmount In, XrplAmount Out) Fwd(DexView sb, DexView afView, OfferRemovals offersToRemove, XrplAmount @in)
         {
-            XrplAmount balance = sb.XrpLiquid(_account, _reserveReduction);
-            XrplAmount result = _isLast ? @in : StepMath.Min(balance, @in);
+            // The receiving end takes what comes: its balance is not asked, and so decides nothing.
+            XrplAmount result = _isLast ? @in : StepMath.Min(sb.XrpLiquid(_account, _reserveReduction), @in);
             Send(sb, result);
             _cache = result;
             return (result, result);

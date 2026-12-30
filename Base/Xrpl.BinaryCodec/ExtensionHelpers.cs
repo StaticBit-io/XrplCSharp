@@ -34,7 +34,7 @@ namespace Xrpl.BinaryCodec
             }
             if (exponentGroup.Success)
             {
-                exponent += int.Parse(exponentGroup.Value);
+                exponent += int.Parse(exponentGroup.Value, CultureInfo.InvariantCulture);
             }
 
             mantissaString = mantissaString.TrimStart('0');
@@ -72,7 +72,7 @@ namespace Xrpl.BinaryCodec
             }
             if (exponentGroup.Success)
             {
-                exponent += int.Parse(exponentGroup.Value);
+                exponent += int.Parse(exponentGroup.Value, CultureInfo.InvariantCulture);
             }
             mantissaString = mantissaString.TrimStart('0');
             var trimmed = mantissaString.TrimEnd('0');
