@@ -164,6 +164,7 @@ src/libxrpl/protocol/Rules.cpp
 src/libxrpl/basics/Number.cpp
 include/xrpl/basics/Number.h
 include/xrpl/protocol/XRPAmount.h
+include/xrpl/beast/utility/Zero.h
 src/xrpld/app/paths/Flow.h
 src/xrpld/app/paths/RippleCalc.h
 src/xrpld/app/paths/Credit.h

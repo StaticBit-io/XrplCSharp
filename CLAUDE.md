@@ -39,6 +39,7 @@ XrplCSharp/
 │   ├── Models/                       # Requests, responses, transactions, ledger objects, streams
 │   ├── Protocol/                     # definitions.json, source.json (the pin), tables, copies of xahaud sources
 │   ├── Hooks/  Imports/              # SetHook helpers; reading of XPOPs
+│   ├── Quotes/  Engine/              # Xahau.Quotes; what the shared payment engine needs of Xahau
 │   └── Json/  Utils/
 │
 ├── Xrpl.X402/  Xrpl.X402.AspNetCore/ # x402 payments on the XRP Ledger
@@ -67,6 +68,7 @@ XrplCSharp/
 │   ├── Xrpl.BinaryCodec.Test/     # BinaryCodec unit tests
 │   ├── Xrpl.Keypairs.Test/        # Keypairs unit tests
 │   ├── Xahau.Tests/               # Unit (TestU) + Integration (TestI) tests of Xahau, coverage.json
+│   ├── Xahau.Engine.Tests/        # Engine and quotes unit tests; references Xahau and Tools/XahauReplay, not Xrpl
 │   ├── PublishedConsumer/         # Compiled against the published Xrpl, run on the built assemblies
 │   └── TestsClients/
 │       ├── Test.ClonsoleApp/       # Console demo app
@@ -76,7 +78,9 @@ XrplCSharp/
 │   ├── GenerateEnums/              # Code generator for XRPL enums from rippled definitions (net10.0)
 │   ├── XahauProtocol/              # Writes and compares Xahau/Protocol from a node and the xahaud sources
 │   ├── XahauArithmetic/            # Vectors of the token arithmetic, made by the functions of xahaud in a container
-│   └── XahauVectors/  XahauXpop/   # Test vectors from mainnet; XPOPs for the stand
+│   ├── XahauVectors/  XahauXpop/   # Test vectors from mainnet; XPOPs for the stand
+│   ├── XahauReplay/                # Quotes past mainnet transactions and compares them with the ledger (README.md)
+│   └── EngineCompare/              # Engine of Xrpl built here against the published one
 │
 ├── DocFx/                           # Documentation generator config
 ├── docs/                            # Generated HTML documentation
@@ -94,6 +98,8 @@ XrplCSharp/
 │   ├── validators.txt              # Validator config for CI
 │   ├── docker-compose.xahau.yml    # Standalone xahaud stand (Dockerfile.xahaud, xahaud.cfg, xahau-genesis.json)
 │   ├── xahau-*.{sh,txt}, check-xahau-tests.py  # Xahau watches and the expected test run
+│   ├── compare-engines.sh, engine-*     # The CI job engine-compare
+│   ├── check-engine-mutations.sh        # By hand: engine-mutations/ break rules of the quotes, the tests have to fail
 │   └── packages.txt, *-packages.sh, release-dry-run.sh  # What is released, in what order
 │
 ├── XrplCSharp.sln                   # Solution file
@@ -147,6 +153,7 @@ Xrpl.BinaryCodec -> Xrpl.AddressCodec
 | `Xrpl.Keypairs` | Ed25519 and secp256k1 key operations |
 | `Xrpl.Core` | `LedgerKey`, `LedgerConnection` (assembly `Xrpl.Core`; moved types keep their `Xrpl.*` namespaces) |
 | `Xahau.Client`, `Xahau.Wallet`, `Xahau.Models.*`, `Xahau.Hooks`, `Xahau.Imports` | The Xahau library |
+| `Xahau.Quotes` | What an offer or a payment will do in the next ledger |
 
 ## Xahau
 
@@ -163,14 +170,29 @@ Xrpl.BinaryCodec -> Xrpl.AddressCodec
 - No `InternalsVisibleTo` from `Xrpl.Core` to `Xrpl` or `Xahau`: what they use of it is public API.
 - **`Tests/Xahau.Tests/coverage.json`**: every enabled amendment has an entry, with its operations, a test that succeeds and
   one that is refused; `partial` says what is not proven. CI checks that the named tests ran.
+- **Quotes** (`Xahau/Quotes`, guide `DocFx/Xahau-Quotes-Guide.md`, specification `specs/2026-12-26-xahau-quoting-design.md`):
+  `Loading/` reads one ledger, the shared engine computes (below). Unit tests in `Tests/Xahau.Engine.Tests`, against the
+  ledger in the stand classes `TestIQuote*` through `QuoteComparison.cs`, on mainnet with `Tools/XahauReplay`. The programs of
+  the guide are compiled from `Tests/Xahau.Tests/QuoteSamples.cs`.
+- **Classifying an amendment** (`Xahau/Engine/AmendmentClasses.cs`, every one of the pin, with a reason): read the places that
+  `Xahau/Protocol/amendments.json` lists in `askedIn`, at the pinned commit. `NoEffect`: a quote is the same either way. `Rule`:
+  the engine follows both states (`EngineRules.cs` has to do it). `AssumedOn`: the engine only computes with it, not enabled a
+  market is refused, unless it is retired. `Unsupported`: enabled a market is refused. A `Supported::no` amendment is also named
+  in `NotInTheRelease`. Then correct `Tests/Xahau.Engine.Tests/ReviewedAskedIn.txt` and the count and lists of
+  `TestUAmendmentClasses`.
 - **Moving the pin**: the `xahau` job of `release-watch.yml` does it and opens a pull request
   into `dev`; start it with `gh workflow run release-watch.yml -f target=xahau`. By hand:
   `bash .ci-config/xahau-release-watch.sh bump <release>` (needs `gh`, Docker, `dotnet`, `python3`, `curl`; leaves the stand
   up). It moves `Dockerfile.xahaud`, `Xahau/Protocol` and `xahau-genesis.json` together. The pull request names the
   watched sources of the node that differ between the two releases: read those against the rules.
-- **The arithmetic vectors** (`Tests/Xahau.Engine.Tests/Fixtures/arithmetic.txt.gz`) are not made again by that move. When one
-  of the files that `Tools/XahauArithmetic/run.sh` reads differs between the two commits, run it by hand (Docker) and set
-  `VectorsCommit` of `TestUArithmetic`.
+- **After a move of the pin**, by hand, what the quotes rest on (the pull request of the bump lists it):
+  - amendment table: classify the new ones, above;
+  - arithmetic vectors (`Tests/Xahau.Engine.Tests/Fixtures/arithmetic.txt.gz`): when a file that `Tools/XahauArithmetic/run.sh`
+    reads differs between the two commits, run it (Docker) and set `VectorsCommit` of `TestUArithmetic`;
+  - group G, the large books (`TestCategory=Large`): `gh workflow run xahau-stand-large.yml --ref <branch>`, also before a release;
+  - sample of the replay (`Tests/Xahau.Engine.Tests/TestUReplaySample.cs`): runs with the unit tests; a failure is examined before
+    the sample is recorded again (`Tools/XahauReplay/runs/README.md`);
+  - mutations: `bash .ci-config/check-engine-mutations.sh` (Docker) has to find every fault.
 
 ## Shared payment engine
 
@@ -179,7 +201,8 @@ internal types. The files stay in `Xrpl/`; `Xahau.csproj` links them, and the tw
 
 - **The list** is `Xrpl.Engine.Shared.props`: `SharedEngineFile` for the files of both libraries, `XrplOnlyEngineFile` for the
   files of `Xrpl/Amounts` that name its client or its models. A new file of `Xrpl/Amounts` goes into one of the two, or a test of
-  `Tests/Xahau.Engine.Tests` fails; that project references `Xahau` alone and has the tests of the engine there.
+  `Tests/Xahau.Engine.Tests` fails; that project references `Xahau` and
+  `Tools/XahauReplay`, not `Xrpl`, and has the tests of the engine there.
 - **Rules of a shared file**: `#nullable disable`; no type of a client or a model but `Common.IssuedCurrency`; the only `#if`
   is `XAHAU_ENGINE`, and only for the visibility of a type; new members for Xahau are `internal`. What differs between the
   networks is a rule at run time or a seam with one implementation per library (`Common.IssuedCurrency`, `DexIds`).
@@ -243,15 +266,17 @@ Both stands build their own image from the XRP Ledger Foundation apt repository 
 
 ```bash
 docker compose -f .ci-config/docker-compose.xahau.yml up -d --build
-dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --settings test.runsettings --filter "FullyQualifiedName~.TestI"
+dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --settings test.runsettings --filter "FullyQualifiedName~.TestI&TestCategory!=Large"
 docker compose -f .ci-config/docker-compose.xahau.yml down
 ```
 
 The stand is a standalone `xahaud` with network id 21337, JSON-RPC on 5105 and WebSocket on 6106, so it runs next to the XRPL
 stands. It starts from `xahau-genesis.json`, not from nothing: a new chain with this id disables its only funded account. It has
-no reward or governance hooks. In CI the job `integration-xahau` runs it, apart from the three shards, and
-`check-xahau-tests.py` compares the run with `.ci-config/xahau-expected-tests.txt`: exactly `ran <n>` tests, and
-only the listed ones skipped. A new test raises the number.
+no reward or governance hooks. In CI it runs apart from the three shards, in two jobs `integration-xahau-shard` with a stand
+each (`.ci-config/xahau-integration-shards.txt` names the classes of the first, the second takes the rest); the job
+`integration-xahau` then has `check-xahau-tests.py` compare both runs with `.ci-config/xahau-expected-tests.txt`: exactly
+`ran <n>` tests, and only the listed ones skipped. A new test raises the number. Both leave out `TestCategory=Large`, which
+`xahau-stand-large.yml` runs by hand (`xahau-large-expected-tests.txt`).
 
 ### Integration Tests for Unreleased Amendments (nightly stand)
 
@@ -289,7 +314,8 @@ Output goes to `docs/` directory. Published to GitHub Pages.
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `dotnet.test.yml` | Push/PR to `dev`, `release`; merge queue | Build, the check of watched sources and the self-test of the release checks, unit tests (`TestU`), package compatibility, integration tests (rippled shards, `integration-xahau`), release dry run. `integration` is green when the shards, `integration-xahau` and the dry run are |
+| `dotnet.test.yml` | Push/PR to `dev`, `release`; merge queue | Build, the check of watched sources and the self-test of the release checks, unit tests (`TestU`), package compatibility, `engine-compare`, integration tests (rippled shards, `integration-xahau`), release dry run. `integration` is green when the shards, `integration-xahau`, `engine-compare` and the dry run are |
+| `xahau-stand-large.yml` | Manual only | The Xahau stand cases of `TestCategory=Large`, books of hundreds of offers; before a release and when the pin moves |
 | `nuget.release.yml` | Push to `release` | Wait for `.NET CI` on the same commit to pass → Build Release → Pack → Publish to GitHub Packages + NuGet.org |
 | `docs.yml` | Push to `release` | DocFx → GitHub Pages |
 | `protocol-watch.yml` | Weekly cron (Mon 06:00 UTC); manual | Two watches in a matrix, each with its own tracking issue. `protocol-watch` diffs rippled develop's `*.macro` protocol files and flag/result headers against its baseline. `engine-watch` diffs the rippled sources `Xrpl.Amounts` is ported from (payment steps, offer stream, AMM helpers, `STAmount`/`IOUAmount`/`Number`, `Quality`, `PaymentSandbox`, the `OfferCreate` and `Payment` transactors and their helpers, the path finder and `Rules.cpp`), with its baseline starting at the ported release (`baseline_ref`, now `3.5.0`) so drift since that release is reported. Both comment on their issue when a watched file changes. A third job, `retired-rules`, runs `.ci-config/check-retired-rules.sh` against develop's `features.macro` and is red while an amendment `LedgerRules` reads is retired (`XRPL_RETIRE_*`) or unregistered. A retired amendment is always on in the node, though `feature` still reports the ledger's state, so the port must hardwire it on; an unregistered one is investigated first, since it may have been dropped unenabled or renamed (`Batch` became `BatchV1_1`). A fourth job, `rpc-methods`, runs `.ci-config/check-rpc-methods.sh`, which compares every method name in develop's `src/xrpld/rpc/MethodNames.h` with the SDK's `Command = "..."` values and is red while a method is neither implemented nor listed in `.ci-config/rpc-methods-ignore.txt` (`name  # category: reason`; categories `admin`, `signing`, `cli`, `deprecated`, `internal`, `covered`, `gap`), or while an entry there is stale. The diff watches only report what moves after their baseline, which is how `get_aggregate_price` went unnoticed; this compares the full lists. `MethodNames.h` and `handlers/Handlers.h` are also in the protocol-watch list. For Xahau: `xahau-protocol-watch` compares the files of `.ci-config/xahau-watched-sources.txt` between the pinned commit and `xahaud` `dev`, and `xahau-rpc-methods` is red while a method of `Handler.cpp` is neither implemented in `Xahau` nor listed in `xahau-rpc-methods-ignore.txt`. A run by hand takes `dry_run`, `xahaud_changed_file` and `xahaud_added_method` |
@@ -298,7 +324,7 @@ Output goes to `docs/` directory. Published to GitHub Pages.
 | `devnet-coverage.yml` | Manual only | Runs the coverage-oriented integration classes (`TestIBatchInnerTypes`, `TestISponsoredTypes`, `TestIAMMMpt`, XChain, Sponsorship, Batch) against devnet or testnet with faucet funding; feeds the XRPL Foundation amendment dashboard. With `xahau-testnet` it runs what the Xahau stand cannot show, the reward in XAH. Never part of CI |
 | `nightly-pin-watch.yml` | Weekly cron (Mon 05:00 UTC); manual | Checks the nightly `xrpld` pin against the nightly apt channel; once it is older than `MAX_PIN_AGE_DAYS` (21), runs `bump-nightly-pin.sh`, starts the stand on the new pin, and opens a bump PR (same credential ladder as release-watch; falls back to a `nightly-pin-watch` issue comment) |
 
-Integration tests do **not** run on PRs into `dev` — `dev` uses a GitHub merge queue, and the `integration` job runs on the `merge_group` event against the merge result before the merge lands ("Merge when ready" button). Promotion PRs into `release` still run the full suite directly. Nor do they run on the push to `dev` that follows a queued merge: that is the commit the queue has just tested. The push to `release` still runs them, and `nuget.release.yml` publishes only once that run is green (its `ci` job waits for it). The suite runs in three `integration-shard` jobs, each on its own runner with its own stand. `.ci-config/integration-shards.txt` assigns classes to shards 1 and 2 by measured run time, and shard 3 takes every other `TestI` class, so a new class is never left out. `.ci-config/integration-shard-filter.sh <n>` prints a shard's `--filter`. The `integration` job, which is the required check, is green when every shard, `integration-xahau` and `release-dry-run` are. MSTest runs one class at a time per worker, so a long class also bounds its shard: split a class whose tests take minutes each, as `TestIPreview*` is split. New pushes to a PR cancel its in-flight CI run (`concurrency`, PR events only). The NuGet packages and the stand image's layers come from the GitHub Actions cache. A run reads only its own ref's cache and dev's, and merge-queue refs are new each time, so the `stand-image` job saves the layers on every push to `dev`, where the queue can read them. The image is still built from `Dockerfile.release` on every run, so a changed pin misses the cache from its line on.
+Integration tests do **not** run on PRs into `dev` — `dev` uses a GitHub merge queue, and the `integration` job runs on the `merge_group` event against the merge result before the merge lands ("Merge when ready" button). Promotion PRs into `release` still run the full suite directly. Nor do they run on the push to `dev` that follows a queued merge: that is the commit the queue has just tested. The push to `release` still runs them, and `nuget.release.yml` publishes only once that run is green (its `ci` job waits for it). The suite runs in three `integration-shard` jobs, each on its own runner with its own stand. `.ci-config/integration-shards.txt` assigns classes to shards 1 and 2 by measured run time, and shard 3 takes every other `TestI` class, so a new class is never left out. `.ci-config/integration-shard-filter.sh <n>` prints a shard's `--filter`. The `integration` job, which is the required check, is green when every shard, `integration-xahau`, `engine-compare` and `release-dry-run` are. MSTest runs one class at a time per worker, so a long class also bounds its shard: split a class whose tests take minutes each, as `TestIPreview*` is split. New pushes to a PR cancel its in-flight CI run (`concurrency`, PR events only). The NuGet packages and the stand image's layers come from the GitHub Actions cache. A run reads only its own ref's cache and dev's, and merge-queue refs are new each time, so the `stand-image` job saves the layers on every push to `dev`, where the queue can read them. The image is still built from `Dockerfile.release` on every run, so a changed pin misses the cache from its line on.
 
 ### Release Process
 

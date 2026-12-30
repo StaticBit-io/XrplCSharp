@@ -306,7 +306,7 @@ reason of a removal, has a fixed value in its case. Transactions that no ledger 
 **Optional.** A test build of the node that writes down what its own tests do would add whole transactions with `fixUniversalNumber` on, which neither stand nor mainnet has today. Until then that
 state is proven by the vectors, and by the use of the same code in `Xrpl`. Such a build takes hours; no stage waits for it.
 
-The replay runs by hand, at a considerate pace; a sample is recorded and runs in CI. At most 5% of its quotes may have a reservation: an engine that always refuses must not pass. **No difference is accepted** among quotes that call themselves exact. The classes that are
+The replay runs by hand, at a considerate pace; a sample is recorded and runs in CI. At most 5% of its quotes may have a reservation: an engine that always refuses must not pass. **No difference is accepted** among quotes that call themselves exact, but for what grants of hooks write (section 8). The classes that are
 left out are fixed before the run and not after it.
 
 **The proof is tested.** Rounding, transfer fee, expiry, a lost lock, a missing rollback, a forgotten boundary, an unknown object taken for an absent one and the amounts of the public quote are broken on purpose, one at a time, and the tests have to fail.

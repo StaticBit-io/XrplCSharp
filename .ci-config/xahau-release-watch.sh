@@ -20,8 +20,9 @@
 # genesis holds the last known mainnet amendments, so the enabled state stays that of
 # mainnet; how mainnet has moved since is for definitions-watch to report.
 #
-# changes prints, for the pull request of a bump, the comparison of the two release commits
-# and which of the files in xahau-watched-sources.txt differ between them or are gone.
+# changes prints, for the pull request of a bump, the comparison of the two release commits,
+# which of the files in xahau-watched-sources.txt differ between them or are gone, and what
+# the move of the pin leaves to be done by hand.
 #
 # bump leaves the stand up, also after a failure, so that its log can be read.
 # Needs: gh (GH_TOKEN), docker compose, dotnet, python3, curl. Set XAHAU_WARNINGS to keep
@@ -230,6 +231,21 @@ changes() {
   else
     printf 'No watched path is gone in the new release.\n\n'
   fi
+  quotes_by_hand
+}
+
+# What the quotes rest on and the bump does not move.
+quotes_by_hand() {
+  cat <<'STEPS'
+## Quotes: by hand, before merging
+
+- [ ] Table: class every new amendment in `Xahau/Engine/AmendmentClasses.cs` and keep its `NotInTheRelease` (the `Supported::no` ones) right, read the changed places again, correct `Tests/Xahau.Engine.Tests/ReviewedAskedIn.txt` and the count and lists of `TestUAmendmentClasses`
+- [ ] Vectors: when a file that `Tools/XahauArithmetic/run.sh` reads is among the watched files that differ, listed above, run it (Docker) and set `VectorsCommit` of `TestUArithmetic`
+- [ ] Large books (group G): `gh workflow run xahau-stand-large.yml --ref <this branch>`
+- [ ] Sample of the replay: `Tests/Xahau.Engine.Tests/TestUReplaySample.cs` passes in `unit`; if it does not, find out why before recording it again (`Tools/XahauReplay/runs/README.md`)
+- [ ] Mutations: `bash .ci-config/check-engine-mutations.sh` (Docker) finds every fault; make anew a patch that no longer applies
+
+STEPS
 }
 
 case "${1:-}" in
