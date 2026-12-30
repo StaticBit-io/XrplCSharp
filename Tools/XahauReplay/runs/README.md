@@ -1,6 +1,7 @@
 # Plan of the replay run
 
-`plan.json` is committed before the run. No case of it has been run or compared with the ledger.
+`plan.json` was committed before the run, with no case of it run or compared with the ledger. What the run showed is in
+`report-2026-12-30.md`.
 
 | | |
 | --- | --- |
@@ -51,7 +52,7 @@ yet.
 A case can be of several classes. Further classes, which no gate asks for: one offer 365, one owner at two prices 164,
 two books 146, eight offers or more 67, cancels another 3, locked balance and ticket 0.
 
-## What is short
+## What is short in the plan
 
 No class of step 1 of task 5.2 is short in the plan. Two can end short after the cases that a run leaves out (a fifth to
 two fifths):
@@ -61,3 +62,40 @@ two fifths):
 
 The share of an account is at most 150 cases (5 % of 3,000). The gate of the summary is 5 % of what was compared, which
 is lower when fewer than 3,000 are compared; the five busiest accounts have 149, 138, 133, 132 and 130 planned cases.
+
+## The run
+
+```bash
+XahauReplay run <store> plan.json report.md                        # depth 20
+XahauReplay quality <store> 5000
+XahauReplay crawl https://xahau.network <store> --account <address>... --each <n>   # after the run, for token pairs
+```
+
+A run that was stopped, or had failed cases, goes on with the same command and the same build.
+
+One class ended short: `token against token`, 56 compared of the 100 that the gate asks for. The accounts that the two
+further crawls read are in the report; they gave no further case since ledger 23,980,101. The plan was not replaced,
+and the gate not lowered.
+
+## The sample of the unit tests
+
+`Tests/Xahau.Engine.Tests/Fixtures/Replay/` holds 60 cases of the run with what the node answered for them
+(`TestUReplaySample`). They were chosen among the cases that the report has as `equal`, in the order of their hashes
+where nothing else is said:
+
+1. the two with the most offers of one book taken or removed, of two accounts. A third would put the folder above 3,000,000 bytes,
+   and the next ones by that count are left to the rule below;
+2. then, class by class, the rarest first, until three of the chosen have the class, or all of it;
+3. then one of each class in turn, in the same order, until there are 60.
+
+Steps 2 and 3 take only cases whose quote made at most 60 requests, which keeps the folder small, and no account gets
+more than four cases. The classes are those of `Classes.cs`, each code of `tec` one of them.
+
+```bash
+# hashes.txt: a hash and its ledger on each line
+XahauReplay pick <store> sample-plan.json --hashes hashes.txt
+XahauReplay sample <store> sample-plan.json <folder>
+```
+
+`sample` writes the answers and the plan into the folder, and needs no node when the store has the answers. A change of
+what the loader asks makes the test fail until the sample is written anew, from a store or from a node.
