@@ -15,6 +15,13 @@ namespace Xrpl.Tests.Wallet.Tests.Recording
     /// What <see cref="XrplWallet"/> gives for every way of making one, wrong input included, as
     /// recorded before key derivation moved to Xrpl.Core. Funds depend on these values: a line that
     /// changes is a wallet somebody can no longer open. Never update a line to make the test pass.
+    /// <para>
+    /// Changed on purpose, with the release that refuses two keys that do not belong together: the lines
+    /// <c>pair that does not match</c>, <c>pair short public key</c> and <c>sign pair that does not match</c>.
+    /// Neither pair could sign a transaction that a node takes.
+    /// And with the release that refuses an RFC 1751 phrase of 7 to 11 words: <c>rfc1751 11 words</c>. The line
+    /// after it has the values that line had, for the same words with the word <c>A</c>.
+    /// </para>
     /// </summary>
     [TestClass]
     public class TestUWalletRecording
@@ -110,7 +117,8 @@ namespace Xrpl.Tests.Wallet.Tests.Recording
             rfc1751 null => System.NullReferenceException: Object reference not set to an instance of an object.
             rfc1751 empty => System.ArgumentException: Word 1 is not an RFC1751 word.
             rfc1751 6 words => Xrpl.AddressCodec.EncodingFormatException: version has expected length of 16 bytes are 8
-            rfc1751 11 words => 02D663D56A8847C1A4D6FD36AACDCE787171A6BF6862CCB40E5B62F3DF86A3796B | 00F2724CB89E78FA5C029B68A1498ACB5BE118163D1AF135993A227A3F7F819593 | sp6Zxce2g6X26y4teYHME1qBGxzEP | rP1dpsFuJEwzm8kvEtiXMq66F6wFBNoGRM
+            rfc1751 11 words => System.ArgumentException: An RFC 1751 phrase has 12 words, not 11. A word may be missing. A wallet that an earlier version of this library made of such a shorter phrase is reached with the same phrase: append the word A for each missing word. (Parameter 'mnemonic')
+            rfc1751 11 words and the word A => 02D663D56A8847C1A4D6FD36AACDCE787171A6BF6862CCB40E5B62F3DF86A3796B | 00F2724CB89E78FA5C029B68A1498ACB5BE118163D1AF135993A227A3F7F819593 | sp6Zxce2g6X26y4teYHME1qBGxzEP | rP1dpsFuJEwzm8kvEtiXMq66F6wFBNoGRM
             rfc1751 18 words => Xrpl.AddressCodec.EncodingFormatException: version has expected length of 16 bytes are 24
             rfc1751 parity => System.Exception: Parity error in words 1-6.
             rfc1751 unknown word => System.ArgumentException: Word 12 is not an RFC1751 word.
@@ -152,17 +160,17 @@ namespace Xrpl.Tests.Wallet.Tests.Recording
             text null and unknown kdf => System.NullReferenceException: Object reference not set to an instance of an object.
             pair => 030E58CDD076E798C84755590AAF6237CA8FAE821070A59F648B517A30DC6F589D | 00141BA006D3363D2FB2785E8DF4E44D3A49908780CB4FB51F6D217C08C021429F | (null) | rhvh5SrgBL5V8oeV9EpDuVszeJSSCEkbPc
             pair seed => 030E58CDD076E798C84755590AAF6237CA8FAE821070A59F648B517A30DC6F589D | 00141BA006D3363D2FB2785E8DF4E44D3A49908780CB4FB51F6D217C08C021429F | ssL9dv2W5RK8L3tuzQxYY6EaZhSxW | rhvh5SrgBL5V8oeV9EpDuVszeJSSCEkbPc
-            pair that does not match => 030E58CDD076E798C84755590AAF6237CA8FAE821070A59F648B517A30DC6F589D | ED0B6CBAC838DFE7F47EA1BD0DF00EC282FDF45510C92161072CCFB84035390C4D | (null) | rhvh5SrgBL5V8oeV9EpDuVszeJSSCEkbPc
+            pair that does not match => System.ArgumentException: The public key and the private key do not belong together. (Parameter 'publicKey')
             pair without private key => 030E58CDD076E798C84755590AAF6237CA8FAE821070A59F648B517A30DC6F589D | (null) | (null) | rhvh5SrgBL5V8oeV9EpDuVszeJSSCEkbPc
             pair lower case => 030e58cdd076e798c84755590aaf6237ca8fae821070a59f648b517a30dc6f589d | 00141ba006d3363d2fb2785e8df4e44d3a49908780cb4fb51f6d217c08c021429f | (null) | rhvh5SrgBL5V8oeV9EpDuVszeJSSCEkbPc
             pair private key not hex => 030E58CDD076E798C84755590AAF6237CA8FAE821070A59F648B517A30DC6F589D | foo | (null) | rhvh5SrgBL5V8oeV9EpDuVszeJSSCEkbPc
             pair public key not hex => System.FormatException: Not a hex string: the character at index 1 is not a hex digit.
             pair public key not hex, master => foo | bar | (null) | rUAi7pipxGpYfPNg3LtPcf2ApiS8aw9A93
-            pair short public key => 0102 | 00141BA006D3363D2FB2785E8DF4E44D3A49908780CB4FB51F6D217C08C021429F | (null) | rpzEvESughXDjee78ppx94mU6EGUjja837
+            pair short public key => System.ArgumentException: The public key and the private key do not belong together. (Parameter 'publicKey')
             pair null public key => System.ArgumentNullException: Value cannot be null. (Parameter 'hex')
             sign => 120000240000000161400000000000000168400000000000000C7321030E58CDD076E798C84755590AAF6237CA8FAE821070A59F648B517A30DC6F589D744630440220358A7910384115B0C601CCC46D142EF456DF96A1979B07F54E4C2B95C9BC77CD022049BDE439BB5CE2FD78BF098335C91F77C363FAF8DAE519E23E3E8A18F2A854D48114830923439D307E642CED308FD91EF701A7BAA74783140000000000000000000000000000000000000001
             sign ed25519 => 120000240000000161400000000000000168400000000000000C7321ED1A7C082846CFF58FF9A892BA4BA2593151CCF1DBA59F37714CC9ED39824AF85F74401A59733B7647A4268BAF9E0C3D976EA6EFED85D5C9DBB1734E92A34DA90C1C8A0BC2647FD7DF9EBB7CED4050B5DAEB6E71D7D00763724E706599F211C16707068114830923439D307E642CED308FD91EF701A7BAA74783140000000000000000000000000000000000000001
-            sign pair that does not match => 120000240000000161400000000000000168400000000000000C7321030E58CDD076E798C84755590AAF6237CA8FAE821070A59F648B517A30DC6F589D74401798CEF3D6E08D6CC0B6EA99FAB4BA00FF2F7A0876D0253B7670A5189975E44E508EC07952D89EC41679EADE4A4DF3082149EE6348983520161AA6241726F90D8114830923439D307E642CED308FD91EF701A7BAA74783140000000000000000000000000000000000000001
+            sign pair that does not match => System.ArgumentException: The public key and the private key do not belong together. (Parameter 'publicKey')
             sign without private key => System.ArgumentNullException: Value cannot be null. (Parameter 'hex')
             sign private key not hex => System.FormatException: Not a hex string: the character at index 1 is not a hex digit.
             json System.Text.Json => {}
@@ -276,6 +284,7 @@ namespace Xrpl.Tests.Wallet.Tests.Recording
             Record("rfc1751 empty", () => XrplWallet.FromMnemonic("", encoding: "rfc1751"));
             Record("rfc1751 6 words", () => XrplWallet.FromMnemonic("CAB BETH HANK BIRD MEND SIGN", encoding: "rfc1751"));
             Record("rfc1751 11 words", () => XrplWallet.FromMnemonic(Rfc1751[..Rfc1751.LastIndexOf(' ')], encoding: "rfc1751"));
+            Record("rfc1751 11 words and the word A", () => XrplWallet.FromMnemonic(Rfc1751[..Rfc1751.LastIndexOf(' ')] + " A", encoding: "rfc1751"));
             Record("rfc1751 18 words", () => XrplWallet.FromMnemonic(Rfc1751 + " CAB BETH HANK BIRD MEND SIGN", encoding: "rfc1751"));
             Record("rfc1751 parity", () => XrplWallet.FromMnemonic(Rfc1751.Replace("SIGN", "SILK"), encoding: "rfc1751"));
             Record("rfc1751 unknown word", () => XrplWallet.FromMnemonic(Rfc1751.Replace("STUB", "NOTAWORD"), encoding: "rfc1751"));

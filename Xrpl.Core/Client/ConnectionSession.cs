@@ -58,6 +58,9 @@ namespace Xrpl.Client
         // Written under the transition lock only; it goes one way.
         private volatile AdmissionState _admission = AdmissionState.Pending;
 
+        /// <summary>The timer of the attempt that opens this session.</summary>
+        public System.Timers.Timer? AttemptTimer { get; set; }
+
         private readonly TaskCompletionSource<bool> _settled =
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 

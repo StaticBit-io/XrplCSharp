@@ -532,6 +532,12 @@ public class TestUReplayTool
             one["tx_json"]!["SendMax"] = "1000";
             return one;
         }).ToList();
+        JsonObject emitted = Payment('A', 2000);
+        emitted["hash"] = new string('E', 64);
+        emitted["meta"]!["TransactionResult"] = "tecPATH_DRY";
+        emitted["tx_json"]!["SendMax"] = "1000";
+        emitted["tx_json"]!["EmitDetails"] = new JsonObject { ["EmitGeneration"] = 1 };
+        history.Add(emitted);
         store.Keep("history-x", new JsonObject { ["command"] = "account_tx" }, new JsonObject
         {
             ["transactions"] = new JsonArray(history.Select(one => (JsonNode)one).ToArray()),
@@ -1009,6 +1015,21 @@ public class TestUReplayTool
         Assert.AreEqual(asked, node.Asked.Count);
     }
 
+    [TestMethod]
+    public async Task TestUTheCrawlGoesFurtherInTheHistoryOfANamedAccount()
+    {
+        FakeNode node = World();
+        AnswerStore store = new(Path.Combine(_folder, "store"), node);
+        int Pages() => node.Asked.Count(request => request["command"]!.GetValue<string>() == "account_tx");
+
+        await Crawl.RunAsync(store, 90, new[] { Sender }, 10, _ => { }, CancellationToken.None);
+        await Crawl.RunAsync(store, 90, new[] { Sender }, 10, _ => { }, CancellationToken.None, each: 5);
+
+        Assert.AreEqual(5, Pages(), "the three pages of the first crawl are not asked again");
+        await Assert.ThrowsExactlyAsync<ArgumentException>(
+            () => Crawl.RunAsync(store, 90, Array.Empty<string>(), 10, _ => { }, CancellationToken.None, each: 5));
+    }
+
     private sealed class Server(Func<int, (HttpStatusCode, string)> answer) : HttpMessageHandler
     {
         internal int Requests { get; private set; }
@@ -1028,7 +1049,7 @@ public class TestUReplayTool
     private const string Fine = """{"result":{"status":"success"}}""";
 
     [TestMethod]
-    public async Task TestUTheNodeIsAskedAtMostFiveTimesASecondAndHalfAsOftenAfterARefusal()
+    public async Task TestUTheNodeIsAskedAtMostOnceASecondAndHalfAsOftenAfterARefusal()
     {
         List<TimeSpan> waits = new();
         using Server server = new(i => (HttpStatusCode.OK, i == 1 ? Busy : Fine));
@@ -1038,15 +1059,37 @@ public class TestUReplayTool
             waits.Add(wait);
             return Task.CompletedTask;
         });
-        Assert.AreEqual(TimeSpan.FromMilliseconds(200), node.Interval);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), node.Interval);
 
         await node.AskAsync(new JsonObject { ["command"] = "ledger" }, CancellationToken.None);
         await node.AskAsync(new JsonObject { ["command"] = "ledger" }, CancellationToken.None);
 
-        Assert.AreEqual(TimeSpan.FromMilliseconds(400), node.Interval);
+        Assert.AreEqual(TimeSpan.FromSeconds(2), node.Interval);
         Assert.AreEqual(3, server.Requests);
         Assert.IsTrue(waits.Count >= 2);
         Assert.IsTrue(server.Agents.All(agent => agent == "ledger-replay-tool"));
+    }
+
+    [TestMethod]
+    public async Task TestUThePaceComesBackAfterEnoughAnswersAndNoFurtherThanItWas()
+    {
+        using Server server = new(i => (HttpStatusCode.OK, i < 2 ? Busy : Fine));
+        using HttpClient http = new(server);
+        HttpNode node = new(http, new Uri("http://node.invalid"), (_, _) => Task.CompletedTask);
+        async Task Ask(int times)
+        {
+            for (int i = 0; i < times; i++)
+                await node.AskAsync(new JsonObject { ["command"] = "ledger" }, CancellationToken.None);
+        }
+
+        await Ask(HttpNode.AnswersToRecover - 1);
+        Assert.AreEqual(TimeSpan.FromSeconds(4), node.Interval);
+        await Ask(1);
+        Assert.AreEqual(TimeSpan.FromSeconds(2), node.Interval);
+        await Ask(HttpNode.AnswersToRecover);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), node.Interval);
+        await Ask(2 * HttpNode.AnswersToRecover);
+        Assert.AreEqual(TimeSpan.FromSeconds(1), node.Interval);
     }
 
     [TestMethod]

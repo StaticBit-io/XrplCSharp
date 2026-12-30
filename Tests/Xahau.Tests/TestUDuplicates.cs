@@ -260,6 +260,19 @@ namespace Xahau.Tests
             await SubmitAsync(node, Filled());
         }
 
+        /// <summary>The same for a request that the program makes itself: a passed on refusal does not free the bytes.</summary>
+        [TestMethod]
+        public async Task TestUAfterARequestRefusedByAPassedOnAnswer_TheBytesAreNotFree()
+        {
+            await using LedgerNode node = await new LedgerNode(XahauNetwork.Mainnet).ConnectAsync();
+            node.OnSubmit = (session, request) => LedgerNode.FailAsync(session, request, "invalidTransaction", "\"forwarded\":true");
+            await Assert.ThrowsExactlyAsync<XahauNodeException>(() => node.Client.Request<JsonNode>(
+                "submit", new JsonObject { ["tx_blob"] = Wallet.Sign(Filled()).Blob }).WaitAsync(Observed<int>.Limit));
+
+            await AssertRefusedAsync(node, Filled(), Wallet.Sign(Filled()).Hash);
+            Assert.AreEqual(1, node.Count("submit"));
+        }
+
         /// <summary>
         /// The step submits something itself, and its exception says that this may have reached the network. The transaction whose
         /// record it was to store has not.

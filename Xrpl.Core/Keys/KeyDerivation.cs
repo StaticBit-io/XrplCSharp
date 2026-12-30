@@ -67,6 +67,10 @@ namespace Xrpl.Core
         /// </param>
         /// <param name="passphrase">The BIP-39 passphrase. Not used with RFC 1751.</param>
         /// <exception cref="ValidationException">The words are not a BIP-39 mnemonic.</exception>
+        /// <exception cref="ArgumentException">
+        /// An RFC 1751 phrase of 7 to 11 words. A wallet that was made of one is reached by appending the word
+        /// <c>A</c> for each missing word.
+        /// </exception>
         public static DerivedKey FromMnemonic(
             string mnemonic,
             string? derivationPath = null,
@@ -76,6 +80,7 @@ namespace Xrpl.Core
         {
             if (IsRfc1751(encoding))
             {
+                ThrowIfRfc1751IsShort(mnemonic);
                 byte[] entropy = RFC1751.RFC1751MnemonicToKey(mnemonic);
                 string seed = XrplCodec.EncodeSeed(entropy, algorithm == Ed25519 ? Ed25519 : Secp256k1);
                 return FromSeed(seed, algorithm);
@@ -113,6 +118,30 @@ namespace Xrpl.Core
             FromEntropy(EntropyFromText(text, salt, caseInsensitive, kdf), algorithm);
 
         internal static bool IsRfc1751(string? encoding) => encoding == Rfc1751Encoding;
+
+        /// <summary>The message about an RFC 1751 phrase of <paramref name="count"/> words, which does not name a word.</summary>
+        internal static string Rfc1751CountMessage(int count)
+        {
+            string message = $"An RFC 1751 phrase has 12 words, not {count}.";
+            return count is >= ShortestAcceptedOnce and < 12
+                ? message + " A word may be missing. A wallet that an earlier version of this library made of such a shorter phrase "
+                    + "is reached with the same phrase: append the word A for each missing word."
+                : message;
+        }
+
+        // The decoder reads a phrase of 7 to 11 words as if the word A, which stands for zero bits, were in each empty place,
+        // and one phrase in four passes its check: the wallet of another account. Every other wrong number of words fails on
+        // its own, as before. Words are what stands between single spaces, as the decoder reads them.
+        private static void ThrowIfRfc1751IsShort(string mnemonic)
+        {
+            string[]? words = mnemonic?.Split(' ');
+            if (words is { Length: >= ShortestAcceptedOnce and < 12 } && Array.IndexOf(words, string.Empty) < 0)
+            {
+                throw new ArgumentException(Rfc1751CountMessage(words.Length), nameof(mnemonic));
+            }
+        }
+
+        private const int ShortestAcceptedOnce = 7;
 
         /// <summary>The key a BIP-39 mnemonic gives, the private one in the 33-byte XRPL form. The caller clears it.</summary>
         internal static (byte[] PrivateKey, string PublicKey) DeriveBip39(string mnemonic, string? derivationPath, string? passphrase)

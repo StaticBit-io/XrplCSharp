@@ -1,0 +1,46 @@
+{
+  "seed": 0,
+  "keep": 0,
+  "byHashes": true,
+  "count": 0,
+  "margin": 0,
+  "candidates": 0,
+  "firstLedger": 0,
+  "lastLedger": 0,
+  "cases": [
+    {
+      "hash": "2247BFF140069500E65D398519A7C4D3D3B5CC484CCC18F897B6439AB685011C",
+      "ledger": 25089503,
+      "account": "rJwa2VceLG7Wqjx7cgCmNaHHmubsbiAmhb",
+      "classes": [
+        "several offers",
+        "token against token",
+        "two books",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "943A75C393D80E8133420B6CF0A61FC47AECE1405CBFE0234DC77C418A03B3CF",
+      "ledger": 25158098,
+      "account": "rJwa2VceLG7Wqjx7cgCmNaHHmubsbiAmhb",
+      "classes": [
+        "several offers",
+        "eight offers or more",
+        "token against token",
+        "two books",
+        "one owner at two prices"
+      ]
+    },
+    {
+      "hash": "E74A07BF6ACADF017F9C0C10B5BA559012E3D73CA3E5679873A656C55E6F9000",
+      "ledger": 25089503,
+      "account": "rJwa2VceLG7Wqjx7cgCmNaHHmubsbiAmhb",
+      "classes": [
+        "several offers",
+        "token against token",
+        "two books",
+        "one owner at two prices"
+      ]
+    }
+  ]
+}

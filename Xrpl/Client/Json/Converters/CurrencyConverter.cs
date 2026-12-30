@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Xrpl.Models.Common;
@@ -70,7 +71,7 @@ namespace Xrpl.Client.Json.Converters
                     return new Currency
                     {
                         CurrencyCode = "XRP",
-                        Value = reader.GetInt64().ToString()
+                        Value = reader.GetInt64().ToString(CultureInfo.InvariantCulture)
                     };
                 case JsonTokenType.StartObject:
                     return ReadCurrencyObject(ref reader);
@@ -110,7 +111,7 @@ namespace Xrpl.Client.Json.Converters
                         break;
                     case "value":
                         value = reader.TokenType == JsonTokenType.Number
-                            ? reader.GetDecimal().ToString()
+                            ? reader.GetDecimal().ToString(CultureInfo.InvariantCulture)
                             : reader.GetString();
                         break;
                     default:

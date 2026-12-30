@@ -36,9 +36,15 @@ internal static class Crawl
     /// <param name="pages">The most pages of histories in all.</param>
     /// <param name="log">Told how far the crawl is.</param>
     /// <param name="token">Ends the crawl early.</param>
+    /// <param name="each">The most pages of each of <paramref name="accounts"/>, and then nothing but them is read; 0 for three
+    /// pages of an account and those that the histories name.</param>
     internal static async Task RunAsync(
-        AnswerStore store, uint from, IReadOnlyList<string> accounts, int pages, Action<string> log, CancellationToken token)
+        AnswerStore store, uint from, IReadOnlyList<string> accounts, int pages, Action<string> log, CancellationToken token,
+        int each = 0)
     {
+        if (each > 0 && accounts.Count == 0)
+            throw new ArgumentException("Name the accounts whose histories are read further.", nameof(accounts));
+
         // The newest ledger of the first crawl stays the newest of this store: the pages of a history keep fitting.
         uint to = (await StoreClient.Create(store, "crawl").Request<LedgerResponse>(
             new LedgerRequest { Ledger = XahauLedgerSpecifier.Validated }, token).ConfigureAwait(false)).Result.LedgerIndex
@@ -67,7 +73,8 @@ internal static class Crawl
         {
             token.ThrowIfCancellationRequested();
             string? account = score.Keys
-                .Where(one => !ended.Contains(one) && read.GetValueOrDefault(one) < PagesOfAnAccount)
+                .Where(one => !ended.Contains(one) && (each == 0 || accounts.Contains(one))
+                    && read.GetValueOrDefault(one) < (each == 0 ? PagesOfAnAccount : each))
                 .OrderByDescending(one => (double)score[one] / (1 + 4 * read.GetValueOrDefault(one)))
                 .ThenBy(one => one, StringComparer.Ordinal)
                 .FirstOrDefault();

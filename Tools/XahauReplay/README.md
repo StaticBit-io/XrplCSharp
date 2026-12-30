@@ -13,7 +13,7 @@ report before the metadata are read.
 
 ```bash
 dotnet build Tools/XahauReplay -c Release
-XahauReplay crawl https://xahau.network <store>      # [--from <ledger>] [--account <address>]... [--pages <n>]
+XahauReplay crawl https://xahau.network <store>      # [--from <ledger>] [--account <address>]... [--pages <n>] [--each <n>]
 XahauReplay pick <store> plan.json                   # [--keep 3000] [--count <n>] [--margin 70] [--seed <n>] | [--hashes <file>]
 XahauReplay run <store> plan.json report.md          # [--node <url>] [--depth <offers>]
 XahauReplay quality <store> 5000                     # [--node <url>]
@@ -22,8 +22,8 @@ XahauReplay sample <store> plan.json <folder>
 
 | Command | What it does |
 | --- | --- |
-| `crawl` | Reads the history of accounts that trade, from ledger 23,980,101 on. Without `--account` it begins with the issuers of the largest books: the books that are traded in the first 200 ledgers, sized by `book_offers` at the first one. At most three pages of 200 for an account, 300 pages in all. |
-| `pick` | Chooses the cases by class with a fixed seed. `--keep` is how many the run is to compare: a class gets a thirtieth of it and `--margin` percent more, an account at most 5 % of it. `--count` is how many the plan lists, those that will be left out included; by default one and a half times `--keep`. It prints every class with its count, `SHORT` or `ABOVE 5 %`. The same store and options give the same plan, which records them. `--hashes` takes exactly the listed ones: a hash on each line, optionally with its ledger. |
+| `crawl` | Reads the history of accounts that trade, from ledger 23,980,101 on. Without `--account` it begins with the issuers of the largest books: the books that are traded in the first 200 ledgers, sized by `book_offers` at the first one. At most three pages of 200 for an account, 300 pages in all. With `--each` only the named accounts are read, each to that many pages. |
+| `pick` | Chooses the cases by class with a fixed seed, none that a hook emitted. `--keep` is how many the run is to compare: a class gets a thirtieth of it and `--margin` percent more, an account at most 5 % of it. `--count` is how many the plan lists, those that will be left out included; by default one and a half times `--keep`. It prints every class with its count, `SHORT` or `ABOVE 5 %`. The same store and options give the same plan, which records them. `--hashes` takes exactly the listed ones: a hash on each line, optionally with its ledger. |
 | `run` | Loads, quotes, compares. A book is read to 20 offers, or to `--depth`, and further when a quote needs it, to 400. Stopped, it goes on where it was; a case that failed is tried again. A report of another plan, depth or build is refused (exit code 2). |
 | `quality` | The price of placed offers against the last 16 digits of their `BookDirectory`. |
 | `sample` | Keeps the answers that the cases of a plan need in a folder, which is a store itself. No share of accounts; unless every case is equal or differs, nothing is written and the exit code is 2. |
@@ -33,8 +33,9 @@ Nothing is asked twice. It remembers the address of the node in `node.txt`, and 
 
 ## The load on the node
 
-One request at a time, at most five a second, with the user agent `ledger-replay-tool`. Each `slowDown`, `tooBusy`,
-HTTP 429 or 503 halves the pace; after eight of them the run stops. Start it again later.
+One request at a time, at most one a second, with the user agent `ledger-replay-tool`. Each `slowDown`, `tooBusy`,
+HTTP 429 or 503 halves the pace, and 200 answers in a row without one take the last halving back. With eight halvings not
+taken back the run stops. Start it again later.
 
 ## What a run leaves out
 

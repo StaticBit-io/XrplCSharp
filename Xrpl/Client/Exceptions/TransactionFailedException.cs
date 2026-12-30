@@ -16,6 +16,22 @@ namespace Xrpl.Client.Exceptions
     /// until the first transaction whose message contains the substring somewhere else.
     /// </para>
     /// <para>
+    /// <b>Breaking</b>: reliable submission reports a <c>tem</c> with this exception at once only when the transaction can
+    /// never be applied: no ledger can change the code, or <c>SubmitAndWait</c> has signed the transaction itself and
+    /// submitted it with <c>fail_hard</c>. A <c>tem</c> that the ledger decides is waited for, and ends in a
+    /// <see cref="TransactionExpiredException"/> with the code as its <c>PreliminaryResult</c> when no ledger took the
+    /// transaction.
+    /// </para>
+    /// <para>
+    /// A refusal under <c>fail_hard</c> says that the transaction has failed only for one that was <b>not submitted
+    /// before</b>. <c>SubmitAndWait</c> takes every transaction for such a one: one that arrives signed, one whose
+    /// <c>Sequence</c> and <c>LastLedgerSequence</c> were set already, or a request submitted again within one ledger can be a
+    /// copy of an earlier submission, which can still be applied. Where that can be, set <c>LastLedgerSequence</c> yourself
+    /// and note the validated ledger <b>before the first submission</b>; before the payment is made anew, call
+    /// <c>WaitForTransactionOutcome</c> with <see cref="Hash"/> and those two. Only <see cref="TransactionExpiredException"/>
+    /// allows a replacement: one "not found" of <c>tx</c> is no proof, as the node can have missed a ledger.
+    /// </para>
+    /// <para>
     /// This derives from <see cref="RippleException"/> and keeps the message it always had, so a
     /// <c>catch (RippleException)</c> and anything matching on the text carry on unchanged. What is
     /// new is beside the message rather than inside it.
