@@ -73,19 +73,27 @@ XahauReplay crawl https://xahau.network <store> --account <address>... --each <n
 
 A run that was stopped, or had failed cases, goes on with the same command and the same build.
 
-One class ended short: `token against token`, 56 compared of the 100 that the gate asks for. The accounts that the two
-further crawls read are in the report; they gave no further case since ledger 23,980,101. The plan was not replaced,
-and the gate not lowered.
+One class ended short: `token against token`, 56 compared of the 100 that the gate asks for, and the gate is not
+lowered. Further histories were read after the run; some are not read to their end, and the report says which and how far.
+They gave 3 more cases, which are `plan-token-pairs.json` (committed before its run; `keep` 0, so no share of
+accounts). All 3 were left out as touched before.
+
+```bash
+XahauReplay crawl https://xahau.network <store> --account <address>... --pages 1000 --each 200
+XahauReplay run <store> plan-token-pairs.json report-token-pairs.md
+XahauReplay run <store> <hashes plan of 100> report-depth50.md --depth 50          # see the report for the lists
+```
 
 ## The sample of the unit tests
 
 `Tests/Xahau.Engine.Tests/Fixtures/Replay/` holds 60 cases of the run with what the node answered for them
-(`TestUReplaySample`). They were chosen among the cases that the report has as `equal`, in the order of their hashes
-where nothing else is said:
+(`TestUReplaySample`). They were chosen among the cases that are `equal` in the `report.md` that `run` wrote for
+`plan.json`. That file is not committed: to choose again, run the plan first. The cases are taken in the order of their
+hashes where nothing else is said:
 
 1. the two with the most offers of one book taken or removed, of two accounts. A third would put the folder above 3,000,000 bytes,
    and the next ones by that count are left to the rule below;
-2. then, class by class, the rarest first, until three of the chosen have the class, or all of it;
+2. then, class by class, the rarest among the `equal` cases first and ties by name, until three of the chosen have the class, or all of it;
 3. then one of each class in turn, in the same order, until there are 60.
 
 Steps 2 and 3 take only cases whose quote made at most 60 requests, which keeps the folder small, and no account gets
@@ -97,5 +105,11 @@ XahauReplay pick <store> sample-plan.json --hashes hashes.txt
 XahauReplay sample <store> sample-plan.json <folder>
 ```
 
-`sample` writes the answers and the plan into the folder, and needs no node when the store has the answers. A change of
-what the loader asks makes the test fail until the sample is written anew, from a store or from a node.
+`sample` writes the answers and the plan into the folder. It asks no node: it takes them from the store alone. When a
+change of what the loader asks makes the test fail, `run` the sample plan first, which asks the node and keeps the
+answers in the store, and then `sample` into an empty folder:
+
+```bash
+XahauReplay run <store> Tests/Xahau.Engine.Tests/Fixtures/Replay/plan.json sample-report.md --node https://xahau.network
+XahauReplay sample <store> Tests/Xahau.Engine.Tests/Fixtures/Replay/plan.json <folder>
+```
