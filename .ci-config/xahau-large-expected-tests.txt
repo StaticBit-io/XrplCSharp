@@ -1,0 +1,4 @@
+# What the workflow xahau-stand-large.yml expects of a run of the stand tests of TestCategory Large, read by
+# check-xahau-tests.py with --expected. The format is that of xahau-expected-tests.txt: exactly n tests ran, each row
+# of a data-driven test counting; more is an error too.
+ran 62

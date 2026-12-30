@@ -49,7 +49,7 @@ For Xahau, the tests in `Tests/Xahau.Tests` use a standalone `xahaud` node on po
 
 ```bash
 docker compose -f .ci-config/docker-compose.xahau.yml up -d --build
-dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --settings test.runsettings --filter "FullyQualifiedName~.TestI"
+dotnet test Tests/Xahau.Tests/Xahau.Tests.csproj --settings test.runsettings --filter "FullyQualifiedName~.TestI&TestCategory!=Large"
 docker compose -f .ci-config/docker-compose.xahau.yml down
 ```
 

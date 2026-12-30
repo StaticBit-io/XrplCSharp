@@ -1,8 +1,7 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
 using System.Linq;
-
-using Xrpl.Utils.Hashes;
 
 using static Xrpl.Models.Common.Common;
 
@@ -49,7 +48,7 @@ namespace Xrpl.Amounts
                 delta.RemovedCredentials.Add(credential);
             delta.PartialBooks = world.Index.PartialBooksWith(delta.Placed);
 
-            DexSnapshot after = new DexSnapshot
+            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence, KnowledgeAfter(world.Index, before.Knowledge, delta))
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,
@@ -102,7 +101,7 @@ namespace Xrpl.Amounts
                 delta.Accounts[owner.Address] = WithState(owner, owner.Balance, owner.OwnerCount - 1, owner.Sequence);
             }
 
-            DexSnapshot after = new DexSnapshot
+            DexSnapshot after = new DexSnapshot(before.Locks, before.NewAccountSequence, KnowledgeAfter(index, before.Knowledge, delta))
             {
                 ParentCloseTime = before.ParentCloseTime,
                 LedgerSequence = before.LedgerSequence,
@@ -126,6 +125,35 @@ namespace Xrpl.Amounts
             return after;
         }
 
+        /// <summary>What the transaction deleted is proven absent afterwards, and what it made is no longer.</summary>
+        /// <remarks>Without a lambda: one that captures a parameter is paid for by every caller, the ones that know nothing too.</remarks>
+        private static DexKnowledge KnowledgeAfter(DexIndex before, DexKnowledge knowledge, DexIndexDelta delta)
+        {
+            if (knowledge == null)
+                return null;
+
+            List<LineKey> deletedLines = new List<LineKey>();
+            List<LineKey> madeLines = new List<LineKey>();
+            foreach (KeyValuePair<LineKey, DexTrustLine> change in delta.Lines)
+                (change.Value == null ? deletedLines : madeLines).Add(change.Key);
+
+            List<string> removedOffers = new List<string>();
+            foreach (KeyValuePair<string, DexOffer> change in delta.Offers)
+            {
+                if (change.Value == null)
+                    removedOffers.Add(change.Key);
+            }
+
+            List<string> madeAccounts = new List<string>();
+            foreach (string address in delta.Accounts.Keys)
+            {
+                if (!before.Accounts.ContainsKey(address))
+                    madeAccounts.Add(address);
+            }
+
+            return knowledge.With(deletedLines, madeLines, removedOffers, delta.Placed?.Index, madeAccounts);
+        }
+
         private static void CollectAccounts(DexWorld world, DexView final, PlacedOffer placed, DexIndexDelta delta)
         {
             // An account the payment created is written back only when the final view funded it:
@@ -146,8 +174,10 @@ namespace Xrpl.Amounts
                 if (!world.Index.Accounts.ContainsKey(address))
                 {
                     // Payment::doApply gives a new account the sequence of the ledger it lands in: at the
-                    // earliest the one after the ledger the snapshot was read at.
-                    sequence = world.Snapshot.LedgerSequence == 0 ? 0 : world.Snapshot.LedgerSequence + 1;
+                    // earliest the one after the ledger the snapshot was read at. Where the network takes it from
+                    // elsewhere, the snapshot says so.
+                    sequence = world.Snapshot.NewAccountSequence ??
+                               (world.Snapshot.LedgerSequence == 0 ? 0 : world.Snapshot.LedgerSequence + 1);
                 }
                 else if (string.Equals(address, world.FeeAccount, StringComparison.Ordinal))
                 {
@@ -247,7 +277,7 @@ namespace Xrpl.Amounts
                     $"The offer {account} placed has no ledger index: the snapshot gives the account no Sequence and the transaction neither a Sequence nor a TicketSequence.");
             }
 
-            string index = Hashes.HashOfferId(account, sequence);
+            string index = DexIds.Offer(account, sequence);
             if (world.Offers.ContainsKey(index) && !(delta.Offers.TryGetValue(index, out DexOffer removed) && removed == null))
                 throw new InvalidOperationException($"The snapshot already holds the offer {index} that {account} places with sequence {sequence}.");
 

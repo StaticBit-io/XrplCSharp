@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 
 using Xrpl.Sugar;
@@ -93,7 +94,7 @@ namespace Xrpl.Amounts
 
         internal override bool CheckInvariant(XrplAmount consumedIn, XrplAmount consumedOut, LedgerRules rules)
         {
-            if (!(rules ?? new LedgerRules()).CurrentFixAMMv1_3)
+            if (!(rules ?? LedgerRules.WhenNotGiven()).CurrentFixAMMv1_3)
                 return true;
 
             return !(consumedIn > In) && !(consumedOut > Out);

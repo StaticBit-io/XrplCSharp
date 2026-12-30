@@ -3,7 +3,7 @@
 # (check-packages.py), puts those nuget.org does not have yet into a local feed - the release
 # skips the others, so users get the published ones - and restores, builds and runs
 # applications against that feed and nuget.org, on net10.0 and net11.0:
-#   Xrpl alone, Xahau alone, both;
+#   Xrpl alone, Xahau alone, both, and both computing an offer in one program, without a node;
 #   Xahau beside the last Xrpl from before Xrpl.Core, which must fail with CS0433.
 # Pushes nothing and needs no key. Everything it makes outside bin/ and obj/ is in one temporary
 # directory, which it removes; the applications have a packages folder of their own there, so the
@@ -28,6 +28,9 @@ mkdir "$work/packed" "$work/feed" "$work/apps"
 
 bash .ci-config/pack-packages.sh "$work/packed" "$@"
 "$python" -I .ci-config/check-packages.py "$work/packed"
+
+# A list that cannot be read in full stops the run, also while nothing is published.
+bash .ci-config/shared-engine-files.sh Xrpl.Engine.Shared.props > /dev/null
 
 echo "== Local feed"
 declare -A versions
@@ -60,10 +63,18 @@ while read -r id project _ <&3; do
         # A warning only: not every change in a project's directory has to reach its users.
         if [ -n "$release_tag" ]; then
             changed=0
-            git diff --quiet "$release_tag" -- "$(dirname "$project")" || changed=$?
+            bash .ci-config/release-changed-sources.sh "$release_tag" "$project" || changed=$?
             case $changed in
                 0) ;;
-                1) echo "::warning::$id $version is on nuget.org, but its sources differ from $release_tag: the release will not publish the change" ;;
+                1)
+                    # The tags follow the version of Xrpl: a release that leaves it as it was makes none,
+                    # and no ref names what it published.
+                    after=""
+                    if [ "$id" != Xrpl ]; then
+                        after=", unless this version was published after that tag with the change in it (only a new version of Xrpl makes a tag)"
+                    fi
+                    echo "::warning::$id $version is on nuget.org, but its sources differ from $release_tag: the release will not publish the change$after"
+                    ;;
                 *) exit "$changed" ;;
             esac
         fi
@@ -210,6 +221,222 @@ $xahau_usings
 $xrpl_part
 $xahau_part
 PROGRAM
+# An offer of Xrpl.Amounts and a quote of Xahau.Quotes in one file, so that both engines, which are built from the same
+# source files, run in one process. The ledger of Xahau has the amendments that are enabled in the one of the pin.
+enabled=$(jq -r '[.amendments[] | select(.enabledInLedger) | "\"" + .id + "\""] | join(", ")' Xahau/Protocol/source.json | tr -d '\r')
+[ -n "$enabled" ] || { echo "::error::no enabled amendment in Xahau/Protocol/source.json"; exit 1; }
+sed "s/__ENABLED__/$enabled/" <<'PROGRAM' | new_app Quotes "Xrpl:${versions[Xrpl]}" "Xahau:${versions[Xahau]}"
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using Xahau.Client;
+using Xahau.Json;
+using Xahau.Models.Methods;
+using Xahau.Models.Transactions;
+using Xahau.Quotes;
+using Xahau.Utils;
+using Xrpl.AddressCodec;
+using Xrpl.Amounts;
+using Xrpl.Models.Common;
+using Xrpl.Utils.Hashes;
+using Xrpl.Wallet;
+using XahauAmount = Xahau.Models.Common.XahauAmount;
+using XahauOffer = Xahau.Models.Transactions.OfferCreate;
+using XrplOffer = Xrpl.Models.Transactions.OfferCreate;
+using static Xrpl.Models.Common.Common;
+
+// The same trade on both sides: a maker sells 1 USD for 1,000,000 native drops, and a taker buys it.
+string issuer = XrplWallet.Generate().ClassicAddress;
+string maker = XrplWallet.Generate().ClassicAddress;
+string taker = XrplWallet.Generate().ClassicAddress;
+
+IssuedCurrency usd = new IssuedCurrency { Currency = "USD", Issuer = issuer };
+XrplAmount dollar = XrplAmount.Parse(usd, "1");
+XrplAmount price = XrplAmount.Parse(new IssuedCurrency { Currency = "XRP" }, "1000000");
+DexAccount Holder(string address) => new DexAccount { Address = address, Balance = 100_000_000UL, OwnerCount = 2, Sequence = 10 };
+DexSnapshot snapshot = new DexSnapshot
+{
+    ParentCloseTime = 800_000_000,
+    ReserveBase = 1_000_000,
+    ReserveIncrement = 200_000,
+    Accounts = new[] { Holder(issuer), Holder(maker), Holder(taker) },
+    TrustLines = new[] { new DexTrustLine { Account = maker, Balance = XrplAmount.Parse(usd, "10"), Limit = XrplAmount.Parse(usd, "1000"), Reserve = true } },
+    Offers = new[]
+    {
+        new DexOffer
+        {
+            Index = Hashes.HashOfferId(maker, 1), Account = maker, TakerPays = price, TakerGets = dollar,
+            Quality = XrplQuality.FromAmounts(price, dollar),
+        },
+    },
+};
+OfferCrossingResult crossing = OfferCreateCrossing.Cross(snapshot, new XrplOffer
+{
+    Account = taker,
+    TakerPays = dollar.ToCurrency(),
+    TakerGets = price.ToCurrency(),
+    Fee = new Currency { Value = "10" },
+    Sequence = 10,
+});
+Check(crossing.EngineResult == "tesSUCCESS", "Xrpl.Amounts answered " + crossing.EngineResult);
+// An offer that is only placed succeeds too: what was paid and received shows that the maker's offer was taken.
+Console.WriteLine($"Xrpl.Amounts paid {crossing.Paid}, received {crossing.Received}");
+Check(crossing.Paid.Equals(price), $"Xrpl.Amounts paid {crossing.Paid}, not {price}");
+Check(crossing.Received.Equals(dollar), $"Xrpl.Amounts received {crossing.Received}, not {dollar}");
+
+XahauOffer offer = new XahauOffer
+{
+    Account = taker,
+    TakerPays = XahauAmount.Issued("USD", issuer, "1"),
+    TakerGets = XahauAmount.Native(1_000_000),
+    Fee = XahauAmount.Native(10),
+    Sequence = 5,
+};
+IXahauClient client = DispatchProxy.Create<IXahauClient, Node>();
+((Node)(object)client).Fill(issuer, maker, taker, new string[] { __ENABLED__ });
+XahauMarket market = await XahauMarket.LoadAsync(client, new XahauTransaction[] { offer });
+XahauOfferQuote quote = market.Quote(offer).RequireSuccess();
+Check(quote.Spent == XahauAmount.Native(1_000_000), "Xahau.Quotes spent " + quote.Spent);
+Check(quote.Received == XahauAmount.Issued("USD", issuer, "1"), "Xahau.Quotes received " + quote.Received);
+Console.WriteLine($"Xrpl.Amounts {crossing.EngineResult}, Xahau.Quotes {quote.EngineResult}: spent {quote.Spent}, received {quote.Received}");
+
+static void Check(bool condition, string message)
+{
+    if (!condition)
+        throw new InvalidOperationException(message);
+}
+
+// A node that answers the loader of Xahau.Quotes from a dictionary, as far as this one offer asks.
+public class Node : DispatchProxy
+{
+    private static readonly string Hash = new string('A', 64);
+    private readonly Dictionary<string, JsonObject> _entries = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
+    private JsonObject _offer;
+    private JsonObject _directory;
+
+    public void Fill(string issuer, string maker, string taker, string[] enabled)
+    {
+        Put(LedgerIds.Amendments(), "Amendments", new JsonObject
+        {
+            ["Amendments"] = new JsonArray(enabled.Select(id => (JsonNode)JsonValue.Create(id)).ToArray()),
+        });
+        Put(LedgerIds.FeeSettings(), "FeeSettings", new JsonObject
+        {
+            ["BaseFeeDrops"] = "10", ["ReserveBaseDrops"] = "1000000", ["ReserveIncrementDrops"] = "200000",
+        });
+        foreach (string address in new[] { issuer, maker, taker })
+        {
+            Put(LedgerIds.AccountRoot(address), "AccountRoot", new JsonObject
+            {
+                ["Account"] = address, ["Balance"] = "100000000", ["Flags"] = 0, ["OwnerCount"] = 2, ["Sequence"] = 5,
+            });
+        }
+
+        // The maker holds 10 USD. A line is kept from the side of its low account.
+        bool makerIsLow = string.CompareOrdinal(Id(maker), Id(issuer)) < 0;
+        JsonObject Usd(string value, string of) => new JsonObject { ["currency"] = "USD", ["issuer"] = of, ["value"] = value };
+        Put(LedgerIds.RippleState(maker, issuer, "USD"), "RippleState", new JsonObject
+        {
+            ["Balance"] = Usd(makerIsLow ? "10" : "-10", "rrrrrrrrrrrrrrrrrrrrBZbvji"),
+            ["LowLimit"] = Usd(makerIsLow ? "1000" : "0", makerIsLow ? maker : issuer),
+            ["HighLimit"] = Usd(makerIsLow ? "0" : "1000", makerIsLow ? issuer : maker),
+            ["Flags"] = makerIsLow ? 0x00010000u : 0x00020000u,
+        });
+
+        // The book of the maker's offer: the hash of its two assets, then the price, 1,000,000 drops for each USD.
+        byte[] book = new byte[82];
+        book[1] = (byte)'B';
+        "USD"u8.CopyTo(book.AsSpan(34));
+        XrplCodec.DecodeAccountID(issuer).CopyTo(book, 62);
+        string directory = Convert.ToHexString(SHA512.HashData(book), 0, 24) + "5B038D7EA4C68000";
+        string index = LedgerIds.Offer(maker, 100);
+        _offer = Put(index, "Offer", new JsonObject
+        {
+            ["Account"] = maker, ["Sequence"] = 100, ["TakerPays"] = "1000000", ["TakerGets"] = Usd("1", issuer),
+            ["BookDirectory"] = directory, ["BookNode"] = "0",
+        });
+        _directory = Put(directory, "DirectoryNode", new JsonObject { ["RootIndex"] = directory, ["Indexes"] = new JsonArray(index) });
+    }
+
+    protected override object Invoke(MethodInfo targetMethod, object[] args)
+    {
+        if (targetMethod.Name == "get_Network")
+            return XahauNetwork.Testnet;
+        if (targetMethod.Name == "Request" && args[0] is XahauRequest request)
+        {
+            return typeof(Node).GetMethod(nameof(Answer), BindingFlags.NonPublic | BindingFlags.Instance)
+                .MakeGenericMethod(targetMethod.GetGenericArguments()).Invoke(this, new object[] { request });
+        }
+        throw new NotSupportedException("The loader has no business with " + targetMethod.Name);
+    }
+
+    private Task<XahauResponse<T>> Answer<T>(XahauRequest request)
+    {
+        JsonObject answer;
+        switch (request)
+        {
+            case LedgerRequest:
+                answer = new JsonObject
+                {
+                    ["ledger"] = new JsonObject { ["ledger_index"] = 100, ["ledger_hash"] = Hash, ["close_time"] = 800000000, ["closed"] = true },
+                };
+                break;
+            case LedgerEntryRequest entry:
+                string id = entry.Selector.Value().GetValue<string>();
+                if (!_entries.TryGetValue(id, out JsonObject node))
+                {
+                    JsonObject absent = new JsonObject
+                    {
+                        ["error"] = "entryNotFound",
+                        ["error_code"] = 98,
+                        ["request"] = new JsonObject { ["command"] = "ledger_entry", ["index"] = id, ["ledger_hash"] = Hash },
+                        ["status"] = "error",
+                    };
+                    // The task carries the refusal, as that of a client does: a throw here would reach the loader wrapped
+                    // in the exception of the reflective call.
+                    return Task.FromException<XahauResponse<T>>(
+                        new XahauNodeException(new XahauRawJson(JsonSerializer.SerializeToUtf8Bytes(absent))));
+                }
+                answer = new JsonObject { ["index"] = id, ["node"] = node.DeepClone() };
+                break;
+            case BookOffersRequest book:
+                answer = new JsonObject
+                {
+                    ["offers"] = book.TakerPays.IsNative ? new JsonArray(_offer.DeepClone()) : new JsonArray(),
+                };
+                break;
+            case LedgerDataRequest data:
+                // The directories that follow the marker: the one of the maker's offer, or none.
+                bool follows = string.CompareOrdinal((string)_directory["index"], data.Marker.Value.GetString()) > 0;
+                answer = new JsonObject { ["state"] = follows ? new JsonArray(_directory.DeepClone()) : new JsonArray() };
+                break;
+            default:
+                throw new NotSupportedException("No answer to " + request.GetType().Name);
+        }
+
+        answer["ledger_hash"] = Hash;
+        answer["ledger_index"] = 100;
+        answer["validated"] = true;
+        T result = JsonSerializer.Deserialize<T>(answer.ToJsonString(), XahauJsonOptions.Default);
+        return Task.FromResult(new XahauResponse<T>(result));
+    }
+
+    private static string Id(string account) => Convert.ToHexString(XrplCodec.DecodeAccountID(account));
+
+    private JsonObject Put(string index, string type, JsonObject fields)
+    {
+        fields["LedgerEntryType"] = type;
+        fields["index"] = index;
+        _entries[index] = fields;
+        return fields;
+    }
+}
+PROGRAM
 # X402 as well: it is published with the Xrpl of its release.
 new_app X402 "Xrpl.X402.AspNetCore:${versions[Xrpl.X402.AspNetCore]}" <<PROGRAM
 using System;
@@ -220,6 +447,7 @@ PROGRAM
 run_app XrplOnly "Xrpl Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs Xrpl.AddressCodec" "Xahau" "$@"
 run_app XahauOnly "Xahau Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs Xrpl.AddressCodec" "Xrpl" "$@"
 run_app Both "Xrpl Xahau Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs Xrpl.AddressCodec" "" "$@"
+run_app Quotes "Xrpl Xahau Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs Xrpl.AddressCodec" "" "$@"
 run_app X402 "Xrpl.X402.AspNetCore Xrpl.X402 Xrpl Xrpl.Core" "Xahau" "$@"
 
 echo "== Application OldXrpl: Xahau beside Xrpl $last_unsplit_xrpl, expected to fail"

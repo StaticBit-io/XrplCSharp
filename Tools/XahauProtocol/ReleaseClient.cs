@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -17,15 +19,21 @@ internal sealed class ReleaseClient
 
     private readonly HttpClient _http;
     private readonly TimeSpan _downloadLimit;
+    private readonly TimeSpan _retryDelay;
+
+    /// <summary>How often a file of the source is asked for before the failure is reported.</summary>
+    private const int Attempts = 4;
 
     /// <param name="http">Its <see cref="HttpClient.Timeout"/> limits every call but the download of the binary.</param>
     /// <param name="downloadLimit">
     /// Limit of the download. The binary is large, so by default it is ten times that of a call.
     /// </param>
-    internal ReleaseClient(HttpClient http, TimeSpan? downloadLimit = null)
+    /// <param name="retryDelay">Wait before the second attempt at a file of the source; it grows with each.</param>
+    internal ReleaseClient(HttpClient http, TimeSpan? downloadLimit = null, TimeSpan? retryDelay = null)
     {
         _http = http;
         _downloadLimit = downloadLimit ?? http.Timeout * 10;
+        _retryDelay = retryDelay ?? TimeSpan.FromSeconds(2);
     }
 
     /// <summary>The commit a release tag points at.</summary>
@@ -89,13 +97,42 @@ internal sealed class ReleaseClient
         }
     }
 
-    /// <summary>The list of amendments in the source at a commit.</summary>
-    internal Task<string> FeaturesMacroAsync(string commit, CancellationToken cancellationToken)
-        => SourceAsync(commit, "include/xrpl/protocol/detail/features.macro", cancellationToken);
+    /// <summary>The paths of all files of the source at a commit.</summary>
+    internal async Task<IReadOnlyList<string>> TreeAsync(string commit, CancellationToken cancellationToken)
+    {
+        JsonNode answer = await ApiAsync($"git/trees/{commit}?recursive=1", cancellationToken);
+        // A cut list would let files go unsearched.
+        if (answer["truncated"]?.GetValue<bool>() != false)
+            throw new InvalidOperationException($"GitHub cut the list of files of {commit}.");
+        return answer["tree"]!.AsArray()
+            .Where(entry => entry!["type"]!.GetValue<string>() == "blob")
+            .Select(entry => entry!["path"]!.GetValue<string>())
+            .ToList();
+    }
 
     /// <summary>A file of the source at a commit.</summary>
-    internal Task<string> SourceAsync(string commit, string path, CancellationToken cancellationToken)
-        => _http.GetStringAsync($"https://raw.githubusercontent.com/{Repository}/{commit}/{path}", cancellationToken);
+    internal async Task<string> SourceAsync(string commit, string path, CancellationToken cancellationToken)
+    {
+        string url = $"https://raw.githubusercontent.com/{Repository}/{commit}/{path}";
+        // Well over a hundred files are read in a row, and one passing failure is not to end the run.
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await _http.GetStringAsync(url, cancellationToken);
+            }
+            catch (HttpRequestException e) when (attempt < Attempts
+                && (e.StatusCode is null or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError))
+            {
+            }
+            catch (TaskCanceledException) when (attempt < Attempts && !cancellationToken.IsCancellationRequested)
+            {
+                // The time limit of the client.
+            }
+
+            await Task.Delay(_retryDelay * attempt, cancellationToken);
+        }
+    }
 
     private async Task<JsonNode> ApiAsync(string path, CancellationToken cancellationToken)
     {

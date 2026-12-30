@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 
 namespace Xrpl.Amounts
@@ -30,7 +31,12 @@ namespace Xrpl.Amounts
     /// <see cref="Math.Truncate(decimal)"/> and <see cref="Math.Ceiling(decimal)"/> for them.
     /// </para>
     /// </remarks>
-    public static class LedgerAmountGrid
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    static class LedgerAmountGrid
     {
         /// <summary>Decimal places XRP has: one drop is 1e-6.</summary>
         public const int XrpDecimals = 6;

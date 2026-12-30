@@ -123,7 +123,7 @@ jobs:
             what: Payment engine sources
             # The release Xrpl.Amounts is ported from; bump it with the port.
             baseline_ref: '3.5.0'
-            follow_up: 'port the change to `Xrpl/Amounts` (steps in `Dex/FlowSteps.cs`, `Dex/BookCrossingStep.cs`, `Dex/StrandBuilder.cs`, `Dex/StrandFlow.cs`; pools in `Dex/AmmSwap.cs`, `Dex/AmmBookLiquidity.cs`; the view in `Dex/DexView.cs`; the transactors in `Dex/OfferCreateCrossing.cs`, `Dex/PaymentFlow.cs`; the path finder in `Paths/Pathfinder.cs`, `Paths/PathFinding.cs`, `Paths/BookIndex.cs`; the rules read outside a transaction in `LedgerRules`; arithmetic in `XrplAmountMath.cs`, `XrplQuality.cs`, `XrplNumber`), gate it on its amendment in `LedgerRules`, extend the replayed rippled tests, and rerun `TestIBookCrossing*`, `TestIPaymentFlow`, `TestIOfferCreateChecks`, `TestIPermissionedDex`, `TestIDexQuotes`, `TestIMptDex` and `TestIPathFinding` against a stand on the new build.'
+            follow_up: 'the engine files of `Xrpl.Engine.Shared.props` are compiled into `Xrpl` and `Xahau`: a port is tested for both networks and raises the version of both. Port the change to `Xrpl/Amounts` (steps in `Dex/FlowSteps.cs`, `Dex/BookCrossingStep.cs`, `Dex/StrandBuilder.cs`, `Dex/StrandFlow.cs`; pools in `Dex/AmmSwap.cs`, `Dex/AmmBookLiquidity.cs`; the view in `Dex/DexView.cs`; the transactors in `Dex/OfferCreateCrossing.cs`, `Dex/PaymentFlow.cs`; the path finder in `Paths/Pathfinder.cs`, `Paths/PathFinding.cs`, `Paths/BookIndex.cs`; the rules read outside a transaction in `LedgerRules`; arithmetic in `XrplAmountMath.cs`, `XrplQuality.cs`, `XrplNumber`), gate it on its amendment in `LedgerRules`, extend the replayed rippled tests, and rerun `TestIBookCrossing*`, `TestIPaymentFlow`, `TestIOfferCreateChecks`, `TestIPermissionedDex`, `TestIDexQuotes`, `TestIMptDex` and `TestIPathFinding` against a stand on the new build.'
             watch: |
               src/libxrpl/tx/paths/AMMLiquidity.cpp
               src/libxrpl/tx/paths/AMMOffer.cpp
@@ -170,6 +170,8 @@ jobs:
               include/xrpl/protocol/PathAsset.h
               src/libxrpl/protocol/Indexes.cpp
               src/libxrpl/ledger/helpers/OfferHelpers.cpp
+              include/xrpl/ledger/entries/OfferEntry.h
+              src/libxrpl/ledger/entries/OfferEntry.cpp
               src/libxrpl/ledger/helpers/PermissionedDEXHelpers.cpp
               src/libxrpl/ledger/helpers/CredentialHelpers.cpp
               src/libxrpl/tx/transactors/dex/OfferCreate.cpp
@@ -279,12 +281,12 @@ jobs:
           echo "current: $current"
 
           # Watched paths that upstream no longer has. A moved file is reported once, when its
-          # entry leaves the baseline, and is named in every later run. A path the pinned
-          # commit does not have either is a mistake or out of date, and would watch nothing.
-          if [ -n "$BASELINE_FILE" ]; then
-            gone=$(jq -rn --argjson cur "$current" --arg watch "$WATCH" \
-              '($watch | split("\n") | map(select(. != ""))) - ($cur | keys) | .[]')
-            if [ -n "$gone" ]; then
+          # entry leaves the baseline, and is named in every later run. A path the baseline
+          # ref does not have either is a mistake or out of date, and would watch nothing.
+          gone=$(jq -rn --argjson cur "$current" --arg watch "$WATCH" \
+            '($watch | split("\n") | map(select(. != ""))) - ($cur | keys) | .[]')
+          if [ -n "$gone" ]; then
+            if [ -n "$BASELINE_REF" ]; then
               pinned=$(WATCH="$gone" snapshot_at "$BASELINE_REF")
               unknown=$(jq -rn --argjson pin "$pinned" --arg gone "$gone" \
                 '($gone | split("\n")) - ($pin | keys) | .[]')
@@ -292,9 +294,9 @@ jobs:
                 echo "::error::watched paths that exist neither on $UPSTREAM_REF nor at $BASELINE_REF, fix the list: $(echo $unknown)"
                 exit 1
               fi
-              echo "::warning::watched paths gone from $UPSTREAM $UPSTREAM_REF: $(echo $gone)"
-              { echo "Gone from \`$UPSTREAM\` \`$UPSTREAM_REF\`:"; echo "$gone" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
             fi
+            echo "::warning::watched paths gone from $UPSTREAM $UPSTREAM_REF: $(echo $gone)"
+            { echo "Gone from \`$UPSTREAM\` \`$UPSTREAM_REF\`:"; echo "$gone" | sed 's/^/- /'; } >> "$GITHUB_STEP_SUMMARY"
           fi
 
           # A rehearsal of the report: one watched file is compared as a copy with a line added.

@@ -1,10 +1,10 @@
+#nullable disable
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
 
 using Xrpl.Sugar;
-using Xrpl.Utils.Hashes;
 
 using static Xrpl.Models.Common.Common;
 
@@ -238,7 +238,7 @@ namespace Xrpl.Amounts
 
                 (string Subject, string Issuer, string Type) key = CredentialKey(credential.Subject, credential.Issuer, credential.CredentialType);
                 _credentials[key] = credential;
-                _credentialsById[Hashes.HashCredential(credential.Subject, credential.Issuer, key.Type)] = credential;
+                _credentialsById[DexIds.Credential(credential.Subject, credential.Issuer, key.Type)] = credential;
             }
 
             foreach (DexBook book in snapshot.PartialBooks ?? Array.Empty<DexBook>())
@@ -250,10 +250,11 @@ namespace Xrpl.Amounts
                 }
             }
 
-            if (snapshot.ReadBooks != null)
+            // A snapshot that says what it knows takes no book for read that it does not list.
+            if (snapshot.ReadBooks != null || snapshot.Knowledge != null)
             {
                 _readBooks = new HashSet<BookKey>();
-                foreach (DexBook book in snapshot.ReadBooks)
+                foreach (DexBook book in snapshot.ReadBooks ?? Array.Empty<DexBook>())
                     _readBooks.Add(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId));
 
                 foreach (DexOffer offer in _offers.Values)
@@ -389,7 +390,7 @@ namespace Xrpl.Amounts
                 {
                     (string Subject, string Issuer, string Type) key = CredentialKey(removed.Subject, removed.Issuer, removed.CredentialType);
                     _credentials.Remove(key);
-                    _credentialsById.Remove(Hashes.HashCredential(removed.Subject, removed.Issuer, key.Type));
+                    _credentialsById.Remove(DexIds.Credential(removed.Subject, removed.Issuer, key.Type));
                 }
             }
 
@@ -658,16 +659,23 @@ namespace Xrpl.Amounts
     /// </summary>
     internal sealed class DexAccounts
     {
-        private readonly IReadOnlyDictionary<string, DexAccount> _snapshot;
+        private readonly DexWorld _world;
         private Dictionary<string, DexAccount> _created;
 
-        internal DexAccounts(IReadOnlyDictionary<string, DexAccount> snapshot) => _snapshot = snapshot;
+        internal DexAccounts(DexWorld world) => _world = world;
 
         internal DexAccount this[string address] =>
             TryGetValue(address, out DexAccount account) ? account : throw new KeyNotFoundException($"The account {address} is not in the snapshot.");
 
-        internal bool TryGetValue(string address, out DexAccount account) =>
-            (_created != null && _created.TryGetValue(address, out account)) || _snapshot.TryGetValue(address, out account);
+        /// <summary>The one lookup of an account: what it does not find, it tells the recorder.</summary>
+        internal bool TryGetValue(string address, out DexAccount account)
+        {
+            if ((_created != null && _created.TryGetValue(address, out account)) || _world.Index.Accounts.TryGetValue(address, out account))
+                return true;
+
+            _world.Trace?.MissedAccount(_world.Snapshot.Knowledge, address);
+            return false;
+        }
 
         internal bool ContainsKey(string address) => TryGetValue(address, out _);
 
@@ -676,6 +684,80 @@ namespace Xrpl.Amounts
             _created ??= new Dictionary<string, DexAccount>(StringComparer.Ordinal);
             _created[account.Address] = account;
         }
+    }
+
+    /// <summary>What one view's payments did with one trust line (<c>DeferredCredits</c>' <c>Value</c>), from the first account's side.</summary>
+    /// <param name="First">What the first account has sent.</param>
+    /// <param name="Second">What the second account has sent.</param>
+    /// <param name="Original">The balance before the first of those payments.</param>
+    internal readonly record struct LineDebits(XrplAmount First, XrplAmount Second, XrplAmount Original);
+
+    /// <summary>
+    /// The debits of the trust lines for each view, as the node keeps them in each <c>PaymentSandbox</c>
+    /// (xahaud: PaymentSandbox.cpp:45-170). Without <c>fixUniversalNumber</c> a sum of amounts cuts digits, so the
+    /// order in which they are added shows, and one running sum is not enough. The entries of a view go when it is
+    /// applied or thrown away. XRP needs none of this: drops are whole numbers, whose sum has one value.
+    /// </summary>
+    internal sealed class LayeredDebits
+    {
+        private readonly Dictionary<(DexView View, LineKey Line), LineDebits> _entries = new Dictionary<(DexView View, LineKey Line), LineDebits>();
+
+        /// <summary>How many views and lines have an entry.</summary>
+        internal int Count => _entries.Count;
+
+        internal bool TryGet(DexView view, LineKey line, out LineDebits debits) => _entries.TryGetValue((view, line), out debits);
+
+        /// <summary><c>credit</c>: a payment over the line inside <paramref name="view"/>.</summary>
+        /// <param name="balance">The line's balance before this payment, from the first account's side.</param>
+        internal void Credit(DexView view, LineKey line, bool fromFirst, XrplAmount amount, XrplAmount balance, LedgerRules rules)
+        {
+            if (!_entries.TryGetValue((view, line), out LineDebits debits))
+            {
+                XrplAmount zero = XrplAmount.Zero(balance.Asset);
+                debits = new LineDebits(zero, zero, balance);
+            }
+
+            _entries[(view, line)] = fromFirst
+                ? debits with { First = StepMath.Add(debits.First, amount, rules) }
+                : debits with { Second = StepMath.Add(debits.Second, amount, rules) };
+        }
+
+        /// <summary>Forgets what <paramref name="view"/> sent over its lines.</summary>
+        internal void Remove(DexView view, IEnumerable<LineKey> lines)
+        {
+            foreach (LineKey line in lines)
+                _entries.Remove((view, line));
+        }
+
+        /// <summary>
+        /// <c>apply</c>: what <paramref name="from"/> sent over its lines is added to what <paramref name="to"/> sent,
+        /// whose amounts stand on the left of each sum and whose first balance stays.
+        /// </summary>
+        internal void Apply(DexView from, DexView to, IEnumerable<LineKey> lines, LedgerRules rules)
+        {
+            foreach (LineKey line in lines)
+            {
+                if (!_entries.Remove((from, line), out LineDebits added))
+                    continue;
+
+                _entries[(to, line)] = _entries.TryGetValue((to, line), out LineDebits debits)
+                    ? debits with { First = StepMath.Add(debits.First, added.First, rules), Second = StepMath.Add(debits.Second, added.Second, rules) }
+                    : added;
+            }
+        }
+    }
+
+    /// <summary>Which of the node's checks after the engine a result would end against.</summary>
+    internal enum LedgerCheck : byte
+    {
+        /// <summary>None: a <c>tecINTERNAL</c> says that something could not be computed.</summary>
+        None,
+
+        /// <summary><c>ValidLockedBalance</c>: a line would end with less on it than is locked.</summary>
+        LockedBalance,
+
+        /// <summary><c>TransfersNotFrozen</c>: frozen funds would move.</summary>
+        FrozenFunds,
     }
 
     /// <summary>
@@ -697,7 +779,7 @@ namespace Xrpl.Amounts
             FeeAccount = feeAccount;
             FeePayer = feePayer ?? feeAccount;
             Fee = fee;
-            Accounts = new DexAccounts(index.Accounts);
+            Accounts = new DexAccounts(this);
             ReachedPartialBook = index.Snapshot.ReachedPartialBook;
         }
 
@@ -725,6 +807,12 @@ namespace Xrpl.Amounts
         internal uint? TicketSequence { get; init; }
 
         internal DexAccounts Accounts { get; }
+
+        /// <summary>The recorder of what this evaluation rests on; null when nobody asked.</summary>
+        internal DexTrace Trace { get; init; }
+
+        /// <summary>The debits of the trust lines for each view; null until a payment under rules that keep them.</summary>
+        internal LayeredDebits Debits { get; set; }
 
         /// <summary>
         /// The expired credentials each outer view deleted, with the account whose reserve that
@@ -786,6 +874,33 @@ namespace Xrpl.Amounts
 
         internal IReadOnlyList<DexOffer> Book(IssuedCurrency @in, IssuedCurrency @out, string domain = null) =>
             Index.Book(BookKey.Of(@in, @out, domain));
+
+        /// <summary>The offer a transaction names by its ledger index: one it does not find, it tells the recorder.</summary>
+        internal bool TryGetNamedOffer(string index, out DexOffer offer)
+        {
+            if (Offers.TryGetValue(index, out offer))
+                return true;
+
+            Trace?.MissedOffer(Snapshot.Knowledge, index);
+            return false;
+        }
+
+        /// <summary>
+        /// A walk came past what was read of <paramref name="book"/>, or to a book of which nothing was read. A book
+        /// with a price it was read down to is one read in part.
+        /// </summary>
+        internal void PastWhatWasRead(DexBook book)
+        {
+            ReachedPartialBook = true;
+            Trace?.Need(new DexNeed(
+                book.WorstReadQuality == null && Index.NeverRead(BookKey.Of(book.TakerPays, book.TakerGets, book.DomainId))
+                    ? DexNeedKind.Book
+                    : DexNeedKind.EndOfBook,
+                null,
+                null,
+                null,
+                book));
+        }
 
         /// <summary>Whether the account is a pseudo-account: an AMM's, in this model.</summary>
         internal bool IsPseudoAccount(string account) => account != null && PoolAccounts.Contains(account);
@@ -1156,13 +1271,17 @@ namespace Xrpl.Amounts
             World.RemovedCredentials.RemoveAll(removed => removed.View == this);
         }
 
-        /// <summary>Writes this layer's changes into its parent.</summary>
+        /// <summary>Ends a layer that is not applied: nothing reads it again.</summary>
+        internal void Discard() => World.Debits?.Remove(this, _lines.Keys);
+
+        /// <summary>Writes this layer's changes into its parent. The layer is not read afterwards.</summary>
         internal void ApplyTo(DexView parent)
         {
             foreach (KeyValuePair<string, Holding> entry in _xrp)
                 parent._xrp[entry.Key] = entry.Value.Copy();
             foreach (KeyValuePair<LineKey, LineState> entry in _lines)
                 parent._lines[entry.Key] = entry.Value.Copy();
+            World.Debits?.Apply(this, parent, _lines.Keys, Rules);
             foreach (KeyValuePair<string, OfferState> entry in _offers)
                 parent._offers[entry.Key] = entry.Value.Copy();
             foreach (KeyValuePair<string, OwnerCounts> entry in _counts)
@@ -1394,8 +1513,9 @@ namespace Xrpl.Amounts
         {
             IssuedCurrency asset = new IssuedCurrency { Currency = line.Currency, Issuer = line.Second };
             XrplAmount zero = XrplAmount.Zero(asset);
-            return World.Lines.TryGetValue(line, out LineInfo info)
-                ? new LineState
+            if (World.Lines.TryGetValue(line, out LineInfo info))
+            {
+                return new LineState
                 {
                     Balance = info.Balance,
                     FirstDebits = zero,
@@ -1404,9 +1524,16 @@ namespace Xrpl.Amounts
                     First = info.First,
                     Second = info.Second,
                     DeepFrozen = info.DeepFrozen,
-                }
-                : new LineState { Balance = zero, FirstDebits = zero, SecondDebits = zero, Exists = false };
+                };
+            }
+
+            World.Trace?.MissedLine(World.Snapshot.Knowledge, line);
+            return new LineState { Balance = zero, FirstDebits = zero, SecondDebits = zero, Exists = false };
         }
+
+        /// <summary>Whether the holding was there before the transaction: the account for XRP, the line or the MPToken otherwise.</summary>
+        internal bool ExistedBefore(HoldingKey key) =>
+            !key.IsMpt && key.Issuer.Length == 0 ? World.Index.Accounts.ContainsKey(key.Account) : Initial(key).Exists;
 
         private static XrplAmount? PoolBalance(DexAmmPool pool, IssuedCurrency asset)
         {
@@ -1540,6 +1667,9 @@ namespace Xrpl.Amounts
             LineState state = LineForWrite(line);
             XrplAmount moved = amount.WithAsset(state.Balance.Asset);
             bool fromFirst = line.IsFirst(from);
+            if (Rules.LayeredDebits)
+                (World.Debits ??= new LayeredDebits()).Credit(this, line, fromFirst, moved, state.Balance, Rules);
+
             if (!state.Exists)
             {
                 // trustCreate: the receiver owns the new line, which ripples as each account's
@@ -1615,9 +1745,20 @@ namespace Xrpl.Amounts
         /// <summary>
         /// <c>balanceHook</c>: the balance less what was received during the transaction - the
         /// balance before it, less what has been sent since - and never more than the balance now.
+        /// Of a trust line, <c>accountHolds</c> first takes off what is locked on it.
         /// </summary>
         internal XrplAmount Spendable(HoldingKey key)
         {
+            // Of XRP only the reserve arithmetic of XrpLiquid asks this, with the owner count of the same account.
+            if (World.Trace is { } trace && key.Issuer.Length == 0 && !key.IsMpt)
+                trace.NativeRead(key.Account);
+
+            if ((Rules.LockedBalances || Rules.LayeredDebits) && !key.IsMpt && key.Issuer.Length != 0 &&
+                !string.Equals(key.Account, key.Issuer, StringComparison.Ordinal))
+            {
+                return SpendableOfLine(key);
+            }
+
             Holding holding = Read(key);
             XrplAmount original = Initial(key).Current;
             XrplAmount usable = StepMath.Subtract(original, holding.Debits, Rules);
@@ -1626,6 +1767,153 @@ namespace Xrpl.Amounts
                 return XrplAmount.Zero(result.Asset);
 
             return result;
+        }
+
+        // Apart from Spendable, which the XRP Ledger runs for every offer: it has neither locks nor layered debits.
+        private XrplAmount SpendableOfLine(HoldingKey key)
+        {
+            Holding holding = Read(key);
+            LineKey line = LineKey.Of(key.Account, key.Issuer, key.Currency);
+            bool first = line.IsFirst(key.Account);
+            XrplAmount current = Rules.LockedBalances && holding.Exists ? WithoutLocked(line, first, holding.Current) : holding.Current;
+            if (Rules.LayeredDebits)
+                return LayeredSpendable(line, first, current);
+
+            XrplAmount original = Initial(key).Current;
+            XrplAmount usable = StepMath.Subtract(original, holding.Debits, Rules);
+            return StepMath.Min(current, StepMath.Min(usable, original));
+        }
+
+        /// <summary>
+        /// The balance of one side of a line less its lock (xahaud: View.cpp:356-392). A result below zero or above the
+        /// balance is zero, which is what the issuer of the token always gets: its balance is not above zero.
+        /// </summary>
+        private XrplAmount WithoutLocked(LineKey line, bool first, XrplAmount balance)
+        {
+            if (World.Snapshot.Locks is not { } locks || !locks.TryGetValue(line, out XrplAmount locked) || locked.IsZero)
+                return balance;
+
+            XrplAmount spendable = StepMath.Subtract(balance, (first ? locked : -locked).WithAsset(balance.Asset), Rules);
+            return spendable.IsNegative || spendable > balance ? XrplAmount.Zero(balance.Asset) : spendable;
+        }
+
+        /// <summary>
+        /// <c>PaymentSandbox::balanceHook</c> of a trust line (xahaud: PaymentSandbox.cpp:175-223): the debits are added
+        /// from this view outward, and the result is the smallest of the amount now, the outermost first balance less
+        /// those debits and every first balance on the way. Without an entry it is the amount now, whatever the balance
+        /// was before the transaction: with a lock the two differ.
+        /// </summary>
+        private XrplAmount LayeredSpendable(LineKey line, bool first, XrplAmount amount)
+        {
+            if (World.Debits is not { } debits)
+                return amount;
+
+            XrplAmount sent = XrplAmount.Zero(amount.Asset);
+            XrplAmount original = amount;
+            XrplAmount smallest = amount;
+            for (DexView view = this; view != null; view = view._parent)
+            {
+                if (!debits.TryGet(view, line, out LineDebits entry))
+                    continue;
+
+                sent = StepMath.Add(sent, (first ? entry.First : entry.Second).WithAsset(amount.Asset), Rules);
+                original = (first ? entry.Original : -entry.Original).WithAsset(amount.Asset);
+                smallest = StepMath.Min(smallest, original);
+            }
+
+            return StepMath.Min(amount, StepMath.Min(StepMath.Subtract(original, sent, Rules), smallest));
+        }
+
+        /// <summary>
+        /// The check of the node after the engine that refuses the lines this view leaves. Such a result is not quoted.
+        /// </summary>
+        /// <remarks>
+        /// <c>ValidLockedBalance</c> (xahaud: InvariantCheck.cpp:1960-1996): a line may not end with less than is locked
+        /// on it. <c>TransfersNotFrozen</c> (xahaud: InvariantCheck.cpp:700-958): where the same token of an account was
+        /// both sent and received, that account's global freeze and the freeze flags of its own side of each line forbid
+        /// the move. A snapshot does not say which side deep-froze a line, so a deep freeze of either side counts.
+        /// </remarks>
+        internal LedgerCheck EndsAgainstLedgerChecks()
+        {
+            if (!Rules.LockedBalances && !Rules.LayeredDebits)
+                return LedgerCheck.None;
+
+            IEnumerable<LineKey> lines = TouchedLines();
+            foreach (LineKey key in lines)
+            {
+                LineState state = ReadLine(key);
+                if (Rules.LockedBalances && World.Snapshot.Locks is { } locks && locks.TryGetValue(key, out XrplAmount locked) && !locked.IsZero)
+                {
+                    XrplAmount balance = state.Balance.WithAsset(locked.Asset);
+                    if (locked.IsNegative ? balance > locked : balance < locked)
+                        return LedgerCheck.LockedBalance;
+                }
+
+                // The rules that keep debits by layer are those of the node that makes these checks.
+                if (Rules.LayeredDebits && MovesFrozenFunds(key, state, lines))
+                    return LedgerCheck.FrozenFunds;
+            }
+
+            return LedgerCheck.None;
+        }
+
+        // Each account of a line is asked as the issuer of the other one, and the flags of its own side count
+        // (xahaud: InvariantCheck.cpp:914-916, :937-938).
+        private bool MovesFrozenFunds(LineKey key, LineState state, IEnumerable<LineKey> lines)
+        {
+            int change = BalanceChangeOf(key, state);
+            if (change == 0)
+                return false;
+
+            // The second account as the issuer: the first one sends when the balance falls. And the other way round.
+            return Refused(key.Second, state.Second, change < 0) || Refused(key.First, state.First, change > 0);
+
+            // The account is asked for only where it issues what moved: the other account of a line holds, and its
+            // freeze decides nothing.
+            bool Refused(string issuer, LineSide issuerSide, bool sends)
+            {
+                bool flagged = state.DeepFrozen || (sends && issuerSide.Freeze);
+
+                // The ordinary case, an account that is there and froze nothing, is answered without reading the lines.
+                if (!flagged && World.Index.Accounts.TryGetValue(issuer, out DexAccount known) && !known.GlobalFreeze)
+                    return false;
+
+                return SendsAndReceives(issuer, key.Currency, lines) &&
+                       (flagged || (World.Accounts.TryGetValue(issuer, out DexAccount account) && account.GlobalFreeze));
+            }
+        }
+
+        /// <summary>Whether the lines of one token of <paramref name="issuer"/> include a holder that sent and one that received.</summary>
+        private bool SendsAndReceives(string issuer, string currency, IEnumerable<LineKey> lines)
+        {
+            bool sends = false;
+            bool receives = false;
+            foreach (LineKey key in lines)
+            {
+                bool first = key.IsFirst(issuer);
+                if (!string.Equals(key.Currency, currency, StringComparison.Ordinal) || (!first && !string.Equals(key.Second, issuer, StringComparison.Ordinal)))
+                    continue;
+
+                int change = BalanceChangeOf(key, ReadLine(key));
+                if (change == 0)
+                    continue;
+
+                // The balance is the first account's: the holder's side is the other one of the issuer.
+                if (first ? change > 0 : change < 0)
+                    sends = true;
+                else
+                    receives = true;
+            }
+
+            return sends && receives;
+        }
+
+        /// <summary>The sign of the change of the first account's balance, in the node's arithmetic.</summary>
+        private int BalanceChangeOf(LineKey key, LineState state)
+        {
+            XrplAmount after = state.Exists ? state.Balance : XrplAmount.Zero(state.Balance.Asset);
+            XrplAmount change = StepMath.Subtract(after, InitialLine(key).Balance.WithAsset(after.Asset), Rules);
+            return change.IsZero ? 0 : change.IsNegative ? -1 : 1;
         }
 
         /// <summary>What the pool's account holds, frozen assets excepted (<c>ammAccountHolds</c>).</summary>

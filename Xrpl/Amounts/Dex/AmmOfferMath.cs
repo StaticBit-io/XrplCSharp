@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 
 using Xrpl.Sugar;
@@ -16,7 +17,12 @@ namespace Xrpl.Amounts
     /// largest offer beside a book, the <c>Number</c> scale for all of them. The results are the
     /// ones inside a transaction.
     /// </remarks>
-    public static class AmmOfferMath
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    static class AmmOfferMath
     {
         /// <summary>The highest trading fee a pool can have, 1% (<c>TRADING_FEE_THRESHOLD</c>).</summary>
         public const ushort MaxTradingFee = 1000;
@@ -110,7 +116,7 @@ namespace Xrpl.Amounts
                 throw new ArgumentException("The pool's balances need their assets.");
             RequireTradingFee(tradingFee, nameof(tradingFee));
 
-            return AmmBookLiquidity.OfferFor((poolIn, poolOut), tradingFee, bookQuality, rules ?? new LedgerRules(), null) is { } offer
+            return AmmBookLiquidity.OfferFor((poolIn, poolOut), tradingFee, bookQuality, rules ?? LedgerRules.WhenNotGiven(), null) is { } offer
                 ? new AmmPoolOffer(offer.In, offer.Out, offer.Quality)
                 : null;
         }
@@ -123,5 +129,10 @@ namespace Xrpl.Amounts
     /// The quality the offer ranks at: its own, or the pool's spot price for the largest offer
     /// when there is no book, as the engine ranks it.
     /// </param>
-    public readonly record struct AmmPoolOffer(XrplAmount In, XrplAmount Out, XrplQuality Quality);
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    readonly record struct AmmPoolOffer(XrplAmount In, XrplAmount Out, XrplQuality Quality);
 }

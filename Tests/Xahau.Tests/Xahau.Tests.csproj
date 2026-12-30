@@ -14,6 +14,8 @@
     <!-- TestUReadme compares the two. -->
     <None Include="..\..\README.md" Link="Readme\README.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="ReadmeSamples.cs" Link="Readme\ReadmeSamples.cs.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\DocFx\Xahau-Quotes-Guide*.md" Link="Readme\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="QuoteSamples.cs" Link="Readme\QuoteSamples.cs.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Vectors\**" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\.ci-config\Dockerfile.xahaud" Link="Dockerfile.xahaud" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\.ci-config\xahaud-validators.txt" Link="xahaud-validators.txt" CopyToOutputDirectory="PreserveNewest" />
@@ -23,6 +25,7 @@
     <None Include="..\..\.ci-config\xahaud-rpc-methods.sh" Link="xahaud-rpc-methods.sh" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\Responses\**\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\Xahau\Protocol\xahaud\*" Link="xahaud\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\Xahau\Protocol\amendments.json" Link="amendments.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <!-- The scripted node of the client tests of Xrpl. None of the three uses anything of that library. -->

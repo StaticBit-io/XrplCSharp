@@ -18,10 +18,11 @@ internal static class Program
     private const string Usage = """
         Usage:
           update <node-url> <release> [--timeout <sec>]   rewrite Xahau/Protocol/definitions.json, source.json,
-                                                          the three tables and the sources in xahaud/ from a
+                                                          the four tables and the sources in xahaud/ from a
                                                           node that runs <release>
           diff <node-url> [--timeout <sec>]               compare definitions.json and source.json with a node
-          table                                           rewrite the three tables from the sources in xahaud/
+          table [--timeout <sec>]                         rewrite the four tables from the sources in xahaud/;
+                                                          amendments.json also reads the pinned commit
           table --check [--timeout <sec>]                 compare them and the copies with the pinned commit
         The node URL is JSON-RPC over http or https. Exit codes: 0 done or no difference, 1 difference, 2 error.
         """;
@@ -94,8 +95,9 @@ internal static class Program
         ReleaseClient github = new ReleaseClient(http);
         string commit = await github.CommitAsync(release, cancellationToken);
         string binarySha256 = await github.BinarySha256Async(release, cancellationToken);
-        string macro = await github.FeaturesMacroAsync(commit, cancellationToken);
         ProtocolSources sources = await ProtocolSources.DownloadAsync(github, commit, cancellationToken);
+        string amendments = AmendmentTable.Generate(
+            sources.FeaturesMacro, await AmendmentTable.DownloadSourcesAsync(github, commit, cancellationToken));
 
         JsonObject answer = await node.DefinitionsAsync(cancellationToken);
         (IReadOnlyList<string> inLedger, uint ledgerIndex) = await node.AmendmentsAsync(cancellationToken);
@@ -116,7 +118,7 @@ internal static class Program
             XahauSource.HashDefinitions(definitions),
             answer["hash"]!.GetValue<string>(),
             ledgerIndex,
-            ProtocolSnapshot.Amendments(answer["features"]!.AsObject(), inLedger, macro, warnings));
+            ProtocolSnapshot.Amendments(answer["features"]!.AsObject(), inLedger, sources.FeaturesMacro, warnings));
 
         // Ahead of the writes, so that a failed write does not take them with it.
         foreach (string warning in warnings)
@@ -129,6 +131,7 @@ internal static class Program
             ("transactions.json", table.ToJson()),
             ("ledger-entries.json", entries.ToJson()),
             ("inner-objects.json", inner.ToJson()),
+            ("amendments.json", amendments),
         }.Concat(sources.Files()).ToArray();
         await ReplaceTogetherAsync(folder, cancellationToken, files);
         Console.WriteLine($"Written for {release} ({commit}), ledger {ledgerIndex}, {source.Amendments.Count} amendments, "
@@ -142,11 +145,18 @@ internal static class Program
         JsonObject definitions = JsonNode.Parse(
             await File.ReadAllTextAsync(Path.Combine(folder, "definitions.json"), cancellationToken))!.AsObject();
         ProtocolSources copies = await ProtocolSources.ReadAsync(folder, cancellationToken);
+        XahauSource source = XahauSource.FromJson(
+            await File.ReadAllTextAsync(Path.Combine(folder, "source.json"), cancellationToken));
+        ReleaseClient github = new ReleaseClient(http);
+        // The searched files are not copied: they are many, and only the list of who asks for what is made of them.
+        IReadOnlyList<(string Path, string Text)> searched =
+            await AmendmentTable.DownloadSourcesAsync(github, source.Commit, cancellationToken);
         (string Name, string Text)[] tables =
         {
             ("transactions.json", TransactionTable.Generate(copies, definitions).ToJson()),
             ("ledger-entries.json", LedgerEntryTable.Generate(copies, definitions).ToJson()),
             ("inner-objects.json", InnerObjectTable.Generate(copies, definitions).ToJson()),
+            ("amendments.json", AmendmentTable.Generate(copies.FeaturesMacro, searched)),
         };
 
         if (!check)
@@ -156,10 +166,7 @@ internal static class Program
             return 0;
         }
 
-        XahauSource source = XahauSource.FromJson(
-            await File.ReadAllTextAsync(Path.Combine(folder, "source.json"), cancellationToken));
-        ProtocolSources pinned =
-            await ProtocolSources.DownloadAsync(new ReleaseClient(http), source.Commit, cancellationToken);
+        ProtocolSources pinned = await ProtocolSources.DownloadAsync(github, source.Commit, cancellationToken);
 
         List<string> differences = copies.Files().Zip(pinned.Files())
             .Where(pair => pair.First.Text != pair.Second.Text)

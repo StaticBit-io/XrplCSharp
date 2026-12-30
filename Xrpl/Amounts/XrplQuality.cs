@@ -1,3 +1,4 @@
+#nullable disable
 using System;
 using System.Globalization;
 
@@ -15,7 +16,12 @@ namespace Xrpl.Amounts
     /// A lower encoded value is a better quality: the taker gets more for less. The comparison
     /// operators follow rippled's: <c>a &lt; b</c> means <c>a</c> is the worse quality.
     /// </remarks>
-    public readonly struct XrplQuality : IEquatable<XrplQuality>, IComparable<XrplQuality>
+#if XAHAU_ENGINE
+    internal
+#else
+    public
+#endif
+    readonly struct XrplQuality : IEquatable<XrplQuality>, IComparable<XrplQuality>
     {
         /// <summary>A quality from its 64-bit encoding.</summary>
         public XrplQuality(ulong value)
@@ -51,7 +57,7 @@ namespace Xrpl.Amounts
         /// (<c>Quality(Amounts)</c>, <c>getRate(out, in)</c>).
         /// </summary>
         public static XrplQuality FromAmounts(XrplAmount @in, XrplAmount @out, LedgerRules rules = null) =>
-            new XrplQuality(GetRate(@out, @in, XrplAmountMath.Context(rules).Rounding));
+            new XrplQuality(GetRate(@out, @in, rules ?? LedgerRules.WhenNotGiven()));
 
         /// <summary>
         /// The quality an order book directory is sorted by: the last 16 hex digits of its index,
@@ -79,7 +85,7 @@ namespace Xrpl.Amounts
             CeilIn(@in, @out, limit, roundUp: true, strict: false, rules);
 
         /// <summary>
-        /// <c>Quality::ceilInStrict</c>: <see cref="CeilIn"/> with <see cref="XrplAmountMath.DivRoundStrict"/>
+        /// <c>Quality::ceilInStrict</c>: <see cref="CeilIn(XrplAmount, XrplAmount, XrplAmount, LedgerRules)"/> with <see cref="XrplAmountMath.DivRoundStrict"/>
         /// in the requested direction.
         /// </summary>
         public (XrplAmount In, XrplAmount Out) CeilInStrict(XrplAmount @in, XrplAmount @out, XrplAmount limit, bool roundUp, LedgerRules rules = null) =>
@@ -94,7 +100,7 @@ namespace Xrpl.Amounts
             CeilOut(@in, @out, limit, roundUp: true, strict: false, rules);
 
         /// <summary>
-        /// <c>Quality::ceilOutStrict</c>: <see cref="CeilOut"/> with <see cref="XrplAmountMath.MulRoundStrict"/>
+        /// <c>Quality::ceilOutStrict</c>: <see cref="CeilOut(XrplAmount, XrplAmount, XrplAmount, LedgerRules)"/> with <see cref="XrplAmountMath.MulRoundStrict"/>
         /// in the requested direction.
         /// </summary>
         public (XrplAmount In, XrplAmount Out) CeilOutStrict(XrplAmount @in, XrplAmount @out, XrplAmount limit, bool roundUp, LedgerRules rules = null) =>
@@ -141,14 +147,14 @@ namespace Xrpl.Amounts
         }
 
         /// <summary><c>getRate(offerOut, offerIn)</c>: zero when the output is zero or the division fails.</summary>
-        internal static ulong GetRate(XrplAmount offerOut, XrplAmount offerIn, NumberRounding ambient)
+        internal static ulong GetRate(XrplAmount offerOut, XrplAmount offerIn, LedgerRules rules)
         {
             if (offerOut.IsZero)
                 return 0;
 
             try
             {
-                XrplAmount rate = XrplAmountMath.DivideInto(offerIn, offerOut, null, AmountKind.Iou, ambient);
+                XrplAmount rate = XrplAmountMath.DivideInto(offerIn, offerOut, null, AmountKind.Iou, rules);
                 if (rate.IsZero)
                     return 0;
 
@@ -185,7 +191,7 @@ namespace Xrpl.Amounts
             {
                 resultIn = XrplAmountMath.MulRoundImpl(limit, rate, @in.Asset, @in.Kind, roundUp, strict, rules);
             }
-            catch (AmountRangeException) when (@in.Kind == AmountKind.Xrp && (rules ?? new LedgerRules()).CurrentFixCleanup3_5_0)
+            catch (AmountRangeException) when (@in.Kind == AmountKind.Xrp && (rules ?? LedgerRules.WhenNotGiven()).CurrentFixCleanup3_5_0)
             {
                 // tryMulRound: an XRP product past the ledger's range is larger than the offer's
                 // input, which the clamp below would return anyway. An arithmetic overflow still

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Compares a test run of integration-xahau with xahau-expected-tests.txt.
 
-    .ci-config/check-xahau-tests.py RESULTS.trx [EXPECTED.txt]
+    .ci-config/check-xahau-tests.py RESULTS.trx [RESULTS.trx ...] [--expected EXPECTED.txt]
+
+The run is in one file for each shard: the numbers are those of all of them together. A test that is in two
+files ran in two shards, which is an error as well.
 
 `dotnet test` succeeds when its filter matches nothing and when every test is inconclusive. This
 fails when the number of tests that ran is not the expected one, or when the tests that did not run
@@ -9,6 +12,7 @@ are not those the file lists.
 
 Exit codes: 0 as expected; 1 not; 2 bad input.
 """
+import argparse
 import pathlib
 import re
 import sys
@@ -38,33 +42,43 @@ def read_expected(path):
     return count, listed
 
 
-def main():
-    if len(sys.argv) not in (2, 3):
-        bad_input("usage: check-xahau-tests.py RESULTS.trx [EXPECTED.txt]")
-    results = pathlib.Path(sys.argv[1])
-    expected = pathlib.Path(sys.argv[2]) if len(sys.argv) == 3 \
-        else pathlib.Path(__file__).with_name("xahau-expected-tests.txt")
-    count, listed = read_expected(expected)
-    if not results.is_file():
-        bad_input(f"{results} does not exist: the test run did not finish")
-
-    root = ElementTree.parse(results).getroot()
+def read_results(path):
+    """Each result of one file: the full name of its test and its outcome."""
+    if not path.is_file():
+        bad_input(f"{path} does not exist: the test run did not finish")
+    root = ElementTree.parse(path).getroot()
     names = {}
     for test in root.iterfind("t:TestDefinitions/t:UnitTest", NAMESPACE):
         method = test.find("t:TestMethod", NAMESPACE)
         names[test.get("id")] = f"{method.get('className')}.{method.get('name')}"
+    return [(names[result.get("testId")], result.get("outcome"))
+            for result in root.iterfind("t:Results/t:UnitTestResult", NAMESPACE)]
 
-    ran, not_run = 0, set()
-    for result in root.iterfind("t:Results/t:UnitTestResult", NAMESPACE):
-        # A failed test ran; `dotnet test` itself reports it. Every other outcome is a test that
-        # checked nothing: Assert.Inconclusive and [Ignore] both come out as NotExecuted.
-        if result.get("outcome") in ("Passed", "Failed"):
-            ran += 1
-        else:
-            not_run.add(names[result.get("testId")])
+
+def main():
+    parser = argparse.ArgumentParser(description="Compares a test run with the expected tests.")
+    parser.add_argument("results", nargs="+", type=pathlib.Path)
+    parser.add_argument("--expected", type=pathlib.Path,
+                        default=pathlib.Path(__file__).with_name("xahau-expected-tests.txt"))
+    arguments = parser.parse_args()
+    expected = arguments.expected
+    count, listed = read_expected(expected)
+
+    ran, not_run, files, twice = 0, set(), {}, set()
+    for path in arguments.results:
+        for name, outcome in read_results(path):
+            if files.setdefault(name, path) != path:
+                twice.add(name)
+            # A failed test ran; `dotnet test` itself reports it. Every other outcome is a test that
+            # checked nothing: Assert.Inconclusive and [Ignore] both come out as NotExecuted.
+            if outcome in ("Passed", "Failed"):
+                ran += 1
+            else:
+                not_run.add(name)
 
     print(f"{ran} tests ran, {count} expected; {len(not_run)} did not run")
-    problems = [f"{name} did not run and is not listed in {expected.name}" for name in sorted(not_run - listed)]
+    problems = [f"{name} is in the results of more than one shard" for name in sorted(twice)]
+    problems += [f"{name} did not run and is not listed in {expected.name}" for name in sorted(not_run - listed)]
     problems += [f"{name} is listed in {expected.name} but was not skipped: remove its line"
                  for name in sorted(listed - not_run)]
     if ran < count:

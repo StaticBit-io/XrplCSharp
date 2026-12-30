@@ -13,7 +13,7 @@ namespace XahauProtocolTool;
 /// </summary>
 internal sealed record ProtocolSources(
     string TransactionsMacro, string TxFormats, string TxFlags, string LedgerFormats, string LedgerEntriesMacro,
-    string LedgerCommonFields, string InnerObjectFormats, string License)
+    string LedgerCommonFields, string InnerObjectFormats, string License, string FeaturesMacro)
 {
     /// <summary>Folder of the copies, below <c>Xahau/Protocol</c>.</summary>
     internal const string Folder = "xahaud";
@@ -29,6 +29,7 @@ internal sealed record ProtocolSources(
         "src/libxrpl/protocol/InnerObjectFormats.cpp",
         // The terms under which the others are copied.
         "LICENSE.md",
+        "include/xrpl/protocol/detail/features.macro",
     };
 
     /// <summary>The copies by their names below <c>Xahau/Protocol</c>.</summary>
@@ -37,7 +38,7 @@ internal sealed record ProtocolSources(
             new[]
             {
                 TransactionsMacro, TxFormats, TxFlags, LedgerFormats, LedgerEntriesMacro, LedgerCommonFields,
-                InnerObjectFormats, License,
+                InnerObjectFormats, License, FeaturesMacro,
             },
             (path, text) => (Name(path), text));
 
@@ -56,6 +57,6 @@ internal sealed record ProtocolSources(
         string[] texts = new string[Paths.Length];
         for (int i = 0; i < Paths.Length; i++)
             texts[i] = (await load(Paths[i])).Replace("\r\n", "\n");
-        return new ProtocolSources(texts[0], texts[1], texts[2], texts[3], texts[4], texts[5], texts[6], texts[7]);
+        return new ProtocolSources(texts[0], texts[1], texts[2], texts[3], texts[4], texts[5], texts[6], texts[7], texts[8]);
     }
 }
