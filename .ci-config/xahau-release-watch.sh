@@ -242,7 +242,7 @@ quotes_by_hand() {
 - [ ] Table: class every new amendment in `Xahau/Engine/AmendmentClasses.cs` and keep its `NotInTheRelease` (the `Supported::no` ones) right, read the changed places again, correct `Tests/Xahau.Engine.Tests/ReviewedAskedIn.txt` and the count and lists of `TestUAmendmentClasses`
 - [ ] Vectors: when a file that `Tools/XahauArithmetic/run.sh` reads is among the watched files that differ, listed above, run it (Docker) and set `VectorsCommit` of `TestUArithmetic`
 - [ ] Large books (group G): `gh workflow run xahau-stand-large.yml --ref <this branch>`
-- [ ] Sample of the replay: `Tests/Xahau.Engine.Tests/TestUReplaySample.cs` passes in `unit`; if it does not, find out why before recording it again (`Tools/XahauReplay/README.md`)
+- [ ] Sample of the replay: `Tests/Xahau.Engine.Tests/TestUReplaySample.cs` passes in `unit`; if it does not, find out why before recording it again (`Tools/XahauReplay/runs/README.md`)
 - [ ] Mutations: `bash .ci-config/check-engine-mutations.sh` (Docker) finds every fault; make anew a patch that no longer applies
 
 STEPS

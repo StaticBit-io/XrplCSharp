@@ -191,7 +191,7 @@ Xrpl.BinaryCodec -> Xrpl.AddressCodec
     reads differs between the two commits, run it (Docker) and set `VectorsCommit` of `TestUArithmetic`;
   - group G, the large books (`TestCategory=Large`): `gh workflow run xahau-stand-large.yml --ref <branch>`, also before a release;
   - sample of the replay (`Tests/Xahau.Engine.Tests/TestUReplaySample.cs`): runs with the unit tests; a failure is examined before
-    the sample is recorded again (`Tools/XahauReplay/README.md`);
+    the sample is recorded again (`Tools/XahauReplay/runs/README.md`);
   - mutations: `bash .ci-config/check-engine-mutations.sh` (Docker) has to find every fault.
 
 ## Shared payment engine
