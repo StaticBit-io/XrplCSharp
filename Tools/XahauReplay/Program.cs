@@ -12,7 +12,7 @@ namespace XahauReplayTool;
 internal static class Program
 {
     private const string Usage = """
-        Usage: XahauReplay crawl <node> <store> [--from <ledger>] [--account <address>]... [--pages <n>]
+        Usage: XahauReplay crawl <node> <store> [--from <ledger>] [--account <address>]... [--pages <n>] [--each <n>]
                XahauReplay pick <store> <plan.json> [--hashes <file>] [--keep <n>] [--count <n>] [--margin <%>] [--seed <n>]
                XahauReplay run <store> <plan.json> <report.md> [--node <url>] [--depth <offers>]
                XahauReplay quality <store> <count> [--node <url>]
@@ -65,7 +65,7 @@ internal static class Program
             // An option that is not known would be passed over in silence, and the run would be another one.
             string[] known = words.FirstOrDefault() switch
             {
-                "crawl" => new[] { "--from", "--account", "--pages" },
+                "crawl" => new[] { "--from", "--account", "--pages", "--each" },
                 "pick" => new[] { "--hashes", "--keep", "--count", "--margin", "--seed" },
                 "run" => new[] { "--node", "--depth" },
                 "quality" => new[] { "--node" },
@@ -81,7 +81,7 @@ internal static class Program
                     await Crawl.RunAsync(
                         Store(words[2], words[1]), Number("--from", Crawl.Start),
                         options.GetValueOrDefault("--account") ?? new List<string>(), (int)Number("--pages", 300),
-                        Console.WriteLine, stop.Token);
+                        Console.WriteLine, stop.Token, (int)Number("--each", 0));
                     return 0;
                 }
                 case "pick" when words.Count == 3:

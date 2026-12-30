@@ -1015,6 +1015,21 @@ public class TestUReplayTool
         Assert.AreEqual(asked, node.Asked.Count);
     }
 
+    [TestMethod]
+    public async Task TestUTheCrawlGoesFurtherInTheHistoryOfANamedAccount()
+    {
+        FakeNode node = World();
+        AnswerStore store = new(Path.Combine(_folder, "store"), node);
+        int Pages() => node.Asked.Count(request => request["command"]!.GetValue<string>() == "account_tx");
+
+        await Crawl.RunAsync(store, 90, new[] { Sender }, 10, _ => { }, CancellationToken.None);
+        await Crawl.RunAsync(store, 90, new[] { Sender }, 10, _ => { }, CancellationToken.None, each: 5);
+
+        Assert.AreEqual(5, Pages(), "the three pages of the first crawl are not asked again");
+        await Assert.ThrowsExactlyAsync<ArgumentException>(
+            () => Crawl.RunAsync(store, 90, Array.Empty<string>(), 10, _ => { }, CancellationToken.None, each: 5));
+    }
+
     private sealed class Server(Func<int, (HttpStatusCode, string)> answer) : HttpMessageHandler
     {
         internal int Requests { get; private set; }
