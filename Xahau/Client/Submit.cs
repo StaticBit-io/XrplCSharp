@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -110,7 +111,9 @@ public static class XahauSubmit
     /// that is no hex (<c>Submit.cpp:215</c>), and <c>invalidTransaction</c> for bytes that are no transaction (<c>:308</c>), for the
     /// fee of a manifest (<c>:321</c>), for a signature or a form that is wrong (<c>:339</c>, <c>:350</c>). The transaction is handed
     /// on after that (<c>:360</c>). Every other error leaves it open, <c>tooBusy</c> and <c>slowDown</c> too: the node gives those
-    /// before it looks at the request, but a gateway can give them after it has passed the transaction on.
+    /// before it looks at the request, but a gateway can give them after it has passed the transaction on. An answer that was passed
+    /// on (<c>forwarded</c>) proves nothing, whatever the error: the server that was asked can have asked another one first, which
+    /// took the transaction, and servers of different versions can disagree about the same bytes.
     /// </summary>
     private static readonly HashSet<string> NotProcessed = new(StringComparer.Ordinal) { "invalidParams", "invalidTransaction" };
 
@@ -762,10 +765,18 @@ public static class XahauSubmit
     /// </summary>
     internal static bool WasNotSubmitted(Exception error) => error switch
     {
-        XahauNodeException refused => refused.Error is not null && NotProcessed.Contains(refused.Error),
+        XahauNodeException refused => refused.Error is not null && NotProcessed.Contains(refused.Error) && !WasPassedOn(refused),
         XahauTransactionException or RequestTooLargeException => true,
         _ => false,
     };
+
+    /// <summary>Whether the server says that the answer is the one of another server, to which it passed the request.</summary>
+    private static bool WasPassedOn(XahauNodeException refused)
+    {
+        JsonElement answer = refused.Answer.ToJsonElement();
+        return answer.ValueKind == JsonValueKind.Object
+            && answer.TryGetProperty("forwarded", out JsonElement forwarded) && forwarded.ValueKind == JsonValueKind.True;
+    }
 
     /// <summary>What a preliminary result says about the transaction, and what can safely be done next.</summary>
     private static (string? Cause, string? Next) Explain(string result, JsonObject transaction, bool failHard, bool isStaticTem)

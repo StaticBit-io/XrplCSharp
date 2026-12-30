@@ -125,15 +125,26 @@ namespace Xrpl.Wallet
         /// <summary>
         /// Creates a new Wallet.
         /// </summary>
+        /// <remarks>
+        /// <b>Breaking</b>: the two keys have to belong together. Such a wallet would show the address of the public key and sign
+        /// with the other one: the node refuses its transactions, and nobody can move what is sent to that address without the
+        /// right private key. The keys are compared when the private key can be read as one; a wallet without a private key, or
+        /// with a text that is no key, is made as before.
+        /// </remarks>
         /// <param name="publicKey">The public key for the account.</param>
         /// <param name="privateKey">The private key used for signing transactions for the account.</param>
         /// <param name="masterAddress">Include if a Wallet uses a Regular Key Pair. It must be the master address of the account.</param>
         /// <param name="seed">The seed used to derive the account keys.</param>
+        /// <exception cref="ArgumentException">
+        /// <b>Breaking</b>: <paramref name="publicKey"/> is not the public key of <paramref name="privateKey"/>.
+        /// </exception>
         public XrplWallet(string publicKey, string privateKey, string? masterAddress = null, string? seed = null)
         {
             this.PublicKey = publicKey;
             this.PrivateKey = privateKey;
             this.ClassicAddress = masterAddress ?? XrplKeypairs.DeriveAddress(publicKey);
+            // After the address, so that a public key that is no hex text fails as it did.
+            RequireOnePair(publicKey, privateKey);
             this.Seed = seed;
         }
 
@@ -149,6 +160,47 @@ namespace Xrpl.Wallet
             _signBytes = signBytes ?? throw new ArgumentNullException(nameof(signBytes));
         }
 
+        // Nothing to compare without both keys, and a private key that cannot be read gives no public key to compare with: such
+        // a wallet cannot sign, and says so when it is asked to.
+        private static void RequireOnePair(string publicKey, string privateKey)
+        {
+            if (string.IsNullOrEmpty(publicKey) || string.IsNullOrEmpty(privateKey))
+            {
+                return;
+            }
+
+            string derived;
+            try
+            {
+                using LedgerKey pair = LedgerKey.FromPrivateKey(privateKey);
+                derived = pair.PublicKey;
+            }
+            catch (Exception e) when (e is ArgumentException or FormatException)
+            {
+                return;
+            }
+
+            bool belong;
+            try
+            {
+                belong = publicKey.FromHex().AsSpan().SequenceEqual(derived.FromHex());
+            }
+            catch (FormatException)
+            {
+                belong = false;
+            }
+
+            if (!belong)
+            {
+                // The keys stay out of the message: one of them is a secret, and they may have been given in the wrong order.
+                // 64 hex digits without a prefix are read as a secp256k1 key, also beside an Ed25519 public key.
+                string prefix = privateKey.Length == 64 && publicKey.StartsWith("ED", StringComparison.OrdinalIgnoreCase)
+                    ? " An Ed25519 private key is written with the prefix ED before its 64 hex digits."
+                    : string.Empty;
+                throw new ArgumentException("The public key and the private key do not belong together." + prefix, nameof(publicKey));
+            }
+        }
+
         private readonly Func<byte[], string>? _signBytes;
 
         private LedgerKey? _key;
@@ -160,9 +212,8 @@ namespace Xrpl.Wallet
         /// <remarks>
         /// <para>
         /// Made of <see cref="PublicKey"/> and <see cref="PrivateKey"/> on first use, and the same
-        /// object from then on; both fields are read-only, so it cannot become outdated. The pair is
-        /// taken as given: if the two do not belong together, signatures do not verify against
-        /// <see cref="PublicKey"/>. <see cref="LedgerKey.DerivedAddress"/> is not
+        /// object from then on; both fields are read-only, so it cannot become outdated. The two were
+        /// compared when the wallet was made. <see cref="LedgerKey.DerivedAddress"/> is not
         /// <see cref="ClassicAddress"/> when the wallet has a master address.
         /// </para>
         /// <para>
@@ -264,6 +315,14 @@ namespace Xrpl.Wallet
             return FromDerived(KeyDerivation.FromEntropy(entropy, algorithm ?? XrplWallet.DEFAULT_ALGORITHM), masterAddress);
         }
 
+        /// <summary>Makes the wallet of a mnemonic: BIP-39, or RFC 1751 with the encoding <c>rfc1751</c>.</summary>
+        /// <remarks>
+        /// <b>Breaking</b>: an RFC 1751 phrase has twelve words, and a shorter one is refused. Of the phrases with 7 to 11 words
+        /// about one in four used to pass the check of the decoder and to give the wallet of another account than the one the
+        /// twelve words are of. A wallet that was made of such a phrase is reached with the same words and the word <c>A</c>
+        /// appended for each missing one.
+        /// </remarks>
+        /// <exception cref="ArgumentException">An RFC 1751 phrase of 7 to 11 words.</exception>
         public static XrplWallet FromMnemonic(string mnemonic,
             string? masterAddress = null,
             string? derivationPath = null,

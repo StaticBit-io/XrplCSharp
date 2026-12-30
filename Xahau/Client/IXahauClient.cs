@@ -162,6 +162,33 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// <see cref="TransportOptions.StopAfterMaxAttempts"/> is set, as it is by default;
     /// <see cref="OnConnectionStatus"/> then says <see cref="ConnectionStopReason.ReconnectExhausted"/>.
     /// </summary>
+    /// <remarks>
+    /// <b>A handler that calls <c>ChangeServer</c> or <c>Connect</c> has to pause before it, and to limit its attempts.</b> The
+    /// client dials at once, and when that fails it calls the handler again, inside the call that the first one still waits
+    /// for. Its own pause and <see cref="TransportOptions.MaxReconnectAttempts"/> are for the attempts it makes by itself. So without
+    /// a network, a handler without a pause dials without end, and its calls pile up in memory.
+    /// <code>
+    /// int failures = 0;
+    /// client.OnConnected += () => { failures = 0; return Task.CompletedTask; };
+    /// client.OnDisconnect += async (code, reason) =>
+    /// {
+    ///     // The event also comes when the application disconnects. After five failures the client goes on by itself.
+    ///     if (stopping || ++failures > 5)
+    ///         return;
+    ///     await Task.Delay(TimeSpan.FromSeconds(1 &lt;&lt; failures));
+    ///     // Asked again: a ChangeServer brings back a client that was stopped during the pause.
+    ///     if (stopping)
+    ///         return;
+    ///     await client.ChangeServer(servers[failures % servers.Length]);
+    /// };
+    /// </code>
+    /// <para>
+    /// <b>A handler must not wait for something that the caller of <c>Connect</c> or <c>ChangeServer</c> holds</b>, such as a semaphore
+    /// around both. Such a call waits for the handler of its failed attempt, and then neither goes on until the call ends with
+    /// <see cref="Xrpl.Core.TransportOptions.ConnectionAcquisitionTimeout"/> or with its token. The client does not dial again
+    /// before the handler of a refused connection has returned.
+    /// </para>
+    /// </remarks>
     event OnDisconnect? OnDisconnect;
 
     /// <summary>
@@ -180,6 +207,10 @@ public interface IXahauClient : IDisposable, IAsyncDisposable
     /// The state of the connection has changed. After a refusal because of the network the reason is
     /// <see cref="ConnectionStopReason.Rejected"/>.
     /// </summary>
+    /// <remarks>
+    /// An event is raised after the state has changed and outside the lock of the client, so under load one that a later change has
+    /// overtaken can arrive after that one. What counts is <c>ConnectionState</c>.
+    /// </remarks>
     event Action<ConnectionStatusInfo>? OnConnectionStatus;
 
     /// <summary>

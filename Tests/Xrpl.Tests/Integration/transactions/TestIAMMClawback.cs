@@ -286,7 +286,8 @@ public class TestIAMMClawback
         try
         {
             var autofilled = await client.Autofill(ammClawback);
-            var res = await client.SubmitAndWait(autofilled, walletHolder, true);
+            // With fail_hard the tem of the node is final at once; without it the wait goes on to LastLedgerSequence.
+            var res = await client.SubmitAndWait(autofilled, walletHolder, true, failHard: true);
             var result = res.Meta?.TransactionResult;
             Console.WriteLine($"Non-issuer AMMClawback result: {result}");
 

@@ -124,9 +124,17 @@ namespace Xrpl.Client
         event OnError OnError;
 
         /// <summary>Node warning reported over the socket.</summary>
+        /// <remarks>
+        /// <b>Breaking</b>: in the text of the message the value of <c>admin_password</c>, which the node repeats beside an
+        /// error, is <c>&lt;masked&gt;</c>.
+        /// </remarks>
         event OnWarning OnWarning;
 
         /// <summary>Server warnings attached to a response envelope.</summary>
+        /// <remarks>
+        /// <b>Breaking</b>: in the text of the message the value of <c>admin_password</c>, which the node repeats beside an
+        /// error, is <c>&lt;masked&gt;</c>.
+        /// </remarks>
         event OnServerWarning OnServerWarning;
 
         /// <summary>The socket finished connecting.</summary>
@@ -137,6 +145,33 @@ namespace Xrpl.Client
         /// the reconnect; it is reported through <see cref="OnError"/> as <c>disconnectHandlerError</c>.
         /// With several handlers attached, only the task of the last one is observed.
         /// </summary>
+        /// <remarks>
+        /// <b>A handler that calls <c>ChangeServer</c> or <c>Connect</c> has to pause before it, and to limit its attempts.</b> The
+        /// client dials at once, and when that fails it calls the handler again, inside the call that the first one still waits
+        /// for. Its own pause and <see cref="Xrpl.Core.TransportOptions.MaxReconnectAttempts"/> are for the attempts it makes by itself. So without
+        /// a network, a handler without a pause dials without end, and its calls pile up in memory.
+        /// <code>
+        /// int failures = 0;
+        /// client.OnConnected += () => { failures = 0; return Task.CompletedTask; };
+        /// client.OnDisconnect += async (code, reason) =>
+        /// {
+        ///     // The event also comes when the application disconnects. After five failures the client goes on by itself.
+        ///     if (stopping || ++failures > 5)
+        ///         return;
+        ///     await Task.Delay(TimeSpan.FromSeconds(1 &lt;&lt; failures));
+        ///     // Asked again: a ChangeServer brings back a client that was stopped during the pause.
+        ///     if (stopping)
+        ///         return;
+        ///     await client.ChangeServer(servers[failures % servers.Length]);
+        /// };
+        /// </code>
+        /// <para>
+        /// <b>A handler must not wait for something that the caller of <c>Connect</c> or <c>ChangeServer</c> holds</b>, such as a semaphore
+        /// around both. Such a call waits for the handler of its failed attempt, and then neither goes on until the call ends with
+        /// <see cref="Xrpl.Core.TransportOptions.ConnectionAcquisitionTimeout"/> or with its token. The client does not dial again
+        /// before the handler of a refused connection has returned.
+        /// </para>
+        /// </remarks>
         event OnDisconnect OnDisconnect;
 
         /// <summary>
@@ -186,7 +221,12 @@ namespace Xrpl.Client
         /// </remarks>
         event OnSessionEnded OnSessionEnded;
 
-        /// <summary>Keep-alive round trip completed.</summary>
+        /// <summary>
+        /// Keep-alive round trip completed. An exception from a handler does not touch the connection; it is reported
+        /// through <see cref="OnError"/> as <c>pingHandlerError</c>, except for <see cref="OperationCanceledException"/>,
+        /// <see cref="ObjectDisposedException"/> and <see cref="NotConnectedException"/>, which are dropped. The next check
+        /// of the connection waits until the handler has returned.
+        /// </summary>
         event OnPing OnPing;
 
         /// <summary><c>ledgerClosed</c> stream event.</summary>
@@ -217,6 +257,10 @@ namespace Xrpl.Client
         event OnServerStatus OnServerStatus;
 
         /// <summary>Connection state transitions, for diagnostics.</summary>
+        /// <remarks>
+        /// An event is raised after the state has changed and outside the lock of the client, so under load one that a later change has
+        /// overtaken can arrive after that one. What counts is <c>connection.CurrentConnectionState</c>.
+        /// </remarks>
         event Action<ConnectionStatusInfo> OnConnectionStatus;
         double feeCushion { get; set; }
         string maxFeeXRP { get; set; }
@@ -461,8 +505,28 @@ namespace Xrpl.Client
         /// </param>
         /// <param name="wallet">wallet</param>
         /// <param name="autoFill">use autofill for tx</param>
-        /// <param name="failHard">yse fail hard</param>
+        /// <param name="failHard">
+        /// Submit with <c>fail_hard</c>: the node does not keep or relay what it refuses. A refusing result speaks of this
+        /// submission only. If the same signed transaction was submitted before (it arrives signed, or with its numbers set
+        /// already), a copy can still be applied. Where that can be, set <c>LastLedgerSequence</c> yourself and note the
+        /// validated ledger before the first submission; before a replacement call <c>WaitForTransactionOutcome</c> with the
+        /// hash and those two, and replace only after <c>TransactionExpiredException</c>.
+        /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
+        /// <remarks>
+        /// <b>Breaking</b>: a cancellation once the request may have been written is a
+        /// <see cref="Exceptions.TransactionWaitCanceledException"/>: the transaction can be on the network.
+        /// <para>
+        /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
+        /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
+        /// </para>
+        /// <para>
+        /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
+        /// <see cref="Exceptions.TransactionOutcomeUnknownException"/>, an error answer of the node included. Wait for it with
+        /// <c>WaitForTransactionOutcome</c> before you send another one; see <c>SubmitRequest</c>.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
         Task<Submit> Submit(Dictionary<string, object> tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// Submits a transaction to the XRP Ledger for processing.
@@ -473,8 +537,28 @@ namespace Xrpl.Client
         /// </param>
         /// <param name="wallet">wallet</param>
         /// <param name="autoFill">use autofill for tx</param>
-        /// <param name="failHard">yse fail hard</param>
+        /// <param name="failHard">
+        /// Submit with <c>fail_hard</c>: the node does not keep or relay what it refuses. A refusing result speaks of this
+        /// submission only. If the same signed transaction was submitted before (it arrives signed, or with its numbers set
+        /// already), a copy can still be applied. Where that can be, set <c>LastLedgerSequence</c> yourself and note the
+        /// validated ledger before the first submission; before a replacement call <c>WaitForTransactionOutcome</c> with the
+        /// hash and those two, and replace only after <c>TransactionExpiredException</c>.
+        /// </param>
         /// <returns>An <see cref="Models.Transactions.Submit"/> response.</returns>
+        /// <remarks>
+        /// <b>Breaking</b>: a cancellation once the request may have been written is a
+        /// <see cref="Exceptions.TransactionWaitCanceledException"/>: the transaction can be on the network.
+        /// <para>
+        /// <b>Breaking</b>: a call that makes the very same transaction as another call of this client that runs at the same
+        /// time is refused with <see cref="DuplicateTransactionException"/> and submits nothing.
+        /// </para>
+        /// <para>
+        /// <b>Breaking</b>: a failure of the request after which the transaction may be on the network is a
+        /// <see cref="Exceptions.TransactionOutcomeUnknownException"/>, an error answer of the node included. Wait for it with
+        /// <c>WaitForTransactionOutcome</c> before you send another one; see <c>SubmitRequest</c>.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="DuplicateTransactionException">Another call that runs at the same time is sending the same transaction.</exception>
         Task<Submit> Submit(ITransactionRequest tx, XrplWallet wallet, bool autoFill = true, bool failHard = false, CancellationToken cancellationToken = default);
         /// <summary>
         /// The tx method retrieves information on a single transaction, by its identifying hash, using
@@ -756,9 +840,14 @@ namespace Xrpl.Client
         /// connecting, or connected, somewhere this call did not ask for. The old session is
         /// retired either way.
         /// </para>
+        /// <para>
+        /// Without <paramref name="options"/> the new server gets the credentials of the old one: <c>authorization</c> and
+        /// <c>headers</c> with the handshake, <c>AdminUser</c> and <c>AdminPassword</c> with every request. Give options of its own
+        /// for the server of somebody else.
+        /// </para>
         /// </remarks>
         /// <param name="server">The WebSocket URL of the server to move to.</param>
-        /// <param name="options">Options for the new connection; <c>null</c> keeps the current ones.</param>
+        /// <param name="options">Options for the new connection; <c>null</c> keeps the current ones, credentials included.</param>
         /// <param name="cancellationToken">Cancels the wait for the new connection.</param>
         Task ChangeServer(string server, ClientOptions? options = null, CancellationToken cancellationToken = default);
 
@@ -1237,6 +1326,10 @@ namespace Xrpl.Client
             bool failHard,
             CancellationToken cancellationToken)
         {
+            // Begun before the transaction is filled in, see TransactionsInFlight.
+            using TransactionsInFlight.Call call = TransactionsInFlight.Of(this).Begin(tx);
+            bool isSignedByTheCall = SubmitSugar.IsSignedByTheCall(tx);
+
             // In the caller's object, where the fields it fills in have always been visible.
             if (autoFill && !SubmitSugar.HasAnySignature(tx))
             {
@@ -1261,7 +1354,7 @@ namespace Xrpl.Client
                 }
             }
 
-            return await this.Submit(tx, autofill: false, failHard, wallet, cancellationToken);
+            return await this.SignAndSubmit(call, isSignedByTheCall, tx, autofill: false, failHard, wallet, cancellationToken);
         }
 
         /// <inheritdoc />
