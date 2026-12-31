@@ -75,6 +75,28 @@ jobs:
     - name: Test Unit
       run: dotnet test --no-build --verbosity normal --settings test.runsettings --filter "TestU"
 
+  unit-release:
+    # nuget.release.yml tests the Release build, in the same way as here. The JIT inlines by the calls
+    # it has counted, so DOTNET_TieredCompilation=0 would hide what that breaks.
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Use .NET ${{ env.DOTNET_VERSION }}
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: ${{ env.DOTNET_VERSION }}
+    - name: Cache NuGet packages
+      uses: actions/cache@v4
+      with:
+        path: ~/.nuget/packages
+        key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj') }}
+        restore-keys: nuget-${{ runner.os }}-
+    - name: Build
+      run: dotnet build -c Release
+    - name: Test Unit
+      run: dotnet test --no-build -c Release --verbosity normal --settings test.runsettings --filter "TestU"
+
   compatibility:
     # The three published packages must stay compatible with their published versions: pack
     # validates the public API, and the script runs an application compiled against the published
@@ -445,9 +467,9 @@ jobs:
 
   integration:
     # The required check the branch rules name: green when every shard, the Xahau job, the engine
-    # comparison and the release dry run are. It skips exactly when the shards do, and a skipped
+    # comparison, the unit tests of the Release build and the release dry run are. It skips exactly when the shards do, and a skipped
     # required check counts as satisfied.
-    needs: [integration-shard, integration-xahau, release-dry-run, engine-compare]
+    needs: [integration-shard, integration-xahau, release-dry-run, engine-compare, unit-release]
     if: >-
       always() &&
       (github.event_name != 'pull_request' || github.base_ref == 'release') &&
@@ -465,3 +487,5 @@ jobs:
         test "${{ needs.engine-compare.result }}" = "success" || test "${{ needs.engine-compare.result }}" = "skipped"
         echo "release-dry-run: ${{ needs.release-dry-run.result }}"
         test "${{ needs.release-dry-run.result }}" = "success"
+        echo "unit-release: ${{ needs.unit-release.result }}"
+        test "${{ needs.unit-release.result }}" = "success"
