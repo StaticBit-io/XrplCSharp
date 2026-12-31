@@ -443,8 +443,15 @@ jobs:
           time=1
         elif [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
           changed=$(git diff --name-only "$BASE"...HEAD -- Xrpl/Amounts Xrpl/Sugar/LedgerRules.cs Xrpl/Sugar/AmmFormulas.cs \
-            Xrpl/Sugar/AssetRounding.cs Base/Xrpl.BinaryCodec/Numbers Xrpl/Xrpl.csproj Xrpl/Xrpl.Engine.Shared.props Xrpl.Engine.Shared.props \
+            Xrpl/Sugar/AssetRounding.cs Base/Xrpl.BinaryCodec/Numbers Xrpl/Xrpl.Engine.Shared.props Xrpl.Engine.Shared.props \
             Tools/EngineCompare)
+          # The version and the baseline of the package change after every release and say nothing about the engine. Measuring
+          # for them takes longer than the merge queue waits for its checks.
+          project=$(git diff -U0 "$BASE"...HEAD -- Xrpl/Xrpl.csproj | sed -n '/^@@/,$p' | grep '^[+-]' \
+            | grep -vE '^[+-] *<(PackageVersion|PackageValidationBaselineVersion)>[^<]*</(PackageVersion|PackageValidationBaselineVersion)>[[:space:]]*$' || true)
+          if [ -n "$project" ]; then
+            changed="${changed:+$changed$'\n'}Xrpl/Xrpl.csproj"
+          fi
           if [ -n "$changed" ]; then
             printf 'Files of the engine that change:\n%s\n' "$changed"
             time=1
