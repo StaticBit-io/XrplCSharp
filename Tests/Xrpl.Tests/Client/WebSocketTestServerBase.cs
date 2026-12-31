@@ -30,7 +30,7 @@ namespace Xrpl.Tests
             // an already cancelled token completes waits without touching its source.
             Token = _cts.Token;
 
-            _listener = TestUtils.StartListenerOnUnclaimedPort();
+            _listener = LoopbackPorts.StartListener();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         }
 
