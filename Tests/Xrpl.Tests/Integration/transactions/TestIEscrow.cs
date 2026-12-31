@@ -1,5 +1,7 @@
 ﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Xrpl.Client;
 using Xrpl.Client.Exceptions;
@@ -9,6 +11,7 @@ using Xrpl.Models.Ledger;
 using Xrpl.Models.Methods;
 using Xrpl.Models.Transactions;
 using Xrpl.Sugar;
+using Xrpl.Utils;
 using Xrpl.Wallet;
 
 namespace XrplTests.Xrpl.ClientLib.Integration;
@@ -417,6 +420,11 @@ public class TestIEscrow
         finishTx = await client.Autofill(finishTx);
         var finishResult = await client.SubmitAndWait(finishTx, walletHolder1, true);
         ValidateResult(finishResult);
+
+        // The recipient had none, so the node lists no previous amount for either holder.
+        Dictionary<string, List<Currency>> changes = BalanceChanges.GetBalanceChanges(finishResult.Meta);
+        Assert.AreEqual("1000", changes[walletHolder2.ClassicAddress].Single(v => v.MPTokenIssuanceID == issuanceId).Value);
+        Assert.IsFalse(changes[walletHolder1.ClassicAddress].Any(v => v.MPTokenIssuanceID == issuanceId), "the sender's amount did not change");
     }
 
     [TestMethod]
@@ -478,7 +486,7 @@ public class TestIEscrow
         var escrowCreateTx = new EscrowCreate
         {
             Account = walletHolder1.ClassicAddress,
-            Amount = new Currency { MPTokenIssuanceID = issuanceId, Value = "1000" },
+            Amount = new Currency { MPTokenIssuanceID = issuanceId, Value = "10000" },
             Destination = walletHolder2.ClassicAddress,
             CancelAfter = cancelAfterTime,
             FinishAfter = closeTime + FinishAfterMargin,
@@ -503,6 +511,10 @@ public class TestIEscrow
         cancelTx = await client.Autofill(cancelTx);
         var cancelResult = await client.SubmitAndWait(cancelTx, walletHolder1, true);
         ValidateResult(cancelResult);
+
+        // The whole balance was locked, so the sender had none before the cancel.
+        Dictionary<string, List<Currency>> changes = BalanceChanges.GetBalanceChanges(cancelResult.Meta);
+        Assert.AreEqual("10000", changes[walletHolder1.ClassicAddress].Single(v => v.MPTokenIssuanceID == issuanceId).Value);
     }
 
     #endregion
