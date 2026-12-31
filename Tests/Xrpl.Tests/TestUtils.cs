@@ -50,6 +50,31 @@ namespace Xrpl.Tests
         }
 
         /// <summary>
+        /// A started loopback listener on a port that <see cref="GetFreePort"/> has not handed out and will not hand out later.
+        /// </summary>
+        /// <remarks>
+        /// A test that wants a dead port has a client that keeps knocking on it. The OS does not know that and can give the
+        /// same port to a server of a parallel test, which then gets a client that is not its own.
+        /// </remarks>
+        static public TcpListener StartListenerOnUnclaimedPort()
+        {
+            for (int attempt = 0; attempt < 50; attempt++)
+            {
+                TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                if (ClaimedPorts.TryAdd(((IPEndPoint)listener.LocalEndpoint).Port, 0))
+                {
+                    return listener;
+                }
+
+                listener.Stop();
+            }
+
+            throw new InvalidOperationException(
+                "StartListenerOnUnclaimedPort: could not obtain an unclaimed loopback port after 50 attempts");
+        }
+
+        /// <summary>
         /// Whether a mock server on <paramref name="port"/> still completes a WebSocket handshake.
         /// </summary>
         /// <remarks>
