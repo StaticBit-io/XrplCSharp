@@ -34,6 +34,11 @@ namespace Xrpl.Tests
 
         protected override bool ServesManyClients => true;
 
+        /// <summary>
+        /// A connection that hangs or was given up must not keep the client under test waiting for its handshake.
+        /// </summary>
+        protected override bool ServesClientsTogether => true;
+
         /// <summary>Releases the serving loop to send the close frame.</summary>
         public void CloseNow() => _closeNow.Release();
 
