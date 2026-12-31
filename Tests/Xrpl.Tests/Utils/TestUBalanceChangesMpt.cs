@@ -112,6 +112,151 @@ public class TestUBalanceChangesMpt
         Assert.AreEqual("10", Single(changes, recipient, c => c.MPTokenIssuanceID == ShareId).Value);
     }
 
+    private const string Recipient = "rUFxPcR7uA1QAd8XXLJhgQwM8qLHyReYJX";
+    private const string OtherHolder = "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe";
+
+    [TestMethod]
+    public void TestUEscrowFinish_RecipientWithoutPreviousAmountIsResolved()
+    {
+        // unlockEscrowMPT moves the amount from the sender's LockedAmount to the recipient's MPTAmount
+        // and leaves OutstandingAmount alone.
+        Dictionary<string, List<Currency>> changes = Changes(
+            DeletedEscrow(Depositor, Recipient, "40"),
+            Holder(Depositor, "60", previous: @"""LockedAmount"": ""40"""),
+            Holder(Recipient, "40"),
+            Issuance("100", previous: @"""LockedAmount"": ""40"""));
+
+        AssertShares(changes, (Recipient, "40"));
+    }
+
+    [TestMethod]
+    public void TestUEscrowFinish_SenderLeftWithTheSameAmountIsNotTheRecipient()
+    {
+        // Both holders end with the amount of the escrow, so only the escrow says who received it.
+        Dictionary<string, List<Currency>> changes = Changes(
+            DeletedEscrow(Depositor, Recipient, "40"),
+            Holder(Depositor, "40", previous: @"""LockedAmount"": ""40"""),
+            Holder(Recipient, "40"),
+            Issuance("80", previous: @"""LockedAmount"": ""40"""));
+
+        AssertShares(changes, (Recipient, "40"));
+    }
+
+    [TestMethod]
+    public void TestUEscrowFinish_TransferFeeLeavesTheOutstandingAmount()
+    {
+        // 40 locked, 39 delivered, 1 burned as the transfer fee; part of the locked amount stays locked.
+        Dictionary<string, List<Currency>> changes = Changes(
+            DeletedEscrow(Depositor, Recipient, "40"),
+            Holder(Depositor, "60", previous: @"""LockedAmount"": ""50""", locked: "10"),
+            Holder(Recipient, "39"),
+            Issuance("109", previous: @"""LockedAmount"": ""50"", ""OutstandingAmount"": ""110""", locked: "10"));
+
+        AssertShares(changes, (Recipient, "39"), (VaultPseudoAccount, "1"));
+    }
+
+    [TestMethod]
+    public void TestUEscrowFinish_RecipientWithAPreviousAmount()
+    {
+        Dictionary<string, List<Currency>> changes = Changes(
+            DeletedEscrow(Depositor, Recipient, "40"),
+            Holder(Depositor, "60", previous: @"""LockedAmount"": ""40"""),
+            Holder(Recipient, "45", previous: @"""MPTAmount"": ""5"""),
+            Issuance("105", previous: @"""LockedAmount"": ""40"""));
+
+        AssertShares(changes, (Recipient, "40"));
+    }
+
+    [TestMethod]
+    public void TestUEscrowFinish_ToTheIssuer()
+    {
+        Dictionary<string, List<Currency>> changes = Changes(
+            DeletedEscrow(Depositor, VaultPseudoAccount, "40"),
+            Holder(Depositor, "60", previous: @"""LockedAmount"": ""40"""),
+            Issuance("60", previous: @"""LockedAmount"": ""40"", ""OutstandingAmount"": ""100"""));
+
+        AssertShares(changes, (VaultPseudoAccount, "40"));
+    }
+
+    [TestMethod]
+    public void TestUEscrowCancel_SenderWithoutPreviousAmountIsResolved()
+    {
+        Dictionary<string, List<Currency>> changes = Changes(
+            DeletedEscrow(Depositor, Recipient, "40"),
+            Holder(Depositor, "40", previous: @"""LockedAmount"": ""40"""),
+            Issuance("40", previous: @"""LockedAmount"": ""40"""));
+
+        AssertShares(changes, (Depositor, "40"));
+    }
+
+    [TestMethod]
+    public void TestUConfidentialConvertBack_HolderWithoutPreviousAmountIsResolved()
+    {
+        // The amount returns from ConfidentialOutstandingAmount, which OutstandingAmount includes.
+        Dictionary<string, List<Currency>> changes = Changes(
+            Holder(Depositor, "40", previous: @"""ConfidentialBalanceVersion"": 1"),
+            Issuance("100", previous: @"""ConfidentialOutstandingAmount"": ""100""", confidential: "60"));
+
+        AssertShares(changes, (Depositor, "40"));
+    }
+
+    [TestMethod]
+    public void TestUSeveralHoldersFromZero_AreResolvedWhenTheirAmountsAddUp()
+    {
+        Dictionary<string, List<Currency>> changes = Changes(
+            Holder(Depositor, "70", previous: @"""MPTAmount"": ""100"""),
+            Holder(Recipient, "10"),
+            Holder(OtherHolder, "20"));
+
+        AssertShares(changes, (Depositor, "-30"), (Recipient, "10"), (OtherHolder, "20"));
+    }
+
+    [TestMethod]
+    public void TestUSeveralHoldersWithoutPreviousAmount_AreLeftOutWhenTheirAmountsDoNotAddUp()
+    {
+        Dictionary<string, List<Currency>> changes = Changes(
+            Holder(Depositor, "70", previous: @"""MPTAmount"": ""80"""),
+            Holder(Recipient, "10"),
+            Holder(OtherHolder, "10"));
+
+        AssertShares(changes, (Depositor, "-10"));
+    }
+
+    private static Dictionary<string, List<Currency>> Changes(params string[] nodes) =>
+        BalanceChanges.GetBalanceChanges(JsonSerializer.Deserialize<Meta>(
+            $@"{{ ""TransactionIndex"": 0, ""TransactionResult"": ""tesSUCCESS"", ""AffectedNodes"": [ {string.Join(",", nodes)} ] }}",
+            XrplJsonOptions.Default));
+
+    private static void AssertShares(Dictionary<string, List<Currency>> changes, params (string Account, string Value)[] expected)
+    {
+        List<string> actual = changes
+            .SelectMany(c => c.Value.Where(v => v.MPTokenIssuanceID == ShareId).Select(v => $"{c.Key} {v.Value}"))
+            .ToList();
+        CollectionAssert.AreEquivalent(expected.Select(e => $"{e.Account} {e.Value}").ToList(), actual, string.Join("; ", actual));
+    }
+
+    private static string Holder(string account, string amount, string previous = "", string locked = null) => $@"{{ ""ModifiedNode"": {{
+        ""LedgerEntryType"": ""MPToken"",
+        ""LedgerIndex"": ""0000000000000000000000000000000000000000000000000000000000000001"",
+        ""PreviousFields"": {{ {previous} }},
+        ""FinalFields"": {{ ""Account"": ""{account}"", ""Flags"": 0, ""MPTAmount"": ""{amount}"", {Field("LockedAmount", locked)} ""MPTokenIssuanceID"": ""{ShareId}"", ""OwnerNode"": ""0"" }}
+    }} }}";
+
+    private static string Issuance(string outstanding, string previous, string locked = null, string confidential = null) => $@"{{ ""ModifiedNode"": {{
+        ""LedgerEntryType"": ""MPTokenIssuance"",
+        ""LedgerIndex"": ""0000000000000000000000000000000000000000000000000000000000000002"",
+        ""PreviousFields"": {{ {previous} }},
+        ""FinalFields"": {{ ""Flags"": 56, ""Issuer"": ""{VaultPseudoAccount}"", ""OutstandingAmount"": ""{outstanding}"", {Field("LockedAmount", locked)} {Field("ConfidentialOutstandingAmount", confidential)} ""OwnerNode"": ""0"", ""Sequence"": 1 }}
+    }} }}";
+
+    private static string DeletedEscrow(string account, string destination, string amount) => $@"{{ ""DeletedNode"": {{
+        ""LedgerEntryType"": ""Escrow"",
+        ""LedgerIndex"": ""0000000000000000000000000000000000000000000000000000000000000003"",
+        ""FinalFields"": {{ ""Account"": ""{account}"", ""Destination"": ""{destination}"", ""Amount"": {{ ""mpt_issuance_id"": ""{ShareId}"", ""value"": ""{amount}"" }}, ""Flags"": 0, ""OwnerNode"": ""0"" }}
+    }} }}";
+
+    private static string Field(string name, string value) => value == null ? string.Empty : $@"""{name}"": ""{value}"",";
+
     private static string AmbiguousMeta(string outstandingBefore, string outstandingAfter)
     {
         string previous = outstandingBefore == null
