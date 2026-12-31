@@ -340,7 +340,7 @@ Integration tests do **not** run on PRs into `dev` — `dev` uses a GitHub merge
    file, a dependent only once nuget.org serves what it depends on (the new ids `Xrpl.Core` and `Xahau` go before `Xrpl`). The tag
    and the notes follow the version of `Xrpl` alone. It does the rest by itself: it waits for `.NET CI` on the same commit (about 13 minutes) and stops if that run is not green, then packs, pushes to GitHub Packages and to NuGet.org (Trusted Publishing over OIDC), and **creates the tag and the GitHub release**. The tag is `<PackageVersion>` from `Xrpl/Xrpl.csproj` under NuGet's normalisation — `11.6.1.0` is tagged `v11.6.1`, a non-zero fourth component is kept — and the body is the `## <version> <date>` section of `CHANGES.md`, which is why step 4 has to stamp the heading with the full four-component version or the workflow fails there
 7. Verify, do not create. `gh release view v<version>` and the [nuget.org flat container](https://api.nuget.org/v3-flatcontainer/xrpl/index.json) — indexing lags the push by a few minutes. Tagging by hand is unnecessary, and a release step that has already run is skipped rather than repeated, so a re-run of the workflow finishes cleanly
-8. After the first release of a package that has no baseline (`Xrpl.Core`, `Xahau`), and after any release of a validated one,
+8. After a release of a validated package (`Xrpl`, `Xahau`, `Xrpl.Core`, `Xrpl.BinaryCodec`, `Xrpl.Keypairs`),
    set `PackageValidationBaselineVersion` to the published version (see CONTRIBUTING.md)
 
 ### NuGet Packages Published

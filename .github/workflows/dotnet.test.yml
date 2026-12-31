@@ -98,10 +98,9 @@ jobs:
       run: dotnet test --no-build -c Release --verbosity normal --settings test.runsettings --filter "TestU"
 
   compatibility:
-    # The three published packages must stay compatible with their published versions: pack
-    # validates the public API, and the script runs an application compiled against the published
-    # package on the assemblies built here. Xrpl.Core and Xahau have no published version yet, so
-    # packing them only compares their target frameworks with each other.
+    # The packages must stay compatible with their published versions: pack validates the public
+    # API against PackageValidationBaselineVersion, and the script runs an application compiled
+    # against a published Xrpl on the assemblies built here.
     runs-on: ubuntu-latest
 
     steps:
