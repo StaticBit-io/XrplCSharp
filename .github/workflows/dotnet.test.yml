@@ -76,8 +76,8 @@ jobs:
       run: dotnet test --no-build --verbosity normal --settings test.runsettings --filter "TestU"
 
   unit-release:
-    # nuget.release.yml tests the Release build. Without tiered compilation the JIT optimizes and
-    # inlines from the first call on, so what depends on it fails here every time and not by chance.
+    # nuget.release.yml tests the Release build, in the same way as here. The JIT inlines by the calls
+    # it has counted, so DOTNET_TieredCompilation=0 would hide what that breaks.
     runs-on: ubuntu-latest
 
     steps:
@@ -95,8 +95,6 @@ jobs:
     - name: Build
       run: dotnet build -c Release
     - name: Test Unit
-      env:
-        DOTNET_TieredCompilation: 0
       run: dotnet test --no-build -c Release --verbosity normal --settings test.runsettings --filter "TestU"
 
   compatibility:

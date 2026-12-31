@@ -5,6 +5,9 @@
                 <TargetFramework>net10.0</TargetFramework>
                 <RootNamespace>XrplTests</RootNamespace>
                 <RollForward>Major</RollForward>
+                <!-- Classes run in parallel and some tests block pool threads on purpose. With the default
+                     minimum the others can wait for a thread longer than their limits. -->
+                <ThreadPoolMinThreads>128</ThreadPoolMinThreads>
         </PropertyGroup>
         <PropertyGroup>
                 <InvariantGlobalization>true</InvariantGlobalization>
