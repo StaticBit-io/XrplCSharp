@@ -652,7 +652,7 @@ public static class CurrencyExtensions
         double interestAfterYear = Math.Pow(Math.E, (interestStart + yearSeconds - interestStart) / interestPeriod);
         double interest = (interestAfterYear * 100) - 100;
 
-        return $"{code} ({interest:F1}% pa)";
+        return string.Create(CultureInfo.InvariantCulture, $"{code} ({interest:F1}% pa)");
     }
     static byte[] HexToBytes(string hex)
     {

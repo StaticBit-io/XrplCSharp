@@ -647,6 +647,23 @@ namespace XrplTests.Xrpl.Models
         }
 
         [TestMethod]
+        [DataRow("")]
+        [DataRow("ru-RU")]
+        public void NormalizeCurrencyCode_Demurrage_DoesNotDependOnTheCulture(string culture)
+        {
+            CultureInfo before = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            try
+            {
+                Assert.AreEqual("XAU (-0.5% pa)", "0158415500000000C1F76FF6ECB0BAC600000000".NormalizeCurrencyCode());
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = before;
+            }
+        }
+
+        [TestMethod]
         public void NormalizeCurrencyCode_LpToken_ReturnsLpPrefix()
         {
             string lpCode = "03AB1234000000000000000000000000000000AB";
