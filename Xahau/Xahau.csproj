@@ -14,8 +14,9 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>xahau;xah;hooks;ledger</PackageTags>
     <PackageVersion>1.0.0</PackageVersion>
-    <!-- No baseline until the first version is published. -->
+    <!-- Pack compares the public API with this published version and fails on a break. -->
     <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup>
