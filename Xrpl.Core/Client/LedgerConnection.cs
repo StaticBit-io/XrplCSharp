@@ -3413,6 +3413,8 @@ public abstract partial class LedgerConnection
     public WebSocketState State() => ws?.State ?? WebSocketState.Closed;
 
     /// <summary>Whether a request can be sent: the socket is open and its session is admitted.</summary>
+    // Tests recognize this method by its frame on the stack.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private bool ShouldBeConnected()
     {
         lock (_transitionLock)
