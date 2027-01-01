@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+* The readable name of a demurrage currency code (`NormalizeCurrencyCode`, `Currency.CurrencyValidName`) is formatted with the invariant culture: `XAU (-0.5% pa)` also on a machine with a decimal comma
+
 ## 11.34.1.0 31/12/2026
 
 `Xrpl` 11.34.1.0.
