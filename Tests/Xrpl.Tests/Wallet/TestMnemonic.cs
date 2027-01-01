@@ -381,6 +381,134 @@ public class TestUMnemonic
         Assert.IsTrue(XrplWallet.ValidateMnemonicChecksum(words24));
     }
 
+    // What ValidateMnemonicChecksum answered when it left the whole check to NBitcoin.
+    private static bool ChecksumByNBitcoin(string[] words)
+    {
+        try
+        {
+            return new global::NBitcoin.Mnemonic(string.Join(" ", words)).IsValidChecksum;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string[] RandomPhrase(Random random, global::NBitcoin.Wordlist list, int wordCount)
+    {
+        byte[] entropy = new byte[wordCount / 3 * 4];
+        random.NextBytes(entropy);
+        return new global::NBitcoin.Mnemonic(list, entropy).Words;
+    }
+
+    [TestMethod]
+    [DataRow(12)]
+    [DataRow(15)]
+    [DataRow(18)]
+    [DataRow(21)]
+    [DataRow(24)]
+    public void TestValidateMnemonicChecksum_AgreesWithNBitcoin(int wordCount)
+    {
+        Random random = new Random(wordCount);
+        int stillValid = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            string[] words = RandomPhrase(random, global::NBitcoin.Wordlist.English, wordCount);
+            Assert.IsTrue(XrplWallet.ValidateMnemonicChecksum(words), string.Join(" ", words));
+
+            words[random.Next(wordCount)] = XrplWallet.EnglishMnemonicWords[random.Next(2048)];
+            bool expected = ChecksumByNBitcoin(words);
+            stillValid += expected ? 1 : 0;
+            Assert.AreEqual(expected, XrplWallet.ValidateMnemonicChecksum(words), string.Join(" ", words));
+        }
+
+        Assert.IsTrue(stillValid < 60, "no phrase was spoilt");
+    }
+
+    [TestMethod]
+    public void TestValidateMnemonicChecksum_LastWord()
+    {
+        string[] words = "legal winner thank year wave sausage worth useful legal winner thank yellow".Split(' ');
+        int valid = 0;
+        foreach (string last in XrplWallet.EnglishMnemonicWords)
+        {
+            words[11] = last;
+            bool actual = XrplWallet.ValidateMnemonicChecksum(words);
+            valid += actual ? 1 : 0;
+            if (last is "yellow" or "zoo" or "abandon")
+            {
+                Assert.AreEqual(ChecksumByNBitcoin(words), actual, last);
+                Assert.AreEqual(last == "yellow", actual, last);
+            }
+        }
+
+        // The last word holds 7 bits of entropy, and each value of them has one checksum.
+        Assert.AreEqual(128, valid);
+    }
+
+    [TestMethod]
+    public void TestValidateMnemonicChecksum_OtherLanguagesAsBefore()
+    {
+        Random random = new Random(7);
+        foreach (global::NBitcoin.Wordlist list in new[]
+                 {
+                     global::NBitcoin.Wordlist.Spanish, global::NBitcoin.Wordlist.French, global::NBitcoin.Wordlist.Japanese,
+                     global::NBitcoin.Wordlist.Czech,
+                 })
+        {
+            string[] words = RandomPhrase(random, list, 12);
+            Assert.IsTrue(XrplWallet.ValidateMnemonicChecksum(words), list.Name);
+        }
+    }
+
+    [TestMethod]
+    public void TestValidateMnemonicChecksum_UnusualElementsAsBefore()
+    {
+        string phrase = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+        string[][] cases =
+        {
+            phrase.ToUpperInvariant().Split(' '),
+            phrase.Split(' ').Select(word => " " + word + " ").ToArray(),
+            phrase.Split(' ').Concat(new[] { "", null, " " }).ToArray(),
+            phrase.Replace("yellow", "yellow\t").Split(' '),
+            phrase.Replace("yellow", "\uFF59ellow").Split(' '),
+            phrase.Replace("yellow", "yellow\uD800").Split(' '),
+            phrase.Replace("yellow", "yelow").Split(' '),
+        };
+
+        foreach (string[] words in cases)
+        {
+            bool expected = words.Length is 12 or 15 && ChecksumByNBitcoin(words);
+            Assert.AreEqual(expected, XrplWallet.ValidateMnemonicChecksum(words), string.Join("|", words));
+        }
+
+        Assert.IsTrue(XrplWallet.ValidateMnemonicChecksum(cases[2]), "empty elements are skipped");
+    }
+
+    [TestMethod]
+    public void TestValidateMnemonicWord_AgreesWithNBitcoin()
+    {
+        foreach (string word in new[] { "abandon", " Zoo ", "zoos", "wallett", "\uFF5Aoo", "zo\u00F3", "\u212Aey", "\u00E1baco" })
+        {
+            bool expected = global::NBitcoin.Wordlist.English.WordExists(word.Trim().ToLowerInvariant(), out _);
+            Assert.AreEqual(expected, XrplWallet.ValidateMnemonicWord(word), word);
+        }
+
+        Assert.IsTrue(XrplWallet.ValidateMnemonicWord("\uFF5Aoo"), "a full-width letter is normalized");
+        Assert.IsTrue(XrplWallet.EnglishMnemonicWords.All(XrplWallet.ValidateMnemonicWord));
+    }
+
+    [TestMethod]
+    public void TestEnglishMnemonicWords_OrderAndReadOnly()
+    {
+        Assert.AreEqual(2048, XrplWallet.EnglishMnemonicWords.Count);
+        Assert.AreEqual("abandon", XrplWallet.EnglishMnemonicWords[0]);
+        Assert.AreEqual("zoo", XrplWallet.EnglishMnemonicWords[2047]);
+        Assert.IsNotInstanceOfType<string[]>(XrplWallet.EnglishMnemonicWords);
+        Assert.ThrowsExactly<NotSupportedException>(
+            () => ((System.Collections.Generic.IList<string>)XrplWallet.EnglishMnemonicWords)[0] = "x");
+    }
+
     [TestMethod]
     public void TestUHighFirstByteKey_SignsVerifiably()
     {
