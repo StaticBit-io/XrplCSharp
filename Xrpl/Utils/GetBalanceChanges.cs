@@ -169,15 +169,23 @@ public static class BalanceChanges
     /// <c>MPTAmount</c> is a default field: a holder with nothing does not carry it, and rippled
     /// lists in <c>PreviousFields</c> only the fields the node had before. A modified <c>MPToken</c>
     /// that ends with an amount but lists no previous one therefore either went from zero to that
-    /// amount or did not change it. <c>OutstandingAmount</c> is a required field and is always
-    /// listed when it changes - and when the issuance node is absent, it did not change - and the
-    /// holders' changes of one issuance add up to its change, so a single such holder is resolved
-    /// from that sum. More than one is left unchanged.
+    /// amount or did not change it. The metadata settles which:
+    /// <list type="bullet">
+    /// <item><description>An issuance's <c>OutstandingAmount</c> is the sum of what its holders have
+    /// in <c>MPTAmount</c>, what escrows lock (<c>LockedAmount</c>) and what is held confidentially
+    /// (<c>ConfidentialOutstandingAmount</c>). So the holders' changes add up to the change of the
+    /// first less the changes of the other two; without an issuance node none of them changed.
+    /// When that leaves nothing for the unsettled holders, none of them changed; when it leaves
+    /// all they end with, each of them came from zero. Anything in between is left out.</description></item>
+    /// <item><description>Finishing an escrow does not change the sender's <c>MPTAmount</c>, only
+    /// its <c>LockedAmount</c>.</description></item>
+    /// </list>
     /// </remarks>
-    private static List<BalanceChange> GetMptQuantities(List<(NodeInfo Node, bool Deleted)> nodes)
+    private static List<BalanceChange> GetMptQuantities(List<(NodeInfo Node, bool Deleted)> nodes, List<LOEscrow> closedEscrows)
     {
         List<MptHolderChange> holders = new List<MptHolderChange>();
-        Dictionary<string, (string Issuer, decimal Delta)> issuances = new Dictionary<string, (string, decimal)>(StringComparer.Ordinal);
+        Dictionary<string, (string Issuer, decimal Delta, decimal HoldersDelta)> issuances =
+            new Dictionary<string, (string, decimal, decimal)>(StringComparer.Ordinal);
 
         foreach ((NodeInfo node, bool deleted) in nodes)
         {
@@ -201,23 +209,37 @@ public static class BalanceChanges
                     : previous?.OutstandingAmount is { } before
                         ? (deleted ? 0m : (decimal)(final.OutstandingAmount ?? 0)) - before
                         : 0;
-                issuances[id] = (state.Issuer, delta);
+                decimal holdersDelta = delta
+                    - ListedDelta(previous?.LockedAmount, final?.LockedAmount)
+                    - ListedDelta(previous?.ConfidentialOutstandingAmount, final?.ConfidentialOutstandingAmount);
+                issuances[id] = (state.Issuer, delta, holdersDelta);
             }
         }
 
         foreach (IGrouping<string, MptHolderChange> issuance in holders.GroupBy(h => h.IssuanceId, StringComparer.Ordinal))
         {
-            List<MptHolderChange> unknown = issuance.Where(h => h.Delta == null).ToList();
-            if (unknown.Count == 1)
+            foreach (LOEscrow escrow in closedEscrows.Where(e => e.Amount?.MPTokenIssuanceID == issuance.Key))
             {
-                // No issuance node means OutstandingAmount did not change: a transfer between holders.
-                decimal outstandingDelta = issuances.TryGetValue(issuance.Key, out (string Issuer, decimal Delta) outstanding)
-                    ? outstanding.Delta
-                    : 0;
-                decimal rest = outstandingDelta - issuance.Where(h => h.Delta != null).Sum(h => h.Delta.Value);
-                if (rest == 0 || rest == unknown[0].FinalAmount)
-                    unknown[0].Delta = rest;
+                // Cancelling an escrow does not touch the destination's MPToken, so its node means a finish.
+                if (escrow.Account == escrow.Destination || issuance.All(h => h.Account != escrow.Destination))
+                    continue;
+
+                foreach (MptHolderChange sender in issuance.Where(h => h.Account == escrow.Account && h.Delta == null))
+                    sender.Delta = 0;
             }
+
+            List<MptHolderChange> unknown = issuance.Where(h => h.Delta == null).ToList();
+            if (unknown.Count == 0)
+                continue;
+
+            // No issuance node means a transfer between holders: the lookup then leaves zero.
+            issuances.TryGetValue(issuance.Key, out (string Issuer, decimal Delta, decimal HoldersDelta) totals);
+            decimal rest = totals.HoldersDelta - issuance.Where(h => h.Delta != null).Sum(h => h.Delta.Value);
+            if (rest != 0 && rest != unknown.Sum(h => h.FinalAmount))
+                continue;
+
+            foreach (MptHolderChange holder in unknown)
+                holder.Delta = rest == 0 ? 0 : holder.FinalAmount;
         }
 
         List<BalanceChange> changes = new List<BalanceChange>();
@@ -227,7 +249,7 @@ public static class BalanceChanges
                 changes.Add(new BalanceChange { Account = holder.Account, Balance = MptAmount(holder.IssuanceId, delta) });
         }
 
-        foreach (KeyValuePair<string, (string Issuer, decimal Delta)> issuance in issuances)
+        foreach (KeyValuePair<string, (string Issuer, decimal Delta, decimal HoldersDelta)> issuance in issuances)
         {
             if (issuance.Value.Delta != 0 && !string.IsNullOrEmpty(issuance.Value.Issuer))
                 changes.Add(new BalanceChange { Account = issuance.Value.Issuer, Balance = MptAmount(issuance.Key, -issuance.Value.Delta) });
@@ -235,6 +257,13 @@ public static class BalanceChanges
 
         return changes;
     }
+
+    /// <summary>
+    /// The change of an amount that <c>PreviousFields</c> lists. One that was zero before is not
+    /// listed: it can only have grown, which takes from a holder and lists that holder's amount.
+    /// </summary>
+    private static decimal ListedDelta(ulong? previous, ulong? final) =>
+        previous is { } before ? (decimal)(final ?? 0) - before : 0;
 
     private static MptHolderChange ReadMptHolder(NodeInfo node, bool deleted)
     {
@@ -315,6 +344,7 @@ public static class BalanceChanges
     {
         var list = new List<BalanceChange>();
         var mptNodes = new List<(NodeInfo Node, bool Deleted)>();
+        var closedEscrows = new List<LOEscrow>();
 
         foreach (var n in metadata.AffectedNodes)
         {
@@ -367,9 +397,13 @@ public static class BalanceChanges
             {
                 mptNodes.Add((node, n.DeletedNode != null));
             }
+            else if (n.DeletedNode != null && node.FinalFields is LOEscrow escrow)
+            {
+                closedEscrows.Add(escrow);
+            }
         }
 
-        list.AddRange(GetMptQuantities(mptNodes));
+        list.AddRange(GetMptQuantities(mptNodes, closedEscrows));
 
         return GroupByAccount(list);
     }
