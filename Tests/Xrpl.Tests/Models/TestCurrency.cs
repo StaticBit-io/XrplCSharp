@@ -647,12 +647,13 @@ namespace XrplTests.Xrpl.Models
         }
 
         [TestMethod]
-        [DataRow("")]
-        [DataRow("ru-RU")]
-        public void NormalizeCurrencyCode_Demurrage_DoesNotDependOnTheCulture(string culture)
+        public void NormalizeCurrencyCode_Demurrage_DoesNotDependOnTheCulture()
         {
+            // A comma as in ru-RU, set by hand: a machine in globalization-invariant mode has no ru-RU.
+            CultureInfo comma = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            comma.NumberFormat.NumberDecimalSeparator = ",";
             CultureInfo before = CultureInfo.CurrentCulture;
-            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            CultureInfo.CurrentCulture = comma;
             try
             {
                 Assert.AreEqual("XAU (-0.5% pa)", "0158415500000000C1F76FF6ECB0BAC600000000".NormalizeCurrencyCode());
