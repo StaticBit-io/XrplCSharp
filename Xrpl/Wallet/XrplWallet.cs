@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.Serialization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -108,14 +109,6 @@ namespace Xrpl.Wallet
         public static string DEFAULT_ALGORITHM = Ed25519;
         public const string Ed25519 = "ed25519";
         public const string Secp256k1 = "secp256k1";
-
-        private static readonly Lazy<string[]> _bip39WordlistCache = new Lazy<string[]>(() =>
-        {
-            var words = new string[2048];
-            for (int i = 0; i < 2048; i++)
-                words[i] = Wordlist.English.GetWordAtIndex(i);
-            return words;
-        });
 
         public readonly string PublicKey;
         public readonly string PrivateKey;
@@ -388,6 +381,12 @@ namespace Xrpl.Wallet
         }
 
         /// <summary>
+        /// The 2048 words of the BIP-39 English wordlist, in the order of the standard: the position of a word is its number.
+        /// The list is read-only.
+        /// </summary>
+        public static IReadOnlyList<string> EnglishMnemonicWords => Bip39EnglishWords.Words;
+
+        /// <summary>
         /// Validates whether a word exists in the BIP-39 English wordlist.
         /// <para>
         /// The BIP-39 standard defines a fixed set of 2048 English words used for mnemonic phrases.
@@ -413,7 +412,14 @@ namespace Xrpl.Wallet
         {
             if (string.IsNullOrWhiteSpace(word))
                 return false;
-            return Wordlist.English.WordExists(word.Trim().ToLowerInvariant(), out _);
+
+            string normalized = word.Trim().ToLowerInvariant();
+            if (Bip39EnglishWords.Contains(normalized))
+                return true;
+
+            // NBitcoin compares in the NFKD form, which can turn other text, such as full-width letters, into a word of the
+            // list. ASCII text is its own NFKD form.
+            return !Ascii.IsValid(normalized) && Wordlist.English.WordExists(normalized, out _);
         }
 
         /// <summary>
@@ -455,7 +461,7 @@ namespace Xrpl.Wallet
                 return Array.Empty<string>();
 
             string normalized = input.Trim().ToLowerInvariant();
-            var allWords = _bip39WordlistCache.Value;
+            IReadOnlyList<string> allWords = Bip39EnglishWords.Words;
 
             var prefixMatches = allWords
                 .Where(w => w.StartsWith(normalized, StringComparison.Ordinal))
@@ -520,7 +526,7 @@ namespace Xrpl.Wallet
         /// This method performs three levels of validation:
         /// <list type="number">
         ///   <item><description>Word count: must be 12, 15, 18, 21, or 24.</description></item>
-        ///   <item><description>Word validity: all words must exist in the BIP-39 English wordlist.</description></item>
+        ///   <item><description>Word validity: all words must exist in one BIP-39 wordlist. A phrase of English words is checked fastest.</description></item>
         ///   <item><description>Checksum: the last word's checksum bits must match the SHA-256 hash of the entropy.</description></item>
         /// </list>
         /// <para>
@@ -548,6 +554,12 @@ namespace Xrpl.Wallet
             if (count != 12 && count != 15 && count != 18 && count != 21 && count != 24)
                 return false;
 
+            bool? english = Bip39EnglishWords.HasValidChecksum(words);
+            if (english.HasValue)
+                return english.Value;
+
+            // Not plain English words: a phrase of another BIP-39 language, which FromMnemonic accepts too, or text that
+            // NBitcoin normalizes or splits before it looks the words up.
             string sentence = string.Join(" ", words);
             try
             {

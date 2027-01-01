@@ -3,6 +3,8 @@
 ## Unreleased
 
 * The readable name of a demurrage currency code (`NormalizeCurrencyCode`, `Currency.CurrencyValidName`) is formatted with the invariant culture: `XAU (-0.5% pa)` also on a machine with a decimal comma
+* `XrplWallet.ValidateMnemonicWord` looks the word up in an index instead of searching the list, and `ValidateMnemonicChecksum` checks a phrase of English words without creating an NBitcoin `Mnemonic`. Their answers are the same, also for phrases of the other BIP-39 languages, which take the former path
+* New `XrplWallet.EnglishMnemonicWords`: the read-only BIP-39 English wordlist, in the order of the standard
 
 ## 11.34.1.0 31/12/2026
 
