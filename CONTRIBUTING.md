@@ -129,11 +129,8 @@ Use [this repo](https://github.com/RichardAH/xrpl-codec-gen) to generate a new `
 ### Package validation after a release
 
 `dotnet pack` compares a package with the version in `PackageValidationBaselineVersion`, and CI runs it in the job
-`compatibility`. `Xrpl`, `Xrpl.BinaryCodec` and `Xrpl.Keypairs` have a baseline. After a release:
-
-1. Set the baseline of each published package to the version just published.
-2. `Xrpl.Core` and `Xahau` have `EnablePackageValidation` but no baseline until their first version is on nuget.org. Then add
-   `PackageValidationBaselineVersion` to `Xrpl.Core.csproj` and `Xahau.csproj`, which switches the comparison on.
+`compatibility`. `Xrpl`, `Xahau`, `Xrpl.Core`, `Xrpl.BinaryCodec` and `Xrpl.Keypairs` have a baseline. After a release, set
+the baseline of each of them that was published to the version just published.
 
 ## Mailing Lists
 

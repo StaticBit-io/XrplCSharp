@@ -1,5 +1,12 @@
 # Changes
 
+## 11.34.1.0 31/12/2026
+
+`Xrpl` 11.34.1.0.
+
+* `BalanceChanges.GetBalanceChanges` reports the MPTs an account receives when its `MPToken` had no amount before: from a finished escrow, from a cancelled escrow that had locked the whole balance, and from `ConfidentialMPTConvertBack`. The change of a holder is found from `OutstandingAmount`, `LockedAmount` and `ConfidentialOutstandingAmount` together, and from the deleted `Escrow`
+* It also reports several holders of one issuance that had no amount before, when what they end with accounts for the whole change
+
 ## 11.34.0.0 30/12/2026
 
 Support of the Xahau network: two new packages, `Xahau` 1.0.0 and `Xrpl.Core` 1.0.0, and `Xrpl` 11.34.0.0, `Xrpl.BinaryCodec` 11.29.0.0, `Xrpl.X402` 1.1.2, `Xrpl.X402.AspNetCore` 1.2.2. 11.33.0.0 was not published; its changes are in this version.

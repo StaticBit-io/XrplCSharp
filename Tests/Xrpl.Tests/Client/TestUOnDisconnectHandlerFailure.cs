@@ -2,6 +2,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using System;
 using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -122,13 +124,49 @@ namespace Xrpl.Tests
                 await WaitUntilAsync(
                     () => Volatile.Read(ref connected) >= 2 && _client.connection.IsConnected(),
                     TimeSpan.FromSeconds(15)),
-                $"The client never reconnected. Events: {Recorded()}");
+                $"The client never reconnected. Events: {Recorded()} Server fault: {server.Fault}");
             Assert.AreEqual(
                 $"disconnect:1001, error:disconnectHandlerError:{HandlerMessage}:{nameof(InvalidOperationException)}, ended:{SessionEndReason.ConnectionLost}",
                 Recorded());
 
             object response = await _client.Request(new Dictionary<string, object> { { "command", "server_info" } }).Typed();
             Assert.IsNotNull(response, "The client must be usable after the reconnect.");
+        }
+
+        /// <summary>
+        /// A connection that is not the client's must not hold up its reconnect: the server once served clients one after
+        /// another, and a client of a parallel test on the same port made the test above fail about once in hundreds of runs.
+        /// </summary>
+        [TestMethod]
+        [DataRow(false, DisplayName = "another client stays connected")]
+        [DataRow(true, DisplayName = "another connection is given up before its handshake")]
+        public async Task ServerClose_ForeignConnection_ClientReconnects(bool givenUp)
+        {
+            using ClosesWithCodeServer server = new ClosesWithCodeServer(closeCode: 1001);
+            _client = CreateClient(server.Url);
+            int connected = 0;
+            _client.OnConnected += () =>
+            {
+                Interlocked.Increment(ref connected);
+                return Task.CompletedTask;
+            };
+
+            await _client.Connect();
+
+            using TcpClient foreign = new TcpClient();
+            await foreign.ConnectAsync(IPAddress.Loopback, server.Port);
+            if (givenUp)
+            {
+                foreign.Close();
+            }
+
+            server.CloseNow();
+
+            Assert.IsTrue(
+                await WaitUntilAsync(
+                    () => Volatile.Read(ref connected) >= 2 && _client.connection.IsConnected(),
+                    TimeSpan.FromSeconds(15)),
+                $"The client never reconnected. Server fault: {server.Fault}");
         }
 
         [TestMethod]

@@ -33,7 +33,7 @@ bash .ci-config/pack-packages.sh "$work/packed" "$@"
 bash .ci-config/shared-engine-files.sh Xrpl.Engine.Shared.props > /dev/null
 
 echo "== Local feed"
-declare -A versions
+declare -A versions on_nuget
 core_is_new=false
 release_tag=$(git tag -l 'v*' --sort=-v:refname | sed -n 1p)
 if [ -z "$release_tag" ]; then
@@ -58,6 +58,7 @@ while read -r id project _ <&3; do
         *) echo "::error::nuget.org answered $code for $id"; exit 1 ;;
     esac
 
+    on_nuget[$id]=$published
     if [ "$published" = true ]; then
         echo "$id $version: on nuget.org, the release skips it"
         # A warning only: not every change in a project's directory has to reach its users.
@@ -437,7 +438,7 @@ public class Node : DispatchProxy
     }
 }
 PROGRAM
-# X402 as well: it is published with the Xrpl of its release.
+# X402 as well.
 new_app X402 "Xrpl.X402.AspNetCore:${versions[Xrpl.X402.AspNetCore]}" <<PROGRAM
 using System;
 using Xrpl.X402.AspNetCore;
@@ -448,7 +449,11 @@ run_app XrplOnly "Xrpl Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs Xrpl.AddressCode
 run_app XahauOnly "Xahau Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs Xrpl.AddressCodec" "Xrpl" "$@"
 run_app Both "Xrpl Xahau Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs Xrpl.AddressCodec" "" "$@"
 run_app Quotes "Xrpl Xahau Xrpl.Core Xrpl.BinaryCodec Xrpl.Keypairs Xrpl.AddressCodec" "" "$@"
-run_app X402 "Xrpl.X402.AspNetCore Xrpl.X402 Xrpl Xrpl.Core" "Xahau" "$@"
+# A version that is on nuget.org already keeps the dependencies it was published with, so an X402 that this
+# release skips restores the Xrpl of its own release.
+x402_present="Xrpl.X402.AspNetCore"
+if [ "${on_nuget[Xrpl.X402.AspNetCore]}" = false ]; then x402_present+=" Xrpl.X402 Xrpl Xrpl.Core"; fi
+run_app X402 "$x402_present" "Xahau" "$@"
 
 echo "== Application OldXrpl: Xahau beside Xrpl $last_unsplit_xrpl, expected to fail"
 new_app OldXrpl "Xrpl:$last_unsplit_xrpl" "Xahau:${versions[Xahau]}" <<PROGRAM
